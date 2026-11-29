@@ -61,10 +61,18 @@ file not read; through the game's load of a slot its tags are the play's,
 those the save hasn't ended, the area's draw puts them first, and a save
 to a slot keeps the play's there, ending those the save hasn't first, and
 keeps them in play where there is no folder.
+A trip away from the story (a test run of Roboy's: the game copies the
+progress object aside and resets it to a new game's, with four designs a
+size): its build, of New Game's mode, keeps the kept tags; its loads draw
+from the save's designs in the copy, keep no tag, end none, and a shuffle
+without Keep leaves them; after it the stage's tags are first in the draw
+and a save keeps them all. A New Game with no trip before it still starts
+with none, and a trip left open ends at New Game's reset, a slot's load or
+a build of Load Game's.
 The hooks that hand it the builder's calls, the flow's step, the builder's
 writes, a spot's draw, a soul, the holder's update, the save menu's load
-and write and the reader's own calls need the game: the test build's
-steps.
+and write, the reader's own calls and a trip's copy, reset and copy back
+need the game: the test build's steps.
 Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
 """
@@ -173,6 +181,9 @@ UNREAD = (rf"{T}the player's own design in slot [01] \(SS\) couldn't be read: th
           r" garage's that failed too\), and the slot is left out until the game is closed\n")
 KEPT = rf"{T}spot 00000[0-9A-F]{{3}}'s tag is kept: stage 3, spot \d+, L, 1 parts, design \d+\n"
 STILL = "a stage still loaded"
+TRIP = (rf"{T}a trip away from the story starts: the save's progress is kept aside and the progress object"
+        r" reset, so the designs are drawn from the save's, and no tag is kept, ended or checked until it"
+        r" ends\n")
 # case: the switch's value (None: not set), and the whole log it must print
 cases = {
     "off": (None, ""),
@@ -234,6 +245,19 @@ cases = {
         r" written to the save's folder in \d+\.\d ms\n",
         rf"{T}the game is saved to slot 1, and its kept tags couldn't be written to the save's folder \(no save's"
         r" folder found\): they stay in play, for the next save\n")),
+    "trip": ("1", in_order(
+        TRIP,
+        rf"{T}an area loads, no stage loaded: the sheet is let go, to be built again for 4 sets, 13 designs a"
+        r" size \(28 unlocked in the fullest size,",
+        rf"{T}the trip away from the story ends: the save's progress is the progress object's again\n",
+        rf"{T}the area is the save's stage 3 \(code 00020003\): 3 tags kept there\n",
+        rf"{T}the game is saved to slot 0, and its kept tags with it: 3 tags, 0 gone from the save ended first,"
+        r" written to the save's folder in \d+\.\d ms\n",
+        TRIP, rf"{T}the trip away from the story left open ends at a New Game's reset: the save's progress is"
+        r" the progress object's again\n",
+        TRIP, rf"{T}the trip away from the story left open ends at a slot's load: the save's progress is the"
+        r" progress object's again\n",
+        TRIP)),
 }
 
 failed = 0

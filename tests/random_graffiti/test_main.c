@@ -14,7 +14,10 @@
  * sub_00025310 do. The player's own designs are made-up headers and
  * lengths, answered as the hooks' reader answers (rg_own_header), a save's
  * stage table and spots' tags are where the game keeps them, and the kept
- * tags' file is written in a folder of the case's own. It prints a "check"
+ * tags' file is written in a folder of the case's own. A trip away from the
+ * story copies the progress object aside and resets it, as the game does,
+ * telling the module as the entry hooks on sub_0003B680, sub_0003AED0 and
+ * the copies back do. It prints a "check"
  * line for each check; run.py reads those and the module's own log lines,
  * and sets the switch for the case's run, as it is read once. The first
  * argument picks the case, the second is the case's own folder.
@@ -275,6 +278,31 @@ static void save_gone(uint32_t number)
     uint32_t which;
     for (which = 0; which < 2u; which++)
         put(RG_PROGRESS + RG_SPOT_TAGS + ((STAGE * RG_KEPT_SPOTS + number) * 2u + which) * 4u, 0x3FFFFFFFu);
+}
+/* A trip away from the story, as the game makes one: the save's progress
+ * copied aside (the object's +4 on to its +0x350C), and the object reset to
+ * a new game's: designs 0 to 3 of each size got, and none of the player's
+ * tags on stage 3's spots. Then the save's copied back. */
+#define PROGRESS_BYTES  (0xD42u * 4u)
+static void trip_starts(void)
+{
+    uint32_t size, n;
+    random_graffiti_trip(RG_TRIP_START, T);
+    memcpy(s_ram + RG_PROGRESS + 4u + RG_TRIP_COPY, s_ram + RG_PROGRESS + 4u, PROGRESS_BYTES);
+    random_graffiti_trip(RG_TRIP_RESET, T);
+    memset(s_ram + RG_PROGRESS + 4u, 0, PROGRESS_BYTES);
+    for (size = 0; size < RG_SIZES; size++)
+        for (n = 0; n < 4u; n++) unlock(size, n);
+    for (n = 0; n < RG_KEPT_SPOTS; n++) save_gone(n);
+}
+static void save_back(void)
+{
+    memcpy(s_ram + RG_PROGRESS + 4u, s_ram + RG_PROGRESS + 4u + RG_TRIP_COPY, PROGRESS_BYTES);
+}
+static void trip_ends(void)
+{
+    random_graffiti_trip(RG_TRIP_END, T);
+    save_back();
 }
 /* The kept tags' file read into text: whether it is want, or has it. */
 static void file_read(const char *path, char *text, size_t room)
@@ -1066,6 +1094,73 @@ int main(int argc, char **argv)
         random_graffiti_build(RG_BUILD_NEW_GAME);
         check("a New Game: none in play", !rg_kept_count(RG_KEPT_STAGES)
               && file_has(path, text, sizeof text, "\n2 3 0 1 3 g89\n"));
+    } else if (!strcmp(test, "trip")) {
+        /* A trip away from the story, a test run's, with three tags kept on
+         * stage 3 and room for four sets (known bug 96). */
+        char path[600];
+        int design[3], ok;
+
+        snprintf(path, sizeof path, "%s/%s", argc > 2 ? argv[2] : ".", RG_KEPT_FILE);
+        s_code = CODE;
+        s_unused = 28u * MB;
+        random_graffiti_option(RG_OPT_KEEP, 1);
+        random_graffiti_build(RG_BUILD_LOAD_GAME);
+        textures_load();
+        load_runs();
+        for (n = 0; n < 3; n++) {
+            spot_sprayed(n, 1);
+            design[n] = s_built[drawn(spot_keyed(n, RG_TEXTURE, n, 3), 1)][3];
+        }
+        check("three tags kept on stage 3", rg_kept_count(STAGE) == 3);
+        /* The trip: its build is New Game's, and its loads draw from the
+         * save's designs, not the four a size a new game has. */
+        trip_starts();
+        random_graffiti_build(RG_BUILD_NEW_GAME);
+        check("the trip's New Game build keeps the play's kept tags", rg_kept_count(RG_KEPT_STAGES) == 3);
+        check("the trip's load: four sets, from the save's 28 L designs", load_runs() == 4 && thirteen_of_l(-1));
+        ok = 1;
+        for (n = 0; n < RG_PICKS; n++) ok &= s_built[n][1] == 33 && in_set(s_built[n][0], 0);
+        check("... the save's one S and three SS, not designs 0 to 3", ok);
+        /* No tag kept or ended on the trip, and a shuffle without Keep
+         * leaves them. */
+        spot_sprayed(30, 1);
+        spot_keyed(30, RG_TEXTURE, 30, 3);
+        spot_layers(0, 0, 0, RG_ROW_NONE, ONE, k_row[2]);
+        spot_keyed(0, RG_TEXTURE, 0, 3);
+        random_graffiti_option(RG_OPT_KEEP, 0);
+        load_runs();
+        random_graffiti_option(RG_OPT_KEEP, 1);
+        check("on the trip no tag is kept or ended, nor a shuffle without Keep ends them",
+              rg_kept_count(RG_KEPT_STAGES) == 3 && rg_kept_get(STAGE, 0) && !rg_kept_get(STAGE, 30));
+        /* Back in the story: the stage's tags are checked against the
+         * save's, kept in the first places, and saved. */
+        trip_ends();
+        random_graffiti_build(RG_BUILD_GARAGE);
+        load_runs();
+        ok = rg_kept_count(STAGE) == 3;
+        for (n = 0; n < 3; n++) ok &= s_built[n][3] == design[n];
+        check("after the trip, the kept designs in the first places", ok);
+        rg_kept_file(path);
+        random_graffiti_slot(s_ram, 0, 1, path, T);
+        check("a save after the trip keeps all three", rg_kept_load(0, &k) == 3);
+        /* A New Game with no trip before it still starts with none. */
+        random_graffiti_trip(RG_TRIP_RESET, T);
+        random_graffiti_build(RG_BUILD_NEW_GAME);
+        check("a New Game: none in play", !rg_kept_count(RG_KEPT_STAGES));
+        /* A trip left open ends at New Game's reset, a slot's load, or a
+         * build of Load Game's: the progress object's four designs a size
+         * again, not the save's in the copy. */
+        trip_starts();
+        random_graffiti_trip(RG_TRIP_RESET, T);
+        check("left open, ended at New Game's reset: from the object's four a size", load_runs() == 2);
+        save_back();
+        trip_starts();
+        random_graffiti_slot(s_ram, 1, 0, path, T);
+        check("... at a slot's load", load_runs() == 2);
+        save_back();
+        trip_starts();
+        random_graffiti_build(RG_BUILD_LOAD_GAME);
+        check("... at a build of Load Game's", load_runs() == 2);
     } else {
         printf("unknown case %s\n", test);
         return 2;

@@ -546,8 +546,10 @@ running while it is open, but your input goes to the menu.
   hitch as the game builds its graffiti sheets again. With fewer than 13
   unlocked in a size, the spots share what there is. Other taggers' tags are
   as they were. The garage's choices are kept, and are back with it
-  unticked. A new game's first area shows the game's own designs, and a size
-  with nothing unlocked keeps the garage's design. It needs room for three
+  unticked. Roboy's test runs draw from your save's unlocked designs too,
+  though the game plays them on a fresh progress, and leave your kept tags
+  as they were. A new game's first area shows the game's own designs, and
+  a size with nothing unlocked keeps the garage's design. It needs room for three
   more copies of the game's graffiti sheet, and draws fewer designs where
   the game has less to spare; with Graphics > Upscaling > Graffiti on, each
   copy has its own upscaled one, which may show a moment late the first time

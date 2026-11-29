@@ -70,6 +70,8 @@ static uint8_t s_own_bad[RG_OWN_SLOTS];     /* ... and the ones the builder coul
 static int s_own_listed;        /* ... listed, since the start or the garage's last build */
 static uint32_t s_stage;        /* the save's number for the area's stage, 0 for none */
 static uint32_t s_checked;      /* a bit a stage: its kept tags checked against the save since New Game or Load Game */
+static int s_trip;              /* on a trip away from the story, a test run's: the save's progress is the copy kept aside */
+static int s_trip_next;         /* ... starting: the save's progress just copied aside, and the reset to come */
 static uint32_t s_pinned[RG_SIZES];         /* a bit a place: a kept design, put there at the draw */
 static uint32_t s_area_n;       /* the areas' loads so far */
 static uint32_t s_said_area = 0xFFFFFFFFu;  /* ... the last one whose spots' stage was said */
@@ -131,12 +133,19 @@ static void say(char *line, size_t room, const char *format, ...)
     va_end(args);
 }
 
+/* Where a word of the save's progress is: in the progress object, or on a
+ * trip away from the story in the copy the game keeps aside. */
+static uint32_t saved_at(uint32_t at)
+{
+    return RG_PROGRESS + (s_trip ? RG_TRIP_COPY : 0u) + at;
+}
+
 /* Whether the game's design n of a size is unlocked, as the garage's menu
- * asks (sub_0003A2B0). */
+ * asks (sub_0003A2B0), in the save's progress. */
 static int unlocked(const uint8_t *mem, uint32_t size, uint32_t n)
 {
     uint32_t design = size * RG_DESIGNS + n;
-    return (word(mem, RG_PROGRESS + RG_SOULS_GOT + (design >> 5) * 4u) >> (design & 31u)) & 1u;
+    return (word(mem, saved_at(RG_SOULS_GOT + (design >> 5) * 4u)) >> (design & 31u)) & 1u;
 }
 
 void random_graffiti_option(int which, int value)
@@ -322,7 +331,7 @@ static uint32_t check_tags(const uint8_t *mem, uint32_t stage, uint32_t *kept)
         if (!tag) continue;
         (*kept)++;
         for (which = 0; which < 2u; which++) {
-            uint32_t tags = word(mem, RG_PROGRESS + RG_SPOT_TAGS + ((stage * RG_KEPT_SPOTS + spot) * 2u + which) * 4u);
+            uint32_t tags = word(mem, saved_at(RG_SPOT_TAGS + ((stage * RG_KEPT_SPOTS + spot) * 2u + which) * 4u));
             for (part = 0; part < tag->parts && part < RG_PARTS; part++)
                 mine |= ((tags >> (3u * part)) & 7u) == 0;
         }
@@ -363,13 +372,49 @@ static uint32_t check_all(const uint8_t *mem, uint32_t *kept)
     return gone;
 }
 
+/* A trip away from the story ends, how: the save's progress is the
+ * progress object's again. */
+static void trip_ends(const char *how, double t)
+{
+    s_trip_next = 0;
+    if (!s_trip) return;
+    s_trip = 0;
+    s_stage = 0;
+    fprintf(stderr, "[GRAFFITI] t=%.1f the trip away from the story %sends%s%s: the save's progress is the "
+            "progress object's again\n", t, how[0] ? "left open " : "", how[0] ? " " : "", how);
+}
+
+void random_graffiti_trip(uint32_t step, double t)
+{
+    if (!random_graffiti_on())
+        return;
+    if (step == RG_TRIP_START) {
+        s_trip_next = 1;
+        return;
+    }
+    if (step == RG_TRIP_RESET && s_trip_next) {     /* the trip's own reset */
+        s_trip_next = 0;
+        s_trip = 1;
+        s_stage = 0;
+        fprintf(stderr, "[GRAFFITI] t=%.1f a trip away from the story starts: the save's progress is kept "
+                "aside and the progress object reset, so the designs are drawn from the save's, and no tag is "
+                "kept, ended or checked until it ends\n", t);
+        return;
+    }
+    trip_ends(step == RG_TRIP_END ? "" : "at a New Game's reset", t);
+}
+
 void random_graffiti_slot(const uint8_t *mem, uint32_t slot, int saved, const char *file, double t)
 {
     uint32_t kept, gone;
     double began;
     int bad = 0, done;
 
-    if (!random_graffiti_on() || slot >= RG_KEPT_SLOTS)
+    if (!random_graffiti_on())
+        return;
+    if (!saved)
+        trip_ends("at a slot's load", t);
+    if (slot >= RG_KEPT_SLOTS)
         return;
     began = now_ms();
     rg_kept_file(file);
@@ -405,14 +450,15 @@ void random_graffiti_slot(const uint8_t *mem, uint32_t slot, int saved, const ch
  * keeps its place among the designs where there are no fewer, and shows the
  * new design there. A hold draws only where a design can't stay: the kept
  * ones go first, and every other place keeps its design if it still can.
- * Without Keep, a shuffle ends every kept tag first. */
+ * Without Keep, a shuffle ends every kept tag first, but on a trip away from
+ * the story, whose tags aren't the save's. */
 static void draw_picks(const uint8_t *mem, uint32_t picks, uint32_t sets, int soul, int mode, double t)
 {
     char line[900] = "";
     uint32_t size, n, k;
     int hold = mode == DRAW_HOLD && !s_fresh;
 
-    if (!hold && !s_opt[RG_OPT_KEEP])
+    if (!hold && !s_opt[RG_OPT_KEEP] && !s_trip)
         rg_kept_clear();
     for (size = 0; size < RG_SIZES; size++) {
         int list[RG_POOL], pin[RG_PICKS], was[RG_PICKS], fresh[RG_POOL];
@@ -502,9 +548,13 @@ void random_graffiti_build(uint32_t mode)
     }
     take_options();
     s_fresh = 1;
-    if (mode == RG_BUILD_NEW_GAME || mode == RG_BUILD_LOAD_GAME)
+    if (mode == RG_BUILD_LOAD_GAME)
+        s_trip = s_trip_next = 0;   /* a trip left open ends: the progress object is the save's loaded */
+    /* A trip away from the story builds in New Game's mode, on its own
+     * progress: the save's, kept aside, keeps its tags and their checks. */
+    if (!s_trip && (mode == RG_BUILD_NEW_GAME || mode == RG_BUILD_LOAD_GAME))
         s_checked = 0;          /* each stage's kept tags are checked against this save at its first load */
-    if (mode == RG_BUILD_NEW_GAME)
+    if (!s_trip && mode == RG_BUILD_NEW_GAME)
         rg_kept_clear();        /* a new game has no tags of the player's, nor a slot yet */
     if (mode == RG_BUILD_GARAGE || mode == RG_BUILD_MENU)
         s_own_listed = 0;       /* the garage's editor may have made, changed or let go of one: found again */
@@ -622,7 +672,7 @@ int random_graffiti_area(const RANDOM_GRAFFITI_GAME *game, const uint8_t *mem, i
          * designs, before what is to be built is worked out. */
         take_options();
         s_area_n++;
-        s_stage = random_graffiti_stage(mem, code);
+        s_stage = s_trip ? 0 : random_graffiti_stage(mem, code);   /* a trip's: none, its tags aren't the save's */
         check_stage(mem, s_stage, t);
         if (!s_own_listed && (s_opt[RG_OPT_DESIGNS] != RG_DESIGNS_UNLOCKED || kept_own()))
             list_own(game, mem, t);
@@ -956,13 +1006,14 @@ static uint32_t dealt(uint32_t spot, uint32_t kind, uint32_t size, int want, int
 
 /* The save's stage of a spot, for its key, or 0 for none: a spot numbered
  * under RG_KEPT_SPOTS on a stage the save numbers, whose size is one its
- * sheet holds. A stage that isn't the area's becomes the area's. */
+ * sheet holds, and not on a trip away from the story. A stage that isn't
+ * the area's becomes the area's. */
 static uint32_t spot_stage(const uint8_t *mem, uint32_t spot, uint32_t sheet, uint32_t code, uint32_t number,
                            uint32_t size, double t)
 {
     uint32_t stage;
 
-    if (code == RG_NO_KEY || number >= RG_KEPT_SPOTS || size >= RG_SIZES)
+    if (s_trip || code == RG_NO_KEY || number >= RG_KEPT_SPOTS || size >= RG_SIZES)
         return 0;
     if ((size == RG_SIZES - 1u) != (sheet == RG_SHEETS - 1u)) {
         if (s_size_said < RG_TWICE_SAID) {

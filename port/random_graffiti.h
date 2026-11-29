@@ -139,6 +139,21 @@
  * With Designs on Unlocked, Keep off and both shuffles, it is b2.2-hotfix's
  * random graffiti, and those are the module's own until the menu sets them.
  *
+ * Roboy's test runs, and the game's other trips away from the story (the
+ * title scene's states 0x21, 0x25 and 0x29), play on a progress of their
+ * own: the game copies the save's aside, the object's +4 on to its +0x350C
+ * (sub_0003B680), resets the object to a new game's (sub_0003AED0, through
+ * sub_0003B420, sub_0003B5A0 or sub_0003B640, each keeping a little of it),
+ * and copies the save's back at the end (sub_0003B6A0, sub_0003B6F0 or
+ * sub_0003B790). On a trip the save's progress is the copy (known bug 96:
+ * spriteice's log of Jet Graffiti test runs, 29 November 2026, drew from a
+ * new game's four designs a size): the designs are drawn from its souls
+ * got; the trip's build, in New Game's mode, leaves the play's kept tags and
+ * their checks alone; and the trip's areas have no stage, so no tag is
+ * kept, ended or checked there. A reset with no copy before it (the title's
+ * New Game, or the object's making at start) or a slot's load ends a trip
+ * left open, and so does a build of Load Game's.
+ *
  * The hooks are in recomp_manual.c: the save menu's loading of a slot and
  * its writing of the file after a save to one tell random_graffiti_slot,
  * the builder's start hands its mode to
@@ -149,7 +164,9 @@
  * random_graffiti_area whether it runs this pass, the sheet's textures'
  * letting go tells random_graffiti_let_go, a spot's mesh's draw asks
  * random_graffiti_spot for its draws, the marking of a soul's design tells
- * random_graffiti_soul, and the holder's update runs random_graffiti_play.
+ * random_graffiti_soul, the holder's update runs random_graffiti_play, and
+ * a trip's copy of the save's progress aside, the progress object's reset
+ * and the copy back tell random_graffiti_trip.
  * The switch, the pool, the draw, the builds' order, the deal, a spot's
  * draws, the room and the [GRAFFITI] lines are here, plain C on guest
  * memory, so a test links them (tests/random_graffiti). */
@@ -293,6 +310,18 @@ void random_graffiti_start(void);
  * play's become the slot's, written to the file; each time, those the save
  * has no part of the player's on are ended first (at a load, once read). */
 void random_graffiti_slot(const uint8_t *mem, uint32_t slot, int saved, const char *file, double t);
+
+/* A step of a trip away from the story, at t seconds (the header's comment):
+ * RG_TRIP_START, the save's progress copied aside (sub_0003B680); RG_TRIP_RESET,
+ * the progress object reset to a new game's (sub_0003AED0), the trip's own
+ * reset just after a start, and otherwise New Game's, ending a trip left
+ * open; RG_TRIP_END, the save's copied back (sub_0003B6A0, sub_0003B6F0 and
+ * sub_0003B790). */
+#define RG_TRIP_START   0u
+#define RG_TRIP_RESET   1u
+#define RG_TRIP_END     2u
+#define RG_TRIP_COPY    0x3508u     /* the save's progress on a trip: a word of the object's, this far on */
+void random_graffiti_trip(uint32_t step, double t);
 
 /* The host's path, UTF-8, of the file at an Xbox path, by the kernel's own
  * path layer (port/random_graffiti_menu.c): 0 where it has none, or it is

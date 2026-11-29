@@ -6433,6 +6433,17 @@ static void prompt_draw(void)
  * slot, tell random_graffiti_slot, with the kept tags' file's path in the
  * save's folder, found as the save menu's own read finds it (rg_kept_path).
  *
+ * Roboy's test runs, and the title scene's other trips away from the story
+ * (its states 0x21, 0x25 and 0x29, from 0x0007CB10, 0x0007CC80 and
+ * 0x0007CDE0), copy the save's progress aside with sub_0003B680 (ecx = the
+ * progress object: its +4 on to its +0x350C, 0xD42 words), reset the object
+ * to a new game's with sub_0003AED0 (through sub_0003B420, sub_0003B5A0 or
+ * sub_0003B640, which keep a little of it), and copy the save's back at the
+ * end with sub_0003B6A0, sub_0003B6F0 or sub_0003B790. The title's New Game
+ * calls sub_0003AED0 too (0x0007C1FA, 0x0007C3A3), and so does the object's
+ * making at start (0x0018AD65). Each tells random_graffiti_trip, by an
+ * entry hook: the game's own code runs after it, as it is.
+ *
  * Nothing is wrong in these functions, and nothing in the recompiler, the
  * runtime or the device models is being made up for: the recompiled code is
  * the game's own, and runs whenever the feature has no answer. This is a
@@ -6441,8 +6452,10 @@ static void prompt_draw(void)
  * newly built sheet, the builder's write is where a sheet is whole, and the
  * textures' letting go is where the game is done with them, and the save
  * menu's load of a slot and its write of the file are where a slot's
- * progress becomes the play's and the play's is kept, so that is where each
- * is hooked (docs/project-rules.md, Where code goes 6). */
+ * progress becomes the play's and the play's is kept, and a trip's copy,
+ * reset and copy back are where the progress object stops and starts being
+ * the save's, so that is where each is hooked (docs/project-rules.md, Where
+ * code goes 6). */
 #define RG_FLOW_FILE      0x1040u      /* the flow's mission's file */
 #define RG_FILE_SHEETS    0x1Cu        /* its word the flow asks for the sheet's textures with */
 #define RG_HOLDER_STAGES  0x1C4u       /* the holder's loaded stages, a list (sub_000360B0 walks it) */
@@ -6790,6 +6803,13 @@ void sub_0004AC00(void)
     }
     sub_0004AC00_gen();
 }
+/* A trip away from the story: the save's progress copied aside, the
+ * progress object reset, and the save's copied back. */
+void sub_0003B680_enter(void) { random_graffiti_trip(RG_TRIP_START, pad_now()); }
+void sub_0003AED0_enter(void) { random_graffiti_trip(RG_TRIP_RESET, pad_now()); }
+void sub_0003B6A0_enter(void) { random_graffiti_trip(RG_TRIP_END, pad_now()); }
+void sub_0003B6F0_enter(void) { random_graffiti_trip(RG_TRIP_END, pad_now()); }
+void sub_0003B790_enter(void) { random_graffiti_trip(RG_TRIP_END, pad_now()); }
 
 /* ---- The game's lines naming the A or B button (prompt_text.h) --------------
  * sub_0003D610, the font's call that draws at once (x, y, depth, colour,
