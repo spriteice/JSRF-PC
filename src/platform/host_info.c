@@ -28,6 +28,7 @@ extern char **environ;
 
 static double s_t0 = -1.0;
 static volatile long s_tids[HOST_THREADS];
+static volatile long s_power_inline;   /* host_info_power_samples() */
 
 static double mono_seconds(void)
 {
@@ -372,6 +373,53 @@ static void host_power_windows(char *out, size_t n)
     }
     (void)len;
 }
+
+/* The sample above takes about 220 ms on a desktop (b3base2's PC plays,
+ * one long frame after each ten-second [HOST] line), too long for the
+ * thread that writes the report. So the first is taken where the report
+ * asks for it, at the start before any frame, and after that a thread of
+ * its own takes one every ten seconds; the report copies the last, at
+ * most ten seconds old. */
+#define HOST_POWER_PERIOD_MS 10000
+
+static SRWLOCK s_power_lock = SRWLOCK_INIT;
+static char s_power[1024];
+static volatile LONG s_power_started;
+
+static DWORD WINAPI host_power_loop(LPVOID unused)
+{
+    char power[sizeof s_power];
+    (void)unused;
+    for (;;) {
+        Sleep(HOST_POWER_PERIOD_MS);
+        host_power_windows(power, sizeof power);
+        AcquireSRWLockExclusive(&s_power_lock);
+        memcpy(s_power, power, sizeof s_power);
+        ReleaseSRWLockExclusive(&s_power_lock);
+    }
+    return 0;
+}
+
+static void host_power_latest(char *out, size_t n)
+{
+    if (!InterlockedCompareExchange(&s_power_started, 1, 0)) {
+        char first[sizeof s_power];
+        HANDLE t;
+        host_power_windows(first, sizeof first);
+        s_power_inline++;
+        AcquireSRWLockExclusive(&s_power_lock);
+        memcpy(s_power, first, sizeof s_power);
+        ReleaseSRWLockExclusive(&s_power_lock);
+        t = CreateThread(NULL, 0, host_power_loop, NULL, 0, NULL);
+        if (t) {
+            SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL);
+            CloseHandle(t);
+        }
+    }
+    AcquireSRWLockShared(&s_power_lock);
+    snprintf(out, n, "%s", s_power);
+    ReleaseSRWLockShared(&s_power_lock);
+}
 #endif
 
 /* ── The lines ─────────────────────────────────────────────────────────── */
@@ -390,14 +438,20 @@ void host_info_report(FILE *f, const char *prefix)
 {
     char power[1024];
 #if defined(_WIN32)
-    host_power_windows(power, sizeof power);
+    host_power_latest(power, sizeof power);
 #else
     long tids[HOST_THREADS];
     int i;
     for (i = 0; i < HOST_THREADS; i++) tids[i] = s_tids[i];
     host_info_power_linux("", tids, power, sizeof power);
+    s_power_inline++;
 #endif
     fprintf(f, "%st=%.1fs: %s\n", prefix, host_info_seconds(), power);
+}
+
+long host_info_power_samples(void)
+{
+    return s_power_inline;
 }
 
 void host_info_start(void)

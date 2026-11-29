@@ -68,6 +68,13 @@ int host_info_switches(char *const *env, char *out, size_t n);
 void host_info_power_linux(const char *root, const long tids[HOST_THREADS],
                            char *out, size_t n);
 
+/* host_info_power_samples: how many [HOST] lines had their power state
+ * read on the thread that wrote them. On Linux, every one: a few small
+ * files. On Windows, only the first: the rest copy the last one a thread
+ * of host_info.c's own read, as the read takes about 220 ms on a desktop,
+ * a long frame on the thread that writes the ten-second report. */
+long host_info_power_samples(void);
+
 #ifdef __cplusplus
 }
 #endif

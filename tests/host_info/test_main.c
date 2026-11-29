@@ -5,6 +5,8 @@
  *   test power <root> <game> <renderer>
  *                                 the [HOST] line's power state, from the
  *                                 files under root, for those thread ids
+ *   test report                   three [HOST] lines, and how many had
+ *                                 their power state read on this thread
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,10 +38,28 @@ static int switches(void)
     return 0;
 }
 
+static int report(void)
+{
+#if defined(_WIN32)
+    FILE *f = fopen("NUL", "w");
+#else
+    FILE *f = fopen("/dev/null", "w");
+#endif
+    int i;
+    if (!f) return 1;
+    for (i = 0; i < 3; i++)
+        host_info_report(f, "[HOST] ");
+    fclose(f);
+    printf("report: %ld of 3\n", host_info_power_samples());
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "switches"))
         return switches();
+    if (argc == 2 && !strcmp(argv[1], "report"))
+        return report();
     if (argc == 5 && !strcmp(argv[1], "power")) {
         long tids[HOST_THREADS];
         char out[1024];
@@ -49,6 +69,6 @@ int main(int argc, char **argv)
         printf("%s\n", out);
         return 0;
     }
-    fprintf(stderr, "usage: test switches | test power <root> <game> <renderer>\n");
+    fprintf(stderr, "usage: test switches | test power <root> <game> <renderer> | test report\n");
     return 2;
 }

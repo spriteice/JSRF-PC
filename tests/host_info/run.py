@@ -11,7 +11,12 @@ test_main.c is built with host_info.c as it is, and run once a case:
   supply listed; a handheld on mains with its battery charging, a pad's
   battery beside it (a device's, so not the system's), a platform profile,
   and a thread whose name has spaces and parentheses; on battery, with a
-  thread whose /proc file is gone; and a thread on a core with no cpufreq.
+  thread whose /proc file is gone; and a thread on a core with no cpufreq;
+- report: three [HOST] lines, the power state read on the thread that wrote
+  them for each on Linux, and for only the first on Windows, where a thread
+  of host_info.c's own reads it, as the read takes about 220 ms there (one
+  long frame every ten seconds on b2a9bbf-b3base2, before this). That case
+  starts a thread on Windows.
 
 Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
@@ -111,5 +116,8 @@ with tempfile.TemporaryDirectory(prefix="host_info-") as directory:
     expect("power, on battery", run(exe, "power", str(battery), "300", "0").strip(),
            "on battery (battery 55%, discharging); the game's thread on a core not known; "
            "the renderer's not started")
+
+    expect("report, the power state read where", run(exe, "report").strip(),
+           "report: 1 of 3" if os.name == "nt" else "report: 3 of 3")
 
 print("host_info: all passed")
