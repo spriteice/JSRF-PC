@@ -25,7 +25,10 @@ void recomp_fp_report(void);
 void recomp_fp_report(void) {}
 
 /* What the minute's [MEM] lines read (kernel_memory_minute, on the report
- * thread): nothing held, as no case runs a minute. */
+ * thread): nothing held, as no case runs a minute. The stacks line is its
+ * own case's (kernel_memory_stacks), with a spawned thread's stack 512 KB,
+ * and the guest's esp as the dispatch sees it at a call. */
+RECOMP_TLS uint32_t g_esp;
 double host_info_seconds(void) { return 0.0; }
 void xbox_heap_usage(char *out, size_t n) { snprintf(out, n, "nothing yet"); }
 void xbox_ContiguousUsage(uint32_t *live, uint32_t *peak, uint32_t *high, uint32_t *blocks)

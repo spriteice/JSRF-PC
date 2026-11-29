@@ -27,6 +27,11 @@
  * object at guest address 0 each say so once ([CHECK]) and write nothing:
  * memset was handed NULL, and the test stopped there.
  *
+ * The controller's routine must run on the worker slice the kernel was told
+ * the thread is on (xbox_thread_on_worker_stack), for the [MEM] stacks line:
+ * untold, the line measured the thread from the main stack's top (b3 row
+ * 22).
+ *
  * And the rest of the file's calls, as they are today (b3 row 9e): each
  * vector HalGetInterruptVector gives is the level the device models raise,
  * with the IRQL written in the game's byte; KeSynchronizeExecution runs its
@@ -116,6 +121,10 @@ void xbox_worker_stack_free(int slot)
 {
     __atomic_fetch_and(&s_slots, ~(1L << slot), __ATOMIC_RELEASE);
 }
+/* The slice the calling thread tells the kernel it runs on (kernel_bridge.c's,
+ * for the [MEM] stacks line), checked by the USB routine. */
+static RECOMP_TLS uint32_t s_on_worker_stack;
+void xbox_thread_on_worker_stack(uint32_t top) { s_on_worker_stack = top; }
 
 /* The guest lock: one thread runs the title's code at a time. How many
  * threads are queueing for it, and every take, for the title's hand-over
@@ -209,6 +218,12 @@ static void queue_dpc(uint32_t dpc, uint32_t arg1, volatile LONG *queued)
 static void usb_isr(void)
 {
     enter("the USB interrupt's routine");
+    /* On the slice it was given, and the kernel told of it: untold, the
+     * [MEM] stacks line measured the controller's thread from the main
+     * stack's top, and gave where its slice sits as how deep it went. */
+    if (!s_on_worker_stack || g_esp > s_on_worker_stack
+            || s_on_worker_stack - g_esp >= XBOX_WORKER_STACK_SIZE)
+        fail("the USB interrupt's routine ran on a stack the kernel wasn't told of");
     work();
     xbox_OhciWrite(XBOX_OHCI0_BASE + HC_INTERRUPT_STATUS, INTR_SF, 4);
     queue_dpc(USB_DPC, 0x11, &s_usb_queued);

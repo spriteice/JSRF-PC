@@ -244,7 +244,12 @@ heap's bytes by call (the pool, virtual memory, system memory and the rest),
 each live now and at its peak, with its live blocks (`xbox_heap.c`); the
 contiguous window's live bytes, peak, blocks and how far into the window
 anything has gone (`xbox_memory_layout.c`); and each guest thread's deepest
-stack at a kernel call, of its stack's size. The figures are read without a
+stack at a kernel call, of its stack's size: the main thread's 8 MB, a
+spawned thread's own, or the 256 KB worker slice the kernel timer thread
+(for its life) and the OHCI controller's thread (for each interrupt) run the
+game's code on, which each says with `xbox_thread_on_worker_stack`. The
+crash report's "thread stack top" names the slice too, and is 0 only for
+the main thread and the host's own threads. The figures are read without a
 lock, a moment apart at worst, so the report thread never waits on a thread
 that has stopped.
 

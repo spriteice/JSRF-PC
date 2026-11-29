@@ -571,6 +571,12 @@ void xbox_FreeThreadStack(uint32_t stack_top);
  * Additive; unused by default-model titles. */
 int  xbox_worker_stack_alloc(void);   /* slice index, or -1 if none free */
 void xbox_worker_stack_free(int slot);
+/* The slice the calling thread runs the game's code on from now, by its top
+ * (XBOX_WORKER_STACK_TOP), or 0 when it leaves it: for what the kernel says of
+ * the thread's stack (the [MEM] stacks line, the crash report's stack top),
+ * which otherwise takes a thread the bridge didn't spawn for the main one.
+ * In kernel_bridge.c, with the spawned threads' own. */
+void xbox_thread_on_worker_stack(uint32_t top);
 void   xbox_set_game_thread(void *h);  /* HANDLE, recorded for the host watchdog */
 void  *xbox_thread_debug_handle(void); /* the game thread, or NULL under inline model */
 

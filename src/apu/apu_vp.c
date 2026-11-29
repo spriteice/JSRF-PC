@@ -430,12 +430,16 @@ static void watch_words(MCPXAPUState *d, uint16_t v, uint32_t w[4])
 }
 
 /* What follows line B in memory, to its buffer's end: decoded peak and
- * loudness, and an FNV-1a hash of the bytes. */
+ * loudness, and an FNV-1a hash of the bytes. The bytes needn't be ADPCM: a
+ * block whose header isn't (its step index over 88, or its fourth byte not 0)
+ * is counted and left out, as the decoder writes only its first sample. Taken
+ * in, its other 63 were the last block's, or the stack's, so the same bytes
+ * read peak 32764 on the PC and 2056 on the Ally X (b3 row 22). */
 static void watch_after_line_b(MCPXAPUState *d, uint16_t v, uint32_t ba, uint32_t ebo,
                                const char *when)
 {
     uint32_t end = (ebo / ADPCM_SAMPLES_PER_BLOCK + 1) * 36u, off, hash = 2166136261u;
-    uint32_t block[9];
+    uint32_t block[9], blocks = 0, decoded = 0;
     int16_t pcm[65 * 2];
     double sum = 0.0;
     int peak = 0, any = 0, samples = 0, i;
@@ -449,7 +453,9 @@ static void watch_after_line_b(MCPXAPUState *d, uint16_t v, uint32_t ba, uint32_
             hash = (hash ^ b) * 16777619u;
             any |= b;
         }
-        adpcm_decode_block(pcm, (const uint8_t *)block, 36, 1);
+        blocks++;
+        if (!adpcm_decode_block(pcm, (const uint8_t *)block, 36, 1)) continue;
+        decoded++;
         for (i = 0; i < ADPCM_SAMPLES_PER_BLOCK; i++) {
             int a = pcm[i] < 0 ? -pcm[i] : pcm[i];
             if (a > peak) peak = a;
@@ -458,9 +464,10 @@ static void watch_after_line_b(MCPXAPUState *d, uint16_t v, uint32_t ba, uint32_
         }
     }
     fprintf(stderr, "[APUWATCH] t=%.3fs line B (voice %u, ba 0x%06X) %s: the %u bytes after "
-            "its line (from ba + %u): peak %d, rms %.0f decoded, hash %08X%s\n",
+            "its line (from ba + %u): peak %d, rms %.0f decoded from %u of its %u blocks, "
+            "hash %08X%s\n",
             watch_seconds(), v, ba, when, end > LINE_B_BYTES ? end - LINE_B_BYTES : 0,
-            LINE_B_BYTES, peak, samples ? sqrt(sum / samples) : 0.0, hash,
+            LINE_B_BYTES, peak, samples ? sqrt(sum / samples) : 0.0, decoded, blocks, hash,
             any ? "" : ", all zero");
 }
 

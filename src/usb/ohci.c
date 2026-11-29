@@ -29,6 +29,7 @@ extern ptrdiff_t xbox_GetMemoryOffset(void);
  */
 extern int  xbox_worker_stack_alloc(void);
 extern void xbox_worker_stack_free(int slot);
+extern void xbox_thread_on_worker_stack(uint32_t top);
 extern uint32_t xbox_GetConnectedInterrupt(uint32_t vector);
 extern int  kernel_raise_interrupt(uint32_t vector);
 
@@ -621,8 +622,10 @@ static int ohci_call_isr(OhciController *hc)
     }
 
     g_esp = XBOX_WORKER_STACK_TOP(slot);
+    xbox_thread_on_worker_stack(g_esp);
     g_eax = g_ecx = g_edx = g_ebx = g_esi = g_edi = 0;
     claimed = kernel_raise_interrupt(OHCI_VECTOR);
+    xbox_thread_on_worker_stack(0);
     xbox_worker_stack_free(slot);
     return claimed;
 }

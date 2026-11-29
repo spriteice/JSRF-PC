@@ -23,6 +23,13 @@
  *      list) before it leaves: out after 2 reports, the most 2.
  *   6. Voice 7 off, then started again before a frame finds it out.
  *   (5 and 6 are ADPCM mono too, with EBO 1000: not line B.)
+ *   7. Line B again, voice 8, with bytes after its line that aren't all
+ *      ADPCM: a block of 1000s, then one whose header isn't ADPCM's (its
+ *      fourth byte 1) after a first sample of 28672, then zeros. The block
+ *      that doesn't decode is left out: peak 1000, from 10 of the 11. Taken
+ *      in, its first sample and the block before's other 63 made the peak
+ *      28672, as the same bytes read 32764 on the PC and 2056 on the Ally X
+ *      (b3 row 22).
  *
  * Each step's mark goes to stderr, where the lines go, for run.py to cut.
  */
@@ -133,6 +140,17 @@ int main(void)
     d->regs[NV_PAPU_TVL2D] = 0xFFFF;     /* so VOICE_ON doesn't link it after itself */
     method(NV1BA0_PIO_VOICE_ON, 7);
     mark("6 on again");
+    frame();
+
+    {   /* after line B's 6552 bytes: through the table, PAGES + the offset */
+        uint8_t *after = g_apu_ram_ptr + PAGES + 6552u;
+        after[0] = 1000 & 0xFF; after[1] = 1000 >> 8;      /* a block of 1000s */
+        after[36] = 28672 & 0xFF; after[37] = 28672 >> 8;  /* not ADPCM: */
+        after[39] = 1;                                     /* its fourth byte */
+        memset(after + 40, 0x77, 32);
+    }
+    mark("7 line B again, a block that doesn't decode");
+    voice_on(8, lineb, 12351);
     frame();
 
     mcpx_apu_vp_finalize(d);

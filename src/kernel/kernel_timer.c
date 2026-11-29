@@ -101,6 +101,7 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
 {
     (void)unused;
     g_esp = g_timer_esp;
+    xbox_thread_on_worker_stack(g_timer_esp);
     g_fs_base = g_timer_tib;
 
     for (;;) {

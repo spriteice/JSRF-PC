@@ -78,8 +78,9 @@ Under `RECOMP_APU_WATCH`, `[APUWATCH]` lines (`apu_vp.c`): each change of a
 playing voice's BA, LBO, CBO or EBO between two frames that the voice
 processor didn't make, said as made by a method or in memory with no method
 (at most 2000); and for line B, an ADPCM mono buffer voice started with EBO
-12351, what follows its line in memory (its peak and loudness decoded, and a
-hash of the bytes, not the bytes) at VOICE_ON and as it passes sample 11647,
+12351, what follows its line in memory (its peak and loudness decoded, from
+the blocks there that decode as ADPCM, with how many of them do, and a hash
+of the bytes, not the bytes) at VOICE_ON and as it passes sample 11647,
 then when the game looks at its position after that (a VOICE_LOCK with
 nothing changed under it) and stops it.
 

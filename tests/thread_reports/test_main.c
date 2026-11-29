@@ -9,6 +9,13 @@
  * first kernel call, and one, as CRI's spinner did, makes none.
  *
  * The cases:
+ *   - first, before the report thread starts, the minute's [MEM] stacks line:
+ *     each thread's deepest at a kernel call, of the size of the stack it is
+ *     on. The main thread's, a spawned thread's own, and the worker slices
+ *     the kernel timer thread and the OHCI controller's thread run the
+ *     game's code on, which were measured from the main stack's top: the
+ *     timer thread's read 7936 of 8192 KB, and the controller's 7680 (b3 row
+ *     22). And the crash report's stack top is 0 only for the main thread;
  *   - a thread starting is listed as starting, by its worker and context,
  *     and once it has made a kernel call, its row is the call's;
  *   - nothing is said while the picture moves;
@@ -152,6 +159,91 @@ static int start(Starter *s)
     return 1;
 }
 
+/* A thread on a guest stack, for the [MEM] stacks line: spawned on its own
+ * (spawned_top), on a worker slice (slice_top), or the main thread (neither).
+ * Its calls go 'deep' KB down, then 1 KB, as the dispatch notes them; a
+ * thread with next_top then takes that slice for one more call, 'next_deep'
+ * KB down, as the controller's thread takes a slice for each interrupt. */
+typedef struct {
+    uint32_t spawned_top, slice_top, deep, next_top, next_deep;
+    unsigned long long tid;
+    uint32_t said_top;   /* xbox_current_thread_stack_top(), the crash report's */
+} OnStack;
+
+static void a_call(uint32_t esp)
+{
+    KThreadState *k = kthread_slot();
+    k->ordinal = 99;   /* KeDelayExecutionThread */
+    k->caller = 0x00147F00u;
+    k->entered_ms = (long long)GetTickCount64();
+    k->left_ms = k->entered_ms;
+    k->calls++;
+    g_esp = esp;
+    kthread_note_stack(k);
+}
+
+static void *on_stack(void *param)
+{
+    OnStack *s = param;
+    uint32_t top = s->spawned_top ? s->spawned_top : s->slice_top ? s->slice_top : XBOX_STACK_TOP;
+    g_thread_stack_top = s->spawned_top;
+    if (s->slice_top) xbox_thread_on_worker_stack(s->slice_top);
+    a_call(top - s->deep * 1024u);
+    a_call(top - 1024u);
+    s->said_top = xbox_current_thread_stack_top();
+    if (s->next_top) {
+        xbox_thread_on_worker_stack(0);
+        xbox_thread_on_worker_stack(s->next_top);
+        a_call(s->next_top - s->next_deep * 1024u);
+        xbox_thread_on_worker_stack(0);
+    }
+    s->tid = (unsigned long long)(uintptr_t)GetCurrentThreadId();
+    return NULL;
+}
+
+static void stacks_line(void)
+{
+    OnStack on[4] = {
+        { 0, 0, 37, 0, 0, 0, 0 },                                       /* the main thread */
+        { 0x01200000u, 0, 20, 0, 0, 0, 0 },                             /* spawned, 512 KB */
+        { 0, XBOX_WORKER_STACK_TOP(0), 12, 0, 0, 0, 0 },                /* the timer thread */
+        { 0, XBOX_WORKER_STACK_TOP(1), 30, XBOX_WORKER_STACK_TOP(2), 5, 0, 0 },  /* the controller's */
+    };
+    const unsigned want_kb[4][2] = { { 37, 8192 }, { 20, 512 }, { 12, 256 }, { 5, 256 } };
+    const char *who[4] = { "the main thread", "a spawned thread", "the timer thread",
+                           "the controller's thread" };
+    char line[512], want[96];
+    size_t from = out_now();
+    long at;
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, on_stack, &on[i]) != 0 || pthread_join(th, NULL) != 0) {
+            fail("no thread for the [MEM] stacks line");
+            return;
+        }
+    }
+    kernel_memory_stacks();
+    at = find_out(from, "[MEM] stacks, the deepest at a kernel call: ", 2000);
+    if (at < 0) {
+        fail("no [MEM] stacks line");
+        return;
+    }
+    out_line(at, line, sizeof line);
+    printf("thread_reports: %s\n", line + strspn(line, " "));
+    for (i = 0; i < 4; i++) {
+        snprintf(want, sizeof want, "tid %llu %u of %u KB", on[i].tid, want_kb[i][0], want_kb[i][1]);
+        if (!strstr(line, want)) {
+            snprintf(line, sizeof line, "[MEM] stacks doesn't give %s as \"%s\"", who[i], want);
+            fail(line);
+        }
+    }
+    if (on[0].said_top != 0 || on[1].said_top != on[1].spawned_top
+            || on[2].said_top != on[2].slice_top || on[3].said_top != on[3].slice_top)
+        fail("the crash report's stack top isn't the stack each thread is on");
+}
+
 /* The row of a [THREADS] table from 'from' on that starts with the thread's
  * tid and goes on with 'rest', copied into line; 0 if there's none. */
 static int row_of(size_t from, const Starter *s, const char *rest, char *line, size_t size)
@@ -185,6 +277,8 @@ int main(void)
         printf("thread_reports: FAIL: no reader thread\n");
         return 1;
     }
+
+    stacks_line();
 
     if (!CreateThread(NULL, 0, kernel_report_thread, NULL, 0, NULL)) {
         printf("thread_reports: FAIL: no report thread\n");

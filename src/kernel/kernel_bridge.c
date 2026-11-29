@@ -404,7 +404,40 @@ static RECOMP_TLS int g_is_spawned_thread = 0;
  * ExitThread from PsTerminateSystemThread -- bridge_thread_main's own return
  * path is the rare one. */
 static RECOMP_TLS uint32_t g_thread_stack_top = 0;
-uint32_t xbox_current_thread_stack_top(void) { return g_thread_stack_top; }
+
+/* A worker slice's top (XBOX_WORKER_STACK_*), on a host thread that runs the
+ * game's code on one: the kernel timer thread, for its life, and the OHCI
+ * controller's, for each interrupt it raises. Neither is a thread this bridge
+ * spawned, so neither has g_thread_stack_top, and both were taken for the
+ * main thread: the [MEM] stacks line measured them from the main stack's top,
+ * and gave where their slices sit (7936 and 7680 of 8192 KB) as how deep
+ * they had gone. */
+static RECOMP_TLS uint32_t t_worker_stack_top;
+void xbox_thread_on_worker_stack(uint32_t top) { t_worker_stack_top = top; }
+
+/* 0 for the main thread, and for a host thread that runs none of the game's
+ * code. */
+uint32_t xbox_current_thread_stack_top(void)
+{
+    return g_thread_stack_top ? g_thread_stack_top : t_worker_stack_top;
+}
+
+/* The guest stack the calling thread runs the game's code on, by its top,
+ * and its size: a spawned thread's own, a worker slice, or the main
+ * thread's. */
+static uint32_t thread_guest_stack(uint32_t *size)
+{
+    if (g_thread_stack_top) {
+        *size = xbox_ThreadStackSize();
+        return g_thread_stack_top;
+    }
+    if (t_worker_stack_top) {
+        *size = XBOX_WORKER_STACK_SIZE;
+        return t_worker_stack_top;
+    }
+    *size = XBOX_STACK_SIZE;
+    return XBOX_STACK_TOP;
+}
 
 struct bridge_thread_start {
     recomp_func_t fn;
@@ -6297,11 +6330,12 @@ typedef struct {
      * title's threads can share one start routine (JSRF's four CRI threads
      * all start at 0x00147EBB), and the context says which one it is. */
     volatile uint32_t start_ctx;
-    /* The deepest its stack has been at a kernel call, and that stack's top,
-     * for the minute's [MEM] line: a floor on what it uses, as a call is
-     * where its esp is seen. */
+    /* The deepest its stack has been at a kernel call, and that stack's top
+     * and size, for the minute's [MEM] line: a floor on what it uses, as a
+     * call is where its esp is seen. */
     volatile uint32_t low_esp;
     volatile uint32_t stack_top;
+    volatile uint32_t stack_size;
 } KThreadState;
 static KThreadState g_kthreads[KTHREAD_SLOTS];
 static volatile long g_kthread_n;
@@ -6343,6 +6377,23 @@ static void kthread_starting(uint32_t routine, uint32_t ctx1)
     k->start_ctx = ctx1;
     k->entered_ms = (long long)GetTickCount64();
     k->left_ms = 0;
+}
+
+/* The calling thread's esp at a kernel call, for the minute's [MEM] line:
+ * the deepest it has been on the stack it is on now (thread_guest_stack). A
+ * new stack starts again from this call, as the OHCI controller's thread
+ * can take a different slice for its next interrupt. */
+static void kthread_note_stack(KThreadState *k)
+{
+    uint32_t size, top = thread_guest_stack(&size);
+    if (!g_esp || g_esp > top) return;
+    if (k->stack_top != top) {
+        k->stack_size = size;
+        k->stack_top = top;
+        k->low_esp = g_esp;
+    } else if (g_esp < k->low_esp) {
+        k->low_esp = g_esp;
+    }
 }
 
 /* Exposed so the crash handler can print it too: a fault is a hang's twin --
@@ -6463,6 +6514,27 @@ static void kthread_report(void)
     fflush(stderr);
 }
 
+/* The minute's third [MEM] line: each thread's deepest at a kernel call
+ * (kthread_note_stack), of the size of the stack it was on. */
+static void kernel_memory_stacks(void)
+{
+    char line[2048];
+    size_t len = 0;
+    long i, n = __atomic_load_n(&g_kthread_n, __ATOMIC_ACQUIRE);
+
+    line[0] = '\0';
+    for (i = 0; i < n && i < KTHREAD_SLOTS && len + 1 < sizeof line; i++) {
+        const KThreadState *k = &g_kthreads[i];
+        uint32_t top = k->stack_top, low = k->low_esp, size = k->stack_size;
+        if (!top || !low || low > top) continue;
+        len += (size_t)snprintf(line + len, sizeof line - len, "%stid %llu %u of %u KB",
+                                len ? ", " : "", k->tid, (top - low) / 1024, size / 1024);
+    }
+    fprintf(stderr, "  [MEM] stacks, the deepest at a kernel call: %s\n",
+            len ? line : "no calls yet");
+    fflush(stderr);
+}
+
 /* The game's memory, once a minute and always on (row 16's memory manager is
  * sized from these, and a killed run never reaches anything said at exit):
  *
@@ -6477,9 +6549,7 @@ static void kernel_memory_minute(void)
     static long long next_ms;
     long long now = (long long)GetTickCount64();
     char line[2048];
-    size_t len = 0;
     uint32_t live, peak, high, blocks;
-    long i, n;
 
     if (!next_ms) next_ms = now + 60000;
     if (now < next_ms) return;
@@ -6491,19 +6561,7 @@ static void kernel_memory_minute(void)
     xbox_ContiguousUsage(&live, &peak, &high, &blocks);
     fprintf(stderr, "  [MEM] contiguous: %u KB live (peak %u) in %u, %u KB of the window "
                     "reached\n", live / 1024, peak / 1024, blocks, high / 1024);
-    n = __atomic_load_n(&g_kthread_n, __ATOMIC_ACQUIRE);
-    line[0] = '\0';
-    for (i = 0; i < n && i < KTHREAD_SLOTS && len + 1 < sizeof line; i++) {
-        const KThreadState *k = &g_kthreads[i];
-        uint32_t top = k->stack_top, low = k->low_esp;
-        uint32_t size = top == XBOX_STACK_TOP ? XBOX_STACK_SIZE : xbox_ThreadStackSize();
-        if (!top || !low || low > top) continue;
-        len += (size_t)snprintf(line + len, sizeof line - len, "%stid %llu %u of %u KB",
-                                len ? ", " : "", k->tid, (top - low) / 1024, size / 1024);
-    }
-    fprintf(stderr, "  [MEM] stacks, the deepest at a kernel call: %s\n",
-            len ? line : "no calls yet");
-    fflush(stderr);
+    kernel_memory_stacks();
 }
 
 /* How long the guest has been stuck, in milliseconds, or 0 if it has not.
@@ -6778,13 +6836,7 @@ static void kernel_thunk_dispatch(void)
         k->entered_ms = (long long)GetTickCount64();
         k->left_ms = 0;
         k->calls++;
-        {   /* The main thread's stack, or the one it was spawned on. */
-            uint32_t top = g_thread_stack_top ? g_thread_stack_top : XBOX_STACK_TOP;
-            if (g_esp && g_esp <= top) {
-                if (k->stack_top != top) { k->stack_top = top; k->low_esp = g_esp; }
-                else if (g_esp < k->low_esp) k->low_esp = g_esp;
-            }
-        }
+        kthread_note_stack(k);
         if (!t_in_callback && lock_watch())
             t_guest_thread = 1;
         if (guest_lock_on() && !t_guest_holds)

@@ -7,7 +7,9 @@ the steps): line B started, its LBO set by a method and its CBO written in
 memory, the frame that passes sample 11647, a look at its position and its
 VOICE_OFF; a trap with a method run in it before the handler reads
 FEDECPARAM; voices out of their lists after one report and after two; and a
-voice turned off and started again before a frame finds it out. With
+voice turned off and started again before a frame finds it out; and line B
+again with a block after its line that doesn't decode, which its peak and
+loudness leave out. With
 RECOMP_APU_STATS and RECOMP_APU_WATCH set, each step's lines must be the
 ones it makes; with neither, there must be none.
 Requires GCC on PATH, including MinGW on Windows.
@@ -32,7 +34,16 @@ def fnv(data):
     return h
 
 
-ZERO = f"peak 0, rms 0 decoded, hash {fnv(bytes(396)):08X}, all zero"
+ZERO = f"peak 0, rms 0 decoded from 11 of its 11 blocks, hash {fnv(bytes(396)):08X}, all zero"
+# Step 7's bytes after line B (test_main.c): a block of 1000s, one that isn't
+# ADPCM (its fourth byte 1), then zeros. The 1000s alone: peak 1000, and rms
+# 1000 over 1 block of the 10 that decode, sqrt(1000^2 / 10).
+AFTER = bytearray(396)
+AFTER[0:2] = (1000).to_bytes(2, "little")
+AFTER[36:38] = (28672).to_bytes(2, "little")
+AFTER[39] = 1
+AFTER[40:72] = b"\x77" * 32
+MIXED = f"peak 1000, rms 316 decoded from 10 of its 11 blocks, hash {fnv(bytes(AFTER)):08X}"
 FRONT = ("[APU] the front end, the last 10 s: {} traps for an idle voice, {} of the title's methods "
          "run while one was set; FEDECPARAM read {} times while trapped, {} of them not the voice "
          "it trapped for; {} idle voices out of their lists, after 1 report {}, 2 {}, 3 or more {} "
@@ -61,6 +72,9 @@ want = {
     "4 out": [FRONT.format(0, 1, 1, 1, 1, 1, 0, 0, 1, 0), re.compile(OFFS.format(1, 0))],
     "5 out": [FRONT.format(0, 0, 0, 0, 1, 0, 1, 0, 2, 0), re.compile(OFFS.format(1, 0))],
     "6 on again": [re.compile(OFFS.format(0, 1))],
+    "7 line B again, a block that doesn't decode": [
+        f"[APUWATCH] t=0.000s line B (voice 8, ba 0x010000) on: the 396 bytes after its line "
+        f"(from ba + 6552): {MIXED}"],
 }
 
 

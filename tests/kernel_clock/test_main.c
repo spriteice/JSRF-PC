@@ -17,7 +17,10 @@
  * function took them for a host timer of its own, and on Linux read through
  * whatever its handle's bytes held (code/pass2's F). And KeInitializeTimerEx
  * given a timer at guest address 0 says so once ([CHECK]) and writes
- * nothing: memset was handed NULL, and the test stopped there.
+ * nothing: memset was handed NULL, and the test stopped there. The timer's
+ * DPC must run on the thread's worker slice, with the kernel told the thread
+ * is on it (xbox_thread_on_worker_stack), for the [MEM] stacks line: untold,
+ * the line measured the timer thread from the main stack's top (b3 row 22).
  *
  * kernel_timer_start runs once, so the timer thread that can't start is
  * run.py's second and third runs, `no-stack` and `no-tib`: with no worker
@@ -103,6 +106,11 @@ int xbox_worker_stack_alloc(void)
     return -1;
 }
 
+/* The slice the calling thread tells the kernel it runs on (kernel_bridge.c's,
+ * for the [MEM] stacks line), checked by the timer's DPC. */
+static RECOMP_TLS uint32_t s_on_worker_stack;
+void xbox_thread_on_worker_stack(uint32_t top) { s_on_worker_stack = top; }
+
 /* The timer thread's other work, each pass. */
 static volatile LONG s_passes;
 void kernel_vblank_tick(void) { __atomic_add_fetch(&s_passes, 1, __ATOMIC_RELAXED); }
@@ -113,7 +121,7 @@ void kernel_drain_dpcs(void) { }
 void xbox_kernel_thread_report(void) { }
 
 /* What a timer that fires does: its object signalled, its DPC run. */
-static volatile LONG s_signalled, s_dpc_runs, s_dpc2_runs;
+static volatile LONG s_signalled, s_dpc_runs, s_dpc2_runs, s_dpc_on_its_stack;
 static volatile uint32_t s_dpc_va;
 uint32_t xbox_dispatcher_signal(uint32_t va)
 {
@@ -129,6 +137,8 @@ int kernel_run_dpc(uint32_t dpc_va, uint32_t arg1, uint32_t arg2)
         return 1;
     }
     __atomic_store_n(&s_dpc_va, dpc_va, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_dpc_on_its_stack, s_on_worker_stack && s_on_worker_stack == g_esp,
+                     __ATOMIC_RELAXED);
     __atomic_add_fetch(&s_dpc_runs, 1, __ATOMIC_RELEASE);
     return 1;
 }
@@ -246,6 +256,8 @@ static void a_timer_fires(void)
         fail("the timer ran another DPC than its own");
     if (runs && signalled != runs)
         fail("the timer's object was not signalled when it fired");
+    if (runs && !__atomic_load_n(&s_dpc_on_its_stack, __ATOMIC_RELAXED))
+        fail("the timer thread ran its DPC on a stack the kernel wasn't told of");
 }
 
 /* 3: KeCancelTimer stops a timer that is set, says whether it was, and
