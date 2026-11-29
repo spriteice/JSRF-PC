@@ -667,6 +667,14 @@ void widescreen_menus_fill_end(int began)
     if (began) s_fill = -1;
 }
 
+int widescreen_menus_plain_draws(const uint8_t *mem, int plain, uint32_t self, uint32_t pass)
+{
+    const WidePlainMenu *m;
+    if (plain < 0 || plain >= WIDE_PLAINS || !self) return 0;
+    m = &widescreen_menus_plain[plain];
+    return guest32(mem, self) == m->vtable && fill_draws(mem, m, self, pass);
+}
+
 /* The moving rectangles of the model drawing now: its sliding nodes, and
  * the still nodes that carry a chain of them (keep_chains). As they're
  * found, each has the index of the nearest found node that carries it (-1

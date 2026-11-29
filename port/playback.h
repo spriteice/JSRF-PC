@@ -98,13 +98,23 @@
  *     idle <n>: menu <path>     a row by its labels (menu.h, menu_path_run)
  *     idle <n>: mark <words>    a line in the log
  *     idle <n>: screenshot      the picture shown, as shot-<line>.bmp
- *     frame <n>: ...            menu, mark or screenshot, at a recorded frame
+ *     frame <n>: wait <k> <menu>  held until the menu's k-th appearance is up
+ *     frame <n>: ...            menu, mark, screenshot or wait, at a recorded frame
  *   profile/    settings.cfg, developer.cfg, start-states.txt, saves/ and
  *               cache/, as the data folder has them
  *
  * An idle moment's steps run once playback has reached it (the skater put
  * back, or not), and hold the recording there, the pad still, until they
- * are done; a frame's run once the recording reaches it, holding nothing.
+ * are done; a frame's run once the recording reaches it, holding nothing,
+ * but a wait. A wait holds the recording at its moment, the pad as it has
+ * it there, until the plain menu it names (widescreen_menus_plain's name,
+ * as "Roboy's garage menu") has drawn its k-th appearance of the play for
+ * PLAYBACK_WAIT_SETTLE passes, or a later one has begun; an appearance is
+ * a draw of another object than its last, or after PLAYBACK_WAIT_GAP
+ * passes without one (playback_menu_drew). It is for a menu the game opens
+ * once a load is done, on the host's time, that a press is recorded for:
+ * held there, the press comes as the menu has it, however long the load
+ * took. One not up within PLAYBACK_STEP_WAIT stops the play.
  * Each line is checked as the recording is loaded, and each menu row at
  * the play's first flip (playback_flip): one that can't be stops the play.
  * With --play, a profile/ is copied for each play into plays/<date>-<time>/
@@ -221,6 +231,9 @@
 #define PLAYBACK_PLAYS        "plays"        /* a folder for each play: its copy, its screenshots */
 #define PLAYBACK_STEP_SETTLE  5u             /* flips after a menu row before the next step */
 #define PLAYBACK_STEP_WAIT    600u           /* frames steps may hold the recording: ten seconds */
+#define PLAYBACK_WAIT_SETTLE  30u            /* passes a wait's menu is up before the recording goes on */
+#define PLAYBACK_WAIT_GAP     30u            /* passes a plain menu isn't drawn: its next draw a new appearance */
+#define PLAYBACK_WAIT_MOST    99             /* a wait's appearance, at most */
 #define PLAYBACK_TRACE_FRAMES 36000u         /* frames traced from the first press at most: ten minutes */
 #define PLAYBACK_SKATER_BYTES 0x1000u        /* the skater's object the trace fingerprints */
 #define PLAYBACK_SKATER_PARTS 16             /* in parts, each hashed: 0x100 bytes each */
@@ -374,6 +387,13 @@ int playback_freecam_back(void);
 /* An anchor, as the game reaches it, with its random generator: kept, or
  * put back. */
 void playback_anchor(PLAYBACK_ANCHOR kind, uint32_t value, uint32_t *random);
+
+/* A plain menu drawing (port/widescreen_menus.h, widescreen_menus_plain),
+ * by its name, which is kept, and its object, each time it draws: while
+ * playing, for the steps' waits, and while recording or playing, the log
+ * says each menu's first appearances and their recorded frames, for a
+ * wait's number. */
+void playback_menu_drew(const char *name, uint32_t self);
 
 /* The mission flow at flow (its object's address), of mission (its id),
  * about to run its step (sub_00051FC0), each pass: an anchor (PLAYBACK_FLOW)

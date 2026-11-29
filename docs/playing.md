@@ -722,9 +722,18 @@ running while it is open, but your input goes to the menu.
     menu Graphics > Anti-aliasing (SMAA) > Off` chooses that row as a click
     would at the recording's second idle moment, holding the recording
     there while it does; `frame 600: screenshot` writes the picture shown
-    then as a BMP; `idle 1: mark <words>` puts a line in the log. Every
-    line is checked before anything is played, and a row that isn't there
-    stops it. With `--play`, the folder can hold `profile/` too: a settings
+    then as a BMP; `idle 1: mark <words>` puts a line in the log; `frame
+    3772: wait 2 Roboy's garage menu` holds the recording there, the pad
+    as it has it then, until that menu's second appearance has been up
+    half a second, for a press recorded for a menu that a slower machine
+    opens later, after a load. Put it after what opens the menu and before
+    what the menu takes: here B is pressed at 3762, which loads the
+    garage and its menu, and the menu takes the release at 3774, so a
+    wait at 3760 would wait for a menu that only the held-back press
+    brings. A wait names one of the plain menus by the name the log gives it
+    (`[WIDE] Roboy's garage menu ...`), and stops the play if the menu
+    isn't up within ten seconds. Every line is checked before anything is
+    played, and a row that isn't there stops it. With `--play`, the folder can hold `profile/` too: a settings
     file (`settings.cfg`), `developer.cfg`, `start-states.txt`, `saves/`
     and `cache/`, as the data folder has them. Each play then runs on a
     copy of it, in the folder's `plays/<date>-<time>/` with its

@@ -46,7 +46,10 @@ modules' own setters (`draw_distance.c`, `intro.c`, `cutscene_skip.c`,
 in `recomp_manual.c`, as a HUD piece of its own; a run started
 from Developer > Missions is recorded with where it started
 (`missions_started`), and played from there again; a run's folder adds its
-steps, run at each flip by the renderer's hook (`playback_flip`), and with
+steps, run at each flip by the renderer's hook (`playback_flip`), but a
+wait for a plain menu, which the game's own thread runs as each pass starts,
+told of each plain menu's draw by its override in `recomp_manual.c`
+(`playback_menu_drew`), and with
 `--play` a copy of its profile the play runs on; and while a run is recorded
 or played, the sound manager's slots are ready a fixed number of the game's
 passes after they start loading (`sound_keep.c`, from the sound manager's

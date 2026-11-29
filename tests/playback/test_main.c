@@ -255,6 +255,9 @@ static const Anchor k_anchors[] = {
 };
 #define ANCHORS ((int)(sizeof k_anchors / sizeof k_anchors[0]))
 
+/* The stand-in's plain menu, by its name, as widescreen_menus_plain has one. */
+#define TEST_MENU "the stand-in's menu"
+
 /* How a playback run goes another way than the recording. */
 typedef struct {
     int frames;                 /* passes to run */
@@ -285,6 +288,9 @@ typedef struct {
     int sound;                  /* the course's start sign: the skater held until it lets go, after its
                                  * speech line is ready, its data there this many passes after it began
                                  * loading, the host's time */
+    int menus;                  /* the stand-in's plain menu: its first appearance at frames 2 to 5, and
+                                 * its second, another object, from menu2_at (0: never) */
+    int menu2_at;
 } How;
 
 /* Where the stand-in skater's object keeps its place, its turn, and a value
@@ -423,6 +429,8 @@ static void run(Game *g, const How *h)
             && was != PLAYBACK_WAITING)
             break;                                  /* a playback over: the run with it */
         if (h->recording == 2) cam_player(f);
+        if (h->menus && f >= 2 && f <= 5) playback_menu_drew(TEST_MENU, 0x00810000u);
+        if (h->menus && h->menu2_at && f >= h->menu2_at) playback_menu_drew(TEST_MENU, 0x00820000u);
         if (h->f8_at && f == h->f8_at) g_f8();
         if (h->mouse_at && f >= h->mouse_at) g_mouse[0] += 5;
         for (r = 0; r < READS; r++) {
@@ -2000,6 +2008,51 @@ static void steps(void)
           g_nshots ? g_shots[0] : "-");
 }
 
+/* A wait for a menu (steps.txt), at recorded frame 40, before anything is
+ * pressed: its second appearance up 30 passes before then, run with no
+ * hold; up late, with the game's anchors as late, the recording held until
+ * it is up 30 passes, and on route to the end; never up, the play stopped
+ * once the steps' wait runs out. A wait that isn't one is refused before
+ * anything is played, and a menu drawn while nothing plays does nothing. */
+static void waits(void)
+{
+    char dir[600];
+    const PLAYBACK_RESULT *res = playback_result();
+    How h = { .frames = FRAMES + 30, .skip_anchor = -1, .wrong_anchor = -1, .flips = 1, .menus = 1,
+              .menu2_at = 8 };
+    playback_menu_drew(TEST_MENU, 0x00830000u);
+    snprintf(dir, sizeof dir, "%s/runs/wait", g_dir);
+    run_folder(dir, "frame 40: wait 2 " TEST_MENU "\nframe 45: mark after the wait\n");
+    CHECK(playback_play(dir, 0), "the run with a wait refused");
+    run(&g_play, &h);
+    CHECK(res->state == PLAYBACK_FINISHED, "a wait, its menu up: state %d (%s)", res->state, res->why);
+    /* Up late, with the game: held until it is up, 30 passes after its
+     * first draw at frame 100, from recorded frame 40: 91 frames, as late as
+     * the game's anchors. */
+    h.frames = FRAMES + 200;
+    h.menu2_at = 100;
+    h.late = 91;
+    h.late_anchor = 0;
+    CHECK(playback_play(dir, 0), "the run with a wait refused");
+    run(&g_play, &h);
+    CHECK(res->state == PLAYBACK_FINISHED && res->drift_most < 0.01f,
+          "a wait, its menu late: state %d (%s), drift %.3f", res->state, res->why, res->drift_most);
+    /* Never up: stopped. */
+    h.frames = FRAMES + 30;
+    h.menu2_at = 0;
+    h.late = 0;
+    CHECK(playback_play(dir, 0), "the run with a wait refused");
+    run(&g_play, &h);
+    CHECK(res->state == PLAYBACK_OFF
+          && !strcmp(res->why, PLAYBACK_STEPS ", line 1: wait: " TEST_MENU ", its appearance 2, not up within"
+                     " 600 frames"),
+          "a wait, its menu never up: state %d (%s)", res->state, res->why);
+    step_refused("frame 40: wait " TEST_MENU "\n", "a wait with no appearance");
+    step_refused("frame 40: wait 0 " TEST_MENU "\n", "a wait for appearance 0");
+    step_refused("frame 40: wait 100 " TEST_MENU "\n", "a wait past its most");
+    step_refused("frame 40: wait 2\n", "a wait with no menu");
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) { printf("usage: test <folder>\n"); return 2; }
@@ -2035,6 +2088,7 @@ int main(int argc, char **argv)
     camera_ticks();
     start();
     steps();
+    waits();
     if (g_bad) return 1;
     printf("playback: all cases pass\n");
     return 0;

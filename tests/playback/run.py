@@ -56,7 +56,12 @@ idle moment or a frame the recording doesn't have, comes before the one
 above it, has nothing after it, or is a menu row or a setting with no
 profile/ copied, is refused before anything is played; a menu row that
 isn't there stops the play at the first flip, and steps never run (no
-window) stop it once their wait runs out. Play from the menu leaves a
+window) stop it once their wait runs out. A wait for the stand-in's
+plain menu's second appearance, at a frame before anything is pressed:
+up before then, run with no hold; up late, with the game's anchors as
+late, the recording held until it is up 30 passes, and on route; never
+up, the play stopped once the steps' wait runs out; one with no
+appearance, appearance 0 or past its most, or no menu, refused. Play from the menu leaves a
 profile/ out, and runs marks and screenshots. The free camera a play puts in
 place is in the log with auto centre's level by name, as [FREECAM] gives
 it. A real pad held from the start does nothing, and
@@ -196,6 +201,13 @@ with tempfile.TemporaryDirectory(prefix="playback-") as directory:
             "steps.txt, line 1: not key=value; nothing is played",
             "steps.txt, line 1: menu Graphics > No such row: nothing there has that label: the play stops",
             "steps.txt's menu rows not looked for within 600 frames (no picture shown): the play stops",
+            "frame 40: wait: the stand-in's menu, its appearance 2, up 30 passes: held 0 frames (steps.txt, line 1)",
+            "frame 131: wait: the stand-in's menu, its appearance 2, up 30 passes: held 91 frames (steps.txt,"
+            " line 1)",
+            "mark: after the wait (steps.txt, line 2)",
+            "steps.txt, line 1: wait: the stand-in's menu, its appearance 2, not up within 600 frames: the play"
+            " stops",
+            "steps.txt, line 1: a wait is wait <appearance> <menu>, the appearance from 1; nothing is played",
             "profile left out: only --play plays on a copy of a run's profile; Play plays on your own settings"
             " and saves",
             "the settings as recorded at frame 1, for this play: ", "more settings as recorded at frame 302",

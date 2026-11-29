@@ -1035,6 +1035,7 @@ static void plain(void)
         for (k = 0; k < sizeof g / sizeof g[0]; k++) {
             int began;
             set(MENU + WIDE_GRAFFITI_STATE, g[k].state);
+            CHECK(widescreen_menus_plain_draws(mem(), WIDE_PLAIN_GRAFFITI, MENU, g[k].pass) == g[k].fills);
             began = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_GRAFFITI, MENU, g[k].pass, 1,
                                           space);
             CHECK(began == g[k].fills);
@@ -1057,6 +1058,7 @@ static void plain(void)
             int began;
             set(MENU + WIDE_LOADING_SHOWN, l[k].shown);
             set(MENU + WIDE_LOADING_FLAGS, 0xAB00u | l[k].flags);   /* the byte alone */
+            CHECK(widescreen_menus_plain_draws(mem(), WIDE_PLAIN_LOADING, MENU, 0) == l[k].fills);
             began = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_LOADING, MENU, 0, 1, space);
             CHECK(began == l[k].fills);
             widescreen_menus_fill_end(began);
@@ -1128,6 +1130,13 @@ static void plain(void)
      * object of another class (twice: the log says it once) */
     fresh();
     set(MENU, garage);
+    /* whether it draws, for playback, is so in 4:3 too, and writes nothing */
+    CHECK(widescreen_menus_plain_draws(mem(), WIDE_PLAIN_GARAGE, MENU, 0));
+    CHECK(!widescreen_menus_plain_draws(mem(), WIDE_PLAIN_GARAGE, 0, 0));
+    CHECK(!widescreen_menus_plain_draws(mem(), -1, MENU, 0));
+    CHECK(!widescreen_menus_plain_draws(mem(), WIDE_PLAINS, MENU, 0));
+    CHECK(!widescreen_menus_plain_draws(mem(), WIDE_PLAIN_SYSTEM, MENU, 0));
+    CHECK(word(DEVICE + WIDE_HUD_D3D_PUT) == BUFFER && s_space_calls == 0);
     CHECK(!widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_GARAGE, MENU, 0, 0, space));
     CHECK(!widescreen_menus_fill(mem(), 0, WIDE_PLAIN_GARAGE, MENU, 0, 1, space));
     CHECK(!widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_GARAGE, 0, 0, 1, space));

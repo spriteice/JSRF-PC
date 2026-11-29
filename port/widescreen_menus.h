@@ -631,6 +631,12 @@ int widescreen_menus_fill(uint8_t *mem, uint32_t device, int plain, uint32_t sel
                           int on, widescreen_hud_space_fn make_space);
 void widescreen_menus_fill_end(int began);
 
+/* Whether the plain menu (WIDE_PLAIN_...) draws on this call, its object at
+ * self of its class, with pass its draw's argument, as widescreen_menus_fill
+ * has it, widened or not, and saying nothing: for playback's waits
+ * (playback_menu_drew). */
+int widescreen_menus_plain_draws(const uint8_t *mem, int plain, uint32_t self, uint32_t pass);
+
 /* The moving rectangles: an animated model's nodes that its animation moves
  * along x alone. The model's nodes are an array (the 32-bit pointer at
  * model +0x08, as many as the 32 bits at +0x1C, WIDE_NODE_SIZE apart), a

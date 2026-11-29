@@ -86,10 +86,11 @@ typedef struct { void *at; int n, cap; } PbList;
  * mission (missions.h), with photo mode's tick. */
 typedef struct { int set, load, mission, skater, photo; uint32_t progress; } PbStart;
 /* A run's step (steps.txt): at an idle moment of the recording (idle, at
- * its number from 1) or at a recorded frame, a menu row, a mark or a
- * screenshot, with its line in the file. */
-enum { PB_STEP_MENU, PB_STEP_MARK, PB_STEP_SHOT };
-typedef struct { int line, idle, what; uint32_t at; char text[PB_STEP_TEXT]; } PbStep;
+ * its number from 1) or at a recorded frame, a menu row, a mark, a
+ * screenshot or a wait for a menu (its appearance's number, count, and the
+ * menu's name in text), with its line in the file. */
+enum { PB_STEP_MENU, PB_STEP_MARK, PB_STEP_SHOT, PB_STEP_WAIT };
+typedef struct { int line, idle, what, count; uint32_t at; char text[PB_STEP_TEXT]; } PbStep;
 
 static const char *const k_kind[PLAYBACK_ANCHOR_KINDS] = {
     "mission.bin", "mission.dat", "stage", "scene", "scene-end", "flow"
@@ -181,10 +182,20 @@ void playback_drawn(int game_thread, uint32_t from)
 #define PB_FLOWS 4
 static struct { uint32_t flow, step; } s_flows[PB_FLOWS];
 static unsigned s_flows_new;
+/* The plain menus this run has drawn (playback_menu_drew), each by its
+ * name: the object it drew last and the pass it did, its appearances so
+ * far, and the pass the last began. The first PB_MENU_SAY appearances of
+ * each are said, for a wait's number. */
+#define PB_MENUS    16
+#define PB_MENU_SAY 12
+static struct { const char *name; uint32_t self, last, since; int appearances; } s_menus[PB_MENUS];
+static int s_nmenus;
 
 static void run_start(void)
 {
     s_frame = 0;
+    memset(s_menus, 0, sizeof s_menus);
+    s_nmenus = 0;
     sound_keep_start();
     memset(s_flows, 0, sizeof s_flows);
     s_flows_new = 0;
@@ -237,7 +248,7 @@ static int s_step_next, s_steps_run;
 static int s_steps_checked;                 /* its menu rows found, on the window's thread */
 static int s_step_running;                  /* one runs there: its changes aren't the player's */
 static uint32_t s_step_settle;              /* flips left to wait after a menu row */
-static int s_holding;                       /* an idle moment's steps hold the recording */
+static int s_holding;                       /* an idle moment's steps, or a wait, hold the recording */
 static uint32_t s_hold_from;
 /* This play's folder (a run's plays/<date>-<time>/), the run it is for, and
  * whether it holds a copy of the run's profile/ (playback_first) or that
@@ -1224,6 +1235,17 @@ static int load_steps(const char *run)
             if (!strcmp(s, "screenshot")) st.what = PB_STEP_SHOT, s += 10;
             else if (!strncmp(s, "mark ", 5)) st.what = PB_STEP_MARK, s += 5;
             else if (!strncmp(s, "menu ", 5)) st.what = PB_STEP_MENU, s += 5;
+            else if (!strncmp(s, "wait ", 5)) {
+                st.what = PB_STEP_WAIT;
+                s += 5;
+                v = strtoul(s, &e, 10);
+                if (e == s || *s == '-' || *s == '+' || v < 1 || v > PLAYBACK_WAIT_MOST || *e != ' ') {
+                    why = "a wait is wait <appearance> <menu>, the appearance from 1";
+                    goto said;
+                }
+                st.count = (int)v;
+                s = e + 1;
+            }
             else { why = "not a step"; goto said; }
 #if !defined(XBOXRECOMP_MENU)
             if (st.what == PB_STEP_MENU) { why = "a menu row, in a build without the in-game menu"; goto said; }
@@ -1364,13 +1386,45 @@ static int step_due(const PbStep *st)
     return st->idle ? s_idle_next >= (int)st->at : recorded_frame() >= st->at;
 }
 
+/* A wait's menu: its appearance st->count up PLAYBACK_WAIT_SETTLE passes
+ * (playback_menu_drew), or a later one begun. */
+static int wait_met(const PbStep *st)
+{
+    int i;
+    for (i = 0; i < s_nmenus; i++) {
+        if (strcmp(s_menus[i].name, st->text)) continue;
+        return s_menus[i].appearances > st->count
+            || (s_menus[i].appearances == st->count && s_frame - s_menus[i].since >= PLAYBACK_WAIT_SETTLE);
+    }
+    return 0;
+}
+
+/* The waits come and met, run here, on the game's thread, at the start of
+ * a pass: said, with how long the recording was held for them. */
+static void waits_run(void)
+{
+    while (s_steps_checked && s_step_next < s_steps.n && PB_STEP[s_step_next].what == PB_STEP_WAIT
+           && step_due(&PB_STEP[s_step_next]) && wait_met(&PB_STEP[s_step_next])) {
+        const PbStep *st = &PB_STEP[s_step_next];
+        fprintf(stderr, "[PLAYBACK] frame %u: wait: %s, its appearance %d, up %u passes: held %u frames"
+                " (" PLAYBACK_STEPS ", line %d)\n", s_frame, st->text, st->count, PLAYBACK_WAIT_SETTLE,
+                s_holding ? s_frame - s_hold_from : 0u, st->line);
+        s_holding = 0;
+        s_step_next++;
+        s_steps_run++;
+    }
+}
+
 /* The recording held where it is (the pad as it has it there, still at an
- * idle moment): while the steps' menu rows are still to be found, and while
- * an idle moment's steps run. */
+ * idle moment): while the steps' menu rows are still to be found, while an
+ * idle moment's steps run, and while a wait's menu isn't up. */
 static int steps_hold(void)
 {
+    const PbStep *st;
     if (!s_steps_checked) return 1;
-    return s_step_next < s_steps.n && PB_STEP[s_step_next].idle && step_due(&PB_STEP[s_step_next]);
+    if (s_step_next >= s_steps.n) return 0;
+    st = &PB_STEP[s_step_next];
+    return step_due(st) && (st->idle || st->what == PB_STEP_WAIT);
 }
 
 /* A play stopped by its steps: a menu row that isn't there, or steps the
@@ -1421,6 +1475,7 @@ static void play_pass(void)
         if (!play_started_there()) return;
     }
     play_settings(f);
+    if (s_res.state == PLAYBACK_PLAYING) waits_run();
     if (s_res.state == PLAYBACK_PLAYING && steps_hold()) {
         if (!s_holding) { s_holding = 1; s_hold_from = s_frame; }
         s_window_held = 1;
@@ -1429,6 +1484,10 @@ static void play_pass(void)
         if (s_frame - s_hold_from > PLAYBACK_STEP_WAIT) {
             if (!s_steps_checked)
                 steps_stop(PLAYBACK_STEPS "'s menu rows not looked for within %u frames (no picture shown)",
+                           PLAYBACK_STEP_WAIT);
+            else if (PB_STEP[s_step_next].what == PB_STEP_WAIT)
+                steps_stop(PLAYBACK_STEPS ", line %d: wait: %s, its appearance %d, not up within %u frames",
+                           PB_STEP[s_step_next].line, PB_STEP[s_step_next].text, PB_STEP[s_step_next].count,
                            PLAYBACK_STEP_WAIT);
             else
                 steps_stop(PLAYBACK_STEPS ", line %d: not run within %u frames (no picture shown)",
@@ -1889,7 +1948,11 @@ void playback_flip(int (*shot)(const char *path))
         return;
     }
 #endif
-    if (s_step_next >= s_steps.n || !step_due(&PB_STEP[s_step_next])) { pb_unlock(); return; }
+    if (s_step_next >= s_steps.n || !step_due(&PB_STEP[s_step_next])
+        || PB_STEP[s_step_next].what == PB_STEP_WAIT) {
+        pb_unlock();                        /* a wait is the game's thread's (waits_run) */
+        return;
+    }
     if (s_step_settle) { s_step_settle--; pb_unlock(); return; }
     st = PB_STEP[s_step_next];
     frame = s_frame;
@@ -1955,6 +2018,31 @@ void playback_pass(void)
     memset(s_reads, 0, sizeof s_reads);
     if (playing()) play_pass();
     else if (s_out) record_settings();
+    pb_unlock();
+}
+
+void playback_menu_drew(const char *name, uint32_t self)
+{
+    int i;
+    pb_lock();
+    if ((!playing() && !s_out) || !name) { pb_unlock(); return; }
+    for (i = 0; i < s_nmenus && strcmp(s_menus[i].name, name); i++) {}
+    if (i == s_nmenus) {
+        if (s_nmenus == PB_MENUS) { pb_unlock(); return; }
+        s_nmenus++;
+        s_menus[i].name = name;
+        s_menus[i].appearances = 0;
+    }
+    if (!s_menus[i].appearances || self != s_menus[i].self || s_frame - s_menus[i].last > PLAYBACK_WAIT_GAP) {
+        s_menus[i].appearances++;
+        s_menus[i].since = s_frame;
+        if (s_menus[i].appearances <= PB_MENU_SAY)
+            fprintf(stderr, "[PLAYBACK] frame %u: %s: its appearance %d, at recorded frame %u, object %08X%s\n",
+                    s_frame, name, s_menus[i].appearances, s_out ? s_frame : recorded_frame(), self,
+                    s_menus[i].appearances == PB_MENU_SAY ? " (no more said)" : "");
+    }
+    s_menus[i].self = self;
+    s_menus[i].last = s_frame;
     pb_unlock();
 }
 

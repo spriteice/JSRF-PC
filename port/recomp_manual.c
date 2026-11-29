@@ -7212,11 +7212,15 @@ void sub_000131F0(void)
  * widescreen_menus_fill_end. Each is the only draw of its class, entered
  * only through it, but the loading screen's two (+0xC, and +0x3C held
  * under a message box). pass is the draw's one argument, for the graffiti
- * menu. */
+ * menu. Playback is told of each draw, widened or not, for its steps'
+ * waits (playback_menu_drew). */
 static int wide_menu_fill(int plain, uint32_t pass)
 {
-    return widescreen_menus_fill((uint8_t *)g_xbox_mem_offset, MEM32(D3D_DEVICE), plain, g_ecx,
-                                 pass, nv2a_wide_scene(), d3d_make_space);
+    uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
+    if (widescreen_menus_plain_draws(mem, plain, g_ecx, pass))
+        playback_menu_drew(widescreen_menus_plain[plain].name, g_ecx);
+    return widescreen_menus_fill(mem, MEM32(D3D_DEVICE), plain, g_ecx, pass, nv2a_wide_scene(),
+                                 d3d_make_space);
 }
 /* sub_0011DD10: the save and load menu's draw (class 0x1D8CD0). */
 extern void sub_0011DD10_gen(void);
