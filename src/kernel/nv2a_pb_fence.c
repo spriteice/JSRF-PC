@@ -18,8 +18,8 @@
  * milliseconds later, after the title had moved on. RECOMP_PB_SEMLOG=1 logs
  * the offsets and values so the block can be identified.
  */
-uint32_t s_sem_offset, s_sem_handle, s_sem_base;
-int s_sem_base_known;
+uint32_t pb_sem_offset, pb_sem_handle, pb_sem_base;
+int pb_sem_base_known;
 
 /* The physical base of a DMA object, by its handle, through the RAMHT the
  * title's driver built in instance memory (xemu pfifo.c ramht_lookup and
@@ -51,7 +51,7 @@ uint32_t dma_object_base(uint32_t handle, int *ok)
     return (frame & 0xFFFFF000u) | ((flags >> 20) & 0xFFFu);
 }
 
-struct PbFenceWait s_fw;
+struct PbFenceWait pb_fw;
 static int s_fences_written;
 
 /* D3D's long waits (b3's baseline, the performance review's M5). Where its
@@ -66,7 +66,7 @@ static int s_fences_written;
 #define FENCE_TIMES 64
 static struct { uint32_t value; long long us; } s_fence_times[FENCE_TIMES];
 static unsigned s_fence_times_next;
-struct PbLongWaits s_lw;
+struct PbLongWaits pb_lw;
 
 /* A long wait the port timed: from t0_us to t1_us, for the number `time`
  * (top D3D's newest when it ended), with `word` the fences' word when it
@@ -81,20 +81,20 @@ void nv2a_pb_long_wait(uint32_t top, uint32_t time, uint32_t word, uint32_t behi
         long long us = s_fence_times[i % FENCE_TIMES].us;
         if (us >= t0_us && us <= t1_us && top - v <= top - time) { reached = us; break; }
     }
-    __atomic_fetch_add(&s_lw.n, 1, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&s_lw.us, (unsigned long long)waited, __ATOMIC_RELAXED);
-    if ((unsigned long long)waited > __atomic_load_n(&s_lw.longest_us, __ATOMIC_RELAXED))
-        __atomic_store_n(&s_lw.longest_us, (unsigned long long)waited, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&s_lw.ahead, (unsigned long long)(time - word), __ATOMIC_RELAXED);
-    __atomic_fetch_add(&s_lw.bytes, (unsigned long long)behind, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&pb_lw.n, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&pb_lw.us, (unsigned long long)waited, __ATOMIC_RELAXED);
+    if ((unsigned long long)waited > __atomic_load_n(&pb_lw.longest_us, __ATOMIC_RELAXED))
+        __atomic_store_n(&pb_lw.longest_us, (unsigned long long)waited, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&pb_lw.ahead, (unsigned long long)(time - word), __ATOMIC_RELAXED);
+    __atomic_fetch_add(&pb_lw.bytes, (unsigned long long)behind, __ATOMIC_RELAXED);
     if (reached < 0) {
-        __atomic_fetch_add(&s_lw.unseen, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&pb_lw.unseen, 1, __ATOMIC_RELAXED);
     } else {
         unsigned long long before = (unsigned long long)(t1_us - reached);
-        __atomic_fetch_add(&s_lw.early_us, before, __ATOMIC_RELAXED);
-        if (before > __atomic_load_n(&s_lw.early_most_us, __ATOMIC_RELAXED))
-            __atomic_store_n(&s_lw.early_most_us, before, __ATOMIC_RELAXED);
-        if (before > 1000) __atomic_fetch_add(&s_lw.early, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&pb_lw.early_us, before, __ATOMIC_RELAXED);
+        if (before > __atomic_load_n(&pb_lw.early_most_us, __ATOMIC_RELAXED))
+            __atomic_store_n(&pb_lw.early_most_us, before, __ATOMIC_RELAXED);
+        if (before > 1000) __atomic_fetch_add(&pb_lw.early, 1, __ATOMIC_RELAXED);
     }
 }
 
@@ -109,12 +109,12 @@ void fence_written(uint32_t value)
     if (!__atomic_load_n(&s_fences_written, __ATOMIC_RELAXED))
         __atomic_store_n(&s_fences_written, 1, __ATOMIC_RELEASE);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);   /* the write, then the look */
-    if (!__atomic_load_n(&s_fw.armed, __ATOMIC_SEQ_CST))
+    if (!__atomic_load_n(&pb_fw.armed, __ATOMIC_SEQ_CST))
         return;
-    top = __atomic_load_n(&s_fw.top, __ATOMIC_RELAXED);
-    if (top - value <= top - __atomic_load_n(&s_fw.time, __ATOMIC_RELAXED)
-        && __atomic_exchange_n(&s_fw.armed, 0, __ATOMIC_SEQ_CST))
-        SetEvent(s_fw.wake);
+    top = __atomic_load_n(&pb_fw.top, __ATOMIC_RELAXED);
+    if (top - value <= top - __atomic_load_n(&pb_fw.time, __ATOMIC_RELAXED)
+        && __atomic_exchange_n(&pb_fw.armed, 0, __ATOMIC_SEQ_CST))
+        SetEvent(pb_fw.wake);
 }
 
 /* Until the word at guest address `va` has reached `time`, as D3D compares
@@ -133,37 +133,37 @@ int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time)
 
     if (!on || !__atomic_load_n(&s_fences_written, __ATOMIC_ACQUIRE)
         || xbox_KeCurrentIrql() >= DISPATCH_LEVEL
-        || __atomic_exchange_n(&s_fw.busy, 1, __ATOMIC_ACQUIRE)) {
-        if (on) __atomic_fetch_add(&s_fw.spun, 1, __ATOMIC_RELAXED);
+        || __atomic_exchange_n(&pb_fw.busy, 1, __ATOMIC_ACQUIRE)) {
+        if (on) __atomic_fetch_add(&pb_fw.spun, 1, __ATOMIC_RELAXED);
         return 0;
     }
-    if (!s_fw.wake) s_fw.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (!s_fw.wake) {
-        __atomic_store_n(&s_fw.busy, 0, __ATOMIC_RELEASE);
+    if (!pb_fw.wake) pb_fw.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!pb_fw.wake) {
+        __atomic_store_n(&pb_fw.busy, 0, __ATOMIC_RELEASE);
         return 0;
     }
-    __atomic_store_n(&s_fw.top, top, __ATOMIC_RELAXED);
-    __atomic_store_n(&s_fw.time, time, __ATOMIC_RELAXED);
-    __atomic_store_n(&s_fw.armed, 1, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&pb_fw.top, top, __ATOMIC_RELAXED);
+    __atomic_store_n(&pb_fw.time, time, __ATOMIC_RELAXED);
+    __atomic_store_n(&pb_fw.armed, 1, __ATOMIC_SEQ_CST);
     if (top - __atomic_load_n(word, __ATOMIC_SEQ_CST) > top - time) {
         QueryPerformanceCounter(&t0);
         held = xbox_guest_lock_drop();
         do {
-            WaitForSingleObject(s_fw.wake, INFINITE);
-            __atomic_store_n(&s_fw.armed, 1, __ATOMIC_SEQ_CST);
+            WaitForSingleObject(pb_fw.wake, INFINITE);
+            __atomic_store_n(&pb_fw.armed, 1, __ATOMIC_SEQ_CST);
         } while (top - __atomic_load_n(word, __ATOMIC_SEQ_CST) > top - time);
-        __atomic_store_n(&s_fw.armed, 0, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&pb_fw.armed, 0, __ATOMIC_SEQ_CST);
         xbox_guest_lock_retake(held);
         QueryPerformanceCounter(&t1);
         QueryPerformanceFrequency(&hz);
         us = (unsigned long long)(t1.QuadPart - t0.QuadPart) * 1000000ull
            / (unsigned long long)hz.QuadPart;
-        __atomic_fetch_add(&s_fw.slept, 1, __ATOMIC_RELAXED);
-        __atomic_fetch_add(&s_fw.us, us, __ATOMIC_RELAXED);
-        if (us > __atomic_load_n(&s_fw.longest_us, __ATOMIC_RELAXED))
-            __atomic_store_n(&s_fw.longest_us, us, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&pb_fw.slept, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&pb_fw.us, us, __ATOMIC_RELAXED);
+        if (us > __atomic_load_n(&pb_fw.longest_us, __ATOMIC_RELAXED))
+            __atomic_store_n(&pb_fw.longest_us, us, __ATOMIC_RELAXED);
     }
-    __atomic_store_n(&s_fw.armed, 0, __ATOMIC_SEQ_CST);
-    __atomic_store_n(&s_fw.busy, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&pb_fw.armed, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&pb_fw.busy, 0, __ATOMIC_RELEASE);
     return 1;
 }

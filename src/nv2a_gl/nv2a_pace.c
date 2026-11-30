@@ -14,7 +14,7 @@ double mono_now(void)
     return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
 }
 
-void fliplog(const char *why)
+void nv2a_pace_fliplog(const char *why)
 {
     static int budget = -1;
     static uint32_t prev_draws;
@@ -31,7 +31,7 @@ void fliplog(const char *why)
     if (budget <= 0) { prev_draws = S.draws; return; }
     budget--;
     recomp_log("  [FLIP] %-14s flip=%u surface=%08X %ux%u  draws=%u  fbo=%u\n",
-            why, S.flips, S.color_offset, S.clip_w, S.clip_h, S.draws - prev_draws, (unsigned)g_cur_rt);
+            why, S.flips, S.color_offset, S.clip_w, S.clip_h, S.draws - prev_draws, (unsigned)nv2a_gl_cur_rt);
     prev_draws = S.draws;
 }
 
@@ -260,31 +260,31 @@ void frame_pace(void)
                   double ms = (t - g_pace_st.last) * 1000.0;
                   g_pace_st.iv[ms < 14.0 ? 0 : ms < 19.5 ? 1 : ms < 30.0 ? 2 : ms < 45.0 ? 3 : 4]++;
                   if (ms >= period * 1500.0) {
-                      g_ht.hitches++;
-                      if (g_ht.logged < 200 || g_ht.hitches % 50 == 0) {
-                          double pso = G->pipeline_ms ? G->pipeline_ms() - g_hf.pso_ms0 : 0.0;
-                          double other = ms - 1000.0 * (g_hf.compile_s + g_hf.tex_s + g_hf.idle_s) - pso;
+                      nv2a_gl_ht.hitches++;
+                      if (nv2a_gl_ht.logged < 200 || nv2a_gl_ht.hitches % 50 == 0) {
+                          double pso = G->pipeline_ms ? G->pipeline_ms() - nv2a_gl_hf.pso_ms0 : 0.0;
+                          double other = ms - 1000.0 * (nv2a_gl_hf.compile_s + nv2a_gl_hf.tex_s + nv2a_gl_hf.idle_s) - pso;
                           char pl[96] = "";
                           if (G->pipeline_ms) snprintf(pl, sizeof pl, ", pipelines %.1f ms", pso);
-                          if (g_hf.idle_s > 0.0)
+                          if (nv2a_gl_hf.idle_s > 0.0)
                               snprintf(pl + strlen(pl), sizeof pl - strlen(pl), ", %.1f ms building ahead",
-                                       1000.0 * g_hf.idle_s);
-                          g_ht.logged++;
+                                       1000.0 * nv2a_gl_hf.idle_s);
+                          nv2a_gl_ht.logged++;
                           recomp_log("[HITCH] frame %u: %.1f ms flip to flip, %u draws | "
                                   "%u programs built in %.1f ms (worst %.1f)%s | %u textures new, "
                                   "%.1f ms in textures | %.1f ms the rest | %u of the new textures "
                                   "DXT, as they are\n",
-                                  S.frames, ms, S.draws - g_hf.draws0, g_hf.compiles,
-                                  1000.0 * g_hf.compile_s, 1000.0 * g_hf.compile_worst, pl,
-                                  g_hf.tex_new, 1000.0 * g_hf.tex_s, other < 0.0 ? 0.0 : other,
-                                  g_hf.tex_dxt);
+                                  S.frames, ms, S.draws - nv2a_gl_hf.draws0, nv2a_gl_hf.compiles,
+                                  1000.0 * nv2a_gl_hf.compile_s, 1000.0 * nv2a_gl_hf.compile_worst, pl,
+                                  nv2a_gl_hf.tex_new, 1000.0 * nv2a_gl_hf.tex_s, other < 0.0 ? 0.0 : other,
+                                  nv2a_gl_hf.tex_dxt);
                       }
                   }
               }
               g_pace_st.last = t;
-              memset(&g_hf, 0, sizeof g_hf);
-              g_hf.draws0 = S.draws;
-              if (G->pipeline_ms) g_hf.pso_ms0 = G->pipeline_ms(); }
+              memset(&nv2a_gl_hf, 0, sizeof nv2a_gl_hf);
+              nv2a_gl_hf.draws0 = S.draws;
+              if (G->pipeline_ms) nv2a_gl_hf.pso_ms0 = G->pipeline_ms(); }
         }
 }
 
@@ -306,6 +306,6 @@ void cache_idle_frame(void)
         int held = xbox_guest_lock_drop ? xbox_guest_lock_drop() : 0;
         more = G->cache_idle(6.0) > 0;
         if (held && xbox_guest_lock_retake) xbox_guest_lock_retake(held);
-        g_hf.idle_s += mono_now() - t0;
+        nv2a_gl_hf.idle_s += mono_now() - t0;
     }
 }

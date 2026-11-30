@@ -155,7 +155,7 @@ void sdl_mouse_hold(void)
     static int told;
     int want = sdl_mouse_wanted(), i;
     int menu = nv_window_menu_open() > 0;
-    int focus = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    int focus = (SDL_GetWindowFlags(nv2a_gl_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
     int hold = want && !menu && focus;
     if (hold == g_sdl_mouse_held) return;
     if (SDL_SetRelativeMouseMode(hold ? SDL_TRUE : SDL_FALSE) != 0 && !told) {
@@ -208,13 +208,13 @@ void nv_window_latency_press(const char *what, int key, unsigned pass)
         before = g_sdl_kb_before[key];
         if (sdl <= 0.0 || sdl > now) { sdl = now; before = 0.0; }
     }
-    nv2a_lat_read(&g_lat, what, key >= 0, pass, sdl, before, now, xbox_Nv2aDmaPut());
+    nv2a_lat_read(&nv2a_gl_lat, what, key >= 0, pass, sdl, before, now, xbox_Nv2aDmaPut());
 }
 
 static void sdl_toggle_fullscreen(void)
 {
-    int fs = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
-    SDL_SetWindowFullscreen(g_window, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    int fs = (SDL_GetWindowFlags(nv2a_gl_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+    SDL_SetWindowFullscreen(nv2a_gl_window, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
     SDL_ShowCursor(fs ? SDL_ENABLE : SDL_DISABLE);
     recomp_log("[WIN] full screen %s\n", fs ? "off" : "on");
 }
@@ -224,7 +224,7 @@ static void sdl_toggle_fullscreen(void)
 void sdl_choose_fullscreen(void)
 {
     sdl_toggle_fullscreen();
-    sdl_cfg_set("fullscreen", (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0);
+    sdl_cfg_set("fullscreen", (SDL_GetWindowFlags(nv2a_gl_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0);
 }
 
 /* Match screen's shape: the display the window is on, at its desktop size
@@ -232,7 +232,7 @@ void sdl_choose_fullscreen(void)
 void sdl_wide_display(void)
 {
     SDL_DisplayMode m;
-    int d = SDL_GetWindowDisplayIndex(g_window);
+    int d = SDL_GetWindowDisplayIndex(nv2a_gl_window);
     if (SDL_GetDesktopDisplayMode(d < 0 ? 0 : d, &m) == 0) nv2a_set_wide_display(m.w, m.h);
 }
 
@@ -242,10 +242,10 @@ static void sdl_wide_window(void)
 {
     int on = nv2a_widescreen();
     float a = on ? nv2a_wide_aspect() : NV2A_WIDE_4_3;
-    if (!(SDL_GetWindowFlags(g_window) & (SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_MAXIMIZED))) {
+    if (!(SDL_GetWindowFlags(nv2a_gl_window) & (SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_MAXIMIZED))) {
         int ww, wh;
-        SDL_GetWindowSize(g_window, &ww, &wh);
-        SDL_SetWindowSize(g_window, (int)((float)wh * a + 0.5f), wh);
+        SDL_GetWindowSize(nv2a_gl_window, &ww, &wh);
+        SDL_SetWindowSize(nv2a_gl_window, (int)((float)wh * a + 0.5f), wh);
     }
     recomp_log("[WIN] widescreen %s (%s, %.3f:1)\n", on ? "on" : "off",
             on ? nv2a_wide_shape_names[nv2a_wide_shape()] : "4:3", (double)a);
@@ -258,7 +258,7 @@ static void sdl_wide_window(void)
 extern void recomp_restart_self(void) __attribute__((weak));
 void sdl_restart(int fs)
 {
-    int minimized = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_MINIMIZED) != 0;
+    int minimized = (SDL_GetWindowFlags(nv2a_gl_window) & SDL_WINDOW_MINIMIZED) != 0;
 #if defined(_WIN32)
     _putenv_s("RECOMP_FULLSCREEN", fs ? "1" : "0");
     _putenv_s("RECOMP_MINIMIZED", minimized ? "1" : "0");
@@ -310,7 +310,7 @@ int sdl_res_pref(const char **from)
 #if defined(XBOXRECOMP_MENU)
 /* The in-game menu's Display rows (menu.h): the switches F11, F10 and F9
  * are, so each setting still lives here, once, and is saved as before. */
-int  sdl_is_fullscreen(void) { return (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0; }
+int  sdl_is_fullscreen(void) { return (SDL_GetWindowFlags(nv2a_gl_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0; }
 
 /* Display > Resolution and F9's box: the choice asked for, which the next
  * flip takes (res_take), and a choice asked for and kept. Match screen
@@ -863,7 +863,7 @@ int sdl_present(GLuint src_fbo, int sw, int sh, float shape)
     glGetBooleanv(GL_COLOR_WRITEMASK, cm);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &rfb);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &dfb);
-    SDL_GL_GetDrawableSize(g_window, &ww, &wh);
+    SDL_GL_GetDrawableSize(nv2a_gl_window, &ww, &wh);
     if (ww <= 0 || wh <= 0) return 0;
     sdl_fit(sw, sh, shape, ww, wh, &dw, &dh);
     glDisable(GL_SCISSOR_TEST);
@@ -876,7 +876,7 @@ int sdl_present(GLuint src_fbo, int sw, int sh, float shape)
 #if defined(XBOXRECOMP_MENU)
     xbox_MenuDraw();
 #endif
-    SDL_GL_SwapWindow(g_window);
+    SDL_GL_SwapWindow(nv2a_gl_window);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)rfb);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)dfb);
     glViewport(vp[0], vp[1], vp[2], vp[3]);

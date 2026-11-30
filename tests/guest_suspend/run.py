@@ -77,21 +77,21 @@ void xbox_log(int level, const char *subsystem, const char *fmt, ...)
 
 /* The guest lock: a mutex, with each thread's gives and takes counted. */
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static __thread int t_guest_holds, t_in_callback;
+static __thread int kernel_sched_guest_holds, t_in_callback;
 static __thread int t_releases, t_acquires;
 static __thread unsigned char t_irql;
 unsigned char xbox_KeCurrentIrql(void) { return t_irql; }
 void xbox_guest_lock_acquire(void)
 {
-    if (t_guest_holds) return;
+    if (kernel_sched_guest_holds) return;
     pthread_mutex_lock(&g_lock);
-    t_guest_holds = 1;
+    kernel_sched_guest_holds = 1;
     t_acquires++;
 }
 void xbox_guest_lock_release(void)
 {
-    if (!t_guest_holds) return;
-    t_guest_holds = 0;
+    if (!kernel_sched_guest_holds) return;
+    kernel_sched_guest_holds = 0;
     t_releases++;
     pthread_mutex_unlock(&g_lock);
 }

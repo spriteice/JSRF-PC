@@ -5,7 +5,7 @@
 
 /* The finished frame's counts.
  *
- * The dump and the per-frame reset both happen inside present(), and the
+ * The dump and the per-frame reset both happen inside nv2a_present(), and the
  * reset ran first -- so the census written beside each screenshot counted
  * one draw, not the thousands the picture was made of. Keep the completed
  * frame's totals and write those: they are the frame the screenshot shows. */
@@ -35,7 +35,7 @@ static int           g_gs_new = -1;     /* the newest slot handed over */
 static int           g_gs_busy = -1;    /* the slot being put on screen */
 static uint64_t      g_gs_serial;       /* frames handed over so far */
 static SDL_GLContext g_pres_ctx;
-volatile int  g_presenter;       /* 0 not used, 1 running, -1 failed */
+volatile int  nv2a_presenter;       /* 0 not used, 1 running, -1 failed */
 
 /* The display as the presenter measured it, for frame_pace: seconds per
  * refresh (0: unknown, as when the swap does not wait for it), and when the
@@ -43,7 +43,7 @@ volatile int  g_presenter;       /* 0 not used, 1 running, -1 failed */
 static volatile double g_vs_period, g_vs_last;
 static volatile int    g_vs_hz;         /* what SDL says the display runs at */
 
-struct Nv2aPresented g_ps;
+struct Nv2aPresented nv2a_present_ps;
 
 #if defined(_WIN32)
 /* Windows' compositor knows exactly when the display refreshed last and how
@@ -107,7 +107,7 @@ void sdl_show_minimized(void)
 #if defined(_WIN32)
     SDL_SysWMinfo wm;
     SDL_VERSION(&wm.version);
-    if (SDL_GetWindowWMInfo(g_window, &wm) && wm.subsystem == SDL_SYSWM_WINDOWS) {
+    if (SDL_GetWindowWMInfo(nv2a_gl_window, &wm) && wm.subsystem == SDL_SYSWM_WINDOWS) {
         g_min_hwnd = wm.info.win.window;
         ShowWindow(g_min_hwnd, SW_SHOWMINNOACTIVE);
         g_min_start = 1;
@@ -115,8 +115,8 @@ void sdl_show_minimized(void)
     }
     recomp_log("  [WIN] no handle for the window (%s): shown, then minimized\n", SDL_GetError());
 #endif
-    SDL_ShowWindow(g_window);
-    SDL_MinimizeWindow(g_window);
+    SDL_ShowWindow(nv2a_gl_window);
+    SDL_MinimizeWindow(nv2a_gl_window);
 }
 
 /* The window shown, after it opened minimized on Windows: SDL is told, and
@@ -136,12 +136,12 @@ static void sdl_min_shown(void)
     Uint32 f;
     if (!g_min_start || IsIconic(g_min_hwnd) || !IsWindowVisible(g_min_hwnd))
         return;
-    f = SDL_GetWindowFlags(g_window);
+    f = SDL_GetWindowFlags(nv2a_gl_window);
     recomp_log("[WIN] the window shown, after starting minimized (SDL had it as %s, %s)\n",
             (f & SDL_WINDOW_HIDDEN) ? "hidden" : "shown",
             (f & SDL_WINDOW_MINIMIZED) ? "minimized" : "not minimized");
     SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
-    SDL_ShowWindow(g_window);
+    SDL_ShowWindow(nv2a_gl_window);
     SDL_ResetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN);
     if (g_gs_mu) SDL_LockMutex(g_gs_mu);
     g_min_start = 0;
@@ -181,7 +181,7 @@ void ps_line(const char *what, const uint64_t *on, uint64_t shown, uint64_t drop
 static void pres_clear(void)
 {
     int ww = 0, wh = 0;
-    SDL_GL_GetDrawableSize(g_window, &ww, &wh);
+    SDL_GL_GetDrawableSize(nv2a_gl_window, &ww, &wh);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     glViewport(0, 0, ww > 0 ? ww : 1, wh > 0 ? wh : 1);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -251,7 +251,7 @@ static int pres_check(double (*swap)(void), double *period, double *med,
 static double pres_swap(void)
 {
     pres_clear();
-    SDL_GL_SwapWindow(g_window);
+    SDL_GL_SwapWindow(nv2a_gl_window);
     glFinish();
     return mono_now();
 }
@@ -289,10 +289,10 @@ static int SDLCALL pres_main(void *arg)
     double report = 0.0;
     int told = 0;
     (void)arg;
-    if (SDL_GL_MakeCurrent(g_window, g_pres_ctx) != 0) {
+    if (SDL_GL_MakeCurrent(nv2a_gl_window, g_pres_ctx) != 0) {
         recomp_log("[WIN] the presenter has no context (%s): frames are shown at the flip\n",
                 SDL_GetError());
-        g_presenter = -1;
+        nv2a_presenter = -1;
         return 0;
     }
     /* No epoxy_handle_external_wglMakeCurrent here: it switches libepoxy to
@@ -342,7 +342,7 @@ static int SDLCALL pres_main(void *arg)
         tex = g_gs[slot].tex; w = g_gs[slot].w; h = g_gs[slot].h; shape = g_gs[slot].shape;
         fence = g_gs[slot].fence;
         SDL_UnlockMutex(g_gs_mu);
-        if (serial - seen > 1) g_ps.dropped += serial - seen - 1;
+        if (serial - seen > 1) nv2a_present_ps.dropped += serial - seen - 1;
         seen = serial;
 
         if (fence) glWaitSync(fence, 0, GL_TIMEOUT_IGNORED);
@@ -350,7 +350,7 @@ static int SDLCALL pres_main(void *arg)
          * is only promised to the other once it binds it again. */
         glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo[slot]);
         glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        SDL_GL_GetDrawableSize(g_window, &ww, &wh);
+        SDL_GL_GetDrawableSize(nv2a_gl_window, &ww, &wh);
         pres_clear();
         if (ww > 0 && wh > 0 && w > 0 && h > 0) {
             sdl_fit(w, h, shape, ww, wh, &dw, &dh);
@@ -364,24 +364,24 @@ static int SDLCALL pres_main(void *arg)
 #if defined(XBOXRECOMP_MENU)
         xbox_MenuDraw();
 #endif
-        SDL_GL_SwapWindow(g_window);
+        SDL_GL_SwapWindow(nv2a_gl_window);
         glFinish();                     /* the swap done: when the display took it */
         t = mono_now();
-        if (nv2a_lat_on()) nv2a_lat_swapped(&g_lat, serial, t, 0.0);
+        if (nv2a_lat_on()) nv2a_lat_swapped(&nv2a_gl_lat, serial, t, 0.0);
         SDL_LockMutex(g_gs_mu);
         g_gs_busy = -1;
         SDL_UnlockMutex(g_gs_mu);
 
-        if (g_ps.last > 0.0) g_ps.on[ps_bucket(t - g_ps.last)]++;
-        g_ps.last = t;
-        g_ps.shown++;
+        if (nv2a_present_ps.last > 0.0) nv2a_present_ps.on[ps_bucket(t - nv2a_present_ps.last)]++;
+        nv2a_present_ps.last = t;
+        nv2a_present_ps.shown++;
         g_vs_last = t;
         if (t >= report) {
             uint64_t on[5];
             int i;
-            for (i = 0; i < 5; i++) { on[i] = g_ps.on[i] - on0[i]; on0[i] = g_ps.on[i]; }
-            ps_line("the last 10 s", on, g_ps.shown - shown0, g_ps.dropped - dropped0);
-            shown0 = g_ps.shown; dropped0 = g_ps.dropped;
+            for (i = 0; i < 5; i++) { on[i] = nv2a_present_ps.on[i] - on0[i]; on0[i] = nv2a_present_ps.on[i]; }
+            ps_line("the last 10 s", on, nv2a_present_ps.shown - shown0, nv2a_present_ps.dropped - dropped0);
+            shown0 = nv2a_present_ps.shown; dropped0 = nv2a_present_ps.dropped;
             report = t + 10.0;
         }
     }
@@ -399,26 +399,26 @@ void pres_start(void)
     int want = e && e[0] == '1';
 #endif
     if (!want) return;
-    if (SDL_GetWindowDisplayMode(g_window, &m) == 0) g_vs_hz = m.refresh_rate;
+    if (SDL_GetWindowDisplayMode(nv2a_gl_window, &m) == 0) g_vs_hz = m.refresh_rate;
 #if defined(_WIN32)
     dwm_open();
 #endif
     g_gs_mu = SDL_CreateMutex();
     g_gs_cv = SDL_CreateCond();
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
-    g_pres_ctx = SDL_GL_CreateContext(g_window);         /* current on this thread for now */
+    g_pres_ctx = SDL_GL_CreateContext(nv2a_gl_window);         /* current on this thread for now */
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
-    SDL_GL_MakeCurrent(g_window, g_sdl_ctx);
+    SDL_GL_MakeCurrent(nv2a_gl_window, g_sdl_ctx);
     if (!g_gs_mu || !g_gs_cv || !g_pres_ctx) {
         recomp_log("[WIN] no presenter (%s): frames are shown at the flip\n", SDL_GetError());
-        g_presenter = -1;
+        nv2a_presenter = -1;
         return;
     }
-    g_presenter = 1;
+    nv2a_presenter = 1;
     if (!SDL_CreateThread(pres_main, "nv2a-present", NULL)) {
         recomp_log("[WIN] no presenter thread (%s): frames are shown at the flip\n",
                 SDL_GetError());
-        g_presenter = -1;
+        nv2a_presenter = -1;
         return;
     }
     recomp_log("[WIN] frames are put on screen by a presenter thread, in step with the display\n");
@@ -487,7 +487,7 @@ static void sdl_hand_over(GLuint src_fbo, int sw, int sh, float shape)
 double pres_lock(double base, double *ref, double *refresh)
 {
     double p = g_vs_period, last = g_vs_last, n;
-    if (g_presenter != 1 || base <= 0.0) return 0.0;
+    if (nv2a_presenter != 1 || base <= 0.0) return 0.0;
 #if defined(_WIN32)
     { double dl, dp;
       if (dwm_vblank(&dl, &dp)) { p = dp; last = dl; } }
@@ -628,17 +628,17 @@ void sdl_show(GLuint fbo, int w, int h, float shape)
     int lat = nv2a_lat_on();
     double t = lat ? mono_now() : 0.0;
 #if defined(NV2A_SDL_PRESENTER)
-    if (g_presenter == 1) {
+    if (nv2a_presenter == 1) {
         sdl_hand_over(fbo, w, h, shape);
-        if (lat) nv2a_lat_handed(&g_lat, g_gs_serial, t);
+        if (lat) nv2a_lat_handed(&nv2a_gl_lat, g_gs_serial, t);
     } else
 #endif
     {
         static uint64_t swaps;          /* frames handed over here */
-        if (lat) nv2a_lat_handed(&g_lat, ++swaps, t);
+        if (lat) nv2a_lat_handed(&nv2a_gl_lat, ++swaps, t);
         if (sdl_present(fbo, w, h, shape) && lat) {
             double end = mono_now();
-            nv2a_lat_swapped(&g_lat, swaps, end, sdl_next_refresh(end));
+            nv2a_lat_swapped(&nv2a_gl_lat, swaps, end, sdl_next_refresh(end));
         }
     }
     S.shows++;
@@ -711,7 +711,7 @@ static int shot_write(const char *path)
         && write_bmp(path, buf, g_shot_w, g_shot_h);
 }
 
-void present(int is_frame)
+void nv2a_present(int is_frame)
 {
     uint32_t va, bpp, x, y;
     uint8_t *dst;
@@ -734,9 +734,9 @@ void present(int is_frame)
         g_wide_anchor_ok = 0;
         g_wide_strip = 0;
     }
-    if (!g_ready || !g_fbo_w || !g_fbo_h || !S.color_offset) return;
+    if (!nv2a_gl_ready || !g_fbo_w || !g_fbo_h || !S.color_offset) return;
     g_probe_now = mono_now();
-    if (is_frame) { S.frames++; prof_report(); tcache_sweep(); tcache_verify(); aniso_take(); prompts_take(); up_take();
+    if (is_frame) { S.frames++; nv2a_prof_report(); tcache_sweep(); tcache_verify(); aniso_take(); prompts_take(); up_take();
                     /* the census counts one frame, not everything since the
                      * last dump -- otherwise it measures the gap, not the
                      * picture next to it */
@@ -800,15 +800,15 @@ void present(int is_frame)
      * used at the flip is the off-screen frame instead. */
     if (is_frame) {
         PROF_T0();
-        uint32_t prt = g_cur_rt;
+        uint32_t prt = nv2a_gl_cur_rt;
         uint32_t pw = g_fbo_pw ? g_fbo_pw : g_fbo_w;
         uint32_t ph = g_fbo_ph ? g_fbo_ph : g_fbo_h;
-        float shape = g_cur_surf >= 0 ? g_surf[g_cur_surf].shape : 0.0f;
-        if (g_present_slot >= 0 && g_present_slot < SURF_CACHE && g_surf[g_present_slot].used) {
-            prt = g_surf[g_present_slot].rt;
-            pw = g_surf[g_present_slot].pw;
-            ph = g_surf[g_present_slot].ph;
-            shape = g_surf[g_present_slot].shape;
+        float shape = g_cur_surf >= 0 ? nv2a_gl_surf[g_cur_surf].shape : 0.0f;
+        if (g_present_slot >= 0 && g_present_slot < SURF_CACHE && nv2a_gl_surf[g_present_slot].used) {
+            prt = nv2a_gl_surf[g_present_slot].rt;
+            pw = nv2a_gl_surf[g_present_slot].pw;
+            ph = nv2a_gl_surf[g_present_slot].ph;
+            shape = nv2a_gl_surf[g_present_slot].shape;
         }
         /* With SMAA, what is shown is the copy of it with its edges smoothed. */
         if (g_smaa_now && G->target_smaa) prt = G->target_smaa(prt);
@@ -826,7 +826,7 @@ void present(int is_frame)
             playback_flip(shot_write);
         }
 #if defined(NV2A_GL_USE_SDL)
-        if (g_window) {
+        if (nv2a_gl_window) {
             sdl_show(nv2a_gfx_gl_fbo(prt), (int)pw, (int)ph, shape);
         }
 #endif
@@ -836,10 +836,10 @@ void present(int is_frame)
         PROF_ADD(present);
     }
 
-    va = resolve(S.color_offset);
+    va = nv2a_gl_resolve(S.color_offset);
     bpp = (S.surf_pitch && S.clip_w) ? S.surf_pitch / S.clip_w : 4;
     if (bpp != 2 && bpp != 4) return;
-    if (!g_readback) return;
+    if (!nv2a_gl_readback) return;
 
     /* Reading the frame back into guest memory costs a full-surface transfer
      * and a pipeline stall, every frame. That is the price of letting the
@@ -905,7 +905,7 @@ void present(int is_frame)
           if (drop && !armed && S.frame_tris >= (uint32_t)drop_tris) {
               static uint8_t strip[64 * 48 * 4];
               double m = 0.0; int q;
-              G->target_read(g_cur_rt, 0, (g_fbo_ph ? g_fbo_ph : g_fbo_h) / 2,
+              G->target_read(nv2a_gl_cur_rt, 0, (g_fbo_ph ? g_fbo_ph : g_fbo_h) / 2,
                              64, 48, 0, strip);
               for (q = 0; q < 64 * 48; q++)
                   m += strip[q*4] + strip[q*4+1] + strip[q*4+2];
@@ -973,35 +973,35 @@ void present(int is_frame)
             for (k = 0; k < SURF_CACHE && !shown_only; k++) {
                 char pf[256];
                 static int per_surf[SURF_CACHE];
-                if (!g_surf[k].used) continue;
+                if (!nv2a_gl_surf[k].used) continue;
                 snprintf(pf, sizeof pf, "%s_s%d_", pfx, k);
                 { uint32_t sw = g_fbo_w, sh = g_fbo_h, spw = g_fbo_pw, sph = g_fbo_ph;
-                  g_fbo_w = g_surf[k].w; g_fbo_h = g_surf[k].h;
-                  g_fbo_pw = g_surf[k].pw; g_fbo_ph = g_surf[k].ph;
-                  dump_fbo(g_surf[k].rt, pf, &per_surf[k], 72);
+                  g_fbo_w = nv2a_gl_surf[k].w; g_fbo_h = nv2a_gl_surf[k].h;
+                  g_fbo_pw = nv2a_gl_surf[k].pw; g_fbo_ph = nv2a_gl_surf[k].ph;
+                  dump_fbo(nv2a_gl_surf[k].rt, pf, &per_surf[k], 72);
                   g_fbo_w = sw; g_fbo_h = sh; g_fbo_pw = spw; g_fbo_ph = sph; }
             }
             /* And the one the window shows at this flip, under its own name,
              * so a headless run can see what a player would. */
-            if (is_frame && g_present_slot >= 0 && g_surf[g_present_slot].used) {
+            if (is_frame && g_present_slot >= 0 && nv2a_gl_surf[g_present_slot].used) {
                 char pf[256];
                 static int shown_n;
                 int k2 = g_present_slot;
                 uint32_t sw = g_fbo_w, sh = g_fbo_h, spw = g_fbo_pw, sph = g_fbo_ph;
                 snprintf(pf, sizeof pf, "%s_shown_", pfx);
-                g_fbo_w = g_surf[k2].w; g_fbo_h = g_surf[k2].h;
-                g_fbo_pw = g_surf[k2].pw; g_fbo_ph = g_surf[k2].ph;
-                dump_fbo(g_surf[k2].rt, pf, &shown_n, 72);
+                g_fbo_w = nv2a_gl_surf[k2].w; g_fbo_h = nv2a_gl_surf[k2].h;
+                g_fbo_pw = nv2a_gl_surf[k2].pw; g_fbo_ph = nv2a_gl_surf[k2].ph;
+                dump_fbo(nv2a_gl_surf[k2].rt, pf, &shown_n, 72);
                 /* And the picture the window was given, where anti-aliasing
                  * made it another one: the same frame, before and after. */
-                if (g_shown_rt && g_shown_rt != g_surf[k2].rt) {
+                if (g_shown_rt && g_shown_rt != nv2a_gl_surf[k2].rt) {
                     static int aa_n;
                     snprintf(pf, sizeof pf, "%s_shown_aa_", pfx);
                     dump_fbo(g_shown_rt, pf, &aa_n, 72);
                 }
                 g_fbo_w = sw; g_fbo_h = sh; g_fbo_pw = spw; g_fbo_ph = sph;
                 recomp_log("  [GL] shown at this flip: slot %d = surface %08X %ux%u (frame %u, %d shown)\n",
-                        k2, g_surf[k2].offset, g_surf[k2].w, g_surf[k2].h, S.frames, shown_n);
+                        k2, nv2a_gl_surf[k2].offset, nv2a_gl_surf[k2].w, nv2a_gl_surf[k2].h, S.frames, shown_n);
             }
             { char nm[256]; FILE *sf;
               snprintf(nm, sizeof nm, "%s_slots_%03d.txt",
@@ -1026,7 +1026,7 @@ void present(int is_frame)
     dst = (uint8_t *)xbox_GetMemoryOffset() + va;
     for (y = 0; y < g_fbo_h; y++) {
         /* GL's origin is bottom-left and the console's is top-left. */
-        const uint8_t *row = g_readback + (size_t)(g_fbo_h - 1 - y) * g_fbo_w * 4;
+        const uint8_t *row = nv2a_gl_readback + (size_t)(g_fbo_h - 1 - y) * g_fbo_w * 4;
         uint8_t *out = dst + (size_t)y * S.surf_pitch;
         if (bpp == 4) {
             memcpy(out, row, (size_t)g_fbo_w * 4);

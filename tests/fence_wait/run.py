@@ -72,7 +72,7 @@ void xbox_guest_lock_retake(int held)
     if (held) { pthread_mutex_lock(&g_guest_lock); t_holds = 1; }
 }
 """ + cut(pb_units, "/*\n * A guest thread waiting for a fence", "/* Shared between the units since the split. */")
-    + pb_fence[pb_fence.index("struct PbFenceWait s_fw;"):]
+    + pb_fence[pb_fence.index("struct PbFenceWait pb_fw;"):]
     + (here / "test_main.c").read_text(encoding="utf-8"))
 
 garg = re.search(r"^#define GARG\(n\).*$", manual, re.M).group(0)

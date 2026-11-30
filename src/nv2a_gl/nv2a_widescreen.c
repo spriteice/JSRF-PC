@@ -137,7 +137,7 @@ float g_hud_size[3];
 /* Whether a plain menu has drawn in this frame so far, from the game side's
  * mark (NV2A_WIDE_HUD_FILL), and which, for the log: from the mark on, its
  * full-screen art is fitted into the 4:3 screen (do_draw), and at the flip
- * its sides are filled (present). The flip ends it. The frame before was
+ * its sides are filled (nv2a_present). The flip ends it. The frame before was
  * filled (g_wide_fill_last): the art is fitted from the frame's start, as
  * it may be drawn before the menu, by another object. A part moved to an
  * edge in the frame (g_wide_moved: the HUD's, or a laid-out menu's) keeps
@@ -163,7 +163,7 @@ unsigned g_wide_strip;
  * y1 in raster pixels, the far edges exclusive, which they keep. */
 int g_wide_copy;
 uint32_t g_wide_copy_clip[4];
-/* The end of a displayed frame (present): a HUD piece's draws end there at
+/* The end of a displayed frame (nv2a_present): a HUD piece's draws end there at
  * the latest. One still open (the game side lost its end mark) ends, and
  * says so once. */
 void wide_hud_frame_end(void)
@@ -185,7 +185,7 @@ void wide_hud_frame_end(void)
 void wide_fill_copies(int mode, uint32_t n, int indexed, int i32)
 {
     static int told;
-    float s = nv2a_wide_squeeze_of(g_surf[g_cur_surf].shape);
+    float s = nv2a_wide_squeeze_of(nv2a_gl_surf[g_cur_surf].shape);
     int side, drew = 0;
     for (side = NV2A_WIDE_HUD_LEFT; side <= NV2A_WIDE_HUD_RIGHT; side += 2) {
         uint32_t x0, x1, src;
@@ -199,8 +199,8 @@ void wide_fill_copies(int mode, uint32_t n, int indexed, int i32)
         rs.scissor[0] = x0; rs.scissor[1] = g_wide_copy_clip[1];
         rs.scissor[2] = x1; rs.scissor[3] = g_wide_copy_clip[3];
         G->state(&rs);
-        uni1f(NV2A_U_WIDEACROSS, k * (1.0f + g_wide_across) - 1.0f);
-        uni1f(NV2A_U_WIDEOFF, off);
+        nv2a_gl_uni1f(NV2A_U_WIDEACROSS, k * (1.0f + g_wide_across) - 1.0f);
+        nv2a_gl_uni1f(NV2A_U_WIDEOFF, off);
         if (indexed) G->draw_indexed(mode, n, i32);
         else         G->draw(mode, n);
         if (!told) {
@@ -212,8 +212,8 @@ void wide_fill_copies(int mode, uint32_t n, int indexed, int i32)
         drew = 1;
     }
     if (drew) {
-        uni1f(NV2A_U_WIDEACROSS, g_wide_across);
-        uni1f(NV2A_U_WIDEOFF, g_wide_off);
+        nv2a_gl_uni1f(NV2A_U_WIDEACROSS, g_wide_across);
+        nv2a_gl_uni1f(NV2A_U_WIDEOFF, g_wide_off);
         G->state(&g_draw_rs);
     }
 }
@@ -228,10 +228,10 @@ void wide_slab_right(int mode, uint32_t n, int indexed, int i32)
     rs.scissor_enable = 1;
     memcpy(rs.scissor, g_wide_slab_clip, sizeof rs.scissor);
     G->state(&rs);
-    uni1f(NV2A_U_WIDESHIFT, nv2a_wide_half_shift(NV2A_WIDE_HUD_RIGHT_HALF, g_wide_s, 0));
+    nv2a_gl_uni1f(NV2A_U_WIDESHIFT, nv2a_wide_half_shift(NV2A_WIDE_HUD_RIGHT_HALF, g_wide_s, 0));
     if (indexed) G->draw_indexed(mode, n, i32);
     else         G->draw(mode, n);
-    uni1f(NV2A_U_WIDESHIFT, g_wide_shift);
+    nv2a_gl_uni1f(NV2A_U_WIDESHIFT, g_wide_shift);
     G->state(&g_draw_rs);
 }
 /* A part over a filled frame's sides (NV2A_WIDE_HUD_OVER) in a chain of

@@ -257,7 +257,7 @@ void prompts_take(void)
     if (!restyled && !pictures) return;
     g_prompt_gen = gen;
     for (k = 0; k < TEX_CACHE; k++)
-        if (g_tcache[k].tex && g_tcache[k].prompt) { tcache_drop(k); n++; }
+        if (nv2a_gl_tcache[k].tex && nv2a_gl_tcache[k].prompt) { tcache_drop(k); n++; }
     if (n && restyled) {
         static const char *const arts[PROMPT_ARTS] = {
             "the game's own", "Xbox", "PlayStation", "Nintendo", "keys"
@@ -368,8 +368,8 @@ void prompts_copy(uint32_t k, int f)
     Nv2aPromptShows s;
     uint8_t *px = NULL;
     int i, l;
-    if (!g_tcache[k].prompt || !G->tex_put || f < 2) return;
-    pt = &nv2a_prompt_textures[g_tcache[k].prompt - 1];
+    if (!nv2a_gl_tcache[k].prompt || !G->tex_put || f < 2) return;
+    pt = &nv2a_prompt_textures[nv2a_gl_tcache[k].prompt - 1];
     prompts_shows(&s);
     for (l = 0; (f >> l) >= 2; l++) {
         int fl = f >> l;
@@ -379,7 +379,7 @@ void prompts_copy(uint32_t k, int f)
             if (!more) break;
             px = more;
             if (nv2a_prompts_icon_at(pt, i, fl, &s, px))
-                G->tex_put(g_tcache[k].tex, (uint32_t)l, (uint32_t)c->x * fl, (uint32_t)c->y * fl,
+                G->tex_put(nv2a_gl_tcache[k].tex, (uint32_t)l, (uint32_t)c->x * fl, (uint32_t)c->y * fl,
                            (uint32_t)c->w * fl, (uint32_t)c->h * fl, px);
         }
     }
@@ -500,12 +500,12 @@ static void prompts_flat(void)
     memcpy(&x, &g_prompt_mark[1], sizeof x);
     memcpy(&y, &g_prompt_mark[2], sizeof y);
     memcpy(&half, &g_prompt_mark[3], sizeof half);
-    if (!g_ready || !G->picture || !(half > 0.0f) || x != x || y != y || !(opacity > 0.0f)) return;
+    if (!nv2a_gl_ready || !G->picture || !(half > 0.0f) || x != x || y != y || !(opacity > 0.0f)) return;
     if (S.surf_dirty) {
         S.surf_dirty = 0;
         surface_bind(S.color_offset, S.clip_w, S.clip_h);
     }
-    if (g_surf_lost || g_cur_surf < 0 || !g_cur_rt) return;
+    if (g_surf_lost || g_cur_surf < 0 || !nv2a_gl_cur_rt) return;
     if ((g_hud_flags & NV2A_WIDE_HUD_SIZED) && (g_hud_off || g_hud_held)) return;
     if (nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h)) {
         sq = g_wide_s;
@@ -542,10 +542,10 @@ static void prompts_flat(void)
      * once. */
     if (!box && g_prompt_line.open && g_prompt_line.have) {
         static int told;
-        const float z = nv2a_prompts_behind(g_prompt_line.z, g_revz);
+        const float z = nv2a_prompts_behind(g_prompt_line.z, nv2a_gl_revz);
         if (!told++)
             recomp_log("  [GL] button prompts: a line's pictures drawn at its letters' depth (%.9f in "
-                    "GL's depth%s), from present %u\n", (double)z, g_revz ? ", reversed" : "", S.flips);
+                    "GL's depth%s), from present %u\n", (double)z, nv2a_gl_revz ? ", reversed" : "", S.flips);
         G->picture(tex, rect, part, opacity, &z);
         return;
     }
@@ -654,7 +654,7 @@ void prompts_line_depth(const VtxLive *live, int nlive, const int *attr_at, int 
         recomp_log("  [GL] button prompts: a line's letters%s at z %.1f (w %.4f), %.9f in GL's "
                 "depth%s, posMode %d, clip range %.1f to %.1f, from present %u\n",
                 draw_screen_space(slot) ? " in screen space" : ", not in screen space", (double)op[2],
-                (double)op[3], (double)z, g_revz ? ", reversed" : "", draw_pos_mode(),
+                (double)op[3], (double)z, nv2a_gl_revz ? ", reversed" : "", draw_pos_mode(),
                 (double)S.u.z_clip[0], (double)S.u.z_clip[1], S.flips);
 }
 
@@ -727,10 +727,10 @@ static int prompts_stage(int st)
     key = (t->offset ^ (w << 16) ^ (h << 4) ^ t->color) * TEX_CACHE_HASH;
     for (i = 0; i < TEX_CACHE; i++) {
         uint32_t k = (key + i) % TEX_CACHE;
-        if (!g_tcache[k].used) break;
-        if (g_tcache[k].tex && g_tcache[k].prompt && g_tcache[k].offset == t->offset
-         && g_tcache[k].format == t->color && g_tcache[k].w == w && g_tcache[k].h == h)
-            return g_tcache[k].prompt - 1;
+        if (!nv2a_gl_tcache[k].used) break;
+        if (nv2a_gl_tcache[k].tex && nv2a_gl_tcache[k].prompt && nv2a_gl_tcache[k].offset == t->offset
+         && nv2a_gl_tcache[k].format == t->color && nv2a_gl_tcache[k].w == w && nv2a_gl_tcache[k].h == h)
+            return nv2a_gl_tcache[k].prompt - 1;
     }
     return -1;
 }

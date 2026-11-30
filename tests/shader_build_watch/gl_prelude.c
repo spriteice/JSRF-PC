@@ -22,7 +22,7 @@ extern void xbox_guest_lock_retake(int)  __attribute__((weak));
 
 /* The window: a 60 Hz display, and a count of the frames it was given. */
 typedef struct { int refresh_rate; } SDL_DisplayMode;
-static void *g_window;
+static void *nv2a_gl_window;
 static int g_presented;
 static int SDL_GetWindowDisplayMode(void *window, SDL_DisplayMode *mode)
 {
@@ -39,7 +39,7 @@ static int sdl_present(GLuint fbo, int w, int h, float shape)
 static void sdl_pump(void) {}
 
 /* The input latency log, off. */
-static int g_lat;
+static int nv2a_gl_lat;
 static int nv2a_lat_on(void) { return 0; }
 static void nv2a_lat_handed(int *lat, uint64_t serial, double t)
 {

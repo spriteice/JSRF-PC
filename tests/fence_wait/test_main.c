@@ -151,7 +151,7 @@ int main(int argc, char **argv)
 
     /* Frame pacing: 5 ms before each fence. */
     while (*word() != top) sched_yield();
-    s_fw.slept = 0; s_fw.us = 0; s_fw.longest_us = 0;
+    pb_fw.slept = 0; pb_fw.us = 0; pb_fw.longest_us = 0;
     __atomic_store_n(&g_pause_us, 5000, __ATOMIC_RELEASE);
     pthread_create(&o, NULL, other, NULL);
     cpu = thread_cpu_s();
@@ -176,20 +176,20 @@ int main(int argc, char **argv)
            "its fence (half of them), %.0f us at worst; another guest thread got the lock "
            "%lu times; report: %lu asleep, the longest %.1f ms\n",
            100.0 * cpu / waited, late[100] * 1e6, late[199] * 1e6, g_other_ran,
-           s_fw.slept, s_fw.longest_us / 1000.0);
+           pb_fw.slept, pb_fw.longest_us / 1000.0);
     if (cpu > waited * 0.1) fail("the game thread spun while it waited");
     if (late[100] > 0.0003) fail("half the waits woken more than 0.3 ms after their fence");
     if (g_other_ran < 200) fail("no other guest thread got the lock while the game waited");
-    if (s_fw.slept != 200 || s_fw.longest_us < 4000) fail("the report's counts are wrong");
+    if (pb_fw.slept != 200 || pb_fw.longest_us < 4000) fail("the report's counts are wrong");
 
     {
         KIRQL was = t_irql;
         t_irql = DISPATCH_LEVEL;
         if (nv2a_pb_wait_fence(WORD, top + 2, top + 2)) fail("waited at raised IRQL");
         t_irql = was;
-        s_fw.busy = 1;
+        pb_fw.busy = 1;
         if (nv2a_pb_wait_fence(WORD, top + 2, top + 2)) fail("waited while another thread waits");
-        s_fw.busy = 0;
+        pb_fw.busy = 0;
         printf("at raised IRQL, and while another thread waits: declines\n");
     }
     printf("fence_wait: all cases pass\n");

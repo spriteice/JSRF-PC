@@ -319,7 +319,7 @@ int xbox_guest_lock_idle_takes_lock(void)
 {
     return sw_int(SW_RECOMP_LOCK_IDLE) != 0;   /* on unless =0 */
 }
-RECOMP_TLS int t_guest_holds;
+RECOMP_TLS int kernel_sched_guest_holds;
 static RECOMP_TLS int t_guest_idle;
 static RECOMP_TLS long long t_guest_since;
 
@@ -338,7 +338,7 @@ void xbox_guest_lock_acquire(void)
      * the game's code comes through here, with the lock on or off and at any
      * priority (kernel_float.c). */
     xbox_float_modes_enter();
-    if (!guest_lock_on() || t_guest_holds) return;
+    if (!guest_lock_on() || kernel_sched_guest_holds) return;
     /* Idle-priority threads run outside the lock (see above). The priority
      * may have been set by another thread through a handle, so ask the
      * thread object rather than relying on a flag set by the thread itself.
@@ -412,7 +412,7 @@ void xbox_guest_lock_acquire(void)
               g_lock_idle_takes++;
           }
       } }
-    t_guest_holds = 1;
+    kernel_sched_guest_holds = 1;
     t_guest_since = (long long)GetTickCount64();
     g_lock_owner = GetCurrentThreadId();
     g_lock_owner_edge = 0;
@@ -607,13 +607,13 @@ DWORD WINAPI kernel_report_thread(LPVOID unused)
 }
 void xbox_guest_lock_release(void)
 {
-    if (!guest_lock_on() || !t_guest_holds) return;
+    if (!guest_lock_on() || !kernel_sched_guest_holds) return;
     if (lock_watch()) {
         g_lock_hold_ms[lock_slot()] +=
             (long long)GetTickCount64() - t_guest_since;
         g_lock_freed_us = host_info_us();
     }
-    t_guest_holds = 0;
+    kernel_sched_guest_holds = 0;
     g_lock_owner = 0;
     LeaveCriticalSection(&g_guest_lock);
 }
@@ -717,7 +717,7 @@ static void guest_lock_hand_over(int even_if_none_queued,
 void guest_lock_hand_over_to_resumed(void)
 {
     extern unsigned char xbox_KeCurrentIrql(void);
-    if (!t_guest_holds || t_in_callback || xbox_KeCurrentIrql() >= DISPATCH_LEVEL)
+    if (!kernel_sched_guest_holds || t_in_callback || xbox_KeCurrentIrql() >= DISPATCH_LEVEL)
         return;
     guest_lock_hand_over(1, &g_resume_handoffs, &g_resume_handoff_timeouts);
 }
@@ -753,12 +753,12 @@ void xbox_guest_lock_yield_now(void)
      * that serialises guest execution would stop every other guest thread
      * with it. */
     if (xbox_thread_suspend_pending()) {
-        int held = t_guest_holds;
+        int held = kernel_sched_guest_holds;
         if (held) xbox_guest_lock_release();
         xbox_thread_suspend_checkpoint();
         if (held) xbox_guest_lock_acquire();
     }
-    if (!t_guest_holds) return;
+    if (!kernel_sched_guest_holds) return;
     /* The slice runs from when this thread took the lock over from another,
      * or last offered it -- not from its latest retake. A thread that drops
      * the lock around a kernel call which returns at once takes it straight
@@ -824,7 +824,7 @@ void xbox_GuestCpuPreempt(uint32_t va)
     extern unsigned g_recomp_tick;
     extern unsigned char xbox_KeCurrentIrql(void);
     extern int mcpx_apu_irq_pending_global(void) __attribute__((weak));
-    if (!t_guest_holds || t_in_callback) return;
+    if (!kernel_sched_guest_holds || t_in_callback) return;
     g_lock_owner_edge = va;
     if ((++g_recomp_tick & 0xFFu) != 0u) return;
     g_lock_owner_irql = xbox_KeCurrentIrql();
@@ -854,7 +854,7 @@ void xbox_GuestCpuPreempt(uint32_t va)
  */
 int xbox_guest_lock_drop(void)
 {
-    if (!t_guest_holds) return 0;
+    if (!kernel_sched_guest_holds) return 0;
     xbox_guest_lock_release();
     return 1;
 }
@@ -869,9 +869,9 @@ void xbox_guest_lock_retake(int held)
  * running the title's code without one. */
 int xbox_guest_lock_take(void)
 {
-    if (t_guest_holds) return 0;
+    if (kernel_sched_guest_holds) return 0;
     xbox_guest_lock_acquire();
-    return t_guest_holds;
+    return kernel_sched_guest_holds;
 }
 void xbox_guest_lock_mark_idle(void)
 {
@@ -1185,11 +1185,11 @@ int kernel_call_blocks(ULONG ordinal)
 #define KTHREAD_SLOTS 32
 static KThreadState g_kthreads[KTHREAD_SLOTS];
 static volatile long g_kthread_n;
-RECOMP_TLS KThreadState *t_kthread;
+RECOMP_TLS KThreadState *kernel_sched_kthread;
 
 uint32_t gcs_caller(void)
 {
-    return t_kthread ? t_kthread->caller : 0u;
+    return kernel_sched_kthread ? kernel_sched_kthread->caller : 0u;
 }
 /* The same, for the heap's [MMTRACE] lines (xbox_heap.c). */
 uint32_t kernel_guest_caller(void)
@@ -1200,16 +1200,16 @@ uint32_t kernel_guest_caller(void)
 /* Taken at once, as threads starting take theirs without the guest lock. */
 KThreadState *kthread_slot(void)
 {
-    if (!t_kthread) {
+    if (!kernel_sched_kthread) {
         long i = __atomic_fetch_add(&g_kthread_n, 1, __ATOMIC_ACQ_REL);
         if (i < KTHREAD_SLOTS) {
             g_kthreads[i].tid = (unsigned long long)(uintptr_t)GetCurrentThreadId();
-            t_kthread = &g_kthreads[i];
+            kernel_sched_kthread = &g_kthreads[i];
         } else {
-            t_kthread = &g_kthreads[KTHREAD_SLOTS - 1];
+            kernel_sched_kthread = &g_kthreads[KTHREAD_SLOTS - 1];
         }
     }
-    return t_kthread;
+    return kernel_sched_kthread;
 }
 
 /* A thread the bridge has spawned, as it starts: in the report as starting
@@ -1341,7 +1341,7 @@ void kthread_report(void)
          * this the reader has to guess which, and the last kernel call that
          * thread made is the likeliest source of a pointer it should not
          * have been given. */
-        const char *mark = (k == t_kthread) ? "->" : "  ";
+        const char *mark = (k == kernel_sched_kthread) ? "->" : "  ";
         /* A thread spawned and not yet at its first kernel call. One stuck
          * there (known bug 49: stopped inside its TIB's allocation) used to
          * be missing from this list, and only a log of a good start beside
@@ -1502,7 +1502,7 @@ void kernel_call_unlocked(ULONG ordinal, uint32_t caller)
  * interrupt, DPC or synchronize routine, which those three never do. */
 #define KERNEL_CALL_WAIT_UNKNOWN (-1)
 static RECOMP_TLS int t_call_wait = KERNEL_CALL_WAIT_UNKNOWN;
-RECOMP_TLS int t_guest_thread;
+RECOMP_TLS int kernel_sched_guest_thread;
 /* The call that last gave the lock up, until a guest thread takes the lock
  * over or the caller has it back. Read and written only under the lock. */
 static KThreadState *g_call_given_up;
@@ -1527,7 +1527,7 @@ int xbox_kernel_call_watched(void)
 static void kernel_call_take_over(void)
 {
     KThreadState *k = g_call_given_up;
-    if (!k || !t_guest_thread || k == t_kthread)
+    if (!k || !kernel_sched_guest_thread || k == kernel_sched_kthread)
         return;
     k->lock_taker_prio = xbox_thread_guest_priority(GetCurrentThread());
     k->lock_taken = 1;
@@ -1540,8 +1540,8 @@ static void kernel_call_take_over(void)
  * interrupt or DPC routine. */
 int kernel_call_give_up(KernelCallGiveUp *up)
 {
-    KThreadState *k = t_kthread;
-    if (!k || !t_guest_holds || t_in_callback || !lock_watch())
+    KThreadState *k = kernel_sched_kthread;
+    if (!k || !kernel_sched_guest_holds || t_in_callback || !lock_watch())
         return 0;
     up->given_up = g_call_given_up;
     up->wait = t_call_wait;
@@ -1558,9 +1558,9 @@ int kernel_call_give_up(KernelCallGiveUp *up)
  * (RECOMP_LOCK_IDLE=0), and then touches nothing shared here. */
 void kernel_call_back(ULONG ordinal, const KernelCallGiveUp *up)
 {
-    KThreadState *k = t_kthread;
+    KThreadState *k = kernel_sched_kthread;
     int untaken;
-    if (!t_guest_holds) {
+    if (!kernel_sched_guest_holds) {
         t_call_wait = up->wait;
         return;
     }

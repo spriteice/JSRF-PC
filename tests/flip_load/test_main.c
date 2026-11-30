@@ -16,14 +16,14 @@ static void draw(int slot)
 {
     S.draws++;
     S.since_present++;
-    g_surf[slot].last_draw = S.draws;
+    nv2a_gl_surf[slot].last_draw = S.draws;
 }
 
 /* do_clear: a full-surface clear ends the pass, and the frame is captured
- * (present(0)) only if something was drawn since the last one. */
+ * (nv2a_present(0)) only if something was drawn since the last one. */
 static void clear_scratch(void)
 {
-    if (S.since_present) present(0);
+    if (S.since_present) nv2a_present(0);
     S.clear_color = 0;
 }
 
@@ -31,7 +31,7 @@ static void clear_scratch(void)
 static void flip(int buf, int *was_shown, int *slot, int *was_paced)
 {
     int s0 = shown, p0 = paced;
-    S.color_offset = g_surf[buf].offset;
+    S.color_offset = nv2a_gl_surf[buf].offset;
     S.surf_format = display_fmt;
     flip_stall();
     *was_shown = shown > s0;
@@ -54,10 +54,10 @@ int main(void)
     static const uint32_t offset[] = { 0x00100000u, 0x00200000u, 0x00300000u };
     int k, was_shown, slot, was_paced;
     for (k = A; k <= SCRATCH; k++) {
-        g_surf[k].used = 1;
-        g_surf[k].offset = offset[k];
-        g_surf[k].w = 640; g_surf[k].h = 480;
-        g_surf[k].fmt = k == SCRATCH ? scratch_fmt : display_fmt;
+        nv2a_gl_surf[k].used = 1;
+        nv2a_gl_surf[k].offset = offset[k];
+        nv2a_gl_surf[k].w = 640; nv2a_gl_surf[k].h = 480;
+        nv2a_gl_surf[k].fmt = k == SCRATCH ? scratch_fmt : display_fmt;
     }
     S.clip_w = 640; S.clip_h = 480;
 

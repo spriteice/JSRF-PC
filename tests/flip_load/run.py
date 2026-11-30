@@ -35,16 +35,16 @@ head = """#include <stdint.h>
 #include <string.h>
 """ + define + """
 #define SURF_CACHE 8
-static struct { int used; uint32_t offset, w, h, fmt, last_draw; } g_surf[SURF_CACHE];
+static struct { int used; uint32_t offset, w, h, fmt, last_draw; } nv2a_gl_surf[SURF_CACHE];
 static struct { int seen_flip_stall; uint32_t color_offset, clip_w, clip_h, surf_format,
                 draws, since_present, clear_color; } S;
 static int g_present_slot = -1;
 static uint32_t g_last_flip_draws;
 static int g_flip_drawn;
 static int shown, shown_slot, paced;
-static void fliplog(const char *why) { (void)why; }
+static void nv2a_pace_fliplog(const char *why) { (void)why; }
 static void frame_pace(void) { paced++; }
-static void present(int is_frame)
+static void nv2a_present(int is_frame)
 {
     if (is_frame) { shown++; shown_slot = g_present_slot; }
     S.since_present = 0;

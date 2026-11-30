@@ -95,7 +95,7 @@ static int same(const Kept *k)
  * leave, then the run whole from the state before, and the two compared. */
 static void run(uint32_t method, uint32_t n, const char *what)
 {
-    unsigned long words = g_prof.pbk_words[PBK_INDEX], counted;
+    unsigned long words = nv2a_prof.pbk_words[PBK_INDEX], counted;
     unsigned splits = S.midbatch_splits;
     uint32_t i, had = S.idx_count, after;
     int failed = g_failed, failed_after;
@@ -106,21 +106,21 @@ static void run(uint32_t method, uint32_t n, const char *what)
     keep(&s_one_by_one);
     after = S.idx_count;
     failed_after = g_failed;
-    counted = g_prof.pbk_words[PBK_INDEX] - words;
+    counted = nv2a_prof.pbk_words[PBK_INDEX] - words;
     if (S.midbatch_splits != splits) s_split_runs++;
     if (S.idx_count + (method == M_ARRAY_ELEMENT16 ? 2 : 1) > MAX_INDICES) s_full_runs++;
 
     put_back(&s_before, &s_one_by_one);
     g_failed = failed;
-    g_prof.pbk_words[PBK_INDEX] = words;
+    nv2a_prof.pbk_words[PBK_INDEX] = words;
     nv2a_gl_indices(method, s_words, n);
     s_runs++;
     if (!same(&s_one_by_one) || g_failed != failed_after
-        || g_prof.pbk_words[PBK_INDEX] - words != counted) {
+        || nv2a_prof.pbk_words[PBK_INDEX] - words != counted) {
         if (s_fails++ < 10)
             printf("FAIL %s: %04X x%u from %u indices: one at a time %u, whole %u%s%s\n",
                    what, method, n, had, after, S.idx_count, g_failed != failed_after ? ", failed differs" : "",
-                   g_prof.pbk_words[PBK_INDEX] - words != counted ? ", counted differs" : "");
+                   nv2a_prof.pbk_words[PBK_INDEX] - words != counted ? ", counted differs" : "");
     }
 }
 

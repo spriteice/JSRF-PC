@@ -3,7 +3,7 @@
 
 #include "nv2a_gl_units.h"
 
-GlProfile g_prof;
+GlProfile nv2a_prof;
 int g_prof_on = -1;
 
 double prof_now(void)
@@ -38,7 +38,7 @@ void nv2a_pb_time_end(unsigned words)
 }
 static void card_report(void);      /* the graphics card's own clock, below */
 
-void prof_report(void)
+void nv2a_prof_report(void)
 {
     static double last;
     static GlProfile prev;
@@ -46,24 +46,24 @@ void prof_report(void)
     double now;
     if (!PROF_ON()) return;
     now = prof_now();
-    if (last == 0.0) { last = now; prev = g_prof; return; }
+    if (last == 0.0) { last = now; prev = nv2a_prof; return; }
     if (now - last < 1.0) return;
     {
         double dt = now - last;
         GlProfile d;
-        d.tex   = g_prof.tex   - prev.tex;
-        d.verts = g_prof.verts - prev.verts;
-        d.vbo   = g_prof.vbo   - prev.vbo;
-        d.unif  = g_prof.unif  - prev.unif;
-        d.draw  = g_prof.draw  - prev.draw;
-        d.state = g_prof.state - prev.state;
-        d.whole_draw = g_prof.whole_draw - prev.whole_draw;
-        d.present = g_prof.present - prev.present;
-        d.pace    = g_prof.pace    - prev.pace;
+        d.tex   = nv2a_prof.tex   - prev.tex;
+        d.verts = nv2a_prof.verts - prev.verts;
+        d.vbo   = nv2a_prof.vbo   - prev.vbo;
+        d.unif  = nv2a_prof.unif  - prev.unif;
+        d.draw  = nv2a_prof.draw  - prev.draw;
+        d.state = nv2a_prof.state - prev.state;
+        d.whole_draw = nv2a_prof.whole_draw - prev.whole_draw;
+        d.present = nv2a_prof.present - prev.present;
+        d.pace    = nv2a_prof.pace    - prev.pace;
         recomp_log(
             "[GLPROF] %.0f draws/s | tex %4.1f%%  verts %4.1f%%  vbo %4.1f%%  "
             "uniforms %4.1f%%  glDraw %4.1f%%  state %4.1f%%  (rest %4.1f%%)\n",
-            (g_prof.n_draws - prev.n_draws) / dt,
+            (nv2a_prof.n_draws - prev.n_draws) / dt,
             100 * d.tex / dt, 100 * d.verts / dt, 100 * d.vbo / dt,
             100 * d.unif / dt, 100 * d.draw / dt, 100 * d.state / dt,
             100 * (dt - d.tex - d.verts - d.vbo - d.unif - d.draw - d.state) / dt);
@@ -74,18 +74,18 @@ void prof_report(void)
             "[GLPROF]   draws in all %4.1f%% (%.1f us each, %.1f us outside the above) | "
             "present %4.1f%%  pacing %4.1f%%\n",
             100 * d.whole_draw / dt,
-            (g_prof.n_draws - prev.n_draws)
-                ? 1e6 * d.whole_draw / (g_prof.n_draws - prev.n_draws) : 0.0,
-            (g_prof.n_draws - prev.n_draws)
+            (nv2a_prof.n_draws - prev.n_draws)
+                ? 1e6 * d.whole_draw / (nv2a_prof.n_draws - prev.n_draws) : 0.0,
+            (nv2a_prof.n_draws - prev.n_draws)
                 ? 1e6 * (d.whole_draw - d.tex - d.verts - d.vbo - d.unif - d.draw - d.state)
-                  / (g_prof.n_draws - prev.n_draws) : 0.0,
+                  / (nv2a_prof.n_draws - prev.n_draws) : 0.0,
             100 * d.present / dt, 100 * d.pace / dt);
-        if (g_prof.n_step != prev.n_step) {
-            unsigned ns = g_prof.n_step - prev.n_step;
+        if (nv2a_prof.n_step != prev.n_step) {
+            unsigned ns = nv2a_prof.n_step - prev.n_step;
             double us[DRAW_STEPS];
             int s;
             for (s = 0; s < DRAW_STEPS; s++)
-                us[s] = 1e6 * (g_prof.step[s] - prev.step[s]) / ns;
+                us[s] = 1e6 * (nv2a_prof.step[s] - prev.step[s]) / ns;
             recomp_log(
                 "[GLPROF]   a draw by step, us (every %dth timed): setup %.2f  "
                 "vertices %.2f  uniforms %.2f  textures %.2f  state %.2f  "
@@ -112,7 +112,7 @@ void prof_report(void)
             "[GLPROF]   %.1f fps, %.0f passes/s, %.0f draws and %.0f "
             "triangles per frame\n",
             fps, (S.flips - prev_flips) / dt,
-            fps > 0 ? (g_prof.n_draws - prev.n_draws) / dt / fps : 0.0,
+            fps > 0 ? (nv2a_prof.n_draws - prev.n_draws) / dt / fps : 0.0,
             fps > 0 ? (double)(S.tris - prev_tris_p) / dt / fps : 0.0);
           prev_frames = S.frames; prev_flips = S.flips; prev_tris_p = S.tris; }
         recomp_log(
@@ -120,15 +120,15 @@ void prof_report(void)
             "%u constant uploads, %u program switches, %u texture uploads, "
             "%u texture lookups; %u textures held (%llu MB); %llu KB compared, "
             "%u rewritten in place\n",
-            (g_prof.vbo_bytes - prev.vbo_bytes) / 1024,
-            g_prof.unif_vec4 - prev.unif_vec4,
-            g_prof.n_const_upload - prev.n_const_upload,
-            g_prof.n_prog_switch - prev.n_prog_switch,
-            g_prof.n_tex_upload  - prev.n_tex_upload,
-            g_prof.n_tex_lookup  - prev.n_tex_lookup,
-            g_prof.tex_held, g_prof.tex_held_bytes >> 20,
-            (g_prof.tex_verified - prev.tex_verified) >> 10,
-            g_prof.n_tex_rewritten - prev.n_tex_rewritten);
+            (nv2a_prof.vbo_bytes - prev.vbo_bytes) / 1024,
+            nv2a_prof.unif_vec4 - prev.unif_vec4,
+            nv2a_prof.n_const_upload - prev.n_const_upload,
+            nv2a_prof.n_prog_switch - prev.n_prog_switch,
+            nv2a_prof.n_tex_upload  - prev.n_tex_upload,
+            nv2a_prof.n_tex_lookup  - prev.n_tex_lookup,
+            nv2a_prof.tex_held, nv2a_prof.tex_held_bytes >> 20,
+            (nv2a_prof.tex_verified - prev.tex_verified) >> 10,
+            nv2a_prof.n_tex_rewritten - prev.n_tex_rewritten);
         {
             static double prev_pb; static unsigned long prev_words;
             recomp_log(
@@ -147,15 +147,15 @@ void prof_report(void)
                   "constants", "matrices", "vertex arrays", "begin/end",
                   "vertex programs", "textures", "surfaces and clears",
                   "flips and fences", "other state" };
-              double clock = g_prof.pbk_clock - prev.pbk_clock;
+              double clock = nv2a_prof.pbk_clock - prev.pbk_clock;
               double rest = (g_pb_time - prev_pb) - d.whole_draw - d.present - d.pace
                           - clock;
               int k;
               recomp_log("[GLPROF]   the walk outside the draws by method, "
                       "%% of wall time (K words/s, ns each):");
               for (k = 0; k < PB_KINDS; k++) {
-                  double t = g_prof.pbk_t[k] - prev.pbk_t[k];
-                  unsigned long n = g_prof.pbk_words[k] - prev.pbk_words[k];
+                  double t = nv2a_prof.pbk_t[k] - prev.pbk_t[k];
+                  unsigned long n = nv2a_prof.pbk_words[k] - prev.pbk_words[k];
                   rest -= t;
                   if (n) recomp_log(" %s %.1f%% (%lu, %.1f)", name[k],
                                  100 * t / dt, n / 1000, 1e9 * t / n);
@@ -165,7 +165,7 @@ void prof_report(void)
             prev_pb = g_pb_time; prev_words = g_pb_words;
         }
         card_report();
-        last = now; prev = g_prof;
+        last = now; prev = nv2a_prof;
     }
 }
 

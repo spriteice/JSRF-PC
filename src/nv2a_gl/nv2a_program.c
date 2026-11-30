@@ -65,10 +65,10 @@ static uint32_t build_program(const char *vsrc, const char *fsrc, const char *wh
     { double t0 = mono_now(), dt;
       prog = G->prog_new(v2 ? v2 : vsrc, f2 ? f2 : fsrc, what);
       dt = mono_now() - t0;
-      g_hf.compiles++; g_hf.compile_s += dt;
-      if (dt > g_hf.compile_worst) g_hf.compile_worst = dt;
-      g_ht.compiles++; g_ht.compile_s += dt;
-      if (dt > g_ht.compile_worst) g_ht.compile_worst = dt; }
+      nv2a_gl_hf.compiles++; nv2a_gl_hf.compile_s += dt;
+      if (dt > nv2a_gl_hf.compile_worst) nv2a_gl_hf.compile_worst = dt;
+      nv2a_gl_ht.compiles++; nv2a_gl_ht.compile_s += dt;
+      if (dt > nv2a_gl_ht.compile_worst) nv2a_gl_ht.compile_worst = dt; }
     free(v2); free(f2);
     return prog;
 }
@@ -177,7 +177,7 @@ uint32_t psh_hash(void)
     nv2a_psh_key(&key, &S.psh);
     if (!valid || memcmp(&last, &key, sizeof last)) {
         memcpy(&last, &key, sizeof last);
-        h = fnv(&key, sizeof key);
+        h = nv2a_gl_fnv(&key, sizeof key);
         valid = 1;
     }
     return h;
@@ -190,13 +190,13 @@ void psh_consts_send(int slot)
 {
     uint32_t w[NV2A_PSH_NCONSTS];
     float v[NV2A_PSH_NCONSTS * 4];
-    if (!uses(slot, NV2A_U_PSHC)) return;
+    if (!nv2a_gl_uses(slot, NV2A_U_PSHC)) return;
     nv2a_psh_const_words(w, &S.psh);
-    if (g_last.psh_ok && !memcmp(w, g_last.psh_c, sizeof w)) return;
+    if (nv2a_gl_last.psh_ok && !memcmp(w, nv2a_gl_last.psh_c, sizeof w)) return;
     nv2a_psh_const_values(v, w);
     G->uniform_f(NV2A_U_PSHC, v, NV2A_PSH_NCONSTS);
-    memcpy(g_last.psh_c, w, sizeof w);
-    g_last.psh_ok = 1;
+    memcpy(nv2a_gl_last.psh_c, w, sizeof w);
+    nv2a_gl_last.psh_ok = 1;
 }
 
 /* Which inputs a fixed-function batch actually has.
@@ -342,7 +342,7 @@ static int ff_program_for_current(void)
      * a translated program's microcode hash, and the two are not
      * interchangeable. */
     hash = 0xF1EDF1EDu;   /* a namespace of its own */
-    hash = hash * FNV32_PRIME + fnv(&f, sizeof f);
+    hash = hash * FNV32_PRIME + nv2a_gl_fnv(&f, sizeof f);
     hash = hash * FNV32_PRIME + psh_hash();
     { int hit = pcache_find(hash);
       if (hit >= 0) return hit; }
@@ -370,21 +370,21 @@ static int ff_program_for_current(void)
     free(fsrc);
     if (!prog) { S.shader_fails++; return -1; }
     sc_state_note(SC_FIXED, &f, sizeof f);
-    if (g_pcache[slot].used && g_pcache[slot].prog) G->prog_free(g_pcache[slot].prog);
-    free(g_pcache[slot].dis);
-    memset(&g_pcache[slot], 0, sizeof g_pcache[slot]);
-    g_pcache[slot].used = 1;
-    g_pcache[slot].hash = hash;
-    g_pcache[slot].last_draw = S.draws;
-    g_pcache[slot].prog = prog;
-    g_pcache[slot].inputs = f.inputs_read;
+    if (nv2a_gl_pcache[slot].used && nv2a_gl_pcache[slot].prog) G->prog_free(nv2a_gl_pcache[slot].prog);
+    free(nv2a_gl_pcache[slot].dis);
+    memset(&nv2a_gl_pcache[slot], 0, sizeof nv2a_gl_pcache[slot]);
+    nv2a_gl_pcache[slot].used = 1;
+    nv2a_gl_pcache[slot].hash = hash;
+    nv2a_gl_pcache[slot].last_draw = S.draws;
+    nv2a_gl_pcache[slot].prog = prog;
+    nv2a_gl_pcache[slot].inputs = f.inputs_read;
     /* A stage whose coordinates any texgen makes: not the vertex's own. */
     { int s, c;
       for (s = 0; s < 4; s++)
           for (c = 0; c < 4; c++)
               if (f.texgen[s][c] != NV2A_TEXGEN_OFF)
-                  g_pcache[slot].tex_made |= (uint8_t)(1u << s); }
-    g_pcache[slot].dis = (dump_slot() >= 0 || dump_big() > 0)
+                  nv2a_gl_pcache[slot].tex_made |= (uint8_t)(1u << s); }
+    nv2a_gl_pcache[slot].dis = (dump_slot() >= 0 || dump_big() > 0)
                        ? strdup("  (fixed-function transform, no microcode)\n")
                        : NULL;
     S.prog_switches++;
@@ -449,7 +449,7 @@ int program_for_current(void)
            * before one has been uploaded -- and compiling it wastes a slot
            * and a shader. */
           m_ok = len > 0 && (vp.outputs_written & 1u);
-          m_hash = m_ok ? fnv(S.prog + start * 4, (size_t)len * 16) : 0;
+          m_hash = m_ok ? nv2a_gl_fnv(S.prog + start * 4, (size_t)len * 16) : 0;
           decoded = 1;
       }
       if (!m_ok) { S.skipped_no_prog++; return -1; }
@@ -489,8 +489,8 @@ int program_for_current(void)
     }
     if (dump_slot() >= 0 || dump_big() > 0) {
         char dis[16384];
-        free(g_pcache[slot].dis);
-        g_pcache[slot].dis = nv2a_vsh_disasm(&vp, dis, sizeof dis)
+        free(nv2a_gl_pcache[slot].dis);
+        nv2a_gl_pcache[slot].dis = nv2a_vsh_disasm(&vp, dis, sizeof dis)
                            ? strdup(dis) : NULL;
     }
     if (sw_given(SW_RECOMP_GL_DUMP_VSH) || (dump_slot() >= 0 && slot == dump_slot())) {
@@ -548,15 +548,15 @@ int program_for_current(void)
     if (!prog) { S.shader_fails++; return -1; }
     sc_state_note(SC_PROGRAM, S.prog + start * 4, (uint32_t)len * 16);
 
-    if (g_pcache[slot].used && g_pcache[slot].prog)
-        G->prog_free(g_pcache[slot].prog);
-    g_pcache[slot].used   = 1;
-    g_pcache[slot].hash   = hash;
-    g_pcache[slot].last_draw = S.draws;
-    g_pcache[slot].prog   = prog;
-    g_pcache[slot].csync  = 0;     /* a new program has no constants yet */
-    g_pcache[slot].inputs = vp.inputs_read;
-    g_pcache[slot].tex_made = nv2a_vsh_tex_made(&vp);
+    if (nv2a_gl_pcache[slot].used && nv2a_gl_pcache[slot].prog)
+        G->prog_free(nv2a_gl_pcache[slot].prog);
+    nv2a_gl_pcache[slot].used   = 1;
+    nv2a_gl_pcache[slot].hash   = hash;
+    nv2a_gl_pcache[slot].last_draw = S.draws;
+    nv2a_gl_pcache[slot].prog   = prog;
+    nv2a_gl_pcache[slot].csync  = 0;     /* a new program has no constants yet */
+    nv2a_gl_pcache[slot].inputs = vp.inputs_read;
+    nv2a_gl_pcache[slot].tex_made = nv2a_vsh_tex_made(&vp);
     /* Which input feeds the address register.
      *
      * The bone index is not always in the same place. One family of this
@@ -568,9 +568,9 @@ int program_for_current(void)
      * temporary, find the instruction that last wrote it and take the input
      * IT read. One level is enough for every program here -- they all spell
      * it "multiply the input by a scale, then ARL". */
-    { int q; g_pcache[slot].uses_a0 = 0; g_pcache[slot].a0_input = 0xFF;
+    { int q; nv2a_gl_pcache[slot].uses_a0 = 0; nv2a_gl_pcache[slot].a0_input = 0xFF;
       for (q = 0; q < vp.length; q++)
-          if (vp.insns[q].rel_addr) { g_pcache[slot].uses_a0 = 1; break; }
+          if (vp.insns[q].rel_addr) { nv2a_gl_pcache[slot].uses_a0 = 1; break; }
       for (q = 0; q < vp.length; q++) {
           const Nv2aVshInsn *in = &vp.insns[q];
           if (in->mac != NV2A_MAC_ARL) continue;
@@ -581,7 +581,7 @@ int program_for_current(void)
            * every time, which named the position attribute as the bone index
            * and made the position of every vertex look like a wild index. */
           if (in->src[0].type == NV2A_PARAM_V) {
-              g_pcache[slot].a0_input = in->input_index;
+              nv2a_gl_pcache[slot].a0_input = in->input_index;
           } else if (in->src[0].type == NV2A_PARAM_R) {
               int r = in->src[0].index, k, j;
               for (k = (int)q - 1; k >= 0; k--) {
@@ -589,7 +589,7 @@ int program_for_current(void)
                       continue;
                   for (j = 0; j < 3; j++)
                       if (vp.insns[k].src[j].type == NV2A_PARAM_V) {
-                          g_pcache[slot].a0_input = vp.insns[k].input_index;
+                          nv2a_gl_pcache[slot].a0_input = vp.insns[k].input_index;
                           break;
                       }
                   break;
@@ -598,7 +598,7 @@ int program_for_current(void)
           break;
       } }
     S.prog_switches++;
-    if (verbose())
+    if (nv2a_gl_verbose())
         recomp_log("  [GL] compiled vertex program %08X (%d slots, "
                 "inputs %04X)\n", hash, len, vp.inputs_read);
     return slot;

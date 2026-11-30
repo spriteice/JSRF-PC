@@ -535,7 +535,7 @@ static void fence_mirrors_tick(void)
     }
 }
 
-int s_nv2a_trace = 0;
+int nv2a_device_trace = 0;
 
 /* The display framebuffer, as reported by AvSetDisplayMode. Checksummed once a
  * second so a run can answer the only question that matters before building a
@@ -575,7 +575,7 @@ static void framebuffer_probe_tick(void)
     uint32_t sum = 0, nonzero = 0, i, n;
     const uint32_t *p;
 
-    if (!s_nv2a_trace || !s_fb_va || !s_fb_pitch)
+    if (!nv2a_device_trace || !s_fb_va || !s_fb_pitch)
         return;
     if (last_ms && (now - last_ms) < 1000)
         return;
@@ -624,7 +624,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                 (volatile uint32_t *)((char *)regs + NV2A_USER_DMA_GET);
             /* With the queue on and the pushbuffer walked, the walk below
              * sets GET, once it has read up to it. */
-            if (*get != *put && !(nv2a_queue_on() && s_nv2a_trace)) {
+            if (*get != *put && !(nv2a_queue_on() && nv2a_device_trace)) {
                 *get = *put;
             }
         }
@@ -640,7 +640,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
          * screen. Nothing here scans out, so this is the one place that says
          * whether the guest is producing an image at all -- and where it is.
          * Gated, because it is a bring-up question, not a runtime one. */
-        if (s_nv2a_trace) {
+        if (nv2a_device_trace) {
             /* Is the title submitting GPU work at all? PUT is where the
              * title's pushbuffer writer has got to; if it never moves, nothing
              * is being drawn and the missing piece is upstream of the GPU. */
@@ -741,7 +741,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                 }
             }
         }
-        if (s_nv2a_trace) {
+        if (nv2a_device_trace) {
             static uint32_t last_start = 0xFFFFFFFFu;
             uint32_t start = *(volatile uint32_t *)((char *)regs + 0x600800);
             if (start != last_start) {

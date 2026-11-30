@@ -5,18 +5,18 @@
 
 void ring_dump(void)
 {
-    uint32_t i, n = g_ring_n < DRAW_RING ? g_ring_n : DRAW_RING;
+    uint32_t i, n = nv2a_gl_ring_n < DRAW_RING ? nv2a_gl_ring_n : DRAW_RING;
     recomp_log("  [GL] last %u draws of the frame (oldest first):\n", n);
     for (i = 0; i < n; i++) {
-        uint32_t k = (g_ring_n - n + i) % DRAW_RING;
+        uint32_t k = (nv2a_gl_ring_n - n + i) % DRAW_RING;
         recomp_log("    #%-8u %4u verts prim %u  tex %08X %ux%u  "
                 "%u stage(s)  blend %d %04X/%04X  depth %d/%d  atest %d  "
                 "v0 x %.0f..%.0f y %.0f..%.0f\n",
-                g_ring[k].draw, g_ring[k].verts, g_ring[k].prim,
-                g_ring[k].tex0_off, g_ring[k].tex0_w, g_ring[k].tex0_h,
-                g_ring[k].stages, g_ring[k].blend, g_ring[k].src, g_ring[k].dst,
-                g_ring[k].depth_test, g_ring[k].depth_mask, g_ring[k].alpha_test,
-                g_ring[k].minx, g_ring[k].maxx, g_ring[k].miny, g_ring[k].maxy);
+                nv2a_gl_ring[k].draw, nv2a_gl_ring[k].verts, nv2a_gl_ring[k].prim,
+                nv2a_gl_ring[k].tex0_off, nv2a_gl_ring[k].tex0_w, nv2a_gl_ring[k].tex0_h,
+                nv2a_gl_ring[k].stages, nv2a_gl_ring[k].blend, nv2a_gl_ring[k].src, nv2a_gl_ring[k].dst,
+                nv2a_gl_ring[k].depth_test, nv2a_gl_ring[k].depth_mask, nv2a_gl_ring[k].alpha_test,
+                nv2a_gl_ring[k].minx, nv2a_gl_ring[k].maxx, nv2a_gl_ring[k].miny, nv2a_gl_ring[k].maxy);
     }
 }
 
@@ -104,7 +104,7 @@ void dump_fbo(uint32_t rt, const char *prefix, int *counter, int limit)
     uint32_t need, nz = 0, i;
     char nm[128];
     uint32_t pw, ph;
-    if (!g_ready || !g_fbo_w || !g_fbo_h || *counter >= limit) return;
+    if (!nv2a_gl_ready || !g_fbo_w || !g_fbo_h || *counter >= limit) return;
     pw = g_fbo_pw ? g_fbo_pw : g_fbo_w;
     ph = g_fbo_ph ? g_fbo_ph : g_fbo_h;
     need = pw * ph * 4;

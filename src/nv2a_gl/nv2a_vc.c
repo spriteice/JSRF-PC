@@ -92,7 +92,7 @@ static uint32_t vtx_bytes(const VtxLive *l)
 #define VC_NSEEN   8192        /* the second-sighting filter: a power of two */
 
 
-VcEntry  *g_vc;
+VcEntry  *nv2a_vc;
 static int32_t   g_vc_bucket[VC_NHASH];
 static int32_t   g_vc_newest = -1, g_vc_oldest = -1, g_vc_free = -1;
 static int       g_vc_n;
@@ -213,13 +213,13 @@ int vc_on(void)
     if (g_vc_on && !v && (why = vc_debug_switch()) != NULL) g_vc_on = 0;
     g_vc_budget = (uint64_t)(mb && atoi(mb) > 0 ? atoi(mb) : 128) << 20;
     if (g_vc_on) {
-        g_vc = (VcEntry *)calloc(VC_MAX, sizeof *g_vc);
-        g_vc_stream = g_vc ? G->vbuf_new(1) : 0;
-        if (!g_vc || !g_vc_stream) { free(g_vc); g_vc = NULL; g_vc_on = 0; }
+        nv2a_vc = (VcEntry *)calloc(VC_MAX, sizeof *nv2a_vc);
+        g_vc_stream = nv2a_vc ? G->vbuf_new(1) : 0;
+        if (!nv2a_vc || !g_vc_stream) { free(nv2a_vc); nv2a_vc = NULL; g_vc_on = 0; }
     }
     if (g_vc_on) {
         for (i = 0; i < VC_NHASH; i++) g_vc_bucket[i] = -1;
-        for (i = 0; i < VC_MAX; i++) g_vc[i].next = i + 1 < VC_MAX ? i + 1 : -1;
+        for (i = 0; i < VC_MAX; i++) nv2a_vc[i].next = i + 1 < VC_MAX ? i + 1 : -1;
         g_vc_free = 0;
     }
     if (g_vc_on)
@@ -236,23 +236,23 @@ int vc_on(void)
 static int32_t vc_find(uint64_t key)
 {
     int32_t e = g_vc_bucket[key & (VC_NHASH - 1)];
-    while (e >= 0 && g_vc[e].key != key) e = g_vc[e].next;
+    while (e >= 0 && nv2a_vc[e].key != key) e = nv2a_vc[e].next;
     return e;
 }
 
 static void vc_unlink(int32_t e)
 {
-    if (g_vc[e].newer >= 0) g_vc[g_vc[e].newer].older = g_vc[e].older;
-    else g_vc_newest = g_vc[e].older;
-    if (g_vc[e].older >= 0) g_vc[g_vc[e].older].newer = g_vc[e].newer;
-    else g_vc_oldest = g_vc[e].newer;
+    if (nv2a_vc[e].newer >= 0) nv2a_vc[nv2a_vc[e].newer].older = nv2a_vc[e].older;
+    else g_vc_newest = nv2a_vc[e].older;
+    if (nv2a_vc[e].older >= 0) nv2a_vc[nv2a_vc[e].older].newer = nv2a_vc[e].newer;
+    else g_vc_oldest = nv2a_vc[e].newer;
 }
 
 static void vc_link_newest(int32_t e)
 {
-    g_vc[e].newer = -1;
-    g_vc[e].older = g_vc_newest;
-    if (g_vc_newest >= 0) g_vc[g_vc_newest].newer = e;
+    nv2a_vc[e].newer = -1;
+    nv2a_vc[e].older = g_vc_newest;
+    if (g_vc_newest >= 0) nv2a_vc[g_vc_newest].newer = e;
     g_vc_newest = e;
     if (g_vc_oldest < 0) g_vc_oldest = e;
 }
@@ -260,7 +260,7 @@ static void vc_link_newest(int32_t e)
 static void vc_touch(int32_t e)
 {
     if (g_vc_newest != e) { vc_unlink(e); vc_link_newest(e); }
-    g_vc[e].last_frame = S.frames;
+    nv2a_vc[e].last_frame = S.frames;
 }
 
 /*
@@ -308,16 +308,16 @@ static void vc_verify(const VtxLive *live, int nlive, uint32_t stride_floats,
  * are done, so this is safe at any point in a frame. */
 static void vc_evict(int32_t e)
 {
-    int32_t *pp = &g_vc_bucket[g_vc[e].key & (VC_NHASH - 1)];
-    while (*pp >= 0 && *pp != e) pp = &g_vc[*pp].next;
-    if (*pp == e) *pp = g_vc[e].next;
+    int32_t *pp = &g_vc_bucket[nv2a_vc[e].key & (VC_NHASH - 1)];
+    while (*pp >= 0 && *pp != e) pp = &nv2a_vc[*pp].next;
+    if (*pp == e) *pp = nv2a_vc[e].next;
     vc_unlink(e);
-    G->vbuf_free(g_vc[e].vb);
-    free(g_vc[e].shadow);
-    g_vc[e].shadow = NULL;
-    g_vc_held -= g_vc[e].bytes;
-    g_vc[e].used = 0;
-    g_vc[e].next = g_vc_free;
+    G->vbuf_free(nv2a_vc[e].vb);
+    free(nv2a_vc[e].shadow);
+    nv2a_vc[e].shadow = NULL;
+    g_vc_held -= nv2a_vc[e].bytes;
+    nv2a_vc[e].used = 0;
+    nv2a_vc[e].next = g_vc_free;
     g_vc_free = e;
     g_vc_n--;
     g_vc_st.evicted++;
@@ -333,16 +333,16 @@ static int32_t vc_insert(uint64_t key, uint64_t content, uint32_t bytes)
     vb = G->vbuf_new(0);
     if (!vb) return -1;
     e = g_vc_free;
-    g_vc_free = g_vc[e].next;
-    g_vc[e].key = key;
-    g_vc[e].content = content;
-    g_vc[e].vb = vb;
-    g_vc[e].bytes = bytes;
-    g_vc[e].used = 1;
-    g_vc[e].next = g_vc_bucket[key & (VC_NHASH - 1)];
+    g_vc_free = nv2a_vc[e].next;
+    nv2a_vc[e].key = key;
+    nv2a_vc[e].content = content;
+    nv2a_vc[e].vb = vb;
+    nv2a_vc[e].bytes = bytes;
+    nv2a_vc[e].used = 1;
+    nv2a_vc[e].next = g_vc_bucket[key & (VC_NHASH - 1)];
     g_vc_bucket[key & (VC_NHASH - 1)] = e;
     vc_link_newest(e);
-    g_vc[e].last_frame = S.frames;
+    nv2a_vc[e].last_frame = S.frames;
     g_vc_n++;
     g_vc_held += bytes;
     return e;
@@ -451,14 +451,14 @@ uint32_t vc_prepare(const VtxLive *live, int nlive, uint32_t stride_floats,
     e = vc_find(key);
     vbytes = nuniq * stride_floats * (uint32_t)sizeof(float);
     ibytes = seq ? 0 : out_n * (i32 ? 4u : 2u);
-    if (e >= 0 && g_vc[e].content == content) {
+    if (e >= 0 && nv2a_vc[e].content == content) {
         vc_touch(e);
         g_vc_st.hit++;
-        if (g_vc[e].shadow)
-            vc_verify(live, nlive, stride_floats, fan, out_n, g_vc[e].shadow,
+        if (nv2a_vc[e].shadow)
+            vc_verify(live, nlive, stride_floats, fan, out_n, nv2a_vc[e].shadow,
                       vbytes, seq, i32, "found");
         *idx32 = i32; *seq_out = seq;
-        return g_vc[e].vb;
+        return nv2a_vc[e].vb;
     }
 
     need = (size_t)vbytes + ibytes;
@@ -474,16 +474,16 @@ uint32_t vc_prepare(const VtxLive *live, int nlive, uint32_t stride_floats,
 
     if (e >= 0) {
         /* Rewritten since it was kept: the same buffer, new vertices. */
-        vb = g_vc[e].vb;
-        g_vc[e].content = content;
+        vb = nv2a_vc[e].vb;
+        nv2a_vc[e].content = content;
         vc_touch(e);
         g_vc_st.changed++;
         { PROF_T0(); G->vbuf_fill(vb, (const float *)g_vc_buf, vbytes, NULL, 0); PROF_ADD(vbo); }
         g_vc_st.uploaded += vbytes;
-        g_prof.vbo_bytes += vbytes;
-        if (g_vc[e].shadow) {
-            memcpy(g_vc[e].shadow, g_vc_buf, vbytes);
-            vc_verify(live, nlive, stride_floats, fan, out_n, g_vc[e].shadow,
+        nv2a_prof.vbo_bytes += vbytes;
+        if (nv2a_vc[e].shadow) {
+            memcpy(nv2a_vc[e].shadow, g_vc_buf, vbytes);
+            vc_verify(live, nlive, stride_floats, fan, out_n, nv2a_vc[e].shadow,
                       vbytes, seq, i32, "rewritten");
         }
         *idx32 = i32; *seq_out = seq;
@@ -495,10 +495,10 @@ uint32_t vc_prepare(const VtxLive *live, int nlive, uint32_t stride_floats,
     { uint32_t slot = (uint32_t)(key >> 20) & (VC_NSEEN - 1);
       if (g_vc_seen[slot] == key
           && (e = vc_insert(key, content, vbytes + ibytes)) >= 0) {
-          vb = g_vc[e].vb;
+          vb = nv2a_vc[e].vb;
           g_vc_st.kept++;
-          if (vc_verify_on() && (g_vc[e].shadow = (uint8_t *)malloc(need)) != NULL)
-              memcpy(g_vc[e].shadow, g_vc_buf, need);
+          if (vc_verify_on() && (nv2a_vc[e].shadow = (uint8_t *)malloc(need)) != NULL)
+              memcpy(nv2a_vc[e].shadow, g_vc_buf, need);
       } else {
           g_vc_seen[slot] = key;
           vb = g_vc_stream;
@@ -509,14 +509,14 @@ uint32_t vc_prepare(const VtxLive *live, int nlive, uint32_t stride_floats,
                    seq ? NULL : g_vc_buf + vbytes, ibytes);
       PROF_ADD(vbo); }
     g_vc_st.uploaded += (unsigned long long)vbytes + ibytes;
-    g_prof.vbo_bytes += (unsigned long)vbytes + ibytes;
+    nv2a_prof.vbo_bytes += (unsigned long)vbytes + ibytes;
     *idx32 = i32; *seq_out = seq;
     return vb;
 }
 
 void vc_report(const char *when)
 {
-    if (!g_vc) return;
+    if (!nv2a_vc) return;
     recomp_log("  [GL] vertex cache%s: %d kept (%llu KB); draws %lu found, "
             "%lu found rewritten, %lu newly kept, %lu one-off, %lu the old way; "
             "%lu let go; %llu K vertices converted, %llu KB hashed, %llu KB sent\n",

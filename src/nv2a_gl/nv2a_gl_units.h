@@ -344,10 +344,10 @@ void vc_report(const char *when);
 #define PROF_ON() (g_prof_on < 0 \
         ? (g_prof_on = sw_given(SW_RECOMP_GL_PROFILE)) : g_prof_on)
 #define PROF_T0() double _t0 = PROF_ON() ? prof_now() : 0.0
-#define PROF_ADD(field) do { if (PROF_ON()) g_prof.field += prof_now() - _t0; } while (0)
+#define PROF_ADD(field) do { if (PROF_ON()) nv2a_prof.field += prof_now() - _t0; } while (0)
 
 #define PROF_STEP(s) do { if (g_step_on) { double t_ = prof_now();      \
-        g_prof.step[s] += t_ - g_step_t; g_step_t = t_; g_step_cur = (s) + 1; } } while (0)
+        nv2a_prof.step[s] += t_ - g_step_t; g_step_t = t_; g_step_cur = (s) + 1; } } while (0)
 
 /* Widescreen, below: the window opens in its shape, and the frame's raster
  * follows it. */
@@ -778,15 +778,15 @@ struct Nv2aVcStats {
     unsigned long long hashed, converted, uploaded;
 };
 
-void present(int is_frame);
+void nv2a_present(int is_frame);
 /* RECOMP_GL_FLIPLOG=<n>: what each present is actually for.
  *
- * present() runs at the end of a render pass, not at the end of a displayed
- * frame -- a title that builds shadows, reflections and a UI layer into
- * separate targets ends several passes per frame, and each one looked like a
- * flip. That is why capping the frame rate stretched this title's boot by six
- * times: the cap was counting passes. This says which is which. */
-void fliplog(const char *why);
+ * nv2a_present() runs at the end of a render pass, not at the end of a
+ * displayed frame -- a title that builds shadows, reflections and a UI layer
+ * into separate targets ends several passes per frame, and each one looked
+ * like a flip. That is why capping the frame rate stretched this title's
+ * boot by six times: the cap was counting passes. This says which is which. */
+void nv2a_pace_fliplog(const char *why);
 
 /*
  * Frame pacing.
@@ -826,32 +826,32 @@ extern uint32_t xbox_ContiguousAllocatedBytes(void);
 extern uint32_t xbox_ContiguousBlockSerial(uint32_t va);
 extern struct Nv2aRegs S;
 extern int g_imm_drawing;
-extern GlProfile g_prof;
+extern GlProfile nv2a_prof;
 extern int g_prof_on;
 double prof_now(void);
 extern int g_step_on;
 extern int g_step_cur;
 extern double g_step_t;
 extern double g_probe_now;
-void prof_report(void);
-extern int g_ready;
+void nv2a_prof_report(void);
+extern int nv2a_gl_ready;
 extern const Nv2aGfx *G;
 extern int g_is_gl;
-extern int g_revz;
+extern int nv2a_gl_revz;
 unsigned nv2a_gfx_gl_fbo(uint32_t rt);
 #if defined(NV2A_GL_USE_SDL)
-extern SDL_Window *g_window;
+extern SDL_Window *nv2a_gl_window;
 extern SDL_GLContext g_sdl_ctx;
-extern Nv2aLat g_lat;
+extern Nv2aLat nv2a_gl_lat;
 uint32_t xbox_Nv2aDmaPut(void);
 #endif
-extern struct Nv2aSurf g_surf[SURF_CACHE];
+extern struct Nv2aSurf nv2a_gl_surf[SURF_CACHE];
 extern int g_dump_burst_left;
 extern int g_dump_burst_every;
 extern int g_present_slot;
 extern int g_cur_surf;
 extern uint32_t g_pass_trace_until;
-extern uint32_t g_cur_rt;
+extern uint32_t nv2a_gl_cur_rt;
 extern int g_surf_lost;
 extern uint32_t g_fbo_w;
 extern uint32_t g_fbo_h;
@@ -859,13 +859,13 @@ extern uint32_t g_slot_draws[SLOTCENSUS_MAX];
 extern int g_darkhunt_at;
 extern uint32_t g_fbo_pw;
 extern uint32_t g_fbo_ph;
-extern uint8_t *g_readback;
+extern uint8_t *nv2a_gl_readback;
 int dump_slot(void);
 long dump_big(void);
-extern struct Nv2aProgSlot g_pcache[PROG_CACHE];
-extern struct Nv2aHitchFrame g_hf;
-extern struct Nv2aHitchTotals g_ht;
-extern struct Nv2aTexMade g_tmake;
+extern struct Nv2aProgSlot nv2a_gl_pcache[PROG_CACHE];
+extern struct Nv2aHitchFrame nv2a_gl_hf;
+extern struct Nv2aHitchTotals nv2a_gl_ht;
+extern struct Nv2aTexMade nv2a_gl_tmake;
 extern volatile int g_res_want;
 uint32_t gl_lines(void);
 extern volatile int g_smaa_want;
@@ -875,13 +875,13 @@ extern int g_msaa_max;
 void smaa_take(void);
 void msaa_take(void);
 extern uint32_t g_vsh_gen;
-int uses(int slot, int id);
-void uni1f(int id, float a);
+int nv2a_gl_uses(int slot, int id);
+void nv2a_gl_uni1f(int id, float a);
 int pcache_find(uint32_t hash);
 int pcache_alloc(uint32_t hash);
-extern struct Nv2aLastSet g_last;
+extern struct Nv2aLastSet nv2a_gl_last;
 extern uint32_t g_frame_chars;
-extern struct Nv2aTexEntry g_tcache[TEX_CACHE];
+extern struct Nv2aTexEntry nv2a_gl_tcache[TEX_CACHE];
 extern volatile int g_aniso_want;
 extern int g_aniso_now;
 extern volatile int g_up_want;
@@ -904,11 +904,11 @@ const Nv2aUpClean *up_clean(uint32_t k, Nv2aUpClean *c);
 extern volatile int g_hud_tenths;
 extern volatile int g_hud_off;
 extern volatile int g_hud_held;
-int verbose(void);
+int nv2a_gl_verbose(void);
 extern int g_world_dump_pending;
-uint32_t resolve(uint32_t off);
-const uint8_t *guest(uint32_t va);
-uint32_t fnv(const void *p, size_t n);
+uint32_t nv2a_gl_resolve(uint32_t off);
+const uint8_t *nv2a_gl_guest(uint32_t va);
+uint32_t nv2a_gl_fnv(const void *p, size_t n);
 #if defined(NV2A_GL_USE_SDL)
 void sdl_cfg_path(char *buf, size_t n);
 void sdl_cfg_put(const char *key, const char *val);
@@ -949,8 +949,8 @@ void sdl_menu_up_clean(void);
 #if defined(NV2A_GL_USE_SDL)
 void sdl_fit(int sw, int sh, float shape, int ww, int wh, int *dw, int *dh);
 int sdl_present(GLuint src_fbo, int sw, int sh, float shape);
-extern volatile int g_presenter;
-extern struct Nv2aPresented g_ps;
+extern volatile int nv2a_presenter;
+extern struct Nv2aPresented nv2a_present_ps;
 void ps_line(const char *what, const uint64_t *on, uint64_t shown, uint64_t dropped);
 double pres_lock(double base, double *ref, double *refresh);
 void sdl_show(GLuint fbo, int w, int h, float shape);
@@ -999,8 +999,8 @@ void prompts_take(void);
 void prompts_copy(uint32_t k, int f);
 void up_seen(uint32_t what, uint32_t w, uint32_t h, int surface, int state);
 void up_take(void);
-extern struct Nv2aDrawRing g_ring[DRAW_RING];
-extern uint32_t g_ring_n;
+extern struct Nv2aDrawRing nv2a_gl_ring[DRAW_RING];
+extern uint32_t nv2a_gl_ring_n;
 void ring_dump(void);
 extern long g_draw_log_flip;
 void draw_log_latch(void);
@@ -1046,7 +1046,7 @@ void prompts_mark(void);
 void prompts_upright_frame_end(void);
 extern Nv2aRenderState g_draw_rs;
 void vtx_convert(const VtxLive *live, int nlive, uint32_t src_i, float *dst);
-extern VcEntry *g_vc;
+extern VcEntry *nv2a_vc;
 extern struct Nv2aVcStats g_vc_st;
 int vc_on(void);
 uint32_t vc_prepare(const VtxLive *live, int nlive, uint32_t stride_floats, uint32_t n, uint32_t fan, uint32_t out_n, int *idx32, int *seq_out);

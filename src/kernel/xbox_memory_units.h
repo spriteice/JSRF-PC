@@ -32,7 +32,7 @@ extern void *g_nv2a_memory;
 extern HANDLE g_nv2a_ack_thread;
 extern volatile LONG g_nv2a_ack_stop;
 extern void *g_mcpx_regs;
-extern int s_nv2a_trace;
+extern int nv2a_device_trace;
 void xbox_Nv2aAckStart(void);
 extern RECOMP_TLS uint32_t g_eax;
 extern RECOMP_TLS uint32_t g_esp;

@@ -966,7 +966,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
         );
         /* The pushbuffer survey rides on the same poll, so either
          * variable arms it. */
-        s_nv2a_trace = sw_given(SW_RECOMP_NV2A_TRACE)
+        nv2a_device_trace = sw_given(SW_RECOMP_NV2A_TRACE)
                     || sw_given(SW_RECOMP_PB_SCAN)
                     || sw_int(SW_RECOMP_PB_EXEC) != 0;   /* on unless =0 */
         if (g_nv2a_memory) {

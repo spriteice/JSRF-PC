@@ -147,8 +147,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
     if (subch == 0 && (method == 0x1D6C || method == 0x1D70 || method == 0x01A4)) {
         static int shown;
         const int lg = sw_given(SW_RECOMP_PB_SEMLOG);
-        if (method == 0x1D6C) s_sem_offset = param;
-        if (method == 0x01A4) { s_sem_handle = param; s_sem_base_known = 0; }
+        if (method == 0x1D6C) pb_sem_offset = param;
+        if (method == 0x01A4) { pb_sem_handle = param; pb_sem_base_known = 0; }
         if (lg && shown < 60) { shown++;
             recomp_log("  [SEM] %s = 0x%08X\n",
                     method == 0x1D6C ? "SET_SEMAPHORE_OFFSET"
@@ -160,11 +160,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              * goes into the semaphore now and not a tick earlier. */
             if (!sw_given(SW_RECOMP_PB_NOSEM)) {
                 uint32_t va;
-                if (!s_sem_base_known) { int ok; uint32_t b = dma_object_base(s_sem_handle, &ok);
-                    s_sem_base = ok ? b : 0; s_sem_base_known = 1;
+                if (!pb_sem_base_known) { int ok; uint32_t b = dma_object_base(pb_sem_handle, &ok);
+                    pb_sem_base = ok ? b : 0; pb_sem_base_known = 1;
                     recomp_log("  [SEM] semaphore DMA handle 0x%08X -> physical base 0x%08X%s\n",
-                            s_sem_handle, s_sem_base, ok ? "" : " (RAMHT lookup failed, assuming 0)"); }
-                va = dma_resolve(s_sem_base + s_sem_offset);
+                            pb_sem_handle, pb_sem_base, ok ? "" : " (RAMHT lookup failed, assuming 0)"); }
+                va = dma_resolve(pb_sem_base + pb_sem_offset);
                 if (va >= 0x1000u && va + 4 <= 0xFFFFFFFCu) {
                     *(volatile uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + va) = param;
                     fence_written(param);
@@ -198,8 +198,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
     static int inited;
     if (!inited) {
         inited = 1;
-        s_gpu.min_x = s_gpu.min_y = 1e30f;
-        s_gpu.max_x = s_gpu.max_y = -1e30f;
+        pb_gpu.min_x = pb_gpu.min_y = 1e30f;
+        pb_gpu.max_x = pb_gpu.max_y = -1e30f;
     }
     /* Bring-up: the first parameters each surface method carries. A wrong
      * pitch or clip is indistinguishable from a method never arriving unless
@@ -228,24 +228,24 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
     }
     switch (method) {
     case NV097_SET_SURFACE_CLIP_HORIZONTAL:
-        s_gpu.clip_x = param & 0xFFFF;
-        s_gpu.clip_w = (param >> 16) & 0xFFFF;
+        pb_gpu.clip_x = param & 0xFFFF;
+        pb_gpu.clip_w = (param >> 16) & 0xFFFF;
         break;
     case NV097_SET_SURFACE_CLIP_VERTICAL:
-        s_gpu.clip_y = param & 0xFFFF;
-        s_gpu.clip_h = (param >> 16) & 0xFFFF;
+        pb_gpu.clip_y = param & 0xFFFF;
+        pb_gpu.clip_h = (param >> 16) & 0xFFFF;
         break;
     case NV097_SET_SURFACE_FORMAT:
-        s_gpu.format = param;
+        pb_gpu.format = param;
         break;
     case NV097_SET_SURFACE_PITCH:
-        s_gpu.pitch = param & 0xFFFF;      /* colour pitch; zeta is the top half */
+        pb_gpu.pitch = param & 0xFFFF;      /* colour pitch; zeta is the top half */
         break;
     case NV097_SET_SURFACE_COLOR_OFFSET:
-        s_gpu.color_offset = param;
+        pb_gpu.color_offset = param;
         break;
     case NV097_SET_COLOR_CLEAR_VALUE:
-        s_gpu.clear_color = param;
+        pb_gpu.clear_color = param;
         break;
     case NV097_CLEAR_SURFACE:
         clear_surface(param);
@@ -253,75 +253,75 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
 
     case NV097_SET_BEGIN_END:
         if (param) {
-            s_gpu.prim = param;
-            s_gpu.idx_count = 0;
-            s_gpu.inline_count = 0;
+            pb_gpu.prim = param;
+            pb_gpu.idx_count = 0;
+            pb_gpu.inline_count = 0;
         } else {
-            if (s_gpu.inline_count)
+            if (pb_gpu.inline_count)
                 draw_inline_array();
             else
                 draw_primitive();
-            s_gpu.prim = 0;
-            s_gpu.inline_count = 0;
+            pb_gpu.prim = 0;
+            pb_gpu.inline_count = 0;
         }
         break;
 
     case NV097_INLINE_ARRAY:
         /* Vertex data, not a pointer to it. Buffered rather than decoded here
          * because the format is only fully known at END. */
-        if (s_gpu.prim && s_gpu.inline_count < NV_MAX_INLINE)
-            s_gpu.inline_buf[s_gpu.inline_count++] = param;
+        if (pb_gpu.prim && pb_gpu.inline_count < NV_MAX_INLINE)
+            pb_gpu.inline_buf[pb_gpu.inline_count++] = param;
         break;
 
     case NV097_ARRAY_ELEMENT16:
         /* Two 16-bit indices per parameter word. */
-        if (s_gpu.prim && s_gpu.idx_count + 2 <= NV_MAX_INDICES) {
-            s_gpu.idx[s_gpu.idx_count++] = (uint16_t)(param & 0xFFFF);
-            s_gpu.idx[s_gpu.idx_count++] = (uint16_t)(param >> 16);
+        if (pb_gpu.prim && pb_gpu.idx_count + 2 <= NV_MAX_INDICES) {
+            pb_gpu.idx[pb_gpu.idx_count++] = (uint16_t)(param & 0xFFFF);
+            pb_gpu.idx[pb_gpu.idx_count++] = (uint16_t)(param >> 16);
         }
         break;
     case NV097_SET_TEXTURE_OFFSET:
         /* A texture offset is a DMA-object offset, exactly like a surface or a
          * vertex array offset -- physical, and reachable only through the
          * contiguous window when it names contiguous memory. */
-        s_gpu.tex.offset = dma_resolve(param);
+        pb_gpu.tex.offset = dma_resolve(param);
         record_tex_reg(method, param);
         break;
 
     case NV097_SET_FLIP_READ:
-        s_gpu.flip_read = param;
+        pb_gpu.flip_read = param;
         return;
 
     case NV097_SET_FLIP_WRITE:
-        s_gpu.flip_write = param;
+        pb_gpu.flip_write = param;
         return;
 
     case NV097_SET_FLIP_MODULO:
-        s_gpu.flip_modulo = param;
+        pb_gpu.flip_modulo = param;
         return;
 
     case NV097_FLIP_INCREMENT_WRITE:
-        s_gpu.flip_write = s_gpu.flip_modulo
-                         ? (s_gpu.flip_write + 1) % s_gpu.flip_modulo
-                         : s_gpu.flip_write + 1;
-        s_gpu.flips++;
+        pb_gpu.flip_write = pb_gpu.flip_modulo
+                         ? (pb_gpu.flip_write + 1) % pb_gpu.flip_modulo
+                         : pb_gpu.flip_write + 1;
+        pb_gpu.flips++;
         return;
 
     case NV097_FLIP_STALL:
         /* The stall ends when the buffer being read is the one just finished.
          * There is no scanout here to wait for, so that is now. */
-        s_gpu.flip_read = s_gpu.flip_write;
+        pb_gpu.flip_read = pb_gpu.flip_write;
         if (pb_verbose()) {
             static unsigned n;
             if (n++ < 8) {
                 recomp_log("  [GPU] flip %u: read=%u write=%u\n",
-                        s_gpu.flips, s_gpu.flip_read, s_gpu.flip_write);
+                        pb_gpu.flips, pb_gpu.flip_read, pb_gpu.flip_write);
             }
         }
         return;
 
     case NV097_SET_TEXTURE_FORMAT:
-        s_gpu.tex.color = (param >> 8) & 0xFF;
+        pb_gpu.tex.color = (param >> 8) & 0xFF;
         /* A swizzled texture carries its own dimensions here, as log2 in
          * BASE_SIZE_U/V (xemu's nv2a_regs.h: 0x00F00000 / 0x0F000000). It has to:
          * SET_TEXTURE_IMAGE_RECT describes a linear image, and a title that
@@ -329,8 +329,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          * once and sets a format 3,176 times. Without this the width and
          * height stayed zero and nothing was ever sampled. */
         if (tex_size_from_format((param >> 8) & 0xFF)) {
-            s_gpu.tex.width  = 1u << ((param >> 20) & 0xF);
-            s_gpu.tex.height = 1u << ((param >> 24) & 0xF);
+            pb_gpu.tex.width  = 1u << ((param >> 20) & 0xF);
+            pb_gpu.tex.height = 1u << ((param >> 24) & 0xF);
         }
         record_tex_reg(method, param);
         break;
@@ -339,21 +339,21 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
         /* Four bits per axis. 1 is wrap, 3 is clamp-to-edge; the rest (mirror,
          * border) fall back to clamp, which is wrong at an edge rather than
          * wrong everywhere. */
-        s_gpu.tex.addr_u =  param        & 0xF;
-        s_gpu.tex.addr_v = (param >>  8) & 0xF;
+        pb_gpu.tex.addr_u =  param        & 0xF;
+        pb_gpu.tex.addr_v = (param >>  8) & 0xF;
         record_tex_reg(method, param);
         break;
 
     case NV097_SET_TEXTURE_CONTROL1:
         /* Pitch lives in the top half. Only meaningful for a linear format; a
          * swizzled texture has no pitch because it has no rows. */
-        s_gpu.tex.pitch = param >> 16;
+        pb_gpu.tex.pitch = param >> 16;
         record_tex_reg(method, param);
         break;
 
     case NV097_SET_TEXTURE_IMAGE_RECT:
-        s_gpu.tex.width  = param >> 16;
-        s_gpu.tex.height = param & 0xFFFF;
+        pb_gpu.tex.width  = param >> 16;
+        pb_gpu.tex.height = param & 0xFFFF;
         record_tex_reg(method, param);
         break;
 
@@ -367,11 +367,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              * address. A vertex array offset is a DMA-object offset exactly
              * like a surface offset: physical, and addressable only through
              * the window when it names contiguous memory. */
-            s_gpu.attr[(method - NV097_SET_VERTEX_DATA_ARRAY_OFFSET) / 4].offset =
+            pb_gpu.attr[(method - NV097_SET_VERTEX_DATA_ARRAY_OFFSET) / 4].offset =
                 dma_resolve(param);
         } else if (method >= NV097_SET_VERTEX_DATA_ARRAY_FORMAT
                 && method < NV097_SET_VERTEX_DATA_ARRAY_FORMAT + NV_VERTEX_ATTRS * 4) {
-            VertexAttr *a = &s_gpu.attr[(method - NV097_SET_VERTEX_DATA_ARRAY_FORMAT) / 4];
+            VertexAttr *a = &pb_gpu.attr[(method - NV097_SET_VERTEX_DATA_ARRAY_FORMAT) / 4];
             a->type   =  param        & 0x0F;
             a->size   = (param >> 4)  & 0x0F;
             a->stride = (param >> 8)  & 0xFF;
@@ -570,10 +570,10 @@ void nv2a_pb_exec_report(void)
         }
     }
     {
-        unsigned long slept = __atomic_exchange_n(&s_fw.slept, 0, __ATOMIC_RELAXED);
-        unsigned long spun = __atomic_exchange_n(&s_fw.spun, 0, __ATOMIC_RELAXED);
-        unsigned long long us = __atomic_exchange_n(&s_fw.us, 0, __ATOMIC_RELAXED);
-        unsigned long long most = __atomic_exchange_n(&s_fw.longest_us, 0, __ATOMIC_RELAXED);
+        unsigned long slept = __atomic_exchange_n(&pb_fw.slept, 0, __ATOMIC_RELAXED);
+        unsigned long spun = __atomic_exchange_n(&pb_fw.spun, 0, __ATOMIC_RELAXED);
+        unsigned long long us = __atomic_exchange_n(&pb_fw.us, 0, __ATOMIC_RELAXED);
+        unsigned long long most = __atomic_exchange_n(&pb_fw.longest_us, 0, __ATOMIC_RELAXED);
         if (slept || spun)
             recomp_log("  [NV2A] waits for a fence: %lu asleep, %.0f ms in all, the longest "
                     "%.1f ms; %lu spun\n", slept, us / 1000.0, most / 1000.0, spun);
@@ -586,15 +586,15 @@ void nv2a_pb_exec_report(void)
                     "report (it reads empty here, always)\n", reads);
     }
     {   /* D3D's long waits, beside the short ones (nv2a_pb_long_wait). */
-        unsigned long n = __atomic_exchange_n(&s_lw.n, 0, __ATOMIC_RELAXED);
-        unsigned long early = __atomic_exchange_n(&s_lw.early, 0, __ATOMIC_RELAXED);
-        unsigned long unseen = __atomic_exchange_n(&s_lw.unseen, 0, __ATOMIC_RELAXED);
-        unsigned long long us = __atomic_exchange_n(&s_lw.us, 0, __ATOMIC_RELAXED);
-        unsigned long long most = __atomic_exchange_n(&s_lw.longest_us, 0, __ATOMIC_RELAXED);
-        unsigned long long ahead = __atomic_exchange_n(&s_lw.ahead, 0, __ATOMIC_RELAXED);
-        unsigned long long bytes = __atomic_exchange_n(&s_lw.bytes, 0, __ATOMIC_RELAXED);
-        unsigned long long before = __atomic_exchange_n(&s_lw.early_us, 0, __ATOMIC_RELAXED);
-        unsigned long long before_most = __atomic_exchange_n(&s_lw.early_most_us, 0, __ATOMIC_RELAXED);
+        unsigned long n = __atomic_exchange_n(&pb_lw.n, 0, __ATOMIC_RELAXED);
+        unsigned long early = __atomic_exchange_n(&pb_lw.early, 0, __ATOMIC_RELAXED);
+        unsigned long unseen = __atomic_exchange_n(&pb_lw.unseen, 0, __ATOMIC_RELAXED);
+        unsigned long long us = __atomic_exchange_n(&pb_lw.us, 0, __ATOMIC_RELAXED);
+        unsigned long long most = __atomic_exchange_n(&pb_lw.longest_us, 0, __ATOMIC_RELAXED);
+        unsigned long long ahead = __atomic_exchange_n(&pb_lw.ahead, 0, __ATOMIC_RELAXED);
+        unsigned long long bytes = __atomic_exchange_n(&pb_lw.bytes, 0, __ATOMIC_RELAXED);
+        unsigned long long before = __atomic_exchange_n(&pb_lw.early_us, 0, __ATOMIC_RELAXED);
+        unsigned long long before_most = __atomic_exchange_n(&pb_lw.early_most_us, 0, __ATOMIC_RELAXED);
         if (n)
             recomp_log("  [NV2A] D3D's long waits, to NOP(5): %lu, %.0f ms in all, the longest "
                     "%.1f ms; each for a number %.1f ahead of the walk's and %.0f KB of the push "
@@ -621,13 +621,13 @@ void nv2a_pb_exec_report(void)
 
     recomp_log("[GPU] surface 0x%08X pitch %u clip %ux%u+%u+%u"
                     " clears %u | %u unhandled methods (%d distinct)\n",
-            s_gpu.color_offset, s_gpu.pitch, s_gpu.clip_w, s_gpu.clip_h,
-            s_gpu.clip_x, s_gpu.clip_y, s_gpu.clears,
-            s_gpu.unhandled_total, s_unhandled_count);
+            pb_gpu.color_offset, pb_gpu.pitch, pb_gpu.clip_w, pb_gpu.clip_h,
+            pb_gpu.clip_x, pb_gpu.clip_y, pb_gpu.clears,
+            pb_gpu.unhandled_total, pb_unhandled_count);
     recomp_log("[GPU] draws %u (%u with coordinates), %u indices;"
                     " x %.1f..%.1f  y %.1f..%.1f\n",
-            s_gpu.draws, s_gpu.nonzero_draws, s_gpu.verts,
-            s_gpu.min_x, s_gpu.max_x, s_gpu.min_y, s_gpu.max_y);
+            pb_gpu.draws, pb_gpu.nonzero_draws, pb_gpu.verts,
+            pb_gpu.min_x, pb_gpu.max_x, pb_gpu.min_y, pb_gpu.max_y);
     /* One picture per report rather than per clear: a title clears hundreds of
      * times a second and nobody wants that many files. */
     dump_surface_bmp();
@@ -637,8 +637,8 @@ void nv2a_pb_exec_report(void)
      * of them means the rasteriser is broken. */
     recomp_log("[GPU] rasterised %u triangles; %u batches skipped as not"
                     " screen-space, %u triangles fully off-surface\n",
-            s_gpu.tris_drawn, s_gpu.batches_untransformed,
-            s_gpu.tris_skipped_offscreen);
+            pb_gpu.tris_drawn, pb_gpu.batches_untransformed,
+            pb_gpu.tris_skipped_offscreen);
 
     /* And of the batches that did rasterise, how many sampled anything. A menu
      * that draws its background from one texture and its text from another
@@ -646,21 +646,21 @@ void nv2a_pb_exec_report(void)
      * what says which half. */
     recomp_log("[GPU] batches: %u textured, %u with no texcoords,"
                     " %u with texcoords but no usable stage\n",
-            s_gpu.batches_textured, s_gpu.batches_no_uv, s_gpu.batches_no_tex);
-    for (i = 0; i < s_tex_use_count; i++)
+            pb_gpu.batches_textured, pb_gpu.batches_no_uv, pb_gpu.batches_no_tex);
+    for (i = 0; i < pb_tex_use_count; i++)
         recomp_log("  [TEXUSE] 0x%08X %ux%u fmt 0x%02X%s: %u batches\n",
-                s_tex_use[i].offset, s_tex_use[i].width, s_tex_use[i].height,
-                s_tex_use[i].color,
-                d3d8_format_dxt_block_bytes(s_tex_use[i].color) ? " dxt"
-                    : d3d8_format_is_swizzled(s_tex_use[i].color) ? " swz" : " lin",
-                s_tex_use[i].batches);
+                pb_tex_use[i].offset, pb_tex_use[i].width, pb_tex_use[i].height,
+                pb_tex_use[i].color,
+                d3d8_format_dxt_block_bytes(pb_tex_use[i].color) ? " dxt"
+                    : d3d8_format_is_swizzled(pb_tex_use[i].color) ? " swz" : " lin",
+                pb_tex_use[i].batches);
 
     if (sw_given(SW_RECOMP_TEX_STATE)) {
         uint32_t k;
-        for (k = 0; k < sizeof s_tex_set / sizeof s_tex_set[0]; k++)
-            if (s_tex_set[k])
+        for (k = 0; k < sizeof pb_tex_set / sizeof pb_tex_set[0]; k++)
+            if (pb_tex_set[k])
                 recomp_log("  [TEX] 0x%04X = 0x%08X\n",
-                        (unsigned)(NV_TEX_FIRST + k * 4), s_tex_reg[k]);
+                        (unsigned)(NV_TEX_FIRST + k * 4), pb_tex_reg[k]);
     }
 
     /* Top ten by frequency: selection sort over a small table, once every few
@@ -672,19 +672,19 @@ void nv2a_pb_exec_report(void)
      * stopped on, the answer is as likely to be the one seen twice as the
      * one seen a thousand times, and ten hides it. */
     {
-        int shown = sw_text(SW_RECOMP_PB_UNHANDLED_ALL) ? s_unhandled_count : 10;
-    for (i = 0; i < shown && i < s_unhandled_count; i++) {
+        int shown = sw_text(SW_RECOMP_PB_UNHANDLED_ALL) ? pb_unhandled_count : 10;
+    for (i = 0; i < shown && i < pb_unhandled_count; i++) {
         int best = i;
-        for (j = i + 1; j < s_unhandled_count; j++)
-            if (s_unhandled[j].count > s_unhandled[best].count)
+        for (j = i + 1; j < pb_unhandled_count; j++)
+            if (pb_unhandled[j].count > pb_unhandled[best].count)
                 best = j;
         if (best != i) {
-            PbUnhandled t = s_unhandled[i];
-            s_unhandled[i] = s_unhandled[best];
-            s_unhandled[best] = t;
+            PbUnhandled t = pb_unhandled[i];
+            pb_unhandled[i] = pb_unhandled[best];
+            pb_unhandled[best] = t;
         }
         recomp_log("  [GPU]   0x%04X x%u\n",
-                s_unhandled[i].method, s_unhandled[i].count);
+                pb_unhandled[i].method, pb_unhandled[i].count);
     }
     }
 }

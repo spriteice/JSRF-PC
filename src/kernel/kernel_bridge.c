@@ -1324,8 +1324,8 @@ static void kernel_thunk_dispatch(void)
         k->calls++;
         kthread_note_stack(k);
         if (!t_in_callback && lock_watch())
-            t_guest_thread = 1;
-        if (guest_lock_on() && !t_guest_holds)
+            kernel_sched_guest_thread = 1;
+        if (guest_lock_on() && !kernel_sched_guest_holds)
             kernel_call_unlocked(ordinal, k->caller);
     }
 
@@ -1503,7 +1503,7 @@ static void kernel_thunk_dispatch(void)
             long long wl_now = (long long)GetTickCount64();
             if (wl_now - wl_last >= 1000) { wl_last = wl_now; xbox_waitlog_report(); }
         }
-        { KThreadState *k = t_kthread;
+        { KThreadState *k = kernel_sched_kthread;
           if (k) k->left_ms = (long long)GetTickCount64(); }
     } else {
         /* No specific bridge - return 0. Warn once per ordinal rather than

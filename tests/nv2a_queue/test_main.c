@@ -238,7 +238,7 @@ int main(void)
     s_regs = s_guest + XBOX_NV2A_BASE;
     g_nv2a_memory = s_regs;
     g_memory_offset = (uintptr_t)&s_tick_sink;
-    s_nv2a_trace = 1;                    /* the executor is on */
+    nv2a_device_trace = 1;                    /* the executor is on */
     write_nops(SEG1, END);
     pthread_create(&gpu, NULL, gpu_thread, s_regs);
 

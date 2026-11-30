@@ -127,7 +127,7 @@ int main(void)
     s_dev.prog_uses = dev_prog_uses;
     s_dev.uniform_f = dev_uniform_f;
     G = &s_dev;
-    g_pcache[0].prog = 1;
+    nv2a_gl_pcache[0].prog = 1;
     psh_consts_send(0);
     expect(s_sent == 1 && sent_as(), "sent the first time, as pshC[] holds them");
     psh_consts_send(0);
@@ -140,7 +140,7 @@ int main(void)
     nv2a_gl_method(0x1E24, 0x40000000u);
     psh_consts_send(0);
     expect(s_sent == 3 && sent_as(), "sent when the final combiner's C1 changed");
-    g_last.psh_ok = 0;                      /* as a program switch leaves it */
+    nv2a_gl_last.psh_ok = 0;                      /* as a program switch leaves it */
     psh_consts_send(0);
     expect(s_sent == 4 && sent_as(), "sent after a program switch");
     sent = s_sent;

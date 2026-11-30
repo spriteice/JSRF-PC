@@ -216,7 +216,7 @@ typedef struct {
 
 int lock_watch(void);
 int xbox_guest_lock_idle_takes_lock(void);
-extern RECOMP_TLS int t_guest_holds;
+extern RECOMP_TLS int kernel_sched_guest_holds;
 int guest_lock_on(void);
 DWORD WINAPI kernel_report_thread(LPVOID unused);
 void guest_lock_hand_over_to_resumed(void);
@@ -230,7 +230,7 @@ void waitlog_record(ULONG ordinal, uint32_t object, uint32_t caller, uint32_t ca
 void waitlog_signal_record(ULONG ordinal, uint32_t object, uint32_t caller);
 void xbox_waitlog_report(void);
 int kernel_call_blocks(ULONG ordinal);
-extern RECOMP_TLS KThreadState *t_kthread;
+extern RECOMP_TLS KThreadState *kernel_sched_kthread;
 uint32_t gcs_caller(void);
 KThreadState *kthread_slot(void);
 void kthread_starting(uint32_t routine, uint32_t ctx1);
@@ -238,7 +238,7 @@ void kthread_note_stack(KThreadState *k);
 void kthread_report(void);
 int kthread_all_stuck_ms(void);
 void kernel_call_unlocked(ULONG ordinal, uint32_t caller);
-extern RECOMP_TLS int t_guest_thread;
+extern RECOMP_TLS int kernel_sched_guest_thread;
 void xbox_kernel_call_waited(int waited);
 int kernel_call_give_up(KernelCallGiveUp *up);
 void kernel_call_back(ULONG ordinal, const KernelCallGiveUp *up);

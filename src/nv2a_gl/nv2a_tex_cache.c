@@ -43,13 +43,13 @@ uint32_t surface_texture_for(const TexStage *t, float *sx, float *sy, int *slot_
     if (slot_out) *slot_out = i;
     if (i < 0) return 0;
     linear = !fmt_is_swz(t->color) && !fmt_is_dxt(t->color);
-    *sx = linear ? 1.0f / (float)g_surf[i].w : 1.0f;
-    *sy = linear ? 1.0f / (float)g_surf[i].h : 1.0f;
-    if (i != g_cur_surf) return G->target_texture(g_surf[i].rt);
+    *sx = linear ? 1.0f / (float)nv2a_gl_surf[i].w : 1.0f;
+    *sy = linear ? 1.0f / (float)nv2a_gl_surf[i].h : 1.0f;
+    if (i != g_cur_surf) return G->target_texture(nv2a_gl_surf[i].rt);
     if (g_fb_copies++ < 4)
         recomp_log("  [GL] draw %u samples surface %08X while drawing into it:"
-                        " sampling a copy\n", S.draws, g_surf[i].offset);
-    return G->target_snapshot(g_surf[i].rt);
+                        " sampling a copy\n", S.draws, nv2a_gl_surf[i].offset);
+    return G->target_snapshot(nv2a_gl_surf[i].rt);
 }
 
 /* The cache slot upload_texture_inner's texture came from, for the bind
@@ -61,7 +61,7 @@ Nv2aSampler g_tex_smp;
 uint32_t upload_texture(const TexStage *t)
 {
     uint32_t r; PROF_T0();
-    g_prof.n_tex_lookup++;
+    nv2a_prof.n_tex_lookup++;
     g_tex_slot = -1;
     r = upload_texture_inner(t);
     PROF_ADD(tex);
@@ -128,8 +128,8 @@ int up_log(void) { return sw_given(SW_RECOMP_GL_UPSCALE_LOG); }
 /* How a texture's texels are laid out, as the rules read it. */
 static int up_layout(int k)
 {
-    return fmt_is_dxt(g_tcache[k].format) ? NV2A_UP_DXT
-         : fmt_is_swz(g_tcache[k].format) ? NV2A_UP_SWIZZLED : NV2A_UP_LINEAR;
+    return fmt_is_dxt(nv2a_gl_tcache[k].format) ? NV2A_UP_DXT
+         : fmt_is_swz(nv2a_gl_tcache[k].format) ? NV2A_UP_SWIZZLED : NV2A_UP_LINEAR;
 }
 
 /* The 3D rule's record of a binding of the texture in cache slot k, to a
@@ -144,14 +144,14 @@ static void up3_bind(Nv2aUp3Bind *b, int k, int screen, int over, int mode, int 
     b->depth_test = S.depth_test != 0;
     b->depth_write = S.depth_mask != 0;
     b->mode = mode;
-    b->w = g_tcache[k].w;
-    b->h = g_tcache[k].h;
-    b->levels = g_tcache[k].levels;
+    b->w = nv2a_gl_tcache[k].w;
+    b->h = nv2a_gl_tcache[k].h;
+    b->levels = nv2a_gl_tcache[k].levels;
     b->layout = up_layout(k);
-    b->bump = g_tcache[k].bias;
+    b->bump = nv2a_gl_tcache[k].bias;
     b->alpha_only = alpha_only;
-    b->taken_2d = g_tcache[k].up == UP_WANTED || g_tcache[k].up == UP_MADE
-               || g_tcache[k].up == UP_FAILED;
+    b->taken_2d = nv2a_gl_tcache[k].up == UP_WANTED || nv2a_gl_tcache[k].up == UP_MADE
+               || nv2a_gl_tcache[k].up == UP_FAILED;
     b->made = made;
 }
 
@@ -163,7 +163,7 @@ static void sampler_of_key(uint32_t key, Nv2aSampler *s);
  * wrap and magnification this draw samples it with (copy_sampler). */
 static void up_took(int k)
 {
-    g_tcache[k].sampling = sampler_key(&g_tex_smp);
+    nv2a_gl_tcache[k].sampling = sampler_key(&g_tex_smp);
 }
 
 /* A 3D census line (nv2a_up3_census_line), with whether the draw's combiner
@@ -173,7 +173,7 @@ static void up3_say(int k, const Nv2aUp3Bind *b, int verdict)
     char line[240];
     Nv2aUp3Bind said = *b;
     said.blue_alpha = up_blue_alpha();
-    nv2a_up3_census_line(line, sizeof line, g_tcache[k].offset, g_tcache[k].format, &said,
+    nv2a_up3_census_line(line, sizeof line, nv2a_gl_tcache[k].offset, nv2a_gl_tcache[k].format, &said,
                          S.xf_mode != NV2A_XF_MODE_FIXED, verdict);
     recomp_log("%s", line);
 }
@@ -199,42 +199,42 @@ static void up2_note(int k, int screen, int over, int mode, int alpha_only, int 
     Nv2aUpBind b;
     int v, said;
     if (!up_log() && !up_factor() && !g_up3_now) return;
-    if (g_tcache[k].up != UP_NONE && (!up_log() || (g_tcache[k].up_said & UP_SAID_VERDICT)))
+    if (nv2a_gl_tcache[k].up != UP_NONE && (!up_log() || (nv2a_gl_tcache[k].up_said & UP_SAID_VERDICT)))
         return;
     b.screen = screen;
     b.over = over;
     b.depth_test = S.depth_test;
     b.depth_write = S.depth_mask;
     b.into_frame = nv2a_wide_frame_sized(S.clip_w, S.clip_h);
-    b.w = g_tcache[k].w;
-    b.h = g_tcache[k].h;
-    b.levels = g_tcache[k].levels;
+    b.w = nv2a_gl_tcache[k].w;
+    b.h = nv2a_gl_tcache[k].h;
+    b.levels = nv2a_gl_tcache[k].levels;
     b.layout = up_layout(k);
-    b.bump = g_tcache[k].bias;
+    b.bump = nv2a_gl_tcache[k].bias;
     v = nv2a_up_rule(&b);
-    if (g_tcache[k].up == UP_NONE) {
+    if (nv2a_gl_tcache[k].up == UP_NONE) {
         if (v == NV2A_UP_TAKEN) {
-            g_tcache[k].up = UP_WANTED;
+            nv2a_gl_tcache[k].up = UP_WANTED;
             g_up_sec.taken++;
             up_took(k);
-            if (g_tcache[k].up3 == UP_WANTED || g_tcache[k].up3 == UP_FAILED
-             || g_tcache[k].up3 == UP_MADE) {
+            if (nv2a_gl_tcache[k].up3 == UP_WANTED || nv2a_gl_tcache[k].up3 == UP_FAILED
+             || nv2a_gl_tcache[k].up3 == UP_MADE) {
                 if (up_log()) {
                     Nv2aUp3Bind b3;
                     up3_bind(&b3, k, screen, over, mode, alpha_only, made);
                     up3_say(k, &b3, NV2A_UP3_TAKEN_2D);
                 }
-                if (g_tcache[k].up3 != UP_MADE) g_tcache[k].up3 = UP_NEVER;
+                if (nv2a_gl_tcache[k].up3 != UP_MADE) nv2a_gl_tcache[k].up3 = UP_NEVER;
             }
         } else if (nv2a_up_of_texture(v)) {
-            g_tcache[k].up = UP_NEVER;
+            nv2a_gl_tcache[k].up = UP_NEVER;
         }
     }
     said = v == NV2A_UP_NOT_2D ? UP_SAID_NOT_2D : UP_SAID_VERDICT;
-    if (up_log() && !(g_tcache[k].up_said & said) && nv2a_up_census_wants(&b, v)) {
+    if (up_log() && !(nv2a_gl_tcache[k].up_said & said) && nv2a_up_census_wants(&b, v)) {
         char line[192];
-        g_tcache[k].up_said |= (uint8_t)said;
-        nv2a_up_census_line(line, sizeof line, g_tcache[k].offset, g_tcache[k].format, &b,
+        nv2a_gl_tcache[k].up_said |= (uint8_t)said;
+        nv2a_up_census_line(line, sizeof line, nv2a_gl_tcache[k].offset, nv2a_gl_tcache[k].format, &b,
                             S.xf_mode != NV2A_XF_MODE_FIXED, v);
         recomp_log("%s", line);
     }
@@ -256,17 +256,17 @@ static void up3_note(int k, int screen, int over, int mode, int alpha_only, int 
     Nv2aUp3Bind b;
     int v, said;
     if (!up_log() && !g_up3_now) return;
-    if (g_tcache[k].up3 != UP_NONE && (!up_log() || (g_tcache[k].up_said & UP_SAID_3D)))
+    if (nv2a_gl_tcache[k].up3 != UP_NONE && (!up_log() || (nv2a_gl_tcache[k].up_said & UP_SAID_3D)))
         return;
     up3_bind(&b, k, screen, over, mode, alpha_only, made);
     v = nv2a_up3_rule(&b);
-    if (g_tcache[k].up3 == UP_NONE) {
-        if (v == NV2A_UP3_TAKEN) { g_tcache[k].up3 = UP_WANTED; g_up3_sec.taken++; up_took(k); }
-        else if (nv2a_up3_of_texture(v)) g_tcache[k].up3 = UP_NEVER;
+    if (nv2a_gl_tcache[k].up3 == UP_NONE) {
+        if (v == NV2A_UP3_TAKEN) { nv2a_gl_tcache[k].up3 = UP_WANTED; g_up3_sec.taken++; up_took(k); }
+        else if (nv2a_up3_of_texture(v)) nv2a_gl_tcache[k].up3 = UP_NEVER;
     }
     said = v == NV2A_UP3_NO_DEPTH ? UP_SAID_3D_DEPTH : UP_SAID_3D;
-    if (up_log() && !(g_tcache[k].up_said & said) && nv2a_up3_census_wants(&b, v)) {
-        g_tcache[k].up_said |= (uint8_t)said;
+    if (up_log() && !(nv2a_gl_tcache[k].up_said & said) && nv2a_up3_census_wants(&b, v)) {
+        nv2a_gl_tcache[k].up_said |= (uint8_t)said;
         up3_say(k, &b, v);
     }
 }
@@ -305,24 +305,24 @@ static void upg_note(int k, int screen, int over, int mode, int alpha_only, int 
     Nv2aUp3Bind b;
     int v, said;
     if (!up_log() && !g_upg_now) return;
-    if (g_tcache[k].upg != UP_NONE && (!up_log() || (g_tcache[k].up_said & UP_SAID_G))) {
+    if (nv2a_gl_tcache[k].upg != UP_NONE && (!up_log() || (nv2a_gl_tcache[k].up_said & UP_SAID_G))) {
         upg_capture((uint32_t)k);
         return;
     }
     up3_bind(&b, k, screen, over, mode, alpha_only, made);
     v = nv2a_upg_rule(&b);
-    if (g_tcache[k].upg == UP_NONE) {
-        if (v == NV2A_UP3_TAKEN) { g_tcache[k].upg = UP_WANTED; g_upg_sec.taken++; up_took(k); }
-        else if (nv2a_up3_of_texture(v)) g_tcache[k].upg = UP_NEVER;
+    if (nv2a_gl_tcache[k].upg == UP_NONE) {
+        if (v == NV2A_UP3_TAKEN) { nv2a_gl_tcache[k].upg = UP_WANTED; g_upg_sec.taken++; up_took(k); }
+        else if (nv2a_up3_of_texture(v)) nv2a_gl_tcache[k].upg = UP_NEVER;
     }
     /* A texture of the 3D rule's size is never in this census. */
-    if (v == NV2A_UPG_NOT_GRAFFITI) g_tcache[k].up_said |= UP_SAID_G | UP_SAID_G_DEPTH;
+    if (v == NV2A_UPG_NOT_GRAFFITI) nv2a_gl_tcache[k].up_said |= UP_SAID_G | UP_SAID_G_DEPTH;
     said = v == NV2A_UP3_NO_DEPTH ? UP_SAID_G_DEPTH : UP_SAID_G;
-    if (up_log() && !(g_tcache[k].up_said & said) && nv2a_upg_census_wants(&b, v)) {
+    if (up_log() && !(nv2a_gl_tcache[k].up_said & said) && nv2a_upg_census_wants(&b, v)) {
         char line[240];
-        g_tcache[k].up_said |= (uint8_t)said;
+        nv2a_gl_tcache[k].up_said |= (uint8_t)said;
         b.blue_alpha = up_blue_alpha();
-        nv2a_upg_census_line(line, sizeof line, g_tcache[k].offset, g_tcache[k].format, &b,
+        nv2a_upg_census_line(line, sizeof line, nv2a_gl_tcache[k].offset, nv2a_gl_tcache[k].format, &b,
                              S.xf_mode != NV2A_XF_MODE_FIXED, v);
         recomp_log("%s", line);
     }
@@ -351,16 +351,16 @@ void up_other_way(int k)
     static const char *const wrap[3] = { "clamped", "repeated", "mirrored" };
     Nv2aSampler made;
     const Nv2aSampler *now = &g_tex_smp;
-    if (up_log() <= 0 || k < 0 || !g_tcache[k].above || (g_tcache[k].up_said & UP_SAID_OTHER))
+    if (up_log() <= 0 || k < 0 || !nv2a_gl_tcache[k].above || (nv2a_gl_tcache[k].up_said & UP_SAID_OTHER))
         return;
-    sampler_of_key(g_tcache[k].sampling, &made);
+    sampler_of_key(nv2a_gl_tcache[k].sampling, &made);
     if (made.wrap_s == now->wrap_s && made.wrap_t == now->wrap_t
      && made.mag_linear == now->mag_linear)
         return;
-    g_tcache[k].up_said |= UP_SAID_OTHER;
+    nv2a_gl_tcache[k].up_said |= UP_SAID_OTHER;
     recomp_log("[UPSCALE] copy of %08X %ux%u drawn another way: made %s and %s, magnified %s; "
                     "drawn %s and %s, magnified %s, into %08X\n",
-            g_tcache[k].offset, g_tcache[k].w, g_tcache[k].h,
+            nv2a_gl_tcache[k].offset, nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h,
             wrap[made.wrap_s % 3], wrap[made.wrap_t % 3], made.mag_linear ? "linearly" : "nearest",
             wrap[now->wrap_s % 3], wrap[now->wrap_t % 3], now->mag_linear ? "linearly" : "nearest",
             S.color_offset);
@@ -409,14 +409,14 @@ static uint32_t tex_content(uint32_t color, uint32_t height, uint32_t pitch,
  * matches no lookup, and that the next upload probing past it fills. */
 void tcache_drop(uint32_t k)
 {
-    if (g_tcache[k].used && g_tcache[k].tex) {
-        G->tex_free(g_tcache[k].tex);
-        g_prof.tex_held--;
-        g_prof.tex_held_bytes -= (unsigned long long)g_tcache[k].held;
+    if (nv2a_gl_tcache[k].used && nv2a_gl_tcache[k].tex) {
+        G->tex_free(nv2a_gl_tcache[k].tex);
+        nv2a_prof.tex_held--;
+        nv2a_prof.tex_held_bytes -= (unsigned long long)nv2a_gl_tcache[k].held;
     }
-    g_tcache[k].tex = 0;
-    g_tcache[k].offset = 0xFFFFFFFFu;
-    g_tcache[k].hash = 0xFFFFFFFFu;
+    nv2a_gl_tcache[k].tex = 0;
+    nv2a_gl_tcache[k].offset = 0xFFFFFFFFu;
+    nv2a_gl_tcache[k].hash = 0xFFFFFFFFu;
 }
 /* Once a frame: drop every texture whose memory the title has freed since
  * it was uploaded. JSRF's D3D frees a stage's textures when it leaves it
@@ -427,8 +427,8 @@ void tcache_sweep(void)
 {
     uint32_t k;
     for (k = 0; k < TEX_CACHE; k++)
-        if (g_tcache[k].tex && g_tcache[k].serial
-         && contig_serial(g_tcache[k].va) != g_tcache[k].serial)
+        if (nv2a_gl_tcache[k].tex && nv2a_gl_tcache[k].serial
+         && contig_serial(nv2a_gl_tcache[k].va) != nv2a_gl_tcache[k].serial)
             tcache_drop(k);
 }
 /* Once a frame, after the sweep: the whole content of the textures being
@@ -463,17 +463,17 @@ void tcache_verify(void)
         uint32_t k = cursor, bytes;
         const uint8_t *src;
         cursor = (cursor + 1) % TEX_CACHE;
-        if (!g_tcache[k].tex || S.flips - g_tcache[k].drawn > 1) continue;
-        bytes = tex_bytes(g_tcache[k].format, g_tcache[k].w, g_tcache[k].h);
-        src = guest(g_tcache[k].va);
+        if (!nv2a_gl_tcache[k].tex || S.flips - nv2a_gl_tcache[k].drawn > 1) continue;
+        bytes = tex_bytes(nv2a_gl_tcache[k].format, nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h);
+        src = nv2a_gl_guest(nv2a_gl_tcache[k].va);
         spent += bytes;
-        if (tex_sample(g_tcache[k].format, src, bytes, g_tcache[k].bias) != g_tcache[k].hash)
+        if (tex_sample(nv2a_gl_tcache[k].format, src, bytes, nv2a_gl_tcache[k].bias) != nv2a_gl_tcache[k].hash)
             continue;
-        g_prof.tex_verified += bytes;
-        if (tex_content(g_tcache[k].format, g_tcache[k].h, g_tcache[k].pitch, src, bytes)
-            != g_tcache[k].content) {
+        nv2a_prof.tex_verified += bytes;
+        if (tex_content(nv2a_gl_tcache[k].format, nv2a_gl_tcache[k].h, nv2a_gl_tcache[k].pitch, src, bytes)
+            != nv2a_gl_tcache[k].content) {
             tcache_drop(k);
-            g_prof.n_tex_rewritten++;
+            nv2a_prof.n_tex_rewritten++;
         }
     }
 }
@@ -649,8 +649,8 @@ static void tex_chain(uint32_t nlev, Nv2aSampler *c)
  * draw then samples the copy its own way. */
 static void copy_sampler(uint32_t k, Nv2aSampler *s)
 {
-    sampler_of_key(g_tcache[k].sampling, s);
-    tex_chain(g_tcache[k].levels, s);
+    sampler_of_key(nv2a_gl_tcache[k].sampling, s);
+    tex_chain(nv2a_gl_tcache[k].levels, s);
     s->above = 0;
 }
 
@@ -676,7 +676,7 @@ void aniso_take(void)
 /* An entry's part in the 3D row or, with `graffiti`, the graffiti row. */
 static uint8_t *world_of(uint32_t k, int graffiti)
 {
-    return graffiti ? &g_tcache[k].upg : &g_tcache[k].up3;
+    return graffiti ? &nv2a_gl_tcache[k].upg : &nv2a_gl_tcache[k].up3;
 }
 
 /* The copy of the texture in slot k at *factor, or at the largest smaller
@@ -688,7 +688,7 @@ static uint32_t world_copy(uint32_t k, int *factor, const Nv2aSampler *smp)
     uint32_t copy;
     if (!G->tex_upscale) return 0;
     for (;;) {
-        copy = G->tex_upscale(g_tcache[k].tex, g_tcache[k].w, g_tcache[k].h, *factor, 1,
+        copy = G->tex_upscale(nv2a_gl_tcache[k].tex, nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, *factor, 1,
                               up_weight(), up_edge(), up_clean(k, &c), smp);
         if (copy || *factor <= 2) return copy;
         *factor /= 2;
@@ -728,11 +728,11 @@ static int world_held(int graffiti, uint64_t *held)
     int n = 0;
     *held = 0;
     for (j = 0; j < TEX_CACHE; j++) {
-        if (!g_tcache[j].tex || *world_of(j, graffiti) != UP_MADE) continue;
-        g_up3_held[n].bytes = g_tcache[j].held;
-        g_up3_held[n].idle = S.frames - g_tcache[j].seen;
+        if (!nv2a_gl_tcache[j].tex || *world_of(j, graffiti) != UP_MADE) continue;
+        g_up3_held[n].bytes = nv2a_gl_tcache[j].held;
+        g_up3_held[n].idle = S.frames - nv2a_gl_tcache[j].seen;
         g_up3_held_at[n++] = j;
-        *held += g_tcache[j].held;
+        *held += nv2a_gl_tcache[j].held;
     }
     return n;
 }
@@ -756,8 +756,8 @@ static uint64_t world_make(uint32_t k, int graffiti, int *ft, const Nv2aSampler 
     }
     /* Made at a smaller factor, if the device took only that: fewer
      * bytes, which fit where the first did. */
-    texels = nv2a_up_texels(g_tcache[k].w, g_tcache[k].h, *ft);
-    bytes = nv2a_up_bytes(g_tcache[k].w, g_tcache[k].h, *ft, smp->mip != 0, smp->levels);
+    texels = nv2a_up_texels(nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, *ft);
+    bytes = nv2a_up_bytes(nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, *ft, smp->mip != 0, smp->levels);
     for (i = 0; i < r; i++) {
         int d = g_up3_drop[i];
         tcache_drop(g_up3_held_at[d]);
@@ -766,12 +766,12 @@ static uint64_t world_make(uint32_t k, int graffiti, int *ft, const Nv2aSampler 
         g_up3_held[d].idle = 0;
         sec->dropped++;
     }
-    G->tex_free(g_tcache[k].tex);
-    g_prof.tex_held_bytes -= (unsigned long long)g_tcache[k].held;
-    g_prof.tex_held_bytes += (unsigned long long)bytes;
-    g_tcache[k].tex = copy;
-    g_tcache[k].held = (size_t)bytes;
-    g_tcache[k].above = copy_above(*ft);
+    G->tex_free(nv2a_gl_tcache[k].tex);
+    nv2a_prof.tex_held_bytes -= (unsigned long long)nv2a_gl_tcache[k].held;
+    nv2a_prof.tex_held_bytes += (unsigned long long)bytes;
+    nv2a_gl_tcache[k].tex = copy;
+    nv2a_gl_tcache[k].held = (size_t)bytes;
+    nv2a_gl_tcache[k].above = copy_above(*ft);
     prompts_copy(k, *ft);
     *world_of(k, graffiti) = UP_MADE;
     g_up3_held[*n].bytes = bytes;
@@ -795,16 +795,16 @@ static uint64_t world_take(int graffiti, uint64_t spent)
         int ft;                 /* this texture's factor (nv2a_up3_factor, nv2a_upg_factor) */
         /* S.frames already counts the frame just shown: what it drew is 1
          * behind, what the one before drew 2. */
-        if (*world_of(k, graffiti) != UP_WANTED || !g_tcache[k].tex
-         || S.frames - g_tcache[k].seen > 2 || S.frames - g_tcache[k].born < 2)
+        if (*world_of(k, graffiti) != UP_WANTED || !nv2a_gl_tcache[k].tex
+         || S.frames - nv2a_gl_tcache[k].seen > 2 || S.frames - nv2a_gl_tcache[k].born < 2)
             continue;
-        ft = graffiti ? nv2a_upg_factor(g_tcache[k].w, g_tcache[k].h, f)
-                      : nv2a_up3_factor(g_tcache[k].w, g_tcache[k].h, f);
+        ft = graffiti ? nv2a_upg_factor(nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, f)
+                      : nv2a_up3_factor(nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, f);
         if (!ft) continue;
-        texels = nv2a_up_texels(g_tcache[k].w, g_tcache[k].h, ft);
+        texels = nv2a_up_texels(nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, ft);
         if (spent && spent + texels > NV2A_UP_TEXELS_A_FLIP) continue;
         copy_sampler(k, &smp);
-        bytes = nv2a_up_bytes(g_tcache[k].w, g_tcache[k].h, ft, smp.mip != 0, smp.levels);
+        bytes = nv2a_up_bytes(nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, ft, smp.mip != 0, smp.levels);
         if (bytes >= waits) continue;
         /* The row's copies held, once a flip, when there is one to make. */
         if (n < 0) n = world_held(graffiti, &held);
@@ -834,29 +834,29 @@ static void upg_capture(uint32_t k)
     Nv2aSampler smp;
     uint64_t held, made;
     int ft, n, r;
-    if (g_tcache[k].upg != UP_WANTED || !g_upg_now || !g_tcache[k].tex
-     || g_tcache[k].asked == S.frames + 1u)
+    if (nv2a_gl_tcache[k].upg != UP_WANTED || !g_upg_now || !nv2a_gl_tcache[k].tex
+     || nv2a_gl_tcache[k].asked == S.frames + 1u)
         return;
-    g_tcache[k].asked = S.frames + 1u;
-    if (g_tcache[k].offset == last_at && S.frames - last_frame < 2) {
+    nv2a_gl_tcache[k].asked = S.frames + 1u;
+    if (nv2a_gl_tcache[k].offset == last_at && S.frames - last_frame < 2) {
         last_frame = S.frames;
         return;
     }
-    ft = nv2a_upg_factor(g_tcache[k].w, g_tcache[k].h, g_upg_now);
+    ft = nv2a_upg_factor(nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, g_upg_now);
     if (!ft) return;
     copy_sampler(k, &smp);
     n = world_held(1, &held);
     r = nv2a_up3_room(g_up3_held, n, held,
-                      nv2a_up_bytes(g_tcache[k].w, g_tcache[k].h, ft, smp.mip != 0, smp.levels),
+                      nv2a_up_bytes(nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, ft, smp.mip != 0, smp.levels),
                       NV2A_UPG_HELD_MAX, g_up3_drop);
     if (r < 0) return;
-    last_at = g_tcache[k].offset;
+    last_at = nv2a_gl_tcache[k].offset;
     last_frame = S.frames;
     made = world_make(k, 1, &ft, &smp, r, &n, &held);
     if (up_log() > 0)
         recomp_log("[UPSCALE] graffiti copy %s at the draw: %08X %ux%u at %dx, for a draw "
-                        "into %08X, %ux%u\n", made ? "made" : "failed", g_tcache[k].offset,
-                g_tcache[k].w, g_tcache[k].h, ft, S.color_offset, (unsigned)S.clip_w,
+                        "into %08X, %ux%u\n", made ? "made" : "failed", nv2a_gl_tcache[k].offset,
+                nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, ft, S.color_offset, (unsigned)S.clip_w,
                 (unsigned)S.clip_h);
 }
 
@@ -959,11 +959,11 @@ static void up_waiting_line(int graffiti)
     t[graffiti] = mono_now();
     up_put(line, sizeof line, &o, "[UPSCALE] %s waiting:", graffiti ? "graffiti" : "3D");
     for (k = 0; k < TEX_CACHE; k++) {
-        if (!g_tcache[k].tex || *world_of(k, graffiti) != UP_WANTED) continue;
+        if (!nv2a_gl_tcache[k].tex || *world_of(k, graffiti) != UP_WANTED) continue;
         if (n == 4) { more++; continue; }
         up_put(line, sizeof line, &o, "%s %08X %ux%u drawn %u frames ago, uploaded %u ago",
-               n ? ";" : "", g_tcache[k].offset, g_tcache[k].w, g_tcache[k].h,
-               S.frames - g_tcache[k].seen, S.frames - g_tcache[k].born);
+               n ? ";" : "", nv2a_gl_tcache[k].offset, nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h,
+               S.frames - nv2a_gl_tcache[k].seen, S.frames - nv2a_gl_tcache[k].born);
         n++;
     }
     if (more) up_put(line, sizeof line, &o, "; and %d more", more);
@@ -977,8 +977,8 @@ static uint32_t up_drop_copies(void)
 {
     uint32_t k, n = 0;
     for (k = 0; k < TEX_CACHE; k++)
-        if (g_tcache[k].tex && (g_tcache[k].up == UP_MADE || g_tcache[k].up3 == UP_MADE
-                                || g_tcache[k].upg == UP_MADE)) {
+        if (nv2a_gl_tcache[k].tex && (nv2a_gl_tcache[k].up == UP_MADE || nv2a_gl_tcache[k].up3 == UP_MADE
+                                || nv2a_gl_tcache[k].upg == UP_MADE)) {
             tcache_drop(k);
             n++;
         }
@@ -1020,8 +1020,8 @@ void up_take(void)
         g_up_now = g_up_want;
         g_up_above = up_res_above();
         for (k = 0; k < TEX_CACHE; k++) {
-            if (g_tcache[k].tex && g_tcache[k].up == UP_MADE) { tcache_drop(k); n++; }
-            else if (g_tcache[k].up == UP_FAILED) g_tcache[k].up = UP_WANTED;
+            if (nv2a_gl_tcache[k].tex && nv2a_gl_tcache[k].up == UP_MADE) { tcache_drop(k); n++; }
+            else if (nv2a_gl_tcache[k].up == UP_FAILED) nv2a_gl_tcache[k].up = UP_WANTED;
         }
         if (was != g_up_now)
             recomp_log("  [GL] 2D upscaling: %dx from present %u (was %dx; 0 is off), "
@@ -1036,8 +1036,8 @@ void up_take(void)
         int was = g_up3_now;
         g_up3_now = g_up3_want;
         for (k = 0; k < TEX_CACHE; k++) {
-            if (g_tcache[k].tex && g_tcache[k].up3 == UP_MADE) { tcache_drop(k); n++; }
-            else if (g_tcache[k].up3 == UP_FAILED) g_tcache[k].up3 = UP_WANTED;
+            if (nv2a_gl_tcache[k].tex && nv2a_gl_tcache[k].up3 == UP_MADE) { tcache_drop(k); n++; }
+            else if (nv2a_gl_tcache[k].up3 == UP_FAILED) nv2a_gl_tcache[k].up3 = UP_WANTED;
         }
         recomp_log("  [GL] 3D upscaling: %dx from present %u (was %dx; 0 is off), "
                 "%u textures made again\n", g_up3_now, S.flips, was, n);
@@ -1047,8 +1047,8 @@ void up_take(void)
         int was = g_upg_now;
         g_upg_now = g_upg_want;
         for (k = 0; k < TEX_CACHE; k++) {
-            if (g_tcache[k].tex && g_tcache[k].upg == UP_MADE) { tcache_drop(k); n++; }
-            else if (g_tcache[k].upg == UP_FAILED) g_tcache[k].upg = UP_WANTED;
+            if (nv2a_gl_tcache[k].tex && nv2a_gl_tcache[k].upg == UP_MADE) { tcache_drop(k); n++; }
+            else if (nv2a_gl_tcache[k].upg == UP_FAILED) nv2a_gl_tcache[k].upg = UP_WANTED;
         }
         recomp_log("  [GL] graffiti upscaling: %dx from present %u (was %dx; 0 is off), "
                 "%u textures made again\n", g_upg_now, S.flips, was, n);
@@ -1085,28 +1085,28 @@ void up_take(void)
         Nv2aUpClean c;
         uint64_t texels, bytes;
         uint32_t copy;
-        if (g_tcache[k].up != UP_WANTED || !g_tcache[k].tex || S.flips - g_tcache[k].drawn > 1)
+        if (nv2a_gl_tcache[k].up != UP_WANTED || !nv2a_gl_tcache[k].tex || S.flips - nv2a_gl_tcache[k].drawn > 1)
             continue;
-        if (g_tcache[k].up3 == UP_MADE) { tcache_drop(k); continue; }
-        texels = nv2a_up_texels(g_tcache[k].w, g_tcache[k].h, f);
+        if (nv2a_gl_tcache[k].up3 == UP_MADE) { tcache_drop(k); continue; }
+        texels = nv2a_up_texels(nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, f);
         if (spent && spent + texels > NV2A_UP_TEXELS_A_FLIP) continue;
         copy_sampler(k, &smp);
-        copy = G->tex_upscale ? G->tex_upscale(g_tcache[k].tex, g_tcache[k].w, g_tcache[k].h, f, 0,
+        copy = G->tex_upscale ? G->tex_upscale(nv2a_gl_tcache[k].tex, nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, f, 0,
                                                up_weight(), up_edge(), up_clean(k, &c), &smp) : 0;
         if (!copy) {
-            g_tcache[k].up = UP_FAILED;
+            nv2a_gl_tcache[k].up = UP_FAILED;
             g_up_sec.failed++;
             continue;
         }
-        bytes = nv2a_up_bytes(g_tcache[k].w, g_tcache[k].h, f, smp.mip != 0, smp.levels);
-        G->tex_free(g_tcache[k].tex);
-        g_prof.tex_held_bytes -= (unsigned long long)g_tcache[k].held;
-        g_prof.tex_held_bytes += (unsigned long long)bytes;
-        g_tcache[k].tex = copy;
-        g_tcache[k].held = (size_t)bytes;
-        g_tcache[k].above = copy_above(f);
+        bytes = nv2a_up_bytes(nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, f, smp.mip != 0, smp.levels);
+        G->tex_free(nv2a_gl_tcache[k].tex);
+        nv2a_prof.tex_held_bytes -= (unsigned long long)nv2a_gl_tcache[k].held;
+        nv2a_prof.tex_held_bytes += (unsigned long long)bytes;
+        nv2a_gl_tcache[k].tex = copy;
+        nv2a_gl_tcache[k].held = (size_t)bytes;
+        nv2a_gl_tcache[k].above = copy_above(f);
         prompts_copy(k, f);
-        g_tcache[k].up = UP_MADE;
+        nv2a_gl_tcache[k].up = UP_MADE;
         spent += texels;
         g_up_sec.made++;
         g_up_sec.texels += texels;
@@ -1126,13 +1126,13 @@ void up_take(void)
         g_upg_sec.waiting = g_upg_sec.held = 0;
         g_upg_sec.held_bytes = 0;
         for (k = 0; k < TEX_CACHE; k++) {
-            if (!g_tcache[k].tex) continue;
-            if (g_tcache[k].up == UP_WANTED && f) g_up_sec.waiting++;
-            if (g_tcache[k].up == UP_MADE) { g_up_sec.held++; g_up_sec.held_bytes += g_tcache[k].held; }
-            if (g_tcache[k].up3 == UP_WANTED && g_up3_now) g_up3_sec.waiting++;
-            if (g_tcache[k].up3 == UP_MADE) { g_up3_sec.held++; g_up3_sec.held_bytes += g_tcache[k].held; }
-            if (g_tcache[k].upg == UP_WANTED && g_upg_now) g_upg_sec.waiting++;
-            if (g_tcache[k].upg == UP_MADE) { g_upg_sec.held++; g_upg_sec.held_bytes += g_tcache[k].held; }
+            if (!nv2a_gl_tcache[k].tex) continue;
+            if (nv2a_gl_tcache[k].up == UP_WANTED && f) g_up_sec.waiting++;
+            if (nv2a_gl_tcache[k].up == UP_MADE) { g_up_sec.held++; g_up_sec.held_bytes += nv2a_gl_tcache[k].held; }
+            if (nv2a_gl_tcache[k].up3 == UP_WANTED && g_up3_now) g_up3_sec.waiting++;
+            if (nv2a_gl_tcache[k].up3 == UP_MADE) { g_up3_sec.held++; g_up3_sec.held_bytes += nv2a_gl_tcache[k].held; }
+            if (nv2a_gl_tcache[k].upg == UP_WANTED && g_upg_now) g_upg_sec.waiting++;
+            if (nv2a_gl_tcache[k].upg == UP_MADE) { g_upg_sec.held++; g_upg_sec.held_bytes += nv2a_gl_tcache[k].held; }
         }
         if (g_up_sec.taken || g_up_sec.made || g_up_sec.failed || g_up_sec.waiting) {
             nv2a_up_second_line(line, sizeof line, &g_up_sec);
@@ -1188,8 +1188,8 @@ static int tex_dxt_direct(const Nv2aSampler *smp)
 
 static uint32_t upload_texture_inner(const TexStage *t)
 {
-    uint32_t va = resolve(t->offset);
-    const uint8_t *src = guest(va);
+    uint32_t va = nv2a_gl_resolve(t->offset);
+    const uint8_t *src = nv2a_gl_guest(va);
     uint32_t w = t->width, h = t->height, i, hash, key, bytes, nlev, sampling;
     uint32_t tex;
     uint8_t *rgba = NULL;
@@ -1238,24 +1238,24 @@ static uint32_t upload_texture_inner(const TexStage *t)
     key = (t->offset ^ (w << 16) ^ (h << 4) ^ t->color) * TEX_CACHE_HASH;
     for (i = 0; i < TEX_CACHE; i++) {
         uint32_t k = (key + i) % TEX_CACHE;
-        if (g_tcache[k].used && g_tcache[k].offset == t->offset
-         && g_tcache[k].format == t->color && g_tcache[k].w == w
-         && g_tcache[k].h == h && g_tcache[k].bias == g_upload_bias_bg
-         && g_tcache[k].levels == nlev) {
-            if (g_tcache[k].hash != hash) {
+        if (nv2a_gl_tcache[k].used && nv2a_gl_tcache[k].offset == t->offset
+         && nv2a_gl_tcache[k].format == t->color && nv2a_gl_tcache[k].w == w
+         && nv2a_gl_tcache[k].h == h && nv2a_gl_tcache[k].bias == g_upload_bias_bg
+         && nv2a_gl_tcache[k].levels == nlev) {
+            if (nv2a_gl_tcache[k].hash != hash) {
                 /* The sample changed. Not this frame's: upload over it,
                  * unless a later entry already holds the new picture. */
-                if (stale < 0 && g_tcache[k].drawn != S.flips) stale = (int)k;
+                if (stale < 0 && nv2a_gl_tcache[k].drawn != S.flips) stale = (int)k;
                 continue;
             }
-            g_tcache[k].drawn = S.flips;
-            g_tcache[k].seen = S.frames;
-            g_tcache[k].last_draw = S.draws;
+            nv2a_gl_tcache[k].drawn = S.flips;
+            nv2a_gl_tcache[k].seen = S.frames;
+            nv2a_gl_tcache[k].last_draw = S.draws;
             g_tex_slot = (int)k;
-            return g_tcache[k].tex;
+            return nv2a_gl_tcache[k].tex;
         }
-        if (!g_tcache[k].used) { slot = (int)k; break; }
-        if (!g_tcache[k].tex && tomb < 0) tomb = (int)k;   /* see tcache_drop */
+        if (!nv2a_gl_tcache[k].used) { slot = (int)k; break; }
+        if (!nv2a_gl_tcache[k].tex && tomb < 0) tomb = (int)k;   /* see tcache_drop */
     }
     if (stale >= 0) slot = stale;
     else if (tomb >= 0) slot = tomb;
@@ -1266,8 +1266,8 @@ static uint32_t upload_texture_inner(const TexStage *t)
         uint32_t best = key % TEX_CACHE, oldest = 0xFFFFFFFFu;
         for (i = 0; i < 16; i++) {
             uint32_t k = (key + i * 37u) % TEX_CACHE;
-            if (S.draws - g_tcache[k].last_draw < 8) continue;
-            if (g_tcache[k].last_draw < oldest) { oldest = g_tcache[k].last_draw;
+            if (S.draws - nv2a_gl_tcache[k].last_draw < 8) continue;
+            if (nv2a_gl_tcache[k].last_draw < oldest) { oldest = nv2a_gl_tcache[k].last_draw;
                                                   best = k; }
         }
         slot = (int)best;
@@ -1303,7 +1303,7 @@ static uint32_t upload_texture_inner(const TexStage *t)
                 wl = wl > 1 ? wl / 2 : 1;
                 hl = hl > 1 ? hl / 2 : 1;
             }
-            if (!g_tmake.dxt)
+            if (!nv2a_gl_tmake.dxt)
                 recomp_log("  [GL] DXT textures handed to the device as they are\n");
             dec = 0.0;
             dxt = 1;
@@ -1447,39 +1447,39 @@ made:
           recomp_log("  [GL] mipmaps: %lu of %lu textures uploaded with the title's own "
                           "chain (%.1f levels each)\n",
                   with, n, with ? (double)lv / with : 0.0); }
-    /* Made: what it took, decoding and the rest apart (see g_tmake). */
+    /* Made: what it took, decoding and the rest apart (see nv2a_gl_tmake). */
     { double dt = mono_now() - start;
-      g_hf.tex_s += dt;
-      g_tmake.n++;
-      g_tmake.decode_s += dec;
-      g_tmake.upload_s += dt - dec;
-      if (dt > g_tmake.worst) g_tmake.worst = dt;
-      if (dxt) { g_hf.tex_dxt++; g_tmake.dxt++; g_tmake.dxt_s += dt; }
-      else if (fmt_is_dxt(t->color)) { g_tmake.dxt_dec++; g_tmake.dxt_dec_s += dt; } }
-    g_prof.n_tex_upload++;
-    g_hf.tex_new++;
-    g_prof.tex_held++;
-    g_prof.tex_held_bytes += (unsigned long long)rgba_bytes;
-    g_tcache[slot].held = rgba_bytes;
-    g_tcache[slot].used = 1;
-    g_tcache[slot].offset = t->offset; g_tcache[slot].format = t->color;
-    g_tcache[slot].w = w; g_tcache[slot].h = h; g_tcache[slot].pitch = t->pitch;
-    g_tcache[slot].levels = nlev;
-    g_tcache[slot].sampling = sampling;
-    g_tcache[slot].hash = hash; g_tcache[slot].tex = tex;
-    g_tcache[slot].bias = g_upload_bias_bg;
-    g_tcache[slot].va = va; g_tcache[slot].serial = contig_serial(va);
-    g_tcache[slot].content = tex_content(t->color, h, t->pitch, src, bytes);
-    g_tcache[slot].drawn = S.flips;
-    g_tcache[slot].last_draw = S.draws;
-    g_tcache[slot].up = UP_NONE;
-    g_tcache[slot].up3 = UP_NONE;
-    g_tcache[slot].upg = UP_NONE;
-    g_tcache[slot].up_said = 0;
-    g_tcache[slot].born = g_tcache[slot].seen = S.frames;
-    g_tcache[slot].asked = 0;
-    g_tcache[slot].above = 0;
-    g_tcache[slot].prompt = (uint8_t)(prompt + 1);
+      nv2a_gl_hf.tex_s += dt;
+      nv2a_gl_tmake.n++;
+      nv2a_gl_tmake.decode_s += dec;
+      nv2a_gl_tmake.upload_s += dt - dec;
+      if (dt > nv2a_gl_tmake.worst) nv2a_gl_tmake.worst = dt;
+      if (dxt) { nv2a_gl_hf.tex_dxt++; nv2a_gl_tmake.dxt++; nv2a_gl_tmake.dxt_s += dt; }
+      else if (fmt_is_dxt(t->color)) { nv2a_gl_tmake.dxt_dec++; nv2a_gl_tmake.dxt_dec_s += dt; } }
+    nv2a_prof.n_tex_upload++;
+    nv2a_gl_hf.tex_new++;
+    nv2a_prof.tex_held++;
+    nv2a_prof.tex_held_bytes += (unsigned long long)rgba_bytes;
+    nv2a_gl_tcache[slot].held = rgba_bytes;
+    nv2a_gl_tcache[slot].used = 1;
+    nv2a_gl_tcache[slot].offset = t->offset; nv2a_gl_tcache[slot].format = t->color;
+    nv2a_gl_tcache[slot].w = w; nv2a_gl_tcache[slot].h = h; nv2a_gl_tcache[slot].pitch = t->pitch;
+    nv2a_gl_tcache[slot].levels = nlev;
+    nv2a_gl_tcache[slot].sampling = sampling;
+    nv2a_gl_tcache[slot].hash = hash; nv2a_gl_tcache[slot].tex = tex;
+    nv2a_gl_tcache[slot].bias = g_upload_bias_bg;
+    nv2a_gl_tcache[slot].va = va; nv2a_gl_tcache[slot].serial = contig_serial(va);
+    nv2a_gl_tcache[slot].content = tex_content(t->color, h, t->pitch, src, bytes);
+    nv2a_gl_tcache[slot].drawn = S.flips;
+    nv2a_gl_tcache[slot].last_draw = S.draws;
+    nv2a_gl_tcache[slot].up = UP_NONE;
+    nv2a_gl_tcache[slot].up3 = UP_NONE;
+    nv2a_gl_tcache[slot].upg = UP_NONE;
+    nv2a_gl_tcache[slot].up_said = 0;
+    nv2a_gl_tcache[slot].born = nv2a_gl_tcache[slot].seen = S.frames;
+    nv2a_gl_tcache[slot].asked = 0;
+    nv2a_gl_tcache[slot].above = 0;
+    nv2a_gl_tcache[slot].prompt = (uint8_t)(prompt + 1);
     g_tex_slot = slot;
     return tex;
 }

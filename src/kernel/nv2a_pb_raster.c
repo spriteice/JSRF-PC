@@ -9,13 +9,13 @@
 
 
 
-struct PbGpu s_gpu;
+struct PbGpu pb_gpu;
 
-PbUnhandled s_unhandled[PB_EXEC_MAX_UNHANDLED];
-int s_unhandled_count;
+PbUnhandled pb_unhandled[PB_EXEC_MAX_UNHANDLED];
+int pb_unhandled_count;
 
-uint32_t s_tex_reg[(NV_TEX_LAST - NV_TEX_FIRST) / 4 + 1];
-uint8_t  s_tex_set[(NV_TEX_LAST - NV_TEX_FIRST) / 4 + 1];
+uint32_t pb_tex_reg[(NV_TEX_LAST - NV_TEX_FIRST) / 4 + 1];
+uint8_t  pb_tex_set[(NV_TEX_LAST - NV_TEX_FIRST) / 4 + 1];
 
 /* Formats whose dimensions come from the format word and whose coordinates
  * arrive normalised, rather than from a pitch and SET_TEXTURE_IMAGE_RECT with
@@ -28,20 +28,20 @@ int tex_size_from_format(uint32_t fmt)
 
 void record_tex_reg(uint32_t method, uint32_t param)
 {
-    s_tex_reg[(method - NV_TEX_FIRST) / 4] = param;
-    s_tex_set[(method - NV_TEX_FIRST) / 4] = 1;
+    pb_tex_reg[(method - NV_TEX_FIRST) / 4] = param;
+    pb_tex_set[(method - NV_TEX_FIRST) / 4] = 1;
     /* A pitch is a linear texture's property. A swizzled one has no rows and
      * so no pitch, and requiring one here refused every swizzled texture --
      * which is nearly all of them, since swizzled is the Xbox default. That
      * left the title's own textures unsampled and every textured quad drawn in
      * flat vertex colour. */
-    s_gpu.tex.valid = s_gpu.tex.offset && s_gpu.tex.width && s_gpu.tex.height
-                   && (tex_size_from_format(s_gpu.tex.color)
-                       || s_gpu.tex.pitch);
+    pb_gpu.tex.valid = pb_gpu.tex.offset && pb_gpu.tex.width && pb_gpu.tex.height
+                   && (tex_size_from_format(pb_gpu.tex.color)
+                       || pb_gpu.tex.pitch);
 }
 
-PbTexUse s_tex_use[PB_EXEC_MAX_TEXTURES];
-int s_tex_use_count;
+PbTexUse pb_tex_use[PB_EXEC_MAX_TEXTURES];
+int pb_tex_use_count;
 
 /* Defined below, next to the sampler it goes through. */
 static void dump_texture_bmp(uint32_t seq);
@@ -50,23 +50,23 @@ static void note_texture_use(void)
 {
     int i;
 
-    if (!s_gpu.tex.valid)
+    if (!pb_gpu.tex.valid)
         return;
-    for (i = 0; i < s_tex_use_count; i++) {
-        if (s_tex_use[i].offset == s_gpu.tex.offset
-         && s_tex_use[i].color  == s_gpu.tex.color) {
-            s_tex_use[i].batches++;
+    for (i = 0; i < pb_tex_use_count; i++) {
+        if (pb_tex_use[i].offset == pb_gpu.tex.offset
+         && pb_tex_use[i].color  == pb_gpu.tex.color) {
+            pb_tex_use[i].batches++;
             return;
         }
     }
-    if (s_tex_use_count < PB_EXEC_MAX_TEXTURES) {
-        s_tex_use[s_tex_use_count].offset  = s_gpu.tex.offset;
-        s_tex_use[s_tex_use_count].color   = s_gpu.tex.color;
-        s_tex_use[s_tex_use_count].width   = s_gpu.tex.width;
-        s_tex_use[s_tex_use_count].height  = s_gpu.tex.height;
-        s_tex_use[s_tex_use_count].batches = 1;
-        s_tex_use_count++;
-        dump_texture_bmp((uint32_t)s_tex_use_count - 1);
+    if (pb_tex_use_count < PB_EXEC_MAX_TEXTURES) {
+        pb_tex_use[pb_tex_use_count].offset  = pb_gpu.tex.offset;
+        pb_tex_use[pb_tex_use_count].color   = pb_gpu.tex.color;
+        pb_tex_use[pb_tex_use_count].width   = pb_gpu.tex.width;
+        pb_tex_use[pb_tex_use_count].height  = pb_gpu.tex.height;
+        pb_tex_use[pb_tex_use_count].batches = 1;
+        pb_tex_use_count++;
+        dump_texture_bmp((uint32_t)pb_tex_use_count - 1);
     }
 }
 
@@ -81,21 +81,21 @@ void note_unhandled(uint32_t method)
 {
     uint32_t key;
 
-    s_gpu.unhandled_total++;
+    pb_gpu.unhandled_total++;
     if (!s_unhandled_index_ready) {
         memset(s_unhandled_index, 0xFF, sizeof s_unhandled_index);
         s_unhandled_index_ready = 1;
     }
     key = (method >> 2) & 0x7FFu;
     if (s_unhandled_index[key] >= 0) {
-        s_unhandled[s_unhandled_index[key]].count++;
+        pb_unhandled[s_unhandled_index[key]].count++;
         return;
     }
-    if (s_unhandled_count < PB_EXEC_MAX_UNHANDLED) {
-        s_unhandled[s_unhandled_count].method = method;
-        s_unhandled[s_unhandled_count].count = 1;
-        s_unhandled_index[key] = (int16_t)s_unhandled_count;
-        s_unhandled_count++;
+    if (pb_unhandled_count < PB_EXEC_MAX_UNHANDLED) {
+        pb_unhandled[pb_unhandled_count].method = method;
+        pb_unhandled[pb_unhandled_count].count = 1;
+        s_unhandled_index[key] = (int16_t)pb_unhandled_count;
+        pb_unhandled_count++;
     }
 }
 
@@ -112,15 +112,15 @@ static int fetch_attr(const VertexAttr *a, uint32_t index, float out[4])
     out[3] = 1.0f;
     if (!a->size || !a->stride)
         return 0;
-    if (s_gpu.inline_active) {
+    if (pb_gpu.inline_active) {
         /* The batch arrived as INLINE_ARRAY, so `offset` is a byte offset into
          * the buffered payload rather than a guest address -- and 0 is a legal
          * one there, which is why the offset test is on the other side of this
          * branch. */
         size_t at = (size_t)a->offset + (size_t)index * a->stride;
-        if (at + 4 > (size_t)s_gpu.inline_count * 4)
+        if (at + 4 > (size_t)pb_gpu.inline_count * 4)
             return 0;
-        p = (const uint8_t *)s_gpu.inline_buf + at;
+        p = (const uint8_t *)pb_gpu.inline_buf + at;
     } else {
         if (!a->offset)
             return 0;
@@ -156,9 +156,9 @@ static uint32_t surface_bpp(void)
      * reliable than decoding the format field: the format's colour code is
      * only meaningful alongside a type the title also sets, while the pitch is
      * always exactly how many bytes a row occupies. */
-    if (!s_gpu.clip_w)
+    if (!pb_gpu.clip_w)
         return 0;
-    return s_gpu.pitch / s_gpu.clip_w;
+    return pb_gpu.pitch / pb_gpu.clip_w;
 }
 
 
@@ -178,12 +178,12 @@ void dump_surface_bmp(void)
     uint32_t bpp = surface_bpp();
     static int seq;
     char path[512];
-    uint32_t w = s_gpu.clip_w, h = s_gpu.clip_h, y, x;
+    uint32_t w = pb_gpu.clip_w, h = pb_gpu.clip_h, y, x;
     uint32_t row_bytes, pad, filesz;
     uint8_t hdr[54];
     FILE *f;
 
-    if (!prefix || !w || !h || (bpp != 2 && bpp != 4) || !s_gpu.color_offset)
+    if (!prefix || !w || !h || (bpp != 2 && bpp != 4) || !pb_gpu.color_offset)
         return;
 
     row_bytes = w * 3;
@@ -208,17 +208,17 @@ void dump_surface_bmp(void)
 
     /* BMP rows run bottom-up. */
     for (y = h; y-- > 0; ) {
-        const uint8_t *row = mem + dma_resolve(s_gpu.color_offset)
-                           + (size_t)(s_gpu.clip_y + y) * s_gpu.pitch;
+        const uint8_t *row = mem + dma_resolve(pb_gpu.color_offset)
+                           + (size_t)(pb_gpu.clip_y + y) * pb_gpu.pitch;
         for (x = 0; x < w; x++) {
             uint8_t bgr[3];
             if (bpp == 4) {
-                uint32_t v = ((const uint32_t *)row)[s_gpu.clip_x + x];
+                uint32_t v = ((const uint32_t *)row)[pb_gpu.clip_x + x];
                 bgr[0] = (uint8_t)(v);
                 bgr[1] = (uint8_t)(v >> 8);
                 bgr[2] = (uint8_t)(v >> 16);
             } else {
-                uint16_t v = ((const uint16_t *)row)[s_gpu.clip_x + x];
+                uint16_t v = ((const uint16_t *)row)[pb_gpu.clip_x + x];
                 bgr[0] = (uint8_t)(( v        & 0x1F) << 3);
                 bgr[1] = (uint8_t)(((v >>  5) & 0x3F) << 2);
                 bgr[2] = (uint8_t)(((v >> 11) & 0x1F) << 3);
@@ -233,7 +233,7 @@ void dump_surface_bmp(void)
     fclose(f);
     if (seq == 1)
         recomp_log("  [GPU] framebuffer dump: %s (%ux%u from 0x%08X %ubpp)\n",
-                path, w, h, s_gpu.color_offset, bpp);
+                path, w, h, pb_gpu.color_offset, bpp);
 }
 
 /* Defined below, next to the rest of the rasteriser; the clear path uses it
@@ -256,41 +256,41 @@ void clear_surface(uint32_t param)
 
     if (!(param & NV097_CLEAR_COLOR_MASK))
         return;                            /* depth/stencil only */
-    if (!s_gpu.color_offset || !s_gpu.pitch || !s_gpu.clip_h || bpp == 0)
+    if (!pb_gpu.color_offset || !pb_gpu.pitch || !pb_gpu.clip_h || bpp == 0)
         return;
     {
-        uint32_t base = dma_resolve(s_gpu.color_offset);
+        uint32_t base = dma_resolve(pb_gpu.color_offset);
         if (surface_write_refused(base,
-                                  (s_gpu.clip_y + s_gpu.clip_h) * s_gpu.pitch,
+                                  (pb_gpu.clip_y + pb_gpu.clip_h) * pb_gpu.pitch,
                                   "clear"))
             return;
-        s_gpu.color_base = base;
+        pb_gpu.color_base = base;
     }
 
-    for (y = 0; y < s_gpu.clip_h; y++) {
-        uint8_t *row = mem + s_gpu.color_base
-                     + (size_t)(s_gpu.clip_y + y) * s_gpu.pitch;
+    for (y = 0; y < pb_gpu.clip_h; y++) {
+        uint8_t *row = mem + pb_gpu.color_base
+                     + (size_t)(pb_gpu.clip_y + y) * pb_gpu.pitch;
         if (bpp == 4) {
-            uint32_t *p = (uint32_t *)row + s_gpu.clip_x;
-            for (x = 0; x < s_gpu.clip_w; x++)
-                p[x] = s_gpu.clear_color;
+            uint32_t *p = (uint32_t *)row + pb_gpu.clip_x;
+            for (x = 0; x < pb_gpu.clip_w; x++)
+                p[x] = pb_gpu.clear_color;
         } else if (bpp == 2) {
             /* The clear value is always given as A8R8G8B8; a 16-bit surface
              * takes the same colour reduced to 5:6:5. */
-            uint16_t v = (uint16_t)(((s_gpu.clear_color >> 8) & 0xF800)
-                                  | ((s_gpu.clear_color >> 5) & 0x07E0)
-                                  | ((s_gpu.clear_color >> 3) & 0x001F));
-            uint16_t *p = (uint16_t *)row + s_gpu.clip_x;
-            for (x = 0; x < s_gpu.clip_w; x++)
+            uint16_t v = (uint16_t)(((pb_gpu.clear_color >> 8) & 0xF800)
+                                  | ((pb_gpu.clear_color >> 5) & 0x07E0)
+                                  | ((pb_gpu.clear_color >> 3) & 0x001F));
+            uint16_t *p = (uint16_t *)row + pb_gpu.clip_x;
+            for (x = 0; x < pb_gpu.clip_w; x++)
                 p[x] = v;
         }
     }
-    s_gpu.clears++;
+    pb_gpu.clears++;
     /* Progress markers, interleaved with everything else in the log. The
      * summary says drawing stopped; only a marker next to the surrounding
      * activity says what the title was doing when it stopped. */
-    if ((s_gpu.clears % 100) == 0)
-        recomp_log("  [GPU] clear #%u\n", s_gpu.clears);
+    if ((pb_gpu.clears % 100) == 0)
+        recomp_log("  [GPU] clear #%u\n", pb_gpu.clears);
     /* Distinct clear colours actually used. "Cleared to black" and "the clear
      * never ran" look identical in the framebuffer, and only one of them is a
      * bug -- so record what was asked for, not just how often. */
@@ -299,12 +299,12 @@ void clear_surface(uint32_t param)
         static int n;
         int i;
         for (i = 0; i < n; i++)
-            if (seen[i] == s_gpu.clear_color) break;
+            if (seen[i] == pb_gpu.clear_color) break;
         if (i == n && n < 8) {
-            seen[n++] = s_gpu.clear_color;
+            seen[n++] = pb_gpu.clear_color;
             recomp_log("  [GPU] clear colour 0x%08X -> surface 0x%08X"
                             " (%ubpp)\n",
-                    s_gpu.clear_color, s_gpu.color_offset, surface_bpp());
+                    pb_gpu.clear_color, pb_gpu.color_offset, surface_bpp());
         }
     }
 
@@ -325,17 +325,17 @@ void clear_surface(uint32_t param)
         static int announced;
         /* Every clear, not once: the title clears each frame and double-buffers,
          * so a triangle drawn a single time is erased before anyone sees it. */
-        if (s_gpu.clip_w && s_gpu.clip_h) {
+        if (pb_gpu.clip_w && pb_gpu.clip_h) {
             float a[2], b[2], c[2];
-            a[0] = s_gpu.clip_w * 0.5f; a[1] = s_gpu.clip_h * 0.15f;
-            b[0] = s_gpu.clip_w * 0.85f; b[1] = s_gpu.clip_h * 0.85f;
-            c[0] = s_gpu.clip_w * 0.15f; c[1] = s_gpu.clip_h * 0.85f;
+            a[0] = pb_gpu.clip_w * 0.5f; a[1] = pb_gpu.clip_h * 0.15f;
+            b[0] = pb_gpu.clip_w * 0.85f; b[1] = pb_gpu.clip_h * 0.85f;
+            c[0] = pb_gpu.clip_w * 0.15f; c[1] = pb_gpu.clip_h * 0.85f;
             raster_triangle(a, b, c, 0xFFFF00FFu, NULL);  /* magenta: never a clear colour */
             if (announced++ == 0)
             recomp_log("  [GPU] raster self-test: triangle (%.0f,%.0f)"
                             " (%.0f,%.0f) (%.0f,%.0f) into 0x%08X %ubpp\n",
                     a[0], a[1], b[0], b[1], c[0], c[1],
-                    s_gpu.color_offset, surface_bpp());
+                    pb_gpu.color_offset, surface_bpp());
         }
     }
 }
@@ -426,25 +426,25 @@ static int sample_texture(uint32_t u, uint32_t v, uint32_t *argb)
     const uint8_t *p;
     uint32_t fmt;
 
-    if (!s_gpu.tex.valid)
+    if (!pb_gpu.tex.valid)
         return 0;
-    u = wrap_coord(u, s_gpu.tex.width,  s_gpu.tex.addr_u);
-    v = wrap_coord(v, s_gpu.tex.height, s_gpu.tex.addr_v);
+    u = wrap_coord(u, pb_gpu.tex.width,  pb_gpu.tex.addr_u);
+    v = wrap_coord(v, pb_gpu.tex.height, pb_gpu.tex.addr_v);
 
-    fmt = s_gpu.tex.color;
+    fmt = pb_gpu.tex.color;
     if (d3d8_format_dxt_block_bytes(fmt))
-        return d3d8_dxt_decode_texel(mem + s_gpu.tex.offset, fmt, u, v,
-                                     s_gpu.tex.width, argb);
+        return d3d8_dxt_decode_texel(mem + pb_gpu.tex.offset, fmt, u, v,
+                                     pb_gpu.tex.width, argb);
     if (d3d8_format_is_swizzled(fmt)) {
         /* Morton order: a texel's index is interleaved from x and y instead of
          * v*pitch + u, so index from the base of the image. The switch below
          * casts to each format's own width, which makes that index a texel
          * index for every one of them. */
         fmt = linear_twin(fmt);
-        p = mem + s_gpu.tex.offset;
-        u = swizzle_offset(u, v, s_gpu.tex.width, s_gpu.tex.height);
+        p = mem + pb_gpu.tex.offset;
+        u = swizzle_offset(u, v, pb_gpu.tex.width, pb_gpu.tex.height);
     } else {
-        p = mem + s_gpu.tex.offset + (size_t)v * s_gpu.tex.pitch;
+        p = mem + pb_gpu.tex.offset + (size_t)v * pb_gpu.tex.pitch;
     }
 
     switch (fmt) {
@@ -543,7 +543,7 @@ static int sample_texture(uint32_t u, uint32_t v, uint32_t *argb)
 static void dump_texture_bmp(uint32_t seq)
 {
     const char *prefix = sw_text(SW_RECOMP_TEX_DUMP);
-    uint32_t w = s_gpu.tex.width, h = s_gpu.tex.height, x, y;
+    uint32_t w = pb_gpu.tex.width, h = pb_gpu.tex.height, x, y;
     uint32_t row_bytes, pad, filesz;
     uint8_t hdr[54];
     char path[512];
@@ -556,7 +556,7 @@ static void dump_texture_bmp(uint32_t seq)
     filesz = 54 + (row_bytes + pad) * h;
 
     snprintf(path, sizeof path, "%s%02u_%08X_fmt%02X.bmp",
-             prefix, seq, s_gpu.tex.offset, s_gpu.tex.color);
+             prefix, seq, pb_gpu.tex.offset, pb_gpu.tex.color);
     f = fopen(path, "wb");
     if (!f)
         return;
@@ -589,24 +589,24 @@ static void dump_texture_bmp(uint32_t seq)
     }
     fclose(f);
     recomp_log("  [TEXDUMP] %s (%ux%u fmt 0x%02X)\n",
-            path, w, h, s_gpu.tex.color);
+            path, w, h, pb_gpu.tex.color);
 }
 
 static void put_pixel(uint8_t *mem, uint32_t bpp, int x, int y, uint32_t argb)
 {
     uint8_t *row;
 
-    if (x < (int)s_gpu.clip_x || x >= (int)(s_gpu.clip_x + s_gpu.clip_w))
+    if (x < (int)pb_gpu.clip_x || x >= (int)(pb_gpu.clip_x + pb_gpu.clip_w))
         return;
-    if (y < (int)s_gpu.clip_y || y >= (int)(s_gpu.clip_y + s_gpu.clip_h))
+    if (y < (int)pb_gpu.clip_y || y >= (int)(pb_gpu.clip_y + pb_gpu.clip_h))
         return;
     /* Same reason the clear checks: a rasterised triangle writes guest memory
      * too, and a surface address that lands on the image is no safer one pixel
      * at a time than 4.9 MB at once. */
-    if (surface_hits_image(dma_resolve(s_gpu.color_offset),
-                           (s_gpu.clip_y + s_gpu.clip_h) * s_gpu.pitch))
+    if (surface_hits_image(dma_resolve(pb_gpu.color_offset),
+                           (pb_gpu.clip_y + pb_gpu.clip_h) * pb_gpu.pitch))
         return;
-    row = mem + dma_resolve(s_gpu.color_offset) + (size_t)y * s_gpu.pitch;
+    row = mem + dma_resolve(pb_gpu.color_offset) + (size_t)y * pb_gpu.pitch;
     if (bpp == 4) {
         ((uint32_t *)row)[x] = argb;
     } else if (bpp == 2) {
@@ -627,7 +627,7 @@ static void raster_triangle(const float a[2], const float b[2],
     uint32_t bpp = surface_bpp();
     float area;
     int minx, maxx, miny, maxy, x, y;
-    int textured = uv && s_gpu.tex.valid;
+    int textured = uv && pb_gpu.tex.valid;
 
     if (bpp != 4 && bpp != 2)
         return;
@@ -641,12 +641,12 @@ static void raster_triangle(const float a[2], const float b[2],
     miny = (int)floorf(fminf(a[1], fminf(b[1], c[1])));
     maxy = (int)ceilf (fmaxf(a[1], fmaxf(b[1], c[1])));
 
-    if (minx < (int)s_gpu.clip_x) minx = (int)s_gpu.clip_x;
-    if (miny < (int)s_gpu.clip_y) miny = (int)s_gpu.clip_y;
-    if (maxx > (int)(s_gpu.clip_x + s_gpu.clip_w)) maxx = (int)(s_gpu.clip_x + s_gpu.clip_w);
-    if (maxy > (int)(s_gpu.clip_y + s_gpu.clip_h)) maxy = (int)(s_gpu.clip_y + s_gpu.clip_h);
+    if (minx < (int)pb_gpu.clip_x) minx = (int)pb_gpu.clip_x;
+    if (miny < (int)pb_gpu.clip_y) miny = (int)pb_gpu.clip_y;
+    if (maxx > (int)(pb_gpu.clip_x + pb_gpu.clip_w)) maxx = (int)(pb_gpu.clip_x + pb_gpu.clip_w);
+    if (maxy > (int)(pb_gpu.clip_y + pb_gpu.clip_h)) maxy = (int)(pb_gpu.clip_y + pb_gpu.clip_h);
     if (minx >= maxx || miny >= maxy) {
-        s_gpu.tris_skipped_offscreen++;
+        pb_gpu.tris_skipped_offscreen++;
         return;
     }
 
@@ -680,7 +680,7 @@ static void raster_triangle(const float a[2], const float b[2],
             put_pixel(mem, bpp, x, y, argb);
         }
     }
-    s_gpu.tris_drawn++;
+    pb_gpu.tris_drawn++;
 }
 
 /* Attribute 3 is diffuse colour in every NV2A layout that sets one. Absent it,
@@ -697,13 +697,13 @@ static const VertexAttr *color_attr(void)
 {
     uint32_t a;
 
-    if (s_gpu.attr[3].offset && s_gpu.attr[3].stride)
-        return &s_gpu.attr[3];
+    if (pb_gpu.attr[3].offset && pb_gpu.attr[3].stride)
+        return &pb_gpu.attr[3];
     for (a = 0; a < NV_VERTEX_ATTRS; a++)
-        if (s_gpu.attr[a].type == 0 && s_gpu.attr[a].size == 4
-                && s_gpu.attr[a].offset && s_gpu.attr[a].stride)
-            return &s_gpu.attr[a];
-    return &s_gpu.attr[3];
+        if (pb_gpu.attr[a].type == 0 && pb_gpu.attr[a].size == 4
+                && pb_gpu.attr[a].offset && pb_gpu.attr[a].stride)
+            return &pb_gpu.attr[a];
+    return &pb_gpu.attr[3];
 }
 
 /* Attribute 9 is texture coordinate 0 in the NV2A vertex layout, the same way
@@ -728,13 +728,13 @@ static const VertexAttr *texcoord_attr(void)
 {
     uint32_t a;
 
-    if (s_gpu.attr[9].offset && s_gpu.attr[9].stride)
-        return &s_gpu.attr[9];
+    if (pb_gpu.attr[9].offset && pb_gpu.attr[9].stride)
+        return &pb_gpu.attr[9];
     for (a = 0; a < NV_VERTEX_ATTRS; a++)
-        if (s_gpu.attr[a].type == 2 && s_gpu.attr[a].size == 2
-                && s_gpu.attr[a].offset && s_gpu.attr[a].stride)
-            return &s_gpu.attr[a];
-    return &s_gpu.attr[9];
+        if (pb_gpu.attr[a].type == 2 && pb_gpu.attr[a].size == 2
+                && pb_gpu.attr[a].offset && pb_gpu.attr[a].stride)
+            return &pb_gpu.attr[a];
+    return &pb_gpu.attr[9];
 }
 
 /* Texel coordinates, whichever convention the title used.
@@ -757,9 +757,9 @@ static int fetch_texcoord(uint32_t index, float out[2])
         return 0;
     out[0] = t[0];
     out[1] = t[1];
-    if (tex_size_from_format(s_gpu.tex.color)) {
-        out[0] *= (float)s_gpu.tex.width;
-        out[1] *= (float)s_gpu.tex.height;
+    if (tex_size_from_format(pb_gpu.tex.color)) {
+        out[0] *= (float)pb_gpu.tex.width;
+        out[1] *= (float)pb_gpu.tex.height;
     }
     return 1;
 }
@@ -802,14 +802,14 @@ static int batch_is_screen_space(void)
     float p[4], lo_x, hi_x, lo_y, hi_y;
     uint32_t i;
 
-    if (!s_gpu.clip_w || !s_gpu.clip_h || !s_gpu.idx_count)
+    if (!pb_gpu.clip_w || !pb_gpu.clip_h || !pb_gpu.idx_count)
         return 0;
-    if (!fetch_attr(&s_gpu.attr[0], s_gpu.idx[0], p))
+    if (!fetch_attr(&pb_gpu.attr[0], pb_gpu.idx[0], p))
         return 0;
     lo_x = hi_x = p[0];
     lo_y = hi_y = p[1];
-    for (i = 1; i < s_gpu.idx_count; i++) {
-        if (!fetch_attr(&s_gpu.attr[0], s_gpu.idx[i], p))
+    for (i = 1; i < pb_gpu.idx_count; i++) {
+        if (!fetch_attr(&pb_gpu.attr[0], pb_gpu.idx[i], p))
             return 0;
         if (p[0] < lo_x) lo_x = p[0];
         if (p[0] > hi_x) hi_x = p[0];
@@ -818,10 +818,10 @@ static int batch_is_screen_space(void)
     }
 
     /* Entirely off the surface: nothing to draw under either reading. */
-    if (hi_x < (float)s_gpu.clip_x
-     || lo_x > (float)(s_gpu.clip_x + s_gpu.clip_w)
-     || hi_y < (float)s_gpu.clip_y
-     || lo_y > (float)(s_gpu.clip_y + s_gpu.clip_h))
+    if (hi_x < (float)pb_gpu.clip_x
+     || lo_x > (float)(pb_gpu.clip_x + pb_gpu.clip_w)
+     || hi_y < (float)pb_gpu.clip_y
+     || lo_y > (float)(pb_gpu.clip_y + pb_gpu.clip_h))
         return 0;
 
     /* Small enough to be model units rather than pixels. */
@@ -854,9 +854,9 @@ static void raster_indexed(uint32_t i0, uint32_t i1, uint32_t i2, uint32_t argb)
     float p[3][4], uv[3][2];
     int textured;
 
-    if (!fetch_attr(&s_gpu.attr[0], i0, p[0])
-     || !fetch_attr(&s_gpu.attr[0], i1, p[1])
-     || !fetch_attr(&s_gpu.attr[0], i2, p[2]))
+    if (!fetch_attr(&pb_gpu.attr[0], i0, p[0])
+     || !fetch_attr(&pb_gpu.attr[0], i1, p[1])
+     || !fetch_attr(&pb_gpu.attr[0], i2, p[2]))
         return;
 
     textured = fetch_texcoord(i0, uv[0])
@@ -885,12 +885,12 @@ static void raster_batch(void)
     if (nv2a_gl_enabled()) return;      /* GL owns the surface; see above */
 
     uint32_t i;
-    uint32_t before = s_gpu.tris_drawn;
+    uint32_t before = pb_gpu.tris_drawn;
 
-    if (s_gpu.idx_count < 3)
+    if (pb_gpu.idx_count < 3)
         return;
     if (!batch_is_screen_space()) {
-        s_gpu.batches_untransformed++;
+        pb_gpu.batches_untransformed++;
         return;
     }
 
@@ -899,41 +899,41 @@ static void raster_batch(void)
         const VertexAttr *tc = texcoord_attr();
 
         if (!(tc->offset && tc->stride))
-            s_gpu.batches_no_uv++;
-        else if (!s_gpu.tex.valid)
-            s_gpu.batches_no_tex++;
+            pb_gpu.batches_no_uv++;
+        else if (!pb_gpu.tex.valid)
+            pb_gpu.batches_no_tex++;
         else {
-            s_gpu.batches_textured++;
+            pb_gpu.batches_textured++;
             note_texture_use();
         }
     }
 
-    switch (s_gpu.prim) {
+    switch (pb_gpu.prim) {
     case NV_PRIM_TRIANGLES:
-        for (i = 0; i + 2 < s_gpu.idx_count; i += 3)
-            raster_indexed(s_gpu.idx[i], s_gpu.idx[i+1], s_gpu.idx[i+2],
-                           vertex_color(s_gpu.idx[i]));
+        for (i = 0; i + 2 < pb_gpu.idx_count; i += 3)
+            raster_indexed(pb_gpu.idx[i], pb_gpu.idx[i+1], pb_gpu.idx[i+2],
+                           vertex_color(pb_gpu.idx[i]));
         break;
     case NV_PRIM_TRIANGLE_STRIP:
-        for (i = 0; i + 2 < s_gpu.idx_count; i++)
-            raster_indexed(s_gpu.idx[i], s_gpu.idx[i+1], s_gpu.idx[i+2],
-                           vertex_color(s_gpu.idx[i]));
+        for (i = 0; i + 2 < pb_gpu.idx_count; i++)
+            raster_indexed(pb_gpu.idx[i], pb_gpu.idx[i+1], pb_gpu.idx[i+2],
+                           vertex_color(pb_gpu.idx[i]));
         break;
     case NV_PRIM_TRIANGLE_FAN:
     case NV_PRIM_QUADS:
     case NV_PRIM_QUAD_STRIP:
         /* A fan and a quad both rasterise as a triangle fan around index 0;
          * for a quad that is exactly its two triangles. */
-        for (i = 1; i + 1 < s_gpu.idx_count; i++)
-            raster_indexed(s_gpu.idx[0], s_gpu.idx[i], s_gpu.idx[i+1],
-                           vertex_color(s_gpu.idx[0]));
+        for (i = 1; i + 1 < pb_gpu.idx_count; i++)
+            raster_indexed(pb_gpu.idx[0], pb_gpu.idx[i], pb_gpu.idx[i+1],
+                           vertex_color(pb_gpu.idx[0]));
         break;
     default:
         break;                             /* points and lines: not yet */
     }
 
-    if (s_gpu.tris_drawn && (s_gpu.tris_drawn % 500) == 0)
-        recomp_log("  [GPU] %u triangles rasterised\n", s_gpu.tris_drawn);
+    if (pb_gpu.tris_drawn && (pb_gpu.tris_drawn % 500) == 0)
+        recomp_log("  [GPU] %u triangles rasterised\n", pb_gpu.tris_drawn);
 
     /* Capture the surface while the geometry is still on it.
      *
@@ -942,7 +942,7 @@ static void raster_batch(void)
      * was wiped a moment ago -- which reads as "nothing was drawn" when the
      * triangles went down correctly just before it. A few frames that actually
      * contain geometry are worth more than any number of clears. */
-    if (s_gpu.tris_drawn != before && s_drawn_dumps < FB_DUMP_AFTER_DRAW) {
+    if (pb_gpu.tris_drawn != before && s_drawn_dumps < FB_DUMP_AFTER_DRAW) {
         s_drawn_dumps++;
         dump_surface_bmp();
     }
@@ -957,25 +957,25 @@ void draw_primitive(void)
     float v[4];
     uint32_t i;
 
-    if (!s_gpu.prim || !s_gpu.idx_count)
+    if (!pb_gpu.prim || !pb_gpu.idx_count)
         return;
-    s_gpu.draws++;
-    if ((s_gpu.draws % 200) == 0)
-        recomp_log("  [GPU] draw #%u\n", s_gpu.draws);
-    s_gpu.verts += s_gpu.idx_count;
+    pb_gpu.draws++;
+    if ((pb_gpu.draws % 200) == 0)
+        recomp_log("  [GPU] draw #%u\n", pb_gpu.draws);
+    pb_gpu.verts += pb_gpu.idx_count;
 
     /* How many batches carry coordinates at all, and what range they span.
      * A pipeline that decodes perfectly and draws nothing is indistinguishable
      * from one that never ran, unless the vertices themselves are measured. */
     {
         float p[4];
-        if (fetch_attr(&s_gpu.attr[0], s_gpu.idx[0], p)) {
+        if (fetch_attr(&pb_gpu.attr[0], pb_gpu.idx[0], p)) {
             if (p[0] != 0.0f || p[1] != 0.0f || p[2] != 0.0f) {
-                s_gpu.nonzero_draws++;
-                if (p[0] < s_gpu.min_x) s_gpu.min_x = p[0];
-                if (p[0] > s_gpu.max_x) s_gpu.max_x = p[0];
-                if (p[1] < s_gpu.min_y) s_gpu.min_y = p[1];
-                if (p[1] > s_gpu.max_y) s_gpu.max_y = p[1];
+                pb_gpu.nonzero_draws++;
+                if (p[0] < pb_gpu.min_x) pb_gpu.min_x = p[0];
+                if (p[0] > pb_gpu.max_x) pb_gpu.max_x = p[0];
+                if (p[1] < pb_gpu.min_y) pb_gpu.min_y = p[1];
+                if (p[1] > pb_gpu.max_y) pb_gpu.max_y = p[1];
             }
         }
     }
@@ -987,8 +987,8 @@ void draw_primitive(void)
         if (shown++ < 6) {
             recomp_log("  [GPU] prim %u, %u indices, pos attr:"
                             " off 0x%08X type %u size %u stride %u\n",
-                    s_gpu.prim, s_gpu.idx_count, s_gpu.attr[0].offset,
-                    s_gpu.attr[0].type, s_gpu.attr[0].size, s_gpu.attr[0].stride);
+                    pb_gpu.prim, pb_gpu.idx_count, pb_gpu.attr[0].offset,
+                    pb_gpu.attr[0].type, pb_gpu.attr[0].size, pb_gpu.attr[0].stride);
             /* The texture stage, for either kind of batch. This used to print
              * only for inline batches, which meant a title drawing through
              * vertex arrays -- Half-Life 2's menu, for one -- showed no
@@ -996,36 +996,36 @@ void draw_primitive(void)
              * invisible. */
             recomp_log("  [GPU]   tex: off 0x%08X %ux%u pitch %u"
                             " colour 0x%02X swizzled %d valid %d\n",
-                    s_gpu.tex.offset, s_gpu.tex.width, s_gpu.tex.height,
-                    s_gpu.tex.pitch, s_gpu.tex.color,
-                    d3d8_format_is_swizzled(s_gpu.tex.color), s_gpu.tex.valid);
+                    pb_gpu.tex.offset, pb_gpu.tex.width, pb_gpu.tex.height,
+                    pb_gpu.tex.pitch, pb_gpu.tex.color,
+                    d3d8_format_is_swizzled(pb_gpu.tex.color), pb_gpu.tex.valid);
             {
                 uint32_t k;
-                for (k = 0; k < s_gpu.idx_count && k < 3; k++) {
+                for (k = 0; k < pb_gpu.idx_count && k < 3; k++) {
                     float t[2];
-                    if (fetch_texcoord(s_gpu.idx[k], t))
+                    if (fetch_texcoord(pb_gpu.idx[k], t))
                         recomp_log("  [GPU]   uv[%u] = %.3f %.3f\n",
                                 k, t[0], t[1]);
                 }
             }
             /* An inline batch has no guest buffer to go and look at -- the
              * vertices are the payload -- so print the payload too. */
-            if (s_gpu.inline_active) {
+            if (pb_gpu.inline_active) {
                 uint32_t k;
-                recomp_log("  [GPU]   inline %u dwords:", s_gpu.inline_count);
-                for (k = 0; k < s_gpu.inline_count && k < 16; k++)
-                    recomp_log(" %08X", s_gpu.inline_buf[k]);
+                recomp_log("  [GPU]   inline %u dwords:", pb_gpu.inline_count);
+                for (k = 0; k < pb_gpu.inline_count && k < 16; k++)
+                    recomp_log(" %08X", pb_gpu.inline_buf[k]);
                 recomp_log("\n");
-                for (k = 0; k < s_gpu.idx_count && k < 4; k++) {
+                for (k = 0; k < pb_gpu.idx_count && k < 4; k++) {
                     float t[2];
-                    if (fetch_texcoord(s_gpu.idx[k], t))
+                    if (fetch_texcoord(pb_gpu.idx[k], t))
                         recomp_log("  [GPU]   uv[%u] = %.3f %.3f\n",
                                 k, t[0], t[1]);
                 }
                 recomp_log("  [GPU]   tex: off 0x%08X %ux%u pitch %u"
                                 " colour 0x%02X valid %d\n",
-                        s_gpu.tex.offset, s_gpu.tex.width, s_gpu.tex.height,
-                        s_gpu.tex.pitch, s_gpu.tex.color, s_gpu.tex.valid);
+                        pb_gpu.tex.offset, pb_gpu.tex.width, pb_gpu.tex.height,
+                        pb_gpu.tex.pitch, pb_gpu.tex.color, pb_gpu.tex.valid);
             }
             {
                 /* Every attribute the batch has, not just position. If the
@@ -1034,7 +1034,7 @@ void draw_primitive(void)
                 const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
                 uint32_t a, k;
                 for (a = 0; a < NV_VERTEX_ATTRS; a++) {
-                    const VertexAttr *at = &s_gpu.attr[a];
+                    const VertexAttr *at = &pb_gpu.attr[a];
                     uint32_t nz = 0;
                     if (!at->offset || !at->size)
                         continue;
@@ -1051,19 +1051,19 @@ void draw_primitive(void)
                  * buffer genuinely has not been filled yet. */
                 const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
                 uint32_t k;
-                recomp_log("  [GPU]   bytes @0x%08X:", s_gpu.attr[0].offset);
+                recomp_log("  [GPU]   bytes @0x%08X:", pb_gpu.attr[0].offset);
                 for (k = 0; k < 32; k++)
-                    recomp_log(" %02X", mem[s_gpu.attr[0].offset + k]);
+                    recomp_log(" %02X", mem[pb_gpu.attr[0].offset + k]);
                 recomp_log("\n");
                 recomp_log("  [GPU]   indices:");
-                for (k = 0; k < s_gpu.idx_count && k < 8; k++)
-                    recomp_log(" %u", s_gpu.idx[k]);
+                for (k = 0; k < pb_gpu.idx_count && k < 8; k++)
+                    recomp_log(" %u", pb_gpu.idx[k]);
                 recomp_log("\n");
             }
-            for (i = 0; i < s_gpu.idx_count && i < 3; i++) {
-                if (fetch_attr(&s_gpu.attr[0], s_gpu.idx[i], v))
+            for (i = 0; i < pb_gpu.idx_count && i < 3; i++) {
+                if (fetch_attr(&pb_gpu.attr[0], pb_gpu.idx[i], v))
                     recomp_log("  [GPU]   v[%u] = %.3f %.3f %.3f %.3f\n",
-                            s_gpu.idx[i], v[0], v[1], v[2], v[3]);
+                            pb_gpu.idx[i], v[0], v[1], v[2], v[3]);
             }
         }
     }
@@ -1090,41 +1090,41 @@ void draw_inline_array(void)
     VertexAttr saved[NV_VERTEX_ATTRS];
     uint32_t off = 0, a, i, vsize, count;
 
-    memcpy(saved, s_gpu.attr, sizeof saved);
+    memcpy(saved, pb_gpu.attr, sizeof saved);
 
     for (a = 0; a < NV_VERTEX_ATTRS; a++) {
         uint32_t bytes;
-        if (!s_gpu.attr[a].size)
+        if (!pb_gpu.attr[a].size)
             continue;
-        switch (s_gpu.attr[a].type) {
+        switch (pb_gpu.attr[a].type) {
         case 0:  bytes = 4;                        break;  /* D3DCOLOR   */
-        case 2:  bytes = 4 * s_gpu.attr[a].size;   break;  /* float      */
-        case 4:  bytes = s_gpu.attr[a].size;       break;  /* ubyte norm */
-        default: bytes = 4 * s_gpu.attr[a].size;   break;
+        case 2:  bytes = 4 * pb_gpu.attr[a].size;   break;  /* float      */
+        case 4:  bytes = pb_gpu.attr[a].size;       break;  /* ubyte norm */
+        default: bytes = 4 * pb_gpu.attr[a].size;   break;
         }
-        s_gpu.attr[a].offset = off;
+        pb_gpu.attr[a].offset = off;
         off += (bytes + 3u) & ~3u;
     }
     vsize = off;
     if (!vsize)
         goto out;
 
-    count = (s_gpu.inline_count * 4) / vsize;
+    count = (pb_gpu.inline_count * 4) / vsize;
     if (count < 3 || count > NV_MAX_INDICES)
         goto out;
     for (a = 0; a < NV_VERTEX_ATTRS; a++)
-        if (s_gpu.attr[a].size)
-            s_gpu.attr[a].stride = vsize;
+        if (pb_gpu.attr[a].size)
+            pb_gpu.attr[a].stride = vsize;
 
     for (i = 0; i < count; i++)
-        s_gpu.idx[i] = (uint16_t)i;
-    s_gpu.idx_count = count;
+        pb_gpu.idx[i] = (uint16_t)i;
+    pb_gpu.idx_count = count;
 
-    s_gpu.inline_active = 1;
+    pb_gpu.inline_active = 1;
     draw_primitive();
-    s_gpu.inline_active = 0;
+    pb_gpu.inline_active = 0;
 
 out:
-    memcpy(s_gpu.attr, saved, sizeof saved);
-    s_gpu.idx_count = 0;
+    memcpy(pb_gpu.attr, saved, sizeof saved);
+    pb_gpu.idx_count = 0;
 }
