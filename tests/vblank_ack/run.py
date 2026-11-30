@@ -6,6 +6,7 @@ every parameter (RECOMP_NV2A_SWM=all), so that each is told from the next.
 On Linux the threads and the clock are src/platform/win32_compat.c's, on
 Windows the system's. Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
+Runs alone: threads, timing
 """
 import os
 import pathlib

@@ -7,6 +7,7 @@ headless EGL context (context.h). With them, the frame's fit into the window
 (nv2a_fit.c, with nv2a_scale.c), which test_fit.c calls itself on the same
 context: OpenGL 3.3 core (Mesa's llvmpipe will do). Requires a C compiler on PATH (cc, or CC) and the EGL and
 GL headers and libraries: Linux.
+Runs on: Linux
 """
 import os
 import pathlib

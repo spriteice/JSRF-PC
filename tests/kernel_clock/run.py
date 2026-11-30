@@ -8,6 +8,7 @@ once. On Linux the thread is src/platform/win32_compat.c's, on Windows the
 system's; the clock the timer's lateness figures read is
 src/platform/host_info.c's. Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
+Runs alone: threads, timing
 """
 import os
 import pathlib

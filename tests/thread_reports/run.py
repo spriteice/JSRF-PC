@@ -12,6 +12,8 @@ src/platform/win32_compat.c's threads, against stubs for the guest lock's
 reports, the counts the freeze report prints and the memory figures.
 POSIX only (win32_compat.c is the Linux side); requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: threads, timing
 """
 import os
 import pathlib

@@ -16,6 +16,7 @@ again without them for the timing. Requires GCC on PATH, including MinGW on
 Windows, and POSIX threads there (winpthreads), whose clock_gettime the
 timing reads.
 CC, when set, is the compiler instead of gcc.
+Runs alone: timing
 """
 import os
 import pathlib

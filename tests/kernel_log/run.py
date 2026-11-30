@@ -29,6 +29,7 @@ Why: in two of b3's Ally X plays a guest loop logged about 8,900 lines from
 one place in under a second, more than a thread's log ring holds, and 6,134
 were dropped (b3 row 11). It starts threads, so tests/run_all.py --tsan runs
 it. Requires GCC (MinGW on Windows) on PATH; CC, when set, is the compiler.
+Runs alone: threads, timing
 """
 import os
 import pathlib

@@ -2,6 +2,8 @@
 behind once it has ended (test_main.c). POSIX only (win32_compat.c is the
 Linux side); requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: threads, timing
 """
 import os
 import pathlib

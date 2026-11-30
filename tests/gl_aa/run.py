@@ -6,6 +6,7 @@ Linux, with EGL and Mesa (llvmpipe is enough): libegl-dev and libgl-dev.
 Fails where there is no EGL context to be had, as tests/gl_backend does:
 a test that runs none of its checks hasn't passed.
 CC, when set, is the compiler instead of cc.
+Runs on: Linux
 """
 import os
 import pathlib

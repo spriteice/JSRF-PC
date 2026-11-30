@@ -583,7 +583,10 @@ builds checked against the kit's hashes.
   three also need GCC.
 - Report what passed, and what didn't run and why. `tests/run_all.py`
   counts a test that can't run on the machine as skipped, apart from those
-  that passed: its run.py says why and exits with 77.
+  that passed: its run.py says why and exits with 77. A test that runs on
+  only one platform says so in a `Runs on:` line in its run.py's docstring,
+  and with `--no-skips`, as CI runs it, one that skips where it says it runs
+  fails (CI, Skips).
 
 ## CI
 
@@ -601,7 +604,7 @@ between builds).
 | Build image | Nothing: on a push to `main`, it publishes each build image not yet published (`launcher/images.sh publish`). |
 | Linux, GCC | The engine and the runtime built with GCC, and the link; the Debug build too, as far as the link, with the recompiler's register check and indirect-call records (`port/CMakeLists.txt`); the engine tests; the tool tests, and CI's own (`.github/ci/test_ci.py`); both builds' warnings (below); and, on GitHub, for information only, the engine tests' line coverage of `src/` and `port/` (below). |
 | Linux, clang, and the package | The Linux package, made by `launcher/linux/build.sh` as the release is, and the package check; the engine tests built with clang; the build's warnings. |
-| Thread sanitizer | The engine tests that start threads, built with clang's ThreadSanitizer (`tests/run_all.py --tsan`). |
+| Thread sanitizer | The engine tests that start threads (their `Runs alone:` line says threads), built with clang's ThreadSanitizer (`tests/run_all.py --tsan`). |
 | Address and undefined-behaviour sanitizers | Every engine test, built with GCC's AddressSanitizer, its leak check included, and UndefinedBehaviorSanitizer (`tests/run_all.py --asan`). |
 | Recompiler conformance tests | The recompiler's lifter against the CPU: each snippet in `tools/conformance` assembled by GCC and run, then lifted and its C run beside it, and the two compared (`python3 -m tools.conformance`), in the 32-bit conformance image (`launcher/image-386.sh`, linux/386). The corpus phase, which needs MSVC, is skipped. |
 | Windows build and package | The Windows package, made by `launcher/windows/build.sh` as the release is, and the package check; the build's warnings. |
@@ -623,6 +626,16 @@ between builds).
   or many more of the same. An entry names the narrowest thing that covers
   its bug: the register path's two (`recomp_mmio_read` and `_write`) are
   `race_top:` entries, which hide only the game's own access in them.
+- **Skips:** no job goes green on a test that didn't run. Every job that
+  runs the engine tests passes `tests/run_all.py --no-skips`: a test that
+  skips on a platform its `Runs on:` line names (Linux and Windows without
+  one) fails, and so does one that runs where that line says it doesn't, as
+  the line is out of date. No list of skips is kept: a test ported to
+  Windows changes its own line. `--no-skips` also sets `TEST_NO_SKIPS`, under
+  which a case a test would leave out fails, as gl_aa's and gl_backend's
+  cases that need 4 samples a pixel or S3TC, which the build image has. A
+  GL test with no EGL context fails, so a build image that lost EGL turns
+  the jobs red.
 - **Warnings:** our code (all but `third_party/` and the generated code) is
   built with `-Wall -Wextra`, and each build job counts the warnings in it,
   once a place (`.github/ci/count_warnings.py`), against its line in
@@ -668,9 +681,12 @@ between builds).
     engine tests that start threads or measure time (`--side-by-side`), as
     load on the machine changes what they find, and the GCC job leaves out
     the coverage pass (`--no-coverage`, Coverage above).
-    `tests/run_all.py --side-by-side` names those tests: the ones `--tsan`
-    runs, and the ones whose files read the clock or sleep. Once all six
-    have ended, those tests run alone, built with GCC and then with clang
+    Each of those tests says so in a `Runs alone:` line in its run.py's
+    docstring (threads, timing or both), and `tests/run_all.py` goes by the
+    line: it stops if a test's own files have words that start threads, or
+    read the clock or sleep, that its line doesn't say, and a test that
+    times through a helper with another name says so in its line. Once all
+    six have ended, those tests run alone, built with GCC and then with clang
     (`.github/ci/alone.sh`):
     - `.github/ci/docker.sh "linux tests" .github/ci/linux.sh gcc --side-by-side --no-coverage`
     - `.github/ci/docker.sh "linux tests" .github/ci/linux.sh clang --side-by-side`

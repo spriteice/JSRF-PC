@@ -2,6 +2,7 @@
 closed is forgotten (known bug 23; test_main.c). POSIX only (win32_compat.c
 is the Linux side); requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
 """
 import os
 import pathlib

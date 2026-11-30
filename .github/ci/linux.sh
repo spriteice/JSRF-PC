@@ -11,6 +11,8 @@
 #           by launcher/check_package.py; the engine tests built with clang
 #
 # Each then counts its build's warnings in our code (.github/ci/count_warnings.py).
+# A test that skips where it says it runs fails, and so does a case that would
+# be left out for want of a GL feature (tests/run_all.py --no-skips).
 # The cloud's runs before a commit (docs/build-and-test-reference.md, CI,
 # Before a commit) add options, which GitHub's runs don't:
 #
@@ -71,7 +73,7 @@ gcc)
         || { cat "$work/cmake-debug.log"; exit 1; }
     python3 .github/ci/link_check.py --log "$work/debug.log" "$work/gen-debug/recomp/gen" \
         cmake --build "$work/debug"
-    python3 tests/run_all.py "${beside[@]}"
+    python3 tests/run_all.py --no-skips "${beside[@]}"
     python3 -m venv "$work/venv"
     "$work/venv/bin/pip" install --quiet --require-hashes -r .github/ci/tools-requirements.txt
     "$work/venv/bin/python" -m pytest -q -p no:cacheprovider tools launcher .github/ci/test_ci.py
@@ -90,7 +92,7 @@ gcc)
 clang)
     python3 .github/ci/link_check.py --log "$work/build.log" "$gen" \
         launcher/linux/build.sh "$work" -DJSRF_GEN_DIR="$gen" -DJSRF_VERSION=ci
-    CC=clang python3 tests/run_all.py "${beside[@]}"
+    CC=clang python3 tests/run_all.py --no-skips "${beside[@]}"
     python3 .github/ci/count_warnings.py clang "$work/build.log"
     ;;
 esac

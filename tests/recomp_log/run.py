@@ -33,6 +33,7 @@ stderr a file, which is the log this reads afterwards:
 It starts threads, so tests/run_all.py --tsan runs it, and it is to pass 20
 runs in a row on Linux and on Windows before a commit that changes the unit.
 Requires GCC (MinGW on Windows) on PATH; CC, when set, is the compiler.
+Runs alone: threads, timing
 """
 import os
 import pathlib

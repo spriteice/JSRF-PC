@@ -3,6 +3,7 @@
 
     python3 tests/run_all.py [--tsan | --asan | --coverage <dir>]
                              [--side-by-side | --alone | name...]
+                             [--no-skips]
 
 With names, only those tests. Each test passes, fails, fails in a way
 listed in tests/known-failures.txt (a known bug, still open, whose failure is
@@ -11,15 +12,33 @@ or is skipped: it can't run on this machine, says why, and exits with
 SKIPPED (77), and the summary counts it apart from those that passed.
 The exit status is 1 if any test failed.
 
+A test runs on Linux and Windows, or on those its run.py's docstring names
+in a "Runs on:" line (Runs on: Linux). With --no-skips, as CI runs it, a
+test that skips on a platform it says it runs on fails, and so does one that
+runs on a platform it says it doesn't, as its line is then out of date: so
+no test can stop running and leave the run green, and no list of skips is
+kept. It also sets TEST_NO_SKIPS for the tests, under which a case a test
+would leave out, as a GL feature the machine lacks, fails instead.
+
 Every line of tests/known-failures.txt and tests/asan-known.txt, and every
 entry in tests/tsan.supp, names the release that is to fix its bug (or, in
 tsan.supp, says it is there by design), and the run stops if one doesn't.
 The release checks them at its step 4 (docs/release-checklist.md).
 
---tsan runs the tests that start threads (those whose files mention
-pthread_create, CreateThread or std::thread) built with the thread
-sanitizer: CC, or clang, with -fsanitize=thread. A test fails if the
-sanitizer reports anything tests/tsan.supp doesn't list, if an entry there
+A test that starts threads, or whose checks read the clock or sleep, says
+so in a "Runs alone:" line in its run.py's docstring, naming threads,
+timing or both (Runs alone: threads, timing): load on the machine can change
+how such a test runs. Its own files, run.py and its sources, are searched
+for the words that start threads (pthread_create, CreateThread,
+std::thread) and that read the clock or sleep (clock_gettime, GetTickCount,
+nanosleep and the like), and the run stops if a test's line leaves out what
+they find. The line can say more than the words find, as for a test that
+times through a helper with another name: --tsan, --side-by-side and
+--alone go by the line.
+
+--tsan runs the tests whose "Runs alone:" line says threads, built with
+the thread sanitizer: CC, or clang, with -fsanitize=thread. A test fails if
+the sanitizer reports anything tests/tsan.supp doesn't list, if an entry there
 hides more of its reports than the entry's "hides at most" line allows (or
 any, in a test that line doesn't name), or if it fails.
 
@@ -40,14 +59,13 @@ first with __gcov_dump(): _exit() skips the exit handler that writes them.
 It is for information only: the tests' results are shown, and the exit
 status is 0 whatever they are.
 
---side-by-side leaves out the tests that start threads or measure time (as
---tsan finds them, and those whose files read the clock or sleep, as
-clock_gettime, GetTickCount or nanosleep), which load on the machine can
-change: for a run beside other jobs, as the cloud's CI before a commit is.
---alone runs only those, for the run on its own that follows
+--side-by-side leaves out the tests with a "Runs alone:" line, for a run
+beside other jobs, as the cloud's CI before a commit is. --alone runs only
+those, for the run on its own that follows
 (docs/build-and-test-reference.md, CI, Before a commit).
 """
 
+import ast
 import fnmatch
 import glob
 import os
@@ -60,14 +78,18 @@ import tempfile
 import time
 
 root = pathlib.Path(__file__).resolve().parents[1]
-THREADS = re.compile(r"pthread_create|CreateThread|std::thread")
-# A test that starts threads or measures time, which load on the machine can
-# change (--side-by-side and --alone).
-ALONE = re.compile(THREADS.pattern + r"|clock_gettime|QueryPerformanceCounter|GetTickCount"
-                   r"|perf_counter|time\.monotonic|nanosleep|usleep|Sleep\(|SDL_GetTicks"
-                   r"|SDL_Delay|std::chrono")
+# The words in a test's own files that say it starts threads, or reads the
+# clock or sleeps: its "Runs alone:" line must then say threads, or timing.
+WORDS = {
+    "threads": re.compile(r"pthread_create|CreateThread|std::thread"),
+    "timing": re.compile(r"clock_gettime|QueryPerformanceCounter|GetTickCount|perf_counter"
+                         r"|time\.monotonic|nanosleep|usleep|Sleep\(|SDL_GetTicks|SDL_Delay"
+                         r"|std::chrono"),
+}
 TIMEOUT = 600   # seconds for one test's run.py, all its cases
 SKIPPED = 77    # a run.py's exit status when its test can't run here
+PLATFORMS = ("Linux", "Windows")
+HERE = "Windows" if os.name == "nt" else "Linux"
 
 
 # A release's name, as docs/versioning.md gives them: b2, b2.1, 1.0.
@@ -199,11 +221,15 @@ def report_lines(reports):
     return out
 
 
-def threaded(test, pattern=THREADS):
-    for f in test.iterdir():
-        if f.suffix in (".py", ".c", ".cpp", ".h") and pattern.search(f.read_text(encoding="utf-8", errors="replace")):
-            return True
-    return False
+def found(test, pattern):
+    """The first of a test's own files, run.py or its sources, that pattern
+    finds a word in, as (file, word), or None."""
+    for f in sorted(test.iterdir()):
+        if f.suffix in (".py", ".c", ".cpp", ".h"):
+            m = pattern.search(f.read_text(encoding="utf-8", errors="replace"))
+            if m:
+                return f.name, m.group(0)
+    return None
 
 
 def run(test, env):
@@ -221,6 +247,46 @@ def run(test, env):
     return code, out, time.monotonic() - t0
 
 
+def said(test, key, allowed):
+    """The names on a test's run.py docstring's "<key>:" line, each one of
+    allowed, or None without one."""
+    doc = ast.get_docstring(ast.parse((test / "run.py").read_text(encoding="utf-8"))) or ""
+    lines = [l for l in doc.splitlines() if l.startswith(key + ":")]
+    if not lines:
+        return None
+    names = {n.strip() for n in lines[0][len(key) + 1:].split(",")}
+    if len(lines) > 1 or not names <= set(allowed):
+        raise SystemExit("run_all: tests/%s/run.py: not one '%s:' line naming %s"
+                         % (test.name, key, " or ".join(allowed)))
+    return names
+
+
+def runs_on(test):
+    """The platforms a test says it runs on: its "Runs on:" line, or both
+    without one."""
+    return said(test, "Runs on", PLATFORMS) or set(PLATFORMS)
+
+
+def runs_alone(test):
+    """Why a test says it runs alone: its "Runs alone:" line's threads,
+    timing or both, or none without one."""
+    return said(test, "Runs alone", tuple(WORDS)) or set()
+
+
+def unsaid(tests):
+    """Each test whose own files have a word that starts threads, or reads
+    the clock or sleeps, which its "Runs alone:" line doesn't say."""
+    out = []
+    for test in tests:
+        why = runs_alone(test)
+        for name, pattern in WORDS.items():
+            hit = found(test, pattern)
+            if hit and name not in why:
+                out.append("tests/%s/%s has %s, and its run.py's \"Runs alone:\" line doesn't "
+                           "say %s" % (test.name, hit[0], hit[1], name))
+    return out
+
+
 def main(argv):
     argv = list(argv)
     coverage = None
@@ -232,7 +298,9 @@ def main(argv):
     asan = "--asan" in argv
     beside = "--side-by-side" in argv
     alone = "--alone" in argv
-    names = [a for a in argv if a not in ("--tsan", "--asan", "--side-by-side", "--alone")]
+    no_skips = "--no-skips" in argv
+    names = [a for a in argv if a not in ("--tsan", "--asan", "--side-by-side", "--alone",
+                                          "--no-skips")]
     if (tsan + asan + (coverage is not None) > 1 or coverage == ""
             or beside + alone + bool(names) > 1
             or any(a.startswith("-") for a in names)):
@@ -251,17 +319,22 @@ def main(argv):
         if stale:
             raise SystemExit("run_all: tests/%s names tests with no run.py: %s"
                              % (name, ", ".join(sorted(stale))))
+    problems = unsaid(tests)
+    if problems:
+        raise SystemExit("run_all: " + "\nrun_all: ".join(problems))
     if names:
         missing = set(names) - {t.name for t in tests}
         if missing:
             raise SystemExit("run_all: no such test: " + ", ".join(sorted(missing)))
         tests = [t for t in tests if t.name in names]
     if tsan:
-        tests = [t for t in tests if threaded(t)]
+        tests = [t for t in tests if "threads" in runs_alone(t)]
     if beside or alone:
-        tests = [t for t in tests if threaded(t, ALONE) == alone]
+        tests = [t for t in tests if bool(runs_alone(t)) == alone]
 
     env = dict(os.environ)
+    if no_skips:
+        env["TEST_NO_SKIPS"] = "1"
     supp = root / "tests/tsan.supp"
     if tsan:
         env["CC"] = env.get("CC", "clang") + " -fsanitize=thread -g -O1"
@@ -325,7 +398,10 @@ def main(argv):
                     reports += ("run_all: tests/tsan.supp's %s hid %d reports in %s, and its "
                                 "\"hides at most\" line allows %d\n" % (entry, n, test.name, most))
         match = matching(out.splitlines(), failures.get(test.name, []))
-        if new:
+        here = HERE in runs_on(test)
+        if no_skips and (code == SKIPPED) == here:
+            verdict = "FAIL"
+        elif new:
             verdict = "FAIL"
         elif code == 0:
             verdict = "known" if why_reported else "ok"
@@ -344,6 +420,10 @@ def main(argv):
                 note += ", %d known" % (count - new)
         if code not in (0, SKIPPED):
             note += ", no result" if code is None else ", exit %d" % code
+        if no_skips and code == SKIPPED and here:
+            note += ", skipped on %s, which its run.py says it runs on" % HERE
+        if no_skips and code != SKIPPED and not here:
+            note += ", ran on %s, which its run.py's Runs on: line leaves out" % HERE
         print("%-6s%-18s%s" % (verdict, test.name, note))
         if verdict == "known":
             print("      known: " + "; ".join(why_reported + match))

@@ -33,6 +33,8 @@ GCC on PATH, and a linker that wraps (GNU ld or lld). Built as C 11 with GNU
 extensions (gnu11) and the engine's warnings, as CMake builds the engine;
 test_main.c also with -Werror.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: threads, timing
 """
 import os
 import pathlib

@@ -22,6 +22,7 @@
    then draws them so needs the window, the test build's menu steps.
 
 Requires a C and a C++ compiler on PATH: cc and c++, or CC and CXX.
+Runs alone: threads
 """
 import os
 import pathlib

@@ -19,6 +19,7 @@ writes:
 
 Requires GCC on PATH, including MinGW on Windows. CC, when set, is the
 compiler instead of gcc.
+Runs alone: threads
 """
 import os
 import pathlib

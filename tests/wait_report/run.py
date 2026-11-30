@@ -4,6 +4,7 @@ and off, and with the report on it must say whether it had to wait. On Linux
 the objects and threads are src/platform/win32_compat.c's, on Windows the
 system's. Requires GCC on PATH, including MinGW on Windows. CC, when set, is
 the compiler instead of gcc.
+Runs alone: threads, timing
 """
 import os
 import pathlib

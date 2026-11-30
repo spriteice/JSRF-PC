@@ -16,6 +16,8 @@ next refresh after a time, which the input latency log asks for.
 
 Linux, with the kernel's headers (linux-libc-dev); requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: timing
 """
 import os
 import pathlib

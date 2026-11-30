@@ -26,6 +26,7 @@ The input layer and the test hooks are started once, at the first read.
 Requires GCC on PATH, including MinGW on Windows, and POSIX threads there
 (winpthreads), whose clock_gettime pad.c reads.
 CC, when set, is the compiler instead of gcc.
+Runs alone: timing
 """
 import os
 import pathlib

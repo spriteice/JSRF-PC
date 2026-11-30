@@ -13,6 +13,7 @@ test_psh_consts.c tests the shaders themselves.
 Linux, with the EGL and GL headers (libegl-dev, libgl-dev); requires GCC on
 PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
 """
 import os
 import pathlib

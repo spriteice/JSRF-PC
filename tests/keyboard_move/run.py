@@ -33,6 +33,7 @@ taking effect at once and kept in the settings.
 Requires GCC on PATH, including MinGW on Windows, and POSIX threads there
 (winpthreads), whose clock_gettime keyboard_move.c reads.
 CC, when set, is the compiler instead of gcc.
+Runs alone: timing
 """
 import os
 import pathlib

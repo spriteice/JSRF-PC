@@ -17,6 +17,8 @@ engine is left unresolved, as tests/big_batch does: nothing here reaches it,
 and anything that did would crash. POSIX only (win32_compat.c is the Linux
 side); requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: threads
 """
 import os
 import pathlib

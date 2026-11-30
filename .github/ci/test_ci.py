@@ -293,20 +293,68 @@ def test_a_skipped_test_is_counted_apart(tmp_path, monkeypatch, capsys):
     assert "run_all: 1 passed, 1 skipped, 0 known failures, 0 failed" in out
 
 
-def test_side_by_side_leaves_out_the_tests_that_run_alone(tmp_path, monkeypatch, capsys):
-    # A test that starts threads, or one whose files read the clock or sleep,
-    # runs only with --alone; --side-by-side runs the rest. Each is named by
-    # what is in its own files, run.py or its sources.
+def test_no_skips_holds_each_test_to_its_runs_on_line(tmp_path, monkeypatch, capsys):
+    # With --no-skips, a test fails if it skips where its run.py says it
+    # runs (Linux and Windows, without a "Runs on:" line), or runs where it
+    # says it doesn't; and the tests are given TEST_NO_SKIPS.
     tests = tmp_path / "tests"
-    sources = {"threads": ("worker.c", "pthread_create(&t, 0, run, 0);"),
-               "clock": ("clock.c", "clock_gettime(CLOCK_MONOTONIC, &now);"),
-               "sleeps": ("run.py", "import time\ntime.perf_counter()\n"),
-               "plain": ("maths.c", "int add(int a, int b) { return a + b; }")}
-    for name, (source, text) in sources.items():
+    for name, line, code in (("passes", "", 0), ("elsewhere", "Runs on: Windows\n", run_all.SKIPPED),
+                             ("stale", "Runs on: Windows\n", 0), ("stops", "", run_all.SKIPPED)):
+        (tests / name).mkdir(parents=True)
+        (tests / name / "run.py").write_text(
+            '"""A test.\n%s"""\nimport os, sys\nprint("%s:", os.environ.get("TEST_NO_SKIPS"))\n'
+            "sys.exit(%d)\n" % (line, name, code))
+    for name in ("known-failures.txt", "asan-known.txt", "tsan.supp"):
+        (tests / name).write_text("")
+    monkeypatch.setattr(run_all, "root", tmp_path)
+    monkeypatch.setattr(run_all, "HERE", "Linux")
+    assert run_all.main([]) == 0
+    out = capsys.readouterr().out
+    assert "run_all: 2 passed, 2 skipped, 0 known failures, 0 failed" in out
+    assert run_all.main(["--no-skips"]) == 1
+    out = capsys.readouterr().out
+    assert re.findall(r"^(\S+) +(\S+)", out, re.M)[:4] == [
+        ("skip", "elsewhere"), ("ok", "passes"), ("FAIL", "stale"), ("FAIL", "stops")]
+    assert "ran on Linux, which its run.py's Runs on: line leaves out" in out
+    assert "skipped on Linux, which its run.py says it runs on" in out
+    assert "stale: 1" in out
+    assert "run_all: 1 passed, 1 skipped, 0 known failures, 2 failed: stale, stops" in out
+
+
+def test_the_lines_name_only_their_own_words(tmp_path):
+    (tmp_path / "odd").mkdir()
+    (tmp_path / "odd" / "run.py").write_text('"""A test.\nRuns on: macOS\n"""\n')
+    with pytest.raises(SystemExit):
+        run_all.runs_on(tmp_path / "odd")
+    (tmp_path / "odd" / "run.py").write_text('"""A test.\nRuns on: Linux, Windows\n"""\n')
+    assert run_all.runs_on(tmp_path / "odd") == {"Linux", "Windows"}
+    assert run_all.runs_alone(tmp_path / "odd") == set()
+    (tmp_path / "odd" / "run.py").write_text('"""A test.\nRuns alone: clocks\n"""\n')
+    with pytest.raises(SystemExit):
+        run_all.runs_alone(tmp_path / "odd")
+    (tmp_path / "odd" / "run.py").write_text('"""A test.\nRuns alone: timing, threads\n"""\n')
+    assert run_all.runs_alone(tmp_path / "odd") == {"threads", "timing"}
+
+
+def test_side_by_side_leaves_out_the_tests_that_run_alone(tmp_path, monkeypatch, capsys):
+    # A test whose run.py has a "Runs alone:" line runs only with --alone;
+    # --side-by-side runs the rest, and --tsan those whose line says
+    # threads. The line goes, not the words: "helper" times through a
+    # function with another name, which the words can't find.
+    tests = tmp_path / "tests"
+    sources = {"threads": ("worker.c", "pthread_create(&t, 0, run, 0);", "threads"),
+               "clock": ("clock.c", "clock_gettime(CLOCK_MONOTONIC, &now);", "timing"),
+               "sleeps": ("run.py", "import time\ntime.perf_counter()\n", "timing"),
+               "helper": ("helper.c", "double t = engine_now_ms();", "timing"),
+               "plain": ("maths.c", "int add(int a, int b) { return a + b; }", "")}
+    for name, (source, text, why) in sources.items():
         (tests / name).mkdir(parents=True)
         (tests / name / source).write_text(text)
-        with open(tests / name / "run.py", "a") as f:
-            f.write("\nprint('%s: here')\n" % name)
+        doc = '"""A test.\n%s"""\n' % ("Runs alone: %s\n" % why if why else "")
+        with open(tests / name / "run.py", "r+" if source == "run.py" else "w") as f:
+            body = f.read() if source == "run.py" else ""
+            f.seek(0)
+            f.write(doc + body + "\nprint('%s: here')\n" % name)
     for name in ("known-failures.txt", "asan-known.txt", "tsan.supp"):
         (tests / name).write_text("")
     monkeypatch.setattr(run_all, "root", tmp_path)
@@ -316,20 +364,47 @@ def test_side_by_side_leaves_out_the_tests_that_run_alone(tmp_path, monkeypatch,
     assert "run_all --side-by-side: 1 passed, 0 skipped, 0 known failures, 0 failed" in out
     assert run_all.main(["--alone"]) == 0
     out = capsys.readouterr().out
-    assert re.findall(r"^ok +(\S+)", out, re.M) == ["clock", "sleeps", "threads"]
-    assert "run_all --alone: 3 passed" in out
+    assert re.findall(r"^ok +(\S+)", out, re.M) == ["clock", "helper", "sleeps", "threads"]
+    assert "run_all --alone: 4 passed" in out
+    assert run_all.main(["--tsan"]) == 0
+    assert re.findall(r"^ok +(\S+)", capsys.readouterr().out, re.M) == ["threads"]
     for refused in (["--side-by-side", "--alone"], ["--alone", "plain"]):
         assert run_all.main(refused) == 2
 
 
-def test_every_test_tsan_runs_runs_alone():
-    # The tests --tsan runs, those that start threads, are among those
-    # --alone runs, so no test that starts threads runs beside other jobs.
+@pytest.mark.parametrize("source, text, line, what", [
+    ("clock.c", "clock_gettime(CLOCK_MONOTONIC, &now);", "",
+     "tests/t/clock.c has clock_gettime, and its run.py's \"Runs alone:\" line doesn't say timing"),
+    ("worker.c", "pthread_create(&t, 0, run, 0); usleep(10);", "Runs alone: timing\n",
+     "tests/t/worker.c has pthread_create, and its run.py's \"Runs alone:\" line doesn't say threads"),
+])
+def test_the_run_stops_if_a_runs_alone_line_leaves_out_its_words(tmp_path, monkeypatch, source,
+                                                                  text, line, what):
+    # A test whose own files start threads, or read the clock or sleep, says
+    # so in its line, or nothing runs: whichever tests were asked for.
+    tests = tmp_path / "tests"
+    for name in ("t", "other"):
+        (tests / name).mkdir(parents=True)
+    (tests / "t" / source).write_text(text)
+    (tests / "t" / "run.py").write_text('"""A test.\n%s"""\n' % line)
+    (tests / "other" / "run.py").write_text('"""Another."""\n')
+    for name in ("known-failures.txt", "asan-known.txt", "tsan.supp"):
+        (tests / name).write_text("")
+    monkeypatch.setattr(run_all, "root", tmp_path)
+    for args in ([], ["other"], ["--side-by-side"]):
+        with pytest.raises(SystemExit, match=re.escape(what)):
+            run_all.main(args)
+
+
+def test_each_tests_runs_alone_line_says_what_its_words_find():
+    # The repository's own tests: each line says what the words find, some
+    # tests run alone and some side by side, and those --tsan runs are among
+    # those --alone runs.
     tests = sorted(pathlib.Path(p).parent for p in (root / "tests").glob("*/run.py"))
-    threaded = {t.name for t in tests if run_all.threaded(t)}
-    alone = {t.name for t in tests if run_all.threaded(t, run_all.ALONE)}
-    assert threaded and threaded <= alone
-    assert len(alone) < len(tests)
+    assert run_all.unsaid(tests) == []
+    alone = {t.name for t in tests if run_all.runs_alone(t)}
+    threads = {t.name for t in tests if "threads" in run_all.runs_alone(t)}
+    assert threads and threads <= alone and len(alone) < len(tests)
 
 
 @pytest.mark.parametrize("args", [["clang", "--no-coverage"], ["gcc", "--alone"], ["tsan"]])

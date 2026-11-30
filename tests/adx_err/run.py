@@ -16,6 +16,7 @@ the runtime is given nothing.
 Requires GCC on PATH. Linux only: the thread ids are faked through the Win32
 shim's GetCurrentThreadId, which Windows takes from <windows.h>.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
 """
 import os
 import pathlib

@@ -6,6 +6,7 @@ with its kernel ordinal. On Linux the threads are
 src/platform/win32_compat.c's, on Windows the system's. Requires GCC on
 PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
+Runs alone: threads, timing
 """
 import os
 import pathlib

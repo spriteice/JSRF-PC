@@ -13,6 +13,8 @@ guest_call_cdecl, verbatim, against stand-ins for the game functions it
 calls (test_wrapper.c), the long wait's timing among them. POSIX only
 (win32_compat.c is the Linux side); requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: threads, timing
 """
 import os
 import pathlib

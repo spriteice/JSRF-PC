@@ -8,6 +8,7 @@ at once write one line. On Linux the threads are src/platform/win32_compat.c's
 (CreateThread), on Windows the system's. Requires GCC and a C++ compiler on
 PATH, including MinGW on Windows.
 CC and CXX, when set, are the compilers instead of gcc and c++.
+Runs alone: threads
 """
 import os
 import pathlib

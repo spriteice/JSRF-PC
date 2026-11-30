@@ -10,6 +10,8 @@ src/nv2a_gl/nv2a_pace.c, verbatim, with the pacing report's counters
 (struct Nv2aPaceStats, nv2a_gl_units.h). Linux only, as they are. Requires
 GCC on PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: timing
 """
 import os
 import pathlib

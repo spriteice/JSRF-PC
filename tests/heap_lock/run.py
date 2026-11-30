@@ -12,6 +12,8 @@ find nothing wrong, as nothing is: it says only that it is on and how many
 releases it has seen. POSIX only
 (the threads are pthreads, and the lock src/platform/win32_compat.c's);
 requires GCC on PATH. CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: threads
 """
 import os
 import pathlib

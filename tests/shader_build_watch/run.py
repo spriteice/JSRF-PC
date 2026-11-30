@@ -14,6 +14,7 @@ of a build take no time to test.
 The two are built as two files, as they are in the engine.
 Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
+Runs alone: timing
 """
 import os
 import pathlib

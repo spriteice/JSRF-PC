@@ -111,4 +111,4 @@ jobs:
         run: python .github/ci/llvm_mingw.py "$RUNNER_TEMP/llvm-mingw" >> "$GITHUB_PATH"
       - name: Engine tests
         shell: bash
-        run: python tests/run_all.py
+        run: python tests/run_all.py --no-skips

@@ -4,6 +4,7 @@ modes, 0x1F80, and each [SSE] line it prints must be the one that says what
 it found. On Linux the threads are src/platform/win32_compat.c's, on Windows
 the system's. Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
+Runs alone: threads
 """
 import os
 import pathlib

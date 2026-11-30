@@ -13,6 +13,8 @@ hash, and that nothing is read past either end.
 
 x86-64 Linux; requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: timing
 """
 import os
 import pathlib

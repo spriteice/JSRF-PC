@@ -23,6 +23,8 @@ they are.
 Linux, with the EGL and GL headers (libegl-dev, libgl-dev); requires GCC on
 PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: timing
 """
 import os
 import pathlib

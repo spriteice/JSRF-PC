@@ -16,6 +16,7 @@ to a pad found later.
 Requires GCC on PATH, including MinGW on Windows, and POSIX threads there
 (winpthreads), whose clock_gettime pad.c reads.
 CC, when set, is the compiler instead of gcc.
+Runs alone: timing
 """
 import os
 import pathlib

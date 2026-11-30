@@ -227,6 +227,9 @@ int main(void)
             CHECK(between(tmp) > 20, "and its latest draw, resolved (%d)", between(tmp));
         }
         G->target_free(rt2);
+    } else if (getenv("TEST_NO_SKIPS")) {
+        failures++;
+        printf("FAIL: fewer than 4 samples here, and TEST_NO_SKIPS is set\n");
     } else {
         printf("SKIP: fewer than 4 samples here\n");
     }

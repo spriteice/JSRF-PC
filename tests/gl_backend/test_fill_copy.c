@@ -267,6 +267,8 @@ int main(void)
         check(G->samples(4) == 4, "samples(4)");
         pass("4 samples");
         G->samples(1);
+    } else if (getenv("TEST_NO_SKIPS")) {
+        check(0, "4 samples, as TEST_NO_SKIPS is set");
     } else {
         printf("gl_backend: fill copies: no 4 samples here, multisampled not run\n");
     }

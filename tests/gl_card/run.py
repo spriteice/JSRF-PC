@@ -11,6 +11,8 @@ frame shown must be read once, finished after it was handed over and soon
 after, and a 60th of a second from the last on the card's clock; frames shown
 with every query out must be counted as untimed. Linux, with EGL and Mesa:
 libegl-dev, libgl-dev. Requires a C compiler on PATH (cc, or CC).
+Runs on: Linux
+Runs alone: timing
 """
 import os
 import pathlib

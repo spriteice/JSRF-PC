@@ -22,6 +22,8 @@ and walk of the run, and nv2a_pb_scan_report, which tells the test the
 report is under way. POSIX only (the wait is pthreads');
 requires GCC on PATH, and a linker that wraps (GNU ld or lld).
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: threads, timing
 """
 import os
 import pathlib

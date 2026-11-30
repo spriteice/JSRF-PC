@@ -12,6 +12,8 @@ processor of the test's making (PCORES_CPU_DIR, in place of
 
 Requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: threads
 """
 import os
 import pathlib

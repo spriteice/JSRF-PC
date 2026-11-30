@@ -14,6 +14,8 @@ may run on is a P core and the rest are compact. The worker runs on that
 first CPU and the main thread on the last, and each report's line on the P
 cores must say so.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
+Runs alone: threads, timing
 """
 import os
 import pathlib

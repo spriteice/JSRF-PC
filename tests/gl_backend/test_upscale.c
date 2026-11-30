@@ -682,6 +682,8 @@ int main(void)
         levels(dxt, 16, 16, 4, &plain, "DXT1 16x16");
         levels(dxt, 16, 16, 8, &plain, "DXT1 16x16");
         G->tex_free(dxt);
+    } else if (getenv("TEST_NO_SKIPS")) {
+        check(0, "a DXT texture (S3TC), as TEST_NO_SKIPS is set");
     } else {
         printf("ok: no DXT here (no S3TC), so no DXT copy to check\n");
     }

@@ -12,6 +12,7 @@ were missing on Kibogaoka Hill and in the Fortified Residential Zone.
 Linux, with the EGL and GL headers (libegl-dev, libgl-dev); requires GCC on
 PATH.
 CC, when set, is the compiler instead of gcc.
+Runs on: Linux
 """
 import os
 import pathlib
