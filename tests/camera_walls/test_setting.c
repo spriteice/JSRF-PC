@@ -1,15 +1,15 @@
 /* Run with: python tests/camera_walls/run.py
  *
- * Default cam fix and No skater fade without the game:
- * port/camera_walls.c as it is, built with the in-game menu, reading and
- * keeping dcamfix= and noskaterfade= through the engine's own settings code
- * (taken from src/nv2a_gl/nv2a_gl.c by run.py). Their ticks are the first
- * two of Input > Behaviour > Camera, port/camera_scenes.c's row
+ * Default cam fix and No skater fade without the game: port/camera_walls.c as
+ * it is, built with the in-game menu, reading and keeping dcamfix= and
+ * noskaterfade= through the engine's own settings code (taken from
+ * src/nv2a_gl/nv2a_settings.c by run.py). Their ticks are the first two of
+ * Input > Behaviour > Camera, port/camera_scenes.c's row
  * (tests/camera_scenes), which turns them over with camwall_flip and
  * camwall_whole_flip; the menu's xbox_MenuAdd is stood in for, to see that
- * this file adds no row of its own. Each case is its own run, as the
- * settings are read once; run.py writes the settings file and checks the
- * log and the file.
+ * this file adds no row of its own. Each case is its own run, as the settings
+ * are read once; run.py writes the settings file and checks the log and the
+ * file.
  */
 #include <stdio.h>
 #include <stdlib.h>

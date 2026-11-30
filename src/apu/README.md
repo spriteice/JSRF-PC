@@ -15,7 +15,7 @@ Hardware emulation of the Xbox's MCPX APU (Audio Processing Unit), extracted fro
 - **GP (Global Processor)** — the DSP that runs the title's effects image (reverb, the 3D sounds' crosstalk, the sends and mixers). Its DSP isn't run (`apu_dsp.c`). In its place `apu_gpfx.c` follows the effects settings the title gives it, and JSRF-PC's own reverb and 3D placement run from them (`apu_reverb.h`, `apu_hrtf.h`; Audio > Audio effects).
 - **EP (Encode Processor)** — the DSP for AC3/DTS encoding. Not run: the front mixbins go straight to the output (`apu_dsp.c`).
 
-The sound goes out through SDL2's audio (`apu_sdl.c`), on Linux and Windows, at 48 kHz stereo 16-bit. If SDL's device doesn't open, `apu_core.c` falls back to `waveOut`, on Windows only.
+The sound goes out through SDL2's audio (`apu_sdl.c`), on Linux and Windows, at 48 kHz stereo 16-bit. If SDL's device doesn't open, `apu_output.c` falls back to `waveOut`, on Windows only.
 
 ## How the engine reaches it
 
@@ -26,7 +26,7 @@ The sound goes out through SDL2's audio (`apu_sdl.c`), on Linux and Windows, at 
   (0xFE800000 on) reach `mcpx_apu_mmio_read` and `mcpx_apu_mmio_write`
   through src/kernel's `kernel_mmio.c`, which port/main.c points at its APU
   handlers.
-- **Frames:** the VP runs in its own thread (`apu_core.c`), at the
+- **Frames:** the VP runs in its own thread (`apu_pacing.c`), at the
   hardware's frame rate, paced on the output's ring (`apu_sdl.c`).
 
 ## Files
@@ -36,7 +36,11 @@ The sound goes out through SDL2's audio (`apu_sdl.c`), on Linux and Windows, at 
 | `apu.h` | **Public API** — init, shutdown, MMIO |
 | `apu_state.h` | APU state struct (VP, GP, EP, DSP core, 256 voices) |
 | `apu_regs.h` | MCPX APU register definitions and field masks |
-| `apu_core.c` | MMIO handlers, the frame thread, the output, its `waveOut` fallback |
+| `apu_core.c` | Start and shutdown, the MMIO handlers, and the 10-second `[APU]` line |
+| `apu_output.c` | The output: the back end opened, its `waveOut` fallback, and the test tone |
+| `apu_pacing.c` | The frame thread, paced on the output's ring |
+| `apu_mixer.c` | The software mixer, which mixes DirectSound's buffers to the output |
+| `apu_core_units.h` | What `apu_core.c` and the three files split from it share |
 | `apu_vp.c` | Voice Processor — decode, resample, mix, envelopes, HRTF |
 | `apu_dsp.c` | The GP and EP, not run: the mixbins passed through |
 | `apu_gpfx.c`, `apu_gpfx.h` | The GP's effects settings, followed, and JSRF-PC's own effects run from them |
@@ -66,7 +70,7 @@ Under Developer > Logging's `RECOMP_APU_STATS`, beside the once-a-second
 lines it had: how many times the device pulled and the longest time between
 two pulls (`apu_sdl.c`); the gaps between voice processor frames, the
 longest and how many over 5 ms, with a gap across a halt, the counter off or
-a pause counted apart (`apu_core.c`); and every ten seconds two lines from
+a pause counted apart (`apu_pacing.c`); and every ten seconds two lines from
 `apu_vp.c`: the front end's traps for an idle voice, the title's methods run
 in one, FEDECPARAM read in one and how often it wasn't the trap's voice, and
 how many reports each idle voice took before it left its list; then, for

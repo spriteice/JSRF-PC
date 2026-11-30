@@ -4,7 +4,7 @@
  * mission files served by a made-up kernel file layer, and made-up names in
  * made-up guest memory at the addresses the game has its tables: nothing of
  * the game's. xbox_MenuAdd and the restart are stood in for; the settings
- * file's code is the engine's own (run.py cuts it from nv2a_gl.c), with
+ * file's code is the engine's own (run.py cuts it from nv2a_settings.c), with
  * developer.cfg and start-states.txt in the case's folder.
  *
  * Each row is a "row:" line, its kind, label, submenu and choices, with its

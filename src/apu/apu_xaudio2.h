@@ -39,7 +39,7 @@ int xa2_ms_since_pull(void);
 void xa2_set_mute(int on);
 
 /* Whether it is muted: for an output that doesn't pull from the ring, as
- * apu_core.c's waveOut fallback on Windows, to play silence too. */
+ * apu_output.c's waveOut fallback on Windows, to play silence too. */
 int xa2_muted(void);
 
 #endif /* APU_XAUDIO2_H */

@@ -1,10 +1,11 @@
 """Compile the game thread's wait for a fence and drive it without the game.
 
-Cut by text: from src/kernel/nv2a_pb_exec.c and port/recomp_manual.c,
+Cut by text: from src/kernel/nv2a_pb_fence.c, src/kernel/nv2a_pb_units.h
+and port/recomp_manual.c,
 with recomp_manual.c's GARG, unchanged. Neither links on its own.
 
-Takes nv2a_pb_wait_fence and fence_written from src/kernel/nv2a_pb_exec.c,
-verbatim, and builds them with src/platform/win32_compat.c's events (and
+Takes nv2a_pb_wait_fence and fence_written from src/kernel/nv2a_pb_fence.c,
+with the wait's state from src/kernel/nv2a_pb_units.h, verbatim, and builds them with src/platform/win32_compat.c's events (and
 src/platform/host_info.c's clock, which the long waits' note reads), against
 a GPU thread that writes fences the way the executor does (test_main.c). Run
 once as it ships and once with RECOMP_FENCE_WAIT=0. Then port/recomp_manual.c's
@@ -27,7 +28,8 @@ if os.name == "nt":
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-pb_exec = (root / "src/kernel/nv2a_pb_exec.c").read_text(encoding="utf-8")
+pb_fence = (root / "src/kernel/nv2a_pb_fence.c").read_text(encoding="utf-8")
+pb_units = (root / "src/kernel/nv2a_pb_units.h").read_text(encoding="utf-8")
 manual = (root / "port/recomp_manual.c").read_text(encoding="utf-8")
 here = root / "tests/fence_wait"
 
@@ -69,7 +71,8 @@ void xbox_guest_lock_retake(int held)
 {
     if (held) { pthread_mutex_lock(&g_guest_lock); t_holds = 1; }
 }
-""" + cut(pb_exec, "/*\n * A guest thread waiting for a fence", "/* NV097_NO_OPERATION with a parameter")
+""" + cut(pb_units, "/*\n * A guest thread waiting for a fence", "/* Shared between the units since the split. */")
+    + pb_fence[pb_fence.index("struct PbFenceWait s_fw;"):]
     + (here / "test_main.c").read_text(encoding="utf-8"))
 
 garg = re.search(r"^#define GARG\(n\).*$", manual, re.M).group(0)

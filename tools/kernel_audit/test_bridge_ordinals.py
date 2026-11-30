@@ -3,7 +3,8 @@ Cross-check the kernel bridge's ordinal routing against the export table.
 
 Run: py -3 tools/kernel_audit/test_bridge_ordinals.py
 
-src/kernel/kernel_bridge.c maps ordinals to bridge_<Name> wrappers by hand.
+src/kernel/kernel_bridge.c maps ordinals to bridge_<Name> wrappers by hand,
+and the wrappers are in the kernel files of their subsystems.
 Nothing tied those numbers to the real kernel export list, and a block of them
 had drifted by one -- so ordinal 24 (ExQueryNonVolatileSetting) dispatched to
 ExQueryPoolBlockSize, and 67 (IoCreateSymbolicLink) to IoCreateFile. Both
@@ -15,6 +16,7 @@ KERNEL_EXPORTS in tools/xbe_parser is the reference. It is ordinal-indexed and
 matches the published Xbox kernel export table.
 """
 
+import glob
 import os
 import re
 import sys
@@ -23,6 +25,8 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 sys.path.insert(0, ROOT)
 
 BRIDGE_C = os.path.join(ROOT, "src", "kernel", "kernel_bridge.c")
+# The bridges themselves, each in the kernel file of its subsystem.
+KERNEL_C = os.path.join(ROOT, "src", "kernel", "*.c")
 PARSER_PY = os.path.join(ROOT, "tools", "xbe_parser", "xbe_parser.py")
 
 
@@ -194,13 +198,17 @@ def test_fastcall_bridges_read_registers():
         r"case\s+(\d+):\s*return\s+0;\s*/\*[^*]*fastcall", m.group(0))})
     assert fastcall, "no fastcall entries in the arg-size table"
     routes = dict(load_routes())
+    bridges = ""
+    for path in sorted(glob.glob(KERNEL_C)):
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            bridges += fh.read()
     bad = []
     for ordinal in fastcall:
         name = routes.get(ordinal)
         if name is None:
             continue
-        body = re.search(r"static void bridge_%s\(void\)\s*\{(.*?)\n\}" % name,
-                         src, re.S)
+        body = re.search(r"^(?:static )?void bridge_%s\(void\)\s*\{(.*?)\n\}" % name,
+                         bridges, re.S | re.M)
         assert body, f"could not locate bridge_{name}"
         if "STACK_ARG" in body.group(1):
             bad.append(f"ordinal {ordinal} (bridge_{name}) is fastcall but "

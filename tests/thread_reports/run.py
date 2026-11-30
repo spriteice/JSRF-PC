@@ -1,7 +1,7 @@
 """Compile the freeze watch, the report thread it runs on and the [THREADS]
 report, and stop the picture (test_main.c).
 
-Cut by text from src/kernel/kernel_bridge.c, unchanged: kernel_report_thread,
+Cut by text from src/kernel/kernel_sched.c and kernel_thread.c, unchanged: kernel_report_thread,
 which carries the guest lock's reports and the freeze watch,
 kernel_freeze_watch, and the table of what each guest thread is doing with
 kthread_report, the minute's [MEM] lines (kernel_memory_minute and
@@ -26,7 +26,8 @@ if os.name == "nt":
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-bridge = (root / "src/kernel/kernel_bridge.c").read_text(encoding="utf-8")
+sched = (root / "src/kernel/kernel_sched.c").read_text(encoding="utf-8")
+thread = (root / "src/kernel/kernel_thread.c").read_text(encoding="utf-8")
 here = root / "tests/thread_reports"
 
 
@@ -35,11 +36,11 @@ def cut(text, start, end):
 
 
 source = ((here / "prelude.c").read_text(encoding="utf-8")
-          + cut(bridge, "static RECOMP_TLS uint32_t g_thread_stack_top", "struct bridge_thread_start {")
-          + cut(bridge, "#define KTHREAD_SLOTS 32", "/* Exposed so the crash handler")
-          + "static void kthread_report(void);\n"
-          + cut(bridge, "#define KERNEL_REPORT_MS 20", "void xbox_guest_lock_release(void)")
-          + cut(bridge, "/* Say so when the picture stops", "/* How long the guest has been stuck")
+          + cut(thread, "static RECOMP_TLS uint32_t g_thread_stack_top", "struct bridge_thread_start {")
+          + cut(sched, "#define KTHREAD_SLOTS 32", "/* Exposed so the crash handler")
+          + "void kthread_report(void);\n"
+          + cut(sched, "#define KERNEL_REPORT_MS 20", "void xbox_guest_lock_release(void)")
+          + cut(sched, "/* Say so when the picture stops", "/* How long the guest has been stuck")
           + (here / "test_main.c").read_text(encoding="utf-8"))
 
 with tempfile.TemporaryDirectory(prefix="thread_reports-") as directory:

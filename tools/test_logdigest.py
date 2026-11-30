@@ -18,8 +18,9 @@ from tools.test_logsum import GL_DRAWS, _format_at, _literal_end, _skip_space, r
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAIN = "port/main.c"
-GL = "src/nv2a_gl/nv2a_gl.c"
-BRIDGE = "src/kernel/kernel_bridge.c"
+PRESENT_FILE = "src/nv2a_gl/nv2a_present.c"
+WINDOW_FILE = "src/nv2a_gl/nv2a_window.c"
+SCHED = "src/kernel/kernel_sched.c"
 KFILE = "src/kernel/kernel_file.c"
 
 
@@ -30,10 +31,10 @@ def engine(path, anchor, *values):
 
 
 BANNER = engine(MAIN, "=== JSRF-PC %s", "b2.2-test")[0]
-CLEAN = engine(GL, "[GL] window closed; stopping")[0]
-RESTART = engine(GL, "[WIN] restart chosen; restarting")[0]
+CLEAN = engine(PRESENT_FILE, "[GL] window closed; stopping")[0]
+RESTART = engine(WINDOW_FILE, "[WIN] restart chosen; restarting")[0]
 CRASH = engine(MAIN, "[CRASH] signal %d", 11, 2, "mapped, but not with that access", 0x7F70278C0BB4)[0]
-FREEZE = engine(BRIDGE, "[FROZEN] nothing has been presented", 5000, 1234)[0]
+FREEZE = engine(SCHED, "[FROZEN] nothing has been presented", 5000, 1234)[0]
 CHECK = engine("src/platform/recomp_check.h", "[CHECK] %s:%d", "freecam.c", 120, "freecam_step", "dt > 0")[0]
 UNIMPL = engine("port/recomp_manual.c", "[UNIMPL] untranslated instruction", "wbinvd", 0x0019243A)[0]
 ADXT = engine("port/recomp_manual.c", "[ADXT] t=%.1f", 12.5, 0x27D318, 0, 60, 0, 0, 0, 2, 0, "")[0]

@@ -196,7 +196,7 @@ static void case_pad(void)
 }
 
 /* The window's twenty fixed places before the layouts held keys by their
- * own (nv2a_gl.c's sdl_key): its twelve bits, then its eight analog keys,
+ * own (nv2a_window.c's sdl_key): its twelve bits, then its eight analog keys,
  * each a key, or either of two. */
 static const short k_old_place[INPUT_KEYS_OLD][2] = {
     { INPUT_KEY_W, INPUT_NONE }, { INPUT_KEY_S, INPUT_NONE }, { INPUT_KEY_A, INPUT_NONE },

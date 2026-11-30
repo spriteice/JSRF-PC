@@ -19,7 +19,7 @@
  *
  * The game keeps its saves' times with these (XapiGetSystemTime and
  * FILETIME's helpers in its XAPI), and compares its file names with
- * RtlEqualString. The functions take host pointers, as kernel_bridge.c's
+ * RtlEqualString. The functions take host pointers, as kernel_rtl.c's
  * bridges pass them after turning the guest's addresses.
  */
 #include "kernel.h"
@@ -30,10 +30,8 @@
 #define TICKS_PER_MS  10000ull
 
 /* What kernel_rtl.c's critical sections and their reports take from the
- * rest of the runtime. None of it is used here. */
-RECOMP_TLS uint32_t g_esp, g_xbox_kernel_caller;
-uint32_t g_xbox_code_lo, g_xbox_code_hi;
-ptrdiff_t g_xbox_mem_offset;
+ * rest of the runtime. None of it is used here. The registers and the
+ * rest are tests/common/kernel_stand_ins.c's. */
 void xbox_kernel_call_waited(int waited) { (void)waited; }
 void xbox_log(int level, const char *subsystem, const char *fmt, ...)
 {

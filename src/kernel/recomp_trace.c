@@ -343,7 +343,7 @@ static void recomp_fp_summary(void)
     if (!shown) recomp_log("[FPU]   nothing suspicious.\n");
 }
 
-/* Called from the kernel's report thread (kernel_bridge.c), which ticks
+/* Called from the kernel's report thread (kernel_sched.c), which ticks
  * steadily and never waits for the guest lock. The run is normally killed
  * rather than exited, so a summary that only ran at exit would never be seen. */
 void recomp_fp_report(void)

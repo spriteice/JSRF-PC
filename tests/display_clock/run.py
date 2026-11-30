@@ -2,13 +2,14 @@
 them, without a display.
 
 Cut by text: frame_pace's block that sets the next deadline, from
-src/nv2a_gl/nv2a_gl.c, unchanged, put in test_main.c at its
-/* FRAME_PACE_LOCK */ line. nv2a_gl.c doesn't link on its own.
+src/nv2a_gl/nv2a_pace.c, unchanged, put in test_main.c at its
+/* FRAME_PACE_LOCK */ line. nv2a_pace.c doesn't link on its own: the
+renderer's header it takes needs SDL's and GL's.
 
 src/nv2a_gl/nv2a_display_clock.c as it is, with the kernel's side of it
 (open, ioctl, close and the clock) played by test_main.c: cards, the displays
 on them and when they refresh. With it, the part of frame_pace that paces by
-it, taken from src/nv2a_gl/nv2a_gl.c as it is. A game hands over 60 frames a
+it, taken from src/nv2a_gl/nv2a_pace.c as it is. A game hands over 60 frames a
 second to a compositor that shows the newest finished one at each refresh;
 each case says how many refreshes the frames stayed on screen. And the
 next refresh after a time, which the input latency log asks for.
@@ -29,13 +30,13 @@ if not sys.platform.startswith("linux"):
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
+pace_c = (root / "src/nv2a_gl/nv2a_pace.c").read_text(encoding="utf-8")
 
 # The block of frame_pace that sets the next deadline, from the presenter's
 # lock and the display's to the game's own period.
-start = gl.index("                double ref = 0.0, refresh = 0.0, at = 0.5")
-end = gl.index("            }\n#else\n            deadline += period;\n#endif", start)
-lock = gl[start:end]
+start = pace_c.index("                double ref = 0.0, refresh = 0.0, at = 0.5")
+end = pace_c.index("            }\n#else\n            deadline += period;\n#endif", start)
+lock = pace_c[start:end]
 
 source = (root / "tests/display_clock/test_main.c").read_text(encoding="utf-8")
 source = source.replace("/* FRAME_PACE_LOCK */\n", lock)

@@ -1253,7 +1253,7 @@ int main(int argc, char **argv)
         return 1;
     }
     /* Unset, the setting is its default, File > Presets' in all but Xbox
-     * (nv2a_gl.c's row). */
+     * (nv2a_window.c's row). */
     if (nv2a_seethru_on() != NV2A_SEE_DEFAULT || NV2A_SEE_DEFAULT != 1) {
         fprintf(stderr, "FAIL the setting starts %d, not on (NV2A_SEE_DEFAULT %d)\n",
                 nv2a_seethru_on(), NV2A_SEE_DEFAULT);

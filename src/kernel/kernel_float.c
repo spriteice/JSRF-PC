@@ -20,7 +20,7 @@
  *
  * So the kernel gives each thread the console's modes where it enters the
  * game's code: xbox_float_modes_enter, called first in
- * xbox_guest_lock_acquire (kernel_bridge.c), the one door every thread that
+ * xbox_guest_lock_acquire (kernel_sched.c), the one door every thread that
  * runs the game's code goes through: the main thread before the entry point,
  * a new guest thread, and the host threads that run interrupt routines, DPCs
  * and timers. A thread's first entry says what it found and sets the modes. A

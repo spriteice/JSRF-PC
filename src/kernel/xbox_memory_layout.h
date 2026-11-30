@@ -134,7 +134,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size);
 /**
  * Mirror a GPU completion fence the title spins on.
  *
- * The NV2A tables in xbox_memory_layout.c acknowledge handshakes that live at
+ * The NV2A tables in nv2a_device.c acknowledge handshakes that live at
  * fixed aperture offsets. Some titles instead wait on a semaphore the GPU
  * writes into contiguous memory: D3D seeds it, submits work, then spins until
  * it reaches the submitted count. Wreckless does this at guest 0x000FE920,
@@ -575,7 +575,7 @@ void xbox_worker_stack_free(int slot);
  * (XBOX_WORKER_STACK_TOP), or 0 when it leaves it: for what the kernel says of
  * the thread's stack (the [MEM] stacks line, the crash report's stack top),
  * which otherwise takes a thread the bridge didn't spawn for the main one.
- * In kernel_bridge.c, with the spawned threads' own. */
+ * In kernel_thread.c, with the spawned threads' own. */
 void xbox_thread_on_worker_stack(uint32_t top);
 void   xbox_set_game_thread(void *h);  /* HANDLE, recorded for the host watchdog */
 void  *xbox_thread_debug_handle(void); /* the game thread, or NULL under inline model */

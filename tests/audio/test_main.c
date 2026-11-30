@@ -1,13 +1,13 @@
 /* Run with: python tests/audio/run.py
  *
  * The Audio menu's settings without the game: port/audio.c as it is, built
- * with the in-game menu, reading and keeping mute= and audioeffects=
- * through the engine's own settings code (taken from src/nv2a_gl/nv2a_gl.c
- * by run.py). The menu's xbox_MenuAdd, the effects' apu_gpfx_choose, the
- * sound output's xa2_set_mute and the window's nv_window_restart are stood
- * in for, to catch the rows, the choices and the restart. Each case is its
- * own run, as the settings are read once; run.py writes the settings file
- * and checks the log and the file.
+ * with the in-game menu, reading and keeping mute= and audioeffects= through
+ * the engine's own settings code (taken from src/nv2a_gl/nv2a_settings.c by
+ * run.py). The menu's xbox_MenuAdd, the effects' apu_gpfx_choose, the sound
+ * output's xa2_set_mute and the window's nv_window_restart are stood in for,
+ * to catch the rows, the choices and the restart. Each case is its own run, as
+ * the settings are read once; run.py writes the settings file and checks the
+ * log and the file.
  */
 #include <stdio.h>
 #include <stdlib.h>

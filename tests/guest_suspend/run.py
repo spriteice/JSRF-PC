@@ -1,11 +1,13 @@
 """Compile the guest lock's handling of suspend and resume and drive it.
 
-Cut by text: from src/kernel/kernel_bridge.c, kernel_bridge.h and
-kernel_thread.c, unchanged. kernel_bridge.c doesn't link on its own.
+Cut by text: from src/kernel/kernel_handle.c, kernel_thread.c, kernel_sched.c
+and kernel_bridge.h, unchanged. kernel_thread.c and kernel_sched.c don't link
+on their own.
 
-Takes bridge_resolve_handle, bridge_NtSuspendThread, bridge_NtResumeThread,
+Takes bridge_resolve_handle from src/kernel/kernel_handle.c,
+bridge_NtSuspendThread and bridge_NtResumeThread from src/kernel/kernel_thread.c,
 guest_lock_hand_over_to_resumed and kernel_call_blocks from
-src/kernel/kernel_bridge.c, and xbox_thread_guest_priority,
+src/kernel/kernel_sched.c, and xbox_thread_guest_priority,
 xbox_thread_is_current, xbox_NtSuspendThread and xbox_NtResumeThread, with
 the suspend and resume they call, from src/kernel/kernel_thread.c, all
 verbatim, and builds them with
@@ -28,7 +30,8 @@ if os.name == "nt":
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-bridge = (root / "src/kernel/kernel_bridge.c").read_text(encoding="utf-8")
+handle = (root / "src/kernel/kernel_handle.c").read_text(encoding="utf-8")
+sched = (root / "src/kernel/kernel_sched.c").read_text(encoding="utf-8")
 shared = (root / "src/kernel/kernel_bridge.h").read_text(encoding="utf-8")
 thread = (root / "src/kernel/kernel_thread.c").read_text(encoding="utf-8")
 here = root / "tests/guest_suspend"
@@ -63,8 +66,8 @@ static __thread uint32_t g_eax, g_esp;
 """ + line(shared, r"^#define BRIDGE_MEM32\(addr\).*$")
     + line(shared, r"^#define XBOX_TO_NATIVE\(va\).*$")
     + line(shared, r"^#define STACK_ARG\(n\).*$")
-    + cut(bridge, "#ifndef BRIDGE_HANDLE_TAG\n#define BRIDGE_HANDLE_TAG  0x48000000u\n#endif\n"
-                  "#define BRIDGE_HANDLE_MASK", "\n\n")
+    + cut(shared, "#ifndef BRIDGE_HANDLE_TAG\n#define BRIDGE_HANDLE_TAG  0x48000000u\n#endif\n", "\n\n") + "\n"
+    + cut(handle, "#define BRIDGE_HANDLE_MASK", "\n\n")
     + """
 static uint32_t gcs_caller(void) { return 0; }
 void xbox_log(int level, const char *subsystem, const char *fmt, ...)
@@ -104,10 +107,11 @@ static void guest_lock_hand_over(int even_if_none_queued,
     g_hand_over_counters_ok = handoffs == &g_resume_handoffs
                            && timeouts == &g_resume_handoff_timeouts;
 }
-""" + cut(bridge, "static HANDLE bridge_resolve_handle(uint32_t token)\n{", "static HANDLE bridge_take_handle")
-    + cut(bridge, "/* -- NtSuspendThread (ordinal 231, 2 args)", "/* ── ObfDereferenceObject")
-    + cut(bridge, "/* After a resume that let go a thread above the caller's priority", "/* Called from the function-entry trace hook")
-    + cut(bridge, "/* Kernel calls that can block:", "\n\n/* ---- what each guest thread is doing")
+""" + cut(handle, "HANDLE bridge_resolve_handle(uint32_t token)\n{", "HANDLE bridge_take_handle")
+    + line(shared, r"^void guest_lock_hand_over_to_resumed\(void\);$")
+    + cut(thread, "/* -- NtSuspendThread (ordinal 231, 2 args)", "/* ── KeAlertThread")
+    + cut(sched, "/* After a resume that let go a thread above the caller's priority", "/* Called from the function-entry trace hook")
+    + cut(sched, "/* Kernel calls that can block:", "\n\n/* ---- what each guest thread is doing")
     + "\n"
     + line(thread, r"^static int\s+guest_priority_get\(HANDLE h\)\s+\{ return GetThreadPriority\(h\); \}$")
     + cut(thread, "/* The priority the title gave a thread (the guest lock asks it). */", "LONG __stdcall xbox_KeSetBasePriorityThread")

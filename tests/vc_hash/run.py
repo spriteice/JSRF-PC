@@ -1,10 +1,11 @@
 """The renderer's content hash, without the game.
 
-Cut by text: from src/nv2a_gl/nv2a_gl.c, which doesn't link on its own.
+Cut by text: from src/nv2a_gl/nv2a_vc.c, which doesn't link on its own:
+the renderer's header it takes needs SDL's and GL's.
 vc_hash as it is, and its loop alone (the same text without the hand-over
 to the wider hash), to compare.
 
-Takes vc_hash from src/nv2a_gl/nv2a_gl.c, verbatim, with the wider hash it
+Takes vc_hash from src/nv2a_gl/nv2a_vc.c, verbatim, with the wider hash it
 hands 256 bytes and more to (src/nv2a_gl/nv2a_hash.h), and checks the wider
 hash's SSE2 and AVX2 ways against the same steps in plain C, that vc_hash's
 own loop is unchanged under 256 bytes, that every changed bit and every
@@ -27,13 +28,13 @@ if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", 
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
+vc = (root / "src/nv2a_gl/nv2a_vc.c").read_text(encoding="utf-8")
 
 # vc_hash as it is, and its own loop alone: the same text without the hand-over.
-hash_fn = gl[gl.index("static uint64_t vc_rotl("):gl.index("static uint64_t vc_mix(")]
+hash_fn = vc[vc.index("static uint64_t vc_rotl("):vc.index("static uint64_t vc_mix(")]
 hand_over = hash_fn[hash_fn.index("#if defined(NV2A_HASH_WIDE)\n"):]
 hand_over = hand_over[:hand_over.index("#endif\n") + len("#endif\n")]
-loop_fn = hash_fn.replace(hand_over, "").replace("static uint64_t vc_hash(", "static uint64_t vc_hash_loop(")
+loop_fn = hash_fn.replace(hand_over, "").replace("uint64_t vc_hash(", "static uint64_t vc_hash_loop(")
 loop_fn = loop_fn[loop_fn.index("static uint64_t vc_hash_loop("):]
 
 source = ("""

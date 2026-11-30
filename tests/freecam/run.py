@@ -1,13 +1,13 @@
 """Compile the actual free camera and settings code, and drive it without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_gl.c,
-unchanged. nv2a_gl.c doesn't link on its own; port/freecam.c is built
-whole.
+Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c,
+unchanged. nv2a_settings.c doesn't link on its own, as the renderer's
+header it takes needs SDL's and GL's; port/freecam.c is built whole.
 
 Takes port/freecam.c as it is, built with the in-game menu, and the
-settings file code from src/nv2a_gl/nv2a_gl.c verbatim (sdl_cfg_path through
-sdl_cfg_set, with nv_window_pref_num between them); test_main.c stands in
-for the window's key hook and its mouse look, the controller layout's hook
+settings file code from src/nv2a_gl/nv2a_settings.c verbatim (sdl_cfg_path
+through sdl_cfg_set, with nv_window_pref_num between them); test_main.c
+stands in for the window's key hook and its mouse look, the controller layout's hook
 for the pad's Toggle free camera (src/input/input_remap.c), the menu's
 xbox_MenuAdd and input playback's playback_freecam, playback_mouse and
 playback_freecam_back (tests/playback drives freecam.c with the real ones). Each
@@ -24,9 +24,9 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
-settings = gl[gl.index("static void sdl_cfg_path(char *buf, size_t n)"):
-              gl.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
+settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
+settings = settings_c[settings_c.index("void sdl_cfg_path(char *buf, size_t n)"):
+                       settings_c.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 source = """
 #include <stdio.h>
 #include "platform/recomp_log.h"
@@ -103,7 +103,7 @@ cases = {
     "centre_60_30": ("freecam=1\nautocentre=3\n", ["auto centre High"]),
     "centre_30_12": ("freecam=1\nautocentre=4\n", ["auto centre Aggressive"]),
     "centre_0_0_bad": ("freecam=1\nautocentre=5\n", ["autocentre=5 is outside 0 to 4; using 0", "auto centre Off"]),
-    # the mouse (port/freecam.c, freecam_frame and freecam_orbit; the window's part is nv2a_gl.c's)
+    # the mouse (port/freecam.c, freecam_frame and freecam_orbit; the window's part is nv2a_window.c's)
     "mouse": ("freecam=1\n", ["mouse look on at 5", "[FREECAM] off (F8, the pad or the menu)"]),
     "mouse_invert": ("freecam=1\ninvert_x=1\ninvert_y=1\n", ["invert x 1 y 1"]),
     "mouse_sensitivity": ("freecam=1\nmouse_sensitivity=10\n", ["mouse look on at 10"]),

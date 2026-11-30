@@ -11,9 +11,8 @@ asks for weakly, so tests/heap_guard and tests/heap_lock link without them);
 the free of a block that isn't live has its line too, with the size 0, as
 the game asked for it. Without the switch, no line.
 
-The contiguous window's figures (xbox_memory_layout.c, which doesn't build
-alone) and the [MEM] lines themselves (kernel_bridge.c's report thread) are
-read in a run's log instead.
+The contiguous window's figures (xbox_contig.c) and the [MEM] lines
+themselves (kernel_sched.c's report thread) are read in a run's log instead.
 
 On Linux the memory calls are src/platform/win32_compat.c's, on Windows the
 system's. Requires GCC on PATH, including MinGW on Windows.

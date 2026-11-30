@@ -1,5 +1,5 @@
 /* What kernel_freeze_watch needs around it, cut out of
- * src/kernel/kernel_bridge.c by run.py: the clock, which is the test's own
+ * src/kernel/kernel_sched.c by run.py: the clock, which is the test's own
  * (test_main.c), and the counts and the table of threads its report prints,
  * as stand-ins. The guest lock the shader build gives up is the kernel's
  * too, so its stand-in is here. */

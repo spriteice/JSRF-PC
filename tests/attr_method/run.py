@@ -1,12 +1,14 @@
 """Check that attr_method turns away only methods imm_method would turn away.
 
-Cut by text: from src/nv2a_gl/nv2a_gl.c, which doesn't link on its own.
+Cut by text: from src/nv2a_gl/nv2a_imm.c, and the defines it reads from
+src/nv2a_gl/nv2a_gl_units.h; it doesn't link on its own: the renderer's
+header it takes needs SDL's and GL's.
 Built twice: as it is, and without attr_method's test, to compare.
 
-imm_method (src/nv2a_gl/nv2a_gl.c, from upstream 0.5.6) handles the per-vertex
+imm_method (src/nv2a_gl/nv2a_imm.c, from upstream 0.5.6) handles the per-vertex
 attribute methods. It asks attr_method first, so that every other method, the
 index words among them, leaves at once. This takes the code from
-"#define MAX_IMM" up to do_draw's declaration verbatim, builds it twice, as it
+"#define MAX_IMM" up to imm_draw's comment verbatim, builds it twice, as it
 is and without that first test, and has test_main.c send both every method
 address, in and out of Begin/End: each must handle the same methods and leave
 the same state. A per-vertex method that upstream adds outside attr_method's
@@ -22,11 +24,12 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "cc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
+units_h = (root / "src/nv2a_gl/nv2a_gl_units.h").read_text(encoding="utf-8")
+imm_c = (root / "src/nv2a_gl/nv2a_imm.c").read_text(encoding="utf-8")
 names = ("NUM_ATTRS", "M_SET_VERTEX3F", "M_SET_VERTEX_ARRAY_OFFSET",
          "M_SET_VERTEX_DATA2F_M", "M_SET_TEXTURE_OFFSET")
-defines = "".join(re.search(r"^#define %s\b.*\n" % n, gl, re.M).group(0) for n in names)
-imm = gl[gl.index("#define MAX_IMM"):gl.index("static void do_draw(void);")]
+defines = "".join(re.search(r"^#define %s\b.*\n" % n, units_h, re.M).group(0) for n in names)
+imm = imm_c[imm_c.index("#define MAX_IMM"):imm_c.index("/* The batch Begin/End sent one vertex at a time")]
 guard = "    if (!attr_method(method)) return 0;\n"
 if guard not in imm:
     raise SystemExit("attr_method: imm_method no longer starts with its attr_method test")

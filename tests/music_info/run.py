@@ -1,11 +1,12 @@
 """Compile music info in pause's setting, its reading of the sound manager, its song lookup and lines, and the settings file code, and drive them without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_gl.c,
-unchanged. nv2a_gl.c doesn't link on its own.
+Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c,
+unchanged. nv2a_settings.c doesn't link on its own: the renderer's header
+it takes needs SDL's and GL's.
 
 Takes port/music_info.c as it is, built with the in-game menu, included in
 test_main.c so its cases can walk the table of the street mixes, and the
-settings file code from src/nv2a_gl/nv2a_gl.c verbatim (sdl_cfg_path
+settings file code from src/nv2a_gl/nv2a_settings.c verbatim (sdl_cfg_path
 through sdl_cfg_set, with nv_window_pref_num between them), as tests/intro
 does; test_main.c stands in for the menu, and for the game's memory with
 one of its own. Each case gets its own settings file, passed as
@@ -23,9 +24,9 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
-settings = gl[gl.index("static void sdl_cfg_path(char *buf, size_t n)"):
-              gl.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
+settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
+settings = settings_c[settings_c.index("void sdl_cfg_path(char *buf, size_t n)"):
+                       settings_c.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 source = """
 #include <stdio.h>
 #include "platform/recomp_log.h"

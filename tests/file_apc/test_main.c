@@ -4,8 +4,8 @@
  *
  * A file request that names an APC routine has it queued on its thread
  * (bridge_queue_apc), and the thread's next alertable wait runs it
- * (bridge_deliver_pending_apcs), as src/kernel/kernel_apc.c does for
- * kernel_bridge.c. The wait is a blocking call, so the thread has given the
+ * (bridge_deliver_pending_apcs), as src/kernel/kernel_apc.c does for the
+ * bridges in kernel_file.c and kernel_sync.c. The wait is a blocking call, so the thread has given the
  * guest lock up by then, and a second thread stands in for the title, holding
  * the lock most of the time.
  *

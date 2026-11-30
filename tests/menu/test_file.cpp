@@ -3,7 +3,7 @@
  * File's rows (src/menu/menu_sdl.cpp), with no window, GPU or SDL: run.py
  * takes the File section from that file as it is (cut by text), into
  * menu_file_cut.inc, and SDL is stood in for below, as are the window's
- * File > Restart and File > Presets > Reset (nv2a_gl.c), counted.
+ * File > Restart and File > Presets > Reset (nv2a_window.c), counted.
  *
  * Checks the rows in order: About, a line, Presets, a submenu, then
  * Restart and Exit after a line; in Presets, a row for each preset: Xbox

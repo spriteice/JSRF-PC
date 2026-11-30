@@ -1,7 +1,7 @@
 /* Run with: python tests/fence_wait/run.py
  *
  * The game thread's wait for a fence, asleep (nv2a_pb_wait_fence and
- * fence_written in src/kernel/nv2a_pb_exec.c, verbatim), with the events of
+ * fence_written in src/kernel/nv2a_pb_fence.c, verbatim), with the events of
  * src/platform/win32_compat.c. A GPU thread writes the fence word and then
  * calls fence_written, as the executor does, while the game thread hands out
  * numbers and waits for them, holding a guest lock everywhere but in the

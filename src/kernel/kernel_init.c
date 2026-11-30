@@ -11,8 +11,9 @@
  *     and a place in the code that logs more than ten lines a second has
  *     the rest held back and counted
  *
- * The game's kernel imports are kernel_bridge.c's: xbox_kernel_bridge_init()
- * routes each slot of the game's thunk table to its bridge_* function.
+ * The game's kernel imports are routed by kernel_bridge.c:
+ * xbox_kernel_bridge_init() routes each slot of the game's thunk table to its
+ * bridge_* function, in the kernel file of its subsystem.
  */
 
 #include "kernel.h"

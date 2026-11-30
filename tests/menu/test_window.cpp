@@ -5,7 +5,7 @@
  * one built, and xbox_MenuBusy puts a box up while the game waits. run.py
  * takes them from that file as they are (cut by text), with set_open and
  * the state they share, into menu_sdl_cut.inc; SDL and Dear ImGui's SDL and
- * OpenGL backends are stood in for below. They are driven as nv2a_gl.c's
+ * OpenGL backends are stood in for below. They are driven as nv2a_present.c's
  * sdl_show drives them: the frame drawn and swapped (xbox_MenuDraw), then
  * the events read and the next frame built (xbox_MenuFrame).
  *

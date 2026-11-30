@@ -1,6 +1,6 @@
 # NV2A -> OpenGL backend.
 #
-# Separate from nv2a_pb_exec (the software rasteriser): this one turns the same pushbuffer into real
+# Separate from nv2a_pb_raster (the software rasteriser): this one turns the same pushbuffer into real
 # draw calls. Built only where EGL and GL are available; on a host without
 # them the runtime keeps the software path and nothing else changes.
 set(NV2A_GL_SOURCES
@@ -9,6 +9,20 @@ set(NV2A_GL_SOURCES
     nv2a_psh.c
     nv2a_uniforms.c
     nv2a_gl.c
+    nv2a_prof.c                 # where a frame's CPU time goes, and the card's own clock
+    nv2a_settings.c             # the settings file: the renderer's keys in it
+    nv2a_window.c               # the SDL window: keyboard, hotkeys, full screen, the menu's display rows
+    nv2a_present.c              # the presenter thread, and the present at each flip
+    nv2a_surface.c              # the surfaces: the render targets' cache, and the one a draw binds
+    nv2a_program.c              # the programs built for a draw, and their constants
+    nv2a_tex_decode.c           # the textures' formats, and their decode to RGBA
+    nv2a_tex_cache.c            # the texture cache: the sampler, the upload, the upscaled copies
+    nv2a_prompts_draw.c         # the button prompts drawn: their copies, flat and upright
+    nv2a_widescreen.c           # widescreen's frame: the widened scene, the squeeze, the sides filled
+    nv2a_vc.c                   # the vertex cache
+    nv2a_diag.c                 # the draw ring and log, the dumps, the per-draw notes, the GL error check
+    nv2a_pace.c                 # the frame pacing
+    nv2a_imm.c                  # immediate-mode vertices
     nv2a_gfx_gl.c
     nv2a_shader_cache.c
     nv2a_smaa.c                 # SMAA's sources and look-up textures (smaa/)

@@ -106,7 +106,7 @@ int xbox_worker_stack_alloc(void)
     return -1;
 }
 
-/* The slice the calling thread tells the kernel it runs on (kernel_bridge.c's,
+/* The slice the calling thread tells the kernel it runs on (kernel_thread.c's,
  * for the [MEM] stacks line), checked by the timer's DPC. */
 static RECOMP_TLS uint32_t s_on_worker_stack;
 void xbox_thread_on_worker_stack(uint32_t top) { s_on_worker_stack = top; }

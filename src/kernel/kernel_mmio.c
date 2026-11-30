@@ -28,7 +28,7 @@ uint32_t (*g_recomp_mmio_read_fn)(uint32_t addr, unsigned size);
 void (*g_recomp_mmio_write_fn)(uint32_t addr, uint32_t val, unsigned size);
 
 /* Reads of PFIFO's CACHE1_STATUS, which reads empty here, always
- * (xbox_memory_layout.c's NV2A_IDLE): how often the title asks, counted for
+ * (nv2a_device.c's NV2A_IDLE): how often the title asks, counted for
  * the executor's report (b3's baseline), and how many since the last ask. */
 #define NV2A_CACHE1_STATUS 0xFD003214u
 static unsigned long s_cache1_status_reads;
@@ -81,7 +81,7 @@ void recomp_mmio_write(uint32_t addr, uint32_t val, unsigned size)
     }
     /* The NV2A's other registers are plain memory but for the few the
      * runtime answers itself: D3D's pushbuffer flush, for one
-     * (xbox_memory_layout.c). */
+     * (nv2a_device.c). */
     xbox_Nv2aRegisterWritten(addr, size);
     if (g_recomp_mmio_write_fn)
         g_recomp_mmio_write_fn(addr, val, size);

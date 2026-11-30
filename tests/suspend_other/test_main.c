@@ -16,7 +16,7 @@
  *   returns. Had the suspend stopped it inside the heap's lock, the main
  *   thread's allocation would wait for good, and the watch says so.
  * - A thread suspended twice by another stops at its next checkpoint, as the
- *   guest lock's time-slice check makes one (kernel_bridge.c's
+ *   guest lock's time-slice check makes one (kernel_sched.c's
  *   xbox_guest_lock_yield_now), and stays stopped until both suspends are
  *   resumed: previous counts 0 and 1, then 2 and 1.
  * - A thread that suspends itself, through its own handle, stops there
@@ -44,13 +44,11 @@
 #include "kernel_bridge.h"
 
 /* What the runtime gives the heap: guest memory and its size, the calling
- * thread's guest stack (none here), and where the game's code is. */
-RECOMP_TLS uint32_t g_esp;
-ptrdiff_t g_xbox_mem_offset;
+ * thread's guest stack (none here), and where the game's code is, the
+ * registers and guest memory being tests/common/kernel_stand_ins.c's. */
 size_t g_xbox_total_ram = 0x04000000u;   /* the heap runs to 64 MB */
 size_t g_xbox_map_size;
 size_t xbox_GetMappedSize(void) { return g_xbox_total_ram; }
-uint32_t g_xbox_code_lo, g_xbox_code_hi;
 void xbox_log(int level, const char *subsystem, const char *fmt, ...)
 {
     (void)level; (void)subsystem; (void)fmt;

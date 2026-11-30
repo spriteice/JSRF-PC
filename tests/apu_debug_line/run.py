@@ -1,11 +1,11 @@
 """The APU's line in the [APU], [LOCK] and [FROZEN] reports, written whole.
 
-kernel_bridge.c's three reports had the line written into a buffer of their
+The kernel's three reports had the line written into a buffer of their
 own, 320 or 256 bytes, which cut every line at 319 or 255 characters, losing
 the voice counts at its end. The APU now writes it to the log itself
 (mcpx_apu_debug_print). This builds src/apu/apu_core.c with the voice
 processor it links, as the engine does, takes the three reports' prefixes
-from src/kernel/kernel_bridge.c, and has the function write the line at its
+from src/kernel/kernel_bridge.c and kernel_sched.c, and has the function write the line at its
 longest, every counter at its largest and the music watchdog's count at its
 widest, after each prefix (test_main.c):
 each must come out whole, once, on one line. apu_core.c's sound output,
@@ -23,17 +23,19 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-bridge = (root / "src/kernel/kernel_bridge.c").read_text(encoding="utf-8")
+bridge = "".join((root / "src/kernel" / name).read_text(encoding="utf-8")
+                 for name in ("kernel_bridge.c", "kernel_sched.c"))
 
 prefixes = re.findall(r'mcpx_apu_debug_print\("([^"\\]*)"\)', bridge)
 if sorted(prefixes) != sorted(["  [APU] ", "  [LOCK] APU: ", "  [FROZEN] APU: "]):
-    sys.exit(f"apu_debug_line: kernel_bridge.c's reports print the APU's line after {prefixes}, "
+    sys.exit(f"apu_debug_line: kernel_bridge.c's and kernel_sched.c's reports print the APU's line after {prefixes}, "
              "not '  [APU] ', '  [LOCK] APU: ' and '  [FROZEN] APU: '")
 
 with tempfile.TemporaryDirectory(prefix="apu_debug_line-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
     command = cc + ["-std=gnu11", "-O2", "-Isrc/apu", "-Isrc",
                     "tests/apu_debug_line/test_main.c", "src/platform/recomp_log.c", "src/apu/apu_core.c",
+                    "src/apu/apu_output.c", "src/apu/apu_pacing.c", "src/apu/apu_mixer.c",
                     "src/apu/apu_vp.c", "src/apu/apu_dsp.c",
                     "src/apu/apu_channels.c", "src/apu/apu_gpfx.c", "src/platform/switches.c",
                     "-pthread", "-o", exe]

@@ -369,7 +369,7 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
 
     /* RECOMP_APU_STATS: is the encode processor producing anything?
      *
-     * Separate from the output-side peak in apu_core.c on purpose. "The APU is
+     * Separate from the output-side peak in apu_output.c on purpose. "The APU is
      * making sound" and "the sound is reaching the device" are different
      * claims, and when they disagree the difference names the bug -- which is
      * exactly how the memset that erased this buffer was found. */

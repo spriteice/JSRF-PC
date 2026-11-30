@@ -430,7 +430,7 @@ static int g_pad = 1;           /* the strip shows the pad's buttons, not the ke
  * keys' or the pad's (g_asked_pads counts the pad's), at what size. With
  * g_keys_style 1, the Keyboard style, the window's prompts are the keys'
  * whatever was pressed (nv_window_prompt_keys), and it has no picture for
- * a pad's button, as nv2a_gl.c has none; with -1, a pad's style, the pad's
+ * a pad's button, as nv2a_prompts_draw.c has none; with -1, a pad's style, the pad's
  * whatever was pressed. */
 #define PICTURE_TEX 1000
 static int g_pictures, g_keys_style, g_asked[8], g_nasked, g_asked_keys, g_asked_pads, g_asked_px;

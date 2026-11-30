@@ -1,8 +1,9 @@
 """Compile the follow camera's view kept out of walls (port/camera_walls.c),
 its setting and the settings file code, and drive them without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_gl.c,
-unchanged, for the setting's cases. nv2a_gl.c doesn't link on its own;
+Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c,
+unchanged, for the setting's cases. nv2a_settings.c doesn't link on its
+own, as the renderer's header it takes needs SDL's and GL's;
 port/camera_walls.c is built whole, once, as the engine builds it (with the
 settings file and the in-game menu), and linked into both programs: under
 run_all.py --coverage a second build of it would replace the first's counts.
@@ -35,7 +36,7 @@ camera's own, started again when its key changes, the one seen longest ago
 given up for a new one.
 Default cam fix (dcamfix=) and No skater fade (noskaterfade=):
 the same port/camera_walls.c, with the settings file code from
-src/nv2a_gl/nv2a_gl.c verbatim (sdl_cfg_path through sdl_cfg_set, with
+src/nv2a_gl/nv2a_settings.c verbatim (sdl_cfg_path through sdl_cfg_set, with
 nv_window_pref_num between them), as tests/intro does; test_setting.c
 stands in for the menu, to see that the file adds no row: the two are
 the first ticks of Input > Behaviour > Camera, port/camera_scenes.c's row
@@ -61,9 +62,9 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
-settings = gl[gl.index("static void sdl_cfg_path(char *buf, size_t n)"):
-              gl.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
+settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
+settings = settings_c[settings_c.index("void sdl_cfg_path(char *buf, size_t n)"):
+                       settings_c.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 setting_source = """
 #include <stdio.h>
 #include "platform/recomp_log.h"
@@ -168,7 +169,7 @@ with tempfile.TemporaryDirectory(prefix="camera_walls-") as directory:
                 raise SystemExit(f"{name}: no '{line}' in the log:\n{run.stderr}")
         print(run.stdout.strip())
     exe = str(work / "setting.exe")
-    # The settings file code cut from nv2a_gl.c has functions no case calls.
+    # The settings file code cut from nv2a_settings.c has functions no case calls.
     subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Wno-unused-function",
                          "-DNV2A_GL_USE_SDL=1", "-DXBOXRECOMP_MENU=1",
                          "-pthread", "-Iport", "-Isrc", "-Isrc/menu", "-x", "c", "-",

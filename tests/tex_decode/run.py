@@ -1,10 +1,11 @@
 """Compile the texture decode and check it texel for texel, without the game.
 
-Cut by text: from src/nv2a_gl/nv2a_gl.c, unchanged. nv2a_gl.c doesn't
-link on its own.
+Cut by text: from src/nv2a_gl/nv2a_tex_decode.c, unchanged.
+nv2a_tex_decode.c doesn't link on its own: the renderer's header it takes
+needs SDL's and GL's.
 
 Takes decode_texel, decode_level and the loops it uses from
-src/nv2a_gl/nv2a_gl.c, verbatim, and compares every format they decode,
+src/nv2a_gl/nv2a_tex_decode.c, verbatim, and compares every format they decode,
 swizzled and linear, against one texel at a time as they were decoded
 before. Requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
@@ -18,10 +19,10 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
+decode = (root / "src/nv2a_gl/nv2a_tex_decode.c").read_text(encoding="utf-8")
 
-texel = gl[gl.index("static int fmt_is_dxt(uint32_t f)"):gl.index("/* A format with no alpha bits")]
-level = gl[gl.index("static int g_upload_bias_bg;"):gl.index("/*\n * The title's own mipmap chain")]
+texel = decode[decode.index("int fmt_is_dxt(uint32_t f)"):decode.index("/* A format with no alpha bits")]
+level = decode[decode.index("int g_upload_bias_bg;"):decode.index("/*\n * The title's own mipmap chain")]
 source = ("""
 #include <stdint.h>
 #include <stdio.h>

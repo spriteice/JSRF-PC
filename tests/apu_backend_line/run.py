@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory(prefix="apu_backend_line-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
     command = cc + ["-std=gnu11", "-O2", "-Isrc/apu", "-Isrc",
                     "tests/apu_backend_line/test_main.c", "src/platform/recomp_log.c", "src/apu/apu_core.c",
+                    "src/apu/apu_output.c", "src/apu/apu_pacing.c", "src/apu/apu_mixer.c",
                     "src/apu/apu_vp.c", "src/apu/apu_dsp.c",
                     "src/apu/apu_channels.c", "src/apu/apu_gpfx.c", "src/platform/switches.c",
                     "-pthread", "-o", exe]

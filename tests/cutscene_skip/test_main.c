@@ -2,14 +2,14 @@
  *
  * Skip cutscenes without the game: port/cutscene_skip.c as it is, built with
  * the in-game menu, reading and keeping skipcutscenes= through the engine's
- * own settings code (taken from src/nv2a_gl/nv2a_gl.c by run.py). The menu's
- * xbox_MenuAdd is stood in for, to catch the row. The presses, the prompt's
- * fades and its places are driven with made-up times and scenes, and a try
- * of the prompt with no scene (JSRF_SKIP_PROMPT_AT's), and a rival's
- * preview: the rivals a mission waits on, found on made-up trigger lists,
- * and its run's last record, on made-up runs. Each case is
- * its own run, as the setting is read once; run.py writes the settings file
- * and checks the log and the file.
+ * own settings code (taken from src/nv2a_gl/nv2a_settings.c by run.py). The
+ * menu's xbox_MenuAdd is stood in for, to catch the row. The presses, the
+ * prompt's fades and its places are driven with made-up times and scenes, and
+ * a try of the prompt with no scene (JSRF_SKIP_PROMPT_AT's), and a rival's
+ * preview: the rivals a mission waits on, found on made-up trigger lists, and
+ * its run's last record, on made-up runs. Each case is its own run, as the
+ * setting is read once; run.py writes the settings file and checks the log and
+ * the file.
  */
 #include <math.h>
 #include <stdio.h>

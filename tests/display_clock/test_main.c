@@ -3,7 +3,7 @@
  * nv2a_display_clock.c with the kernel played here: the cards there are, the
  * displays on them, how far apart they really refresh and what their modes
  * say, on a clock of the test's own. And frame_pace's part that paces by it,
- * as it is in nv2a_gl.c (run.py puts it in pace_step). A game takes 2 to 9 ms
+ * as it is in nv2a_pace.c (run.py puts it in pace_step). A game takes 2 to 9 ms
  * of each frame, then waits for its deadline and hands the frame over; the
  * card finishes it 1.1 to 2.4 ms later (4.3 for one in fifty), or 0.3 to 0.9
  * ms later when its commands were sent before the wait; a compositor shows
@@ -221,7 +221,7 @@ static int fake_ioctl(int fd, unsigned long request, ...)
 #undef ioctl
 #undef clock_gettime
 
-/* frame_pace's part that sets the deadline, from nv2a_gl.c; the presenter's
+/* frame_pace's part that sets the deadline, from nv2a_pace.c; the presenter's
  * lock played here, off unless a case turns it on. */
 static double stub_lp, stub_ref, stub_refresh;
 static double pres_lock(double base, double *ref, double *refresh)

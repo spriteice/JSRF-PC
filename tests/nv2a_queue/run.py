@@ -1,13 +1,13 @@
 """Compile the GPU thread and the game's side of the pushbuffer handshake, and
 drive them without the game.
 
-Cut by text: from src/kernel/xbox_memory_layout.c, src/kernel/kernel_mmio.c
-and templates/runtime/recomp_types.h. xbox_memory_layout.c doesn't link on
+Cut by text: from src/kernel/nv2a_device.c, src/kernel/kernel_mmio.c
+and templates/runtime/recomp_types.h. nv2a_device.c doesn't link on
 its own. One change: Sleep is sched_yield, which is what the GPU thread's
 Sleep(0) does on Windows.
 
 Takes nv2a_ack_thread, its wake (xbox_nv2a_kick and _hurry), the busy-bit
-tables and the queue (RECOMP_NV2A_QUEUE) from src/kernel/xbox_memory_layout.c,
+tables and the queue (RECOMP_NV2A_QUEUE) from src/kernel/nv2a_device.c,
 recomp_mmio_read and _write from src/kernel/kernel_mmio.c, and the device
 window from templates/runtime/recomp_types.h, verbatim, and builds
 src/kernel/nv2a_pb_scan.c, the walk, as it is; the executor is a stand-in in
@@ -36,7 +36,7 @@ if os.name == "nt":
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-layout = (root / "src/kernel/xbox_memory_layout.c").read_text(encoding="utf-8")
+layout = (root / "src/kernel/nv2a_device.c").read_text(encoding="utf-8")
 mmio = (root / "src/kernel/kernel_mmio.c").read_text(encoding="utf-8")
 types = (root / "templates/runtime/recomp_types.h").read_text(encoding="utf-8")
 
@@ -101,7 +101,7 @@ void xbox_Nv2aRegisterWritten(uint32_t addr, unsigned size);
           + cut(layout, "#define NV2A_USER_DMA_PUT", "/*\n * Free-running counters in the MCPX aperture.")
           + cut(types, "#ifndef RECOMP_MMIO_LO", "static inline volatile uint8_t *recomp_p8")
           + mmio[mmio.index("uint32_t (*g_recomp_mmio_read_fn)"):]
-          + cut(layout, "static DWORD WINAPI nv2a_ack_thread(LPVOID param)", "static void xbox_Nv2aAckStart(void)")
+          + cut(layout, "static DWORD WINAPI nv2a_ack_thread(LPVOID param)", "void xbox_Nv2aAckStart(void)")
           + (root / "tests/nv2a_queue/test_main.c").read_text(encoding="utf-8"))
 
 want = {

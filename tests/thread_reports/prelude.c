@@ -1,8 +1,8 @@
-/* What the parts of src/kernel/kernel_bridge.c that run.py cuts out need
- * around them: the guest lock's reports and the counts the freeze report
- * prints, as stubs. The picture's count and the game's frame
- * (nv2a_gl_progress, nv2a_gl_flips) are in test_main.c, after the freeze
- * watch's weak declarations of them. */
+/* What the parts of src/kernel/kernel_sched.c and kernel_thread.c that
+ * run.py cuts out need around them: the guest lock's reports and the counts
+ * the freeze report prints, as stubs. The picture's count and the game's
+ * frame (nv2a_gl_progress, nv2a_gl_flips) are in test_main.c, after the
+ * freeze watch's weak declarations of them. */
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <stdint.h>
@@ -39,7 +39,7 @@ void xbox_ContiguousUsage(uint32_t *live, uint32_t *peak, uint32_t *high, uint32
 uint32_t xbox_ThreadStackSize(void) { return 512u * 1024u; }
 
 /* The counts the freeze report prints. */
-static unsigned g_apu_raised, g_apu_claimed;
+unsigned g_apu_raised, g_apu_claimed;
 void kernel_dpc_counts(unsigned long *queued, unsigned long *run, long *waiting)
 {
     *queued = 0; *run = 0; *waiting = 0;

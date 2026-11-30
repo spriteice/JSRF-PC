@@ -9,6 +9,10 @@
  *   - Directly mappable (perf counters, system time)
  *   - Simulated (IRQL tracking via TLS)
  *   - Stubbed (PCI access, SMC, interrupts)
+ *
+ * The exports' bridges are here too, each beside the function it calls:
+ * kernel_bridge.c routes the game's kernel calls to them, and
+ * kernel_bridge.h declares them under this file.
  */
 
 #include "kernel.h"
@@ -19,6 +23,8 @@
 #if defined(_WIN32)
 #include <intrin.h>
 #endif
+#include "recomp_icall_feedback.h"
+#include "kernel_bridge.h"
 
 /* ============================================================================
  * IRQL Simulation
@@ -732,4 +738,402 @@ void xbox_Cpuid(uint32_t leaf, uint32_t subleaf, uint32_t out[4])
         out[3] = 0x0C040800u;   /* L1 D, DTLB 4M, L1 I, no L2 */
         break;
     }
+}
+
+/* HalReturnToFirmware(Routine) - the title asking to reboot or quit.
+ *
+ * It never returns on hardware. Returning here would let the game run on past
+ * a decision to quit, which reads as a hang rather than an exit. */
+void bridge_HalReturnToFirmware(void)
+{
+    uint32_t routine = STACK_ARG(0);
+
+    /* Routine 2 is a quick reboot, which on Xbox is how a title hands off to
+     * another image: XLaunchNewImage fills the launch data page and reboots.
+     * So "the title is exiting" and "the title is launching something" look
+     * identical here, and the launch page is what tells them apart. */
+    {
+        uint32_t page = BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_LAUNCH_DATA_PAGE);
+
+        if (page) {
+            char path[64];
+            uint32_t i;
+
+            for (i = 0; i < sizeof(path) - 1; i++) {
+                uint8_t c = BRIDGE_MEM8(page + 8 + i);
+                if (!c) break;
+                path[i] = (char)c;
+            }
+            path[i] = 0;
+            recomp_log("  [KERNEL] launch data page 0x%08X:"
+                            " type=%u titleid=0x%08X path='%s'\n",
+                    page, BRIDGE_MEM32(page), BRIDGE_MEM32(page + 4), path);
+            /* XapiBootToDash packs its reason and two parameters into the
+             * front of the launch data, so this says why the title asked to
+             * leave rather than merely that it did. */
+            recomp_log("  [KERNEL]   launch data:");
+            for (i = 0; i < 8; i++)
+                recomp_log(" %08X", BRIDGE_MEM32(page + 1024 + i * 4));
+            recomp_log("\n");
+        } else {
+            recomp_log("  [KERNEL] no launch data page set\n");
+        }
+    }
+
+    /* Who asked to quit.
+     *
+     * A title exiting looks identical whether it finished cleanly, hit an
+     * error path, or was told to reboot -- and the routine number does not say
+     * which. The guest call chain does. Same GS format tools/stackwalk.py
+     * reads. */
+    {
+        const uint8_t *mem = (const uint8_t *)g_xbox_mem_offset;
+        uint32_t i;
+
+        recomp_log("  [KERNEL] exit requested, guest esp=0x%08X:\n", g_esp);
+        for (i = 0; i < 200; i++) {
+            uint32_t a = g_esp + i * 4;
+            if (a < 0x00010000u || a >= 0x04000000u) break;
+            recomp_log("    GS %08X %08X\n", a,
+                    *(const uint32_t *)(mem + a));
+        }
+    }
+
+    recomp_log("  [KERNEL] HalReturnToFirmware: routine=%u - title is exiting\n",
+            routine);
+
+    /* Write the indirect-branch targets before the process goes away. This
+     * path ends in ExitProcess, which does not run atexit handlers, so the
+     * host's registered dump never fires -- and a title that gives up during
+     * boot is exactly the one whose targets are worth having. No-op unless
+     * RECOMP_ICALL_FEEDBACK is on. */
+    RECOMP_ICALL_FEEDBACK_DUMP();
+
+    xbox_HalReturnToFirmware(routine);
+}
+
+/* ── KfRaiseIrql / KfLowerIrql (ordinals 160, 161, fastcall: level in cl)
+ * Not STACK_ARG(0), for the reason ObfDereferenceObject gives: the level never
+ * reaches the stack. Read from there, a thread's IRQL became the low byte of
+ * whatever its caller pushed last -- after any DirectSound call, a saved esi --
+ * so it nearly always sat at DISPATCH_LEVEL or above, and its loop back edges
+ * never handed the guest lock over (xbox_GuestCpuPreempt). */
+void bridge_KfRaiseIrql(void)
+{
+    g_eax = (uint32_t)xbox_KfRaiseIrql((UCHAR)g_ecx);
+}
+
+void bridge_KfLowerIrql(void)
+{
+    xbox_KfLowerIrql((UCHAR)g_ecx);
+    g_eax = 0;
+}
+
+/* ── KeRaiseIrqlToDpcLevel (ordinal 129) ─────────────────── */
+void bridge_KeRaiseIrqlToDpcLevel(void)
+{
+    g_eax = (uint32_t)xbox_KeRaiseIrqlToDpcLevel();
+}
+
+/* ── KeQueryPerformanceCounter / Frequency (ordinals 126, 127) ─ */
+void bridge_KeQueryPerformanceCounter(void)
+{
+    LARGE_INTEGER li = xbox_KeQueryPerformanceCounter();
+    g_eax = (uint32_t)li.LowPart;
+    g_edx = (uint32_t)li.HighPart;
+}
+
+void bridge_KeQueryPerformanceFrequency(void)
+{
+    LARGE_INTEGER li = xbox_KeQueryPerformanceFrequency();
+    g_eax = (uint32_t)li.LowPart;
+    g_edx = (uint32_t)li.HighPart;
+}
+
+/* ── KeQuerySystemTime (ordinal 128) ─────────────────────── */
+void bridge_KeQuerySystemTime(void)
+{
+    uint32_t time_ptr = STACK_ARG(0);
+    xbox_KeQuerySystemTime(XBOX_TO_NATIVE(time_ptr));
+    g_eax = 0;
+}
+
+/* ── KeBugCheck (ordinal 95) / KeBugCheckEx (96) ─────────── */
+/*
+ * The title asking the kernel to die. Unbridged this returned 0 and execution
+ * carried on into whatever the bug check was there to prevent, so the real
+ * failure surfaced later somewhere unrelated. Report the code and stop
+ * pretending the call succeeded.
+ */
+void bridge_KeBugCheck(void)
+{
+    recomp_log("  [KERNEL] *** KeBugCheck: code=0x%08X ***\n",
+            STACK_ARG(0));
+    g_eax = 0;
+}
+
+void bridge_KeBugCheckEx(void)
+{
+    recomp_log("  [KERNEL] *** KeBugCheckEx: code=0x%08X "
+            "(0x%08X, 0x%08X, 0x%08X, 0x%08X) ***\n",
+            STACK_ARG(0), STACK_ARG(1), STACK_ARG(2),
+            STACK_ARG(3), STACK_ARG(4));
+    g_eax = 0;
+}
+
+/* ── AvSetDisplayMode (ordinal 3) ────────────────────────── */
+void bridge_AvSetDisplayMode(void)
+{
+    uint32_t addr = STACK_ARG(0);
+    uint32_t step = STACK_ARG(1);
+    uint32_t mode = STACK_ARG(2);
+    uint32_t format = STACK_ARG(3);
+    uint32_t pitch = STACK_ARG(4);
+    uint32_t fb = STACK_ARG(5);
+
+    /* The framebuffer the display is meant to scan out, and the format it is
+     * in. This is the only place the address is stated: the title never writes
+     * PCRTC_START itself, so without this there is nothing that says where the
+     * guest believes its picture is. */
+    recomp_log("  [AV] SetDisplayMode mode=0x%08X format=0x%08X"
+                    " pitch=%u fb=0x%08X\n", mode, format, pitch, fb);
+
+    {
+        uint32_t fb_va = fb;
+
+        /* AvSetDisplayMode reports the scanout address the way the CRTC wants
+         * it -- a physical address. Guest memory has to be read with it the
+         * way the CPU sees it. Where the title allocated says which: a
+         * framebuffer from MmAllocateContiguousMemory lives in the window at
+         * XBOX_CONTIG_BASE, so physical P is visible at XBOX_CONTIG_BASE + P.
+         * Reading P directly lands in the loaded image instead, which is why a
+         * window on the framebuffer showed black while the executor was
+         * clearing and rasterising correctly a few megabytes away. */
+        if (fb_va && fb_va < XBOX_CONTIG_SIZE)
+            fb_va = XBOX_CONTIG_BASE + fb_va;
+
+        /* Record the resolved address, not the physical one the title passed.
+         * Every reader of this wants to read guest memory with it, and the
+         * physical form lands in the loaded image -- so the checksum probe
+         * reported an unchanging zero while the title was drawing correctly a
+         * few megabytes away, and so did every dump that asked for "the"
+         * framebuffer. Resolving once here is the fix; resolving in each
+         * caller is how there came to be two of them disagreeing. */
+        xbox_SetDisplayFramebuffer(fb_va, pitch);
+    }
+    xbox_AvSetDisplayMode(XBOX_TO_NATIVE(addr), step, mode, format, pitch, fb);
+    g_eax = 0;
+}
+
+/* ── HalReadSMCTrayState (ordinal 47) ─────────────────────
+ * VOID HalReadSMCTrayState(PDWORD TrayState, PDWORD TrayStateChangeCount)
+ *
+ * Returns DVD tray state. 0x10 = no disc, 0x14 = tray closed with disc.
+ */
+void bridge_HalReadSMCTrayState(void)
+{
+    uint32_t state_ptr = STACK_ARG(0);
+    uint32_t count_ptr = STACK_ARG(1);
+
+    if (state_ptr) BRIDGE_MEM32(state_ptr) = 0x10;  /* No disc */
+    if (count_ptr) BRIDGE_MEM32(count_ptr) = 0;
+    g_eax = 0;
+}
+
+/* VOID HalRegisterShutdownNotification(PHAL_SHUTDOWN_REGISTRATION, BOOLEAN)
+ * Records a callback for console shutdown. Nothing here ever shuts down that
+ * way, so registration is accepted and dropped. */
+void bridge_HalRegisterShutdownNotification(void)
+{
+    g_eax = 0;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * Wrappers for the ordinals Halo 2276's thunk table binds but the bridge did
+ * not route. Every one of these already had a working xbox_* implementation in
+ * src/kernel/*.c; only the wrapper that moves arguments off the simulated stack
+ * was missing, so each call was silently a no-op returning 0.
+ *
+ * Guest pointers go through XBOX_TO_NATIVE, which maps NULL to NULL. Scalars
+ * pass straight through. Handles are tokens, not host HANDLEs, so they go
+ * through bridge_resolve_handle / bridge_write_handle.
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/* ── AvGetSavedDataAddress (ordinal 1, void) */
+void bridge_AvGetSavedDataAddress(void)
+{
+    g_eax = (uint32_t)xbox_AvGetSavedDataAddress();
+}
+
+/* ── AvSendTVEncoderOption (ordinal 2, 4 args) */
+void bridge_AvSendTVEncoderOption(void)
+{
+    xbox_AvSendTVEncoderOption(XBOX_TO_NATIVE(STACK_ARG(0)),
+                               STACK_ARG(1), STACK_ARG(2),
+                               (PULONG)XBOX_TO_NATIVE(STACK_ARG(3)));
+    g_eax = 0;
+}
+
+/* ── KeStallExecutionProcessor (ordinal 151, 1 arg) */
+void bridge_KeStallExecutionProcessor(void)
+{
+    xbox_KeStallExecutionProcessor(STACK_ARG(0));
+    g_eax = 0;
+}
+
+/* ── HalReadSMBusValue / HalWriteSMBusValue (ordinals 45 / 50, 4 args)
+ *
+ * The SMC side of the AV-pack / temperature queries titles make at init.
+ * Unrouted they read 0 -- "no AV pack connected" -- which made D3D pick the
+ * lowest common denominator display mode and 40C sensors read as 0C.
+ *
+ * HalReadSMBusValue writes one ULONG through a caller-supplied DataValue and
+ * nothing else; HalWriteSMBusValue is all scalars. Both are the safe kind the
+ * note below names.
+ */
+void bridge_HalReadSMBusValue(void)
+{
+    uint32_t data_va = STACK_ARG(3);
+
+    g_eax = (uint32_t)xbox_HalReadSMBusValue(
+        (UCHAR)STACK_ARG(0), (UCHAR)STACK_ARG(1),
+        (BOOLEAN)STACK_ARG(2), (PULONG)XBOX_TO_NATIVE(data_va));
+}
+
+void bridge_HalWriteSMBusValue(void)
+{
+    g_eax = (uint32_t)xbox_HalWriteSMBusValue(
+        (UCHAR)STACK_ARG(0), (UCHAR)STACK_ARG(1),
+        (BOOLEAN)STACK_ARG(2), STACK_ARG(3));
+}
+
+/* ── HalReadWritePCISpace (ordinal 46, 6 args)
+ *
+ * PCI config space for the NV2A/southbridge; on reads the kernel serves a
+ * zeroed buffer, so only a memset at a caller-supplied address happens. */
+void bridge_HalReadWritePCISpace(void)
+{
+    xbox_HalReadWritePCISpace(
+        STACK_ARG(0), STACK_ARG(1), STACK_ARG(2),
+        XBOX_TO_NATIVE(STACK_ARG(3)), STACK_ARG(4), (BOOLEAN)STACK_ARG(5));
+    g_eax = 0;
+}
+
+/* ── HalRequestSoftwareInterrupt / HalClearSoftwareInterrupt (48 / 38,
+ * fastcall: level in cl, as KfRaiseIrql's)
+ * DPC/APC delivery hooks with no interrupt-driven machinery behind them here;
+ * both xbox_* versions are documented no-ops. */
+void bridge_HalRequestSoftwareInterrupt(void)
+{
+    xbox_HalRequestSoftwareInterrupt((KIRQL)g_ecx);
+    g_eax = 0;
+}
+
+void bridge_HalClearSoftwareInterrupt(void)
+{
+    xbox_HalClearSoftwareInterrupt((KIRQL)g_ecx);
+    g_eax = 0;
+}
+
+/* ── KeQueryInterruptTime (ordinal 125, void)
+ * Returns a 64-bit tick count; the caller reads it as edx:eax, so the high
+ * half goes to g_edx exactly like the performance-counter bridges. */
+void bridge_KeQueryInterruptTime(void)
+{
+    uint64_t t = xbox_KeQueryInterruptTime();
+
+    g_eax = (uint32_t)t;
+    g_edx = (uint32_t)(t >> 32);
+}
+
+/* ── KeSaveFloatingPointState / KeRestoreFloatingPointState (142 / 139, 1 arg)
+ *
+ * D3D brackets its fixed-function transform code with these on hardware. Both
+ * xbox_* implementations are successful no-ops -- Windows user mode preserves
+ * FP state across context switches -- so marshalling is a pass-through of one
+ * address. */
+void bridge_KeSaveFloatingPointState(void)
+{
+    g_eax = (uint32_t)xbox_KeSaveFloatingPointState(
+        XBOX_TO_NATIVE(STACK_ARG(0)));
+}
+
+void bridge_KeRestoreFloatingPointState(void)
+{
+    g_eax = (uint32_t)xbox_KeRestoreFloatingPointState(
+        XBOX_TO_NATIVE(STACK_ARG(0)));
+}
+
+/* ── NtSetSystemTime (ordinal 228, 2 args)
+ * Accepts the new time, ignores it, reports the old one through the optional
+ * PreviousTime out-parameter (8-byte FILETIME at a guest address). */
+void bridge_NtSetSystemTime(void)
+{
+    uint32_t prev_va = STACK_ARG(1);
+
+    g_eax = (uint32_t)xbox_NtSetSystemTime(
+        XBOX_TO_NATIVE(STACK_ARG(0)),
+        prev_va ? (PLARGE_INTEGER)XBOX_TO_NATIVE(prev_va) : NULL);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * The rest of the xbox_* implementations that had no route. Each was checked
+ * against the memory-model bar: reads or writes only happen at
+ * caller-supplied guest addresses, XBOX_TO_NATIVE maps guest NULL to host
+ * NULL, and nothing allocates, frees, or hands back a host pointer unless the
+ * exception is stated in place. I/O Manager and HAL entries are mostly
+ * documented stubs whose whole contract is a return value; the Xc* crypto
+ * entries are stubs and guest-buffer operations.
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/* ── DbgBreakPoint (ordinal 5, void) */
+void bridge_DbgBreakPoint(void)
+{
+    xbox_DbgBreakPoint();
+    g_eax = 0;
+}
+
+/* ── AvSetSavedDataAddress (ordinal 4, 1 arg) */
+void bridge_AvSetSavedDataAddress(void)
+{
+    xbox_AvSetSavedDataAddress(STACK_ARG(0));
+    g_eax = 0;
+}
+
+/* ── HalDisableSystemInterrupt (ordinal 39, 2 args) */
+void bridge_HalDisableSystemInterrupt(void)
+{
+    xbox_HalDisableSystemInterrupt(STACK_ARG(0), (KIRQL)STACK_ARG(1));
+    g_eax = 0;
+}
+
+/* ── HalInitiateShutdown (ordinal 360, void)
+ * The implementation calls ExitProcess, so this never actually returns. */
+void bridge_HalInitiateShutdown(void)
+{
+    xbox_HalInitiateShutdown();
+    g_eax = 0;
+}
+
+/* ── HalIsResetOrShutdownPending (ordinal 358, void) */
+void bridge_HalIsResetOrShutdownPending(void)
+{
+    g_eax = (uint32_t)xbox_HalIsResetOrShutdownPending();
+}
+
+/* ── WRITE_PORT_BUFFER_ULONG / WRITE_PORT_BUFFER_USHORT (334 / 333, 3 args)
+ * Port I/O stubs that ignore every argument, so pointers pass through without
+ * translation -- nothing dereferences them. */
+void bridge_WRITE_PORT_BUFFER_ULONG(void)
+{
+    xbox_WRITE_PORT_BUFFER_ULONG((PULONG)(uintptr_t)STACK_ARG(0),
+        (PULONG)(uintptr_t)STACK_ARG(1), STACK_ARG(2));
+    g_eax = 0;
+}
+
+void bridge_WRITE_PORT_BUFFER_USHORT(void)
+{
+    xbox_WRITE_PORT_BUFFER_USHORT((PUSHORT)(uintptr_t)STACK_ARG(0),
+        (PUSHORT)(uintptr_t)STACK_ARG(1), STACK_ARG(2));
+    g_eax = 0;
 }

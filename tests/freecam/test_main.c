@@ -1,13 +1,13 @@
 /* Run with: python tests/freecam/run.py
  *
  * The free camera without the game: port/freecam.c as it is, reading its keys
- * through the engine's own settings code (taken from src/nv2a_gl/nv2a_gl.c by
- * run.py), with a camera that looks at the origin from 10 units behind it
- * (-z), the window's mouse given by hand, the Input page's rows caught for
- * their submenu and their File > Presets values, and input playback's hooks
- * standing in for a recording's switch and tuning and its mouse. Each case is
- * its own run, as the settings are read once; run.py writes the settings file
- * and checks the log.
+ * through the engine's own settings code (taken from
+ * src/nv2a_gl/nv2a_settings.c by run.py), with a camera that looks at the
+ * origin from 10 units behind it (-z), the window's mouse given by hand, the
+ * Input page's rows caught for their submenu and their File > Presets values,
+ * and input playback's hooks standing in for a recording's switch and tuning
+ * and its mouse. Each case is its own run, as the settings are read once;
+ * run.py writes the settings file and checks the log.
  */
 #include <assert.h>
 #include <math.h>
@@ -25,7 +25,7 @@ static const float tgt[3] = { 0, 0, 0 }, seye[3] = { 0, 0, -10 };
 static const double deg = 3.14159265358979323846 / 180.0;
 #define CAM 0x00401000u
 
-/* The window's key hook (nv2a_gl.c) and the controller layout's (src/input/
+/* The window's key hook (nv2a_window.c) and the controller layout's (src/input/
  * input_remap.c): the key and the pad's control freecam binds, and what
  * sdl_pump runs for each. */
 static const char *s_key;
@@ -42,7 +42,7 @@ void input_remap_pad_hotkey(int control, void (*run)(void))
     s_button_run = run;
 }
 
-/* The window's mouse look (nv2a_gl.c): who asks whether the moves are
+/* The window's mouse look (nv2a_window.c): who asks whether the moves are
  * wanted, its number (7, to show it is the one taken by), and the moves,
  * given by mouse() and taken whole, as the window's counts are, right and
  * down. */

@@ -84,7 +84,7 @@ void __gcov_dump(void);
 #define LOST_VECTOR      5u            /* a vector no device model raises */
 #define IRQLS            0x00001180u   /* 8 bytes, the game's IRQL bytes among them */
 #define USB_VECTOR       1u            /* ohci.c's OHCI_VECTOR */
-#define VBLANK_VECTOR    3u            /* kernel_bridge.c's NV2A_VECTOR */
+#define VBLANK_VECTOR    3u            /* nv2a_intr.c's NV2A_VECTOR */
 
 /* OHCI 1.0a's registers and bits, as the game's driver writes them. */
 #define HC_CONTROL           0x04u
@@ -121,7 +121,7 @@ void xbox_worker_stack_free(int slot)
 {
     __atomic_fetch_and(&s_slots, ~(1L << slot), __ATOMIC_RELEASE);
 }
-/* The slice the calling thread tells the kernel it runs on (kernel_bridge.c's,
+/* The slice the calling thread tells the kernel it runs on (kernel_thread.c's,
  * for the [MEM] stacks line), checked by the USB routine. */
 static RECOMP_TLS uint32_t s_on_worker_stack;
 void xbox_thread_on_worker_stack(uint32_t top) { s_on_worker_stack = top; }
@@ -292,7 +292,7 @@ recomp_func_t recomp_lookup_manual(uint32_t va) { (void)va; return NULL; }
 
 /* The title: holds the guest lock most of the time, as its main thread does,
  * and hands it over to a thread queueing for it, as the engine's guest lock
- * does (guest_lock_hand_over, kernel_bridge.c): it stands back until a take
+ * does (guest_lock_hand_over, kernel_sched.c): it stands back until a take
  * is seen, for a millisecond at most. The lock isn't FIFO, and the thread
  * that drops it wins it back almost every time: the waiter it wakes is
  * still being scheduled. Taking it straight back, the title left the
@@ -358,7 +358,7 @@ static void call_bridge(void (*bridge)(void), const uint32_t *args, int n)
 /* ULONG HalGetInterruptVector(ULONG BusInterruptLevel, PKIRQL Irql), as the
  * game asks before it makes each interrupt object: the vector is the level,
  * which is what the device models raise (ohci.c's OHCI_VECTOR, and
- * kernel_bridge.c's NV2A_VECTOR), and the IRQL, the level too, is written in
+ * nv2a_intr.c's NV2A_VECTOR), and the IRQL, the level too, is written in
  * the one byte the game gave; given no byte, it writes nothing. */
 static void the_vectors_are_the_levels(void)
 {

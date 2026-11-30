@@ -22,6 +22,9 @@ with tempfile.TemporaryDirectory(prefix="partition-images-") as directory:
     command = cc + ["-std=gnu11", "-Isrc", "-Isrc/platform",
                "tests/partition_images/test_main.c",
                "src/platform/recomp_log.c", "src/kernel/kernel_path.c", "src/kernel/kernel_file.c", "src/platform/switches.c",
+               # What kernel_file.c's bridges name of the units this test does not link.
+               "tests/common/kernel_stand_ins.c", "-DSTAND_IN_XBOX_MEMORY_LAYOUT",
+               "-DSTAND_IN_KERNEL_BRIDGE", "-DSTAND_IN_KERNEL_HANDLE", "-DSTAND_IN_KERNEL_APC",
                "-pthread", "-o", exe]
     if sys.platform == "win32":
         command += ["-lshell32"]

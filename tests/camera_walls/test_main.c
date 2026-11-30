@@ -15,7 +15,7 @@
 
 /* port/camera_walls.c is built once, with the settings and the menu
  * (run.py), for test_setting.c too. No case here calls camwall_start, so
- * these are never called: they stand in for nv2a_gl.c and the menu only so
+ * these are never called: they stand in for nv2a_settings.c and the menu only so
  * that it links. */
 int nv_window_pref_num(const char *key, double *v) { (void)key; (void)v; abort(); }
 void nv_window_pref_set_num(const char *key, double v) { (void)key; (void)v; abort(); }

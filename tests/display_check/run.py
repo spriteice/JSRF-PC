@@ -1,9 +1,9 @@
 """The presenter's display check at start-up, without a window.
 
 Cut by text: the check's constants, pres_measure and pres_check from
-src/nv2a_gl/nv2a_gl.c, unchanged, from "The display check (pres_calibrate)"
-up to pres_swap. nv2a_gl.c doesn't link on its own, and its split is b3
-row 9's.
+src/nv2a_gl/nv2a_present.c, unchanged, from "The display check
+(pres_calibrate)" up to pres_swap. nv2a_present.c doesn't link on its own:
+the renderer's header it takes needs SDL's and GL's.
 
 Built with the warnings CI counts and driven by test_main.c, whose swap()
 plays the display: it hands back the times swaps end at, as a steady
@@ -22,7 +22,7 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
+present_c = (root / "src/nv2a_gl/nv2a_present.c").read_text(encoding="utf-8")
 here = root / "tests/display_check"
 
 
@@ -31,7 +31,7 @@ def cut(text, start, end):
 
 
 source = ("#include <stdio.h>\n#include \"platform/recomp_log.h\"\n"
-          + cut(gl, "/* The display check (pres_calibrate)", "/* One of the check's swaps")
+          + cut(present_c, "/* The display check (pres_calibrate)", "/* One of the check's swaps")
           + (here / "test_main.c").read_text(encoding="utf-8"))
 
 with tempfile.TemporaryDirectory(prefix="display_check-") as directory:

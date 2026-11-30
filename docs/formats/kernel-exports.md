@@ -11,7 +11,7 @@
 
 The Xbox kernel (`xboxkrnl.exe`) exports up to 366 functions and data objects. Games import a subset of these via the kernel thunk table in the XBE header. This document covers the most commonly imported exports (~147 that a typical game uses), organized by category.
 
-Each entry shows: **ordinal**, function prototype and description, and each group says where JSRF-PC does it. Each export the game imports reaches its `bridge_*` function, in src/kernel/kernel_bridge.c unless a line says otherwise (src/kernel/README.md).
+Each entry shows: **ordinal**, function prototype and description, and each group says where JSRF-PC does it. Each export the game imports reaches its `bridge_*` function, which src/kernel/kernel_bridge.c routes it to, in the kernel file of its subsystem (src/kernel/README.md).
 
 ## Memory Management
 

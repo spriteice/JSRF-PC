@@ -1,8 +1,8 @@
 """A batch longer than 16384 indices kept whole, every way the title sends one.
 
-src/nv2a_gl/nv2a_gl.c whole (test_main.c includes it), with no surface, as
-tests/index_runs builds it: no GL call is made, and the rest of the engine
-is left unresolved. A batch of 35580 indices, the longest seen (in the
+src/nv2a_gl/nv2a_gl.c whole (test_main.c includes it), with the renderer's
+units beside it and no surface, as tests/index_runs builds it: no GL call is
+made, and the rest of the engine is left unresolved. A batch of 35580 indices, the longest seen (in the
 Fortified Residential Zone), goes in as 16-bit and 32-bit index words one at
 a time and in runs, as DRAW_ARRAYS ranges, and as inline vertices; each way
 must keep all of it, in order. Up to upstream's 9d21bd8 the renderer kept the
@@ -27,11 +27,15 @@ if not sys.platform.startswith("linux"):
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 here = root / "tests/big_batch"
+# The renderer's units beside nv2a_gl.c: each file there that takes their
+# shared header, nv2a_gl_units.h.
+units = sorted(p for p in (root / "src/nv2a_gl").glob("*.c")
+               if p.name != "nv2a_gl.c" and '#include "nv2a_gl_units.h"' in p.read_text(encoding="utf-8"))
 
 with tempfile.TemporaryDirectory(prefix="big-batch-") as directory:
     exe = str(pathlib.Path(directory) / "test")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-w", "-no-pie", "-I", str(root / "src"), "-I", str(root / "src/input"), "-I", str(root / "src/nv2a_gl"),
-                    "-I", str(root / "src/d3d"), str(here / "test_main.c"), "-o", exe,
+                    "-I", str(root / "src/d3d"), str(here / "test_main.c"), *map(str, units), "-o", exe,
                     str(root / "src/platform/switches.c"), str(root / "src/platform/recomp_log.c"),
                     "-pthread",
                     "-Wl,--unresolved-symbols=ignore-all", "-lm"], check=True)

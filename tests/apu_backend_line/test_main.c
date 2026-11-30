@@ -1,7 +1,7 @@
 /* Run with: python tests/apu_backend_line/run.py
  *
  * The [APU] line that says which sound back end opened, written by
- * src/apu/apu_core.c's mcpx_apu_monitor_init. The back end is apu_sdl.c,
+ * src/apu/apu_output.c's mcpx_apu_monitor_init. The back end is apu_sdl.c,
  * which needs SDL: this file stands in for it, and opens or not as the
  * command line says ("open" or "fail"). run.py checks the line.
  */

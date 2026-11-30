@@ -1,9 +1,10 @@
 """Compile File > Presets > Reset's start, and drive it without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_gl.c, unchanged,
+Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c, unchanged,
 with nv_window_settings_reset in it, and the start that calls it
-(sdl_reset_env and nv_window_reset_at_start); nv2a_gl.c doesn't link on its
-own.
+(sdl_reset_env and nv_window_reset_at_start, src/nv2a_gl/nv2a_window.c);
+neither links on its own: the renderer's header they take needs SDL's and
+GL's.
 
 Each case gets its own folder with a settings file, passed as
 JSRF_SETTINGS_FILE, and files beside it, and its own run, told to reset
@@ -33,7 +34,8 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
+settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
+window_c = (root / "src/nv2a_gl/nv2a_window.c").read_text(encoding="utf-8")
 
 
 def cut(text, start, end):
@@ -41,10 +43,10 @@ def cut(text, start, end):
     return text[at:text.index(end, at)]
 
 
-settings = cut(gl, "static void sdl_cfg_path(char *buf, size_t n)",
+settings = cut(settings_c, "void sdl_cfg_path(char *buf, size_t n)",
                "/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")
-start = (cut(gl, "#define SDL_RESET_ENV", "void nv_window_reset(void);")
-         + cut(gl, "void nv_window_reset_at_start(void);", "\n}\n") + "\n}\n")
+start = (cut(window_c, "#define SDL_RESET_ENV", "void nv_window_reset(void);")
+         + cut(window_c, "void nv_window_reset_at_start(void);", "\n}\n") + "\n}\n")
 source = """
 #include <stdio.h>
 #include "platform/recomp_log.h"
@@ -68,10 +70,10 @@ if not calls or calls[0] != "nv_window_reset_at_start" or "developer_start" not 
 
 # The files beside the settings file that hold settings: each file the code
 # hands nv_window_file_get, _set or _str, by its #define in that file.
-side = re.findall(r'"([^"]+)"', cut(gl, "static const char *const k_cfg_side[] = {", "};"))
+side = re.findall(r'"([^"]+)"', cut(settings_c, "static const char *const k_cfg_side[] = {", "};"))
 used = {}
 for path in [*(root / "port").glob("*.c"), *(root / "src").rglob("*.c"), *(root / "src").rglob("*.cpp")]:
-    if path.name == "nv2a_gl.c":
+    if path.name == "nv2a_settings.c":
         continue
     text = path.read_text(encoding="utf-8", errors="replace")
     # The calls' (a declaration's first word is const).
@@ -84,7 +86,7 @@ if not used or sorted(used) != sorted(side):
     sys.exit(f"settings_reset: Reset takes out {side}; the code keeps settings in {sorted(used)}")
 
 # The line kept: SDL_CFG_KEEP, the launchers' key for where the game is.
-keep = re.search(r'#define SDL_CFG_KEEP "(\w+)"', gl).group(1)
+keep = re.search(r'#define SDL_CFG_KEEP "(\w+)"', settings_c).group(1)
 for launcher in ("launcher/linux/jsrf_launcher.c", "launcher/windows/jsrf_launcher.c"):
     if f'cfg_set("{keep}", ' not in (root / launcher).read_text(encoding="utf-8"):
         sys.exit(f"settings_reset: {launcher} keeps no {keep}=")
@@ -119,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="settings_reset-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
     # -Wno-unused-function: the settings code has helpers only the rest of
-    # nv2a_gl.c calls. setenv is POSIX's.
+    # the renderer calls. setenv is POSIX's.
     command = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                     "-DNV2A_GL_USE_SDL=1", "-pthread", "-Isrc", "-x", "c", "-",
                     "src/platform/recomp_log.c", "src/platform/switches.c", "-o", exe]

@@ -7,10 +7,15 @@
  * The Xbox I/O manager is used internally by XDK libraries (DSOUND, D3D,
  * storage drivers). Since we replace those libraries entirely with Win32
  * equivalents, most I/O manager functions are stubs that return success.
+ *
+ * The exports' bridges are here too, each beside the function it calls:
+ * kernel_bridge.c routes the game's kernel calls to them, and
+ * kernel_bridge.h declares them under this file.
  */
 
 #include "kernel.h"
 #include <string.h>
+#include "kernel_bridge.h"
 
 /* ============================================================================
  * Device Management
@@ -416,4 +421,242 @@ NTSTATUS __stdcall xbox_IoDeleteSymbolicLink(PXBOX_ANSI_STRING SymbolicLinkName)
     entry->link[0] = '\0';
     entry->target[0] = '\0';
     return STATUS_SUCCESS;
+}
+
+/* IoCreateSymbolicLink (ordinal 67, 2 args)
+ *
+ * Was a bare "return STATUS_SUCCESS": the title was told its link existed and
+ * nothing recorded it. Titles mount their own drive letters this way --
+ * Wreckless links \??\Z: to \Device\Harddisk0\Partition1\ and then loads
+ * every asset through z:\ -- so dropping the link left xbox_translate_path
+ * applying the generic "Z: is the cache partition" rule, and every asset open
+ * failed with ERROR_FILE_NOT_FOUND a whole boot later.
+ *
+ * Both arguments are guest ANSI_STRINGs whose Buffer field holds a guest VA,
+ * so passing the structs straight through would have xbox_copy_ansi read a
+ * 32-bit guest address as a 64-bit host pointer. Rebuild them by hand, the way
+ * bridge_RtlEqualString does.
+ */
+void bridge_IoCreateSymbolicLink(void)
+{
+    uint32_t link_va   = STACK_ARG(0);
+    uint32_t target_va = STACK_ARG(1);
+    XBOX_ANSI_STRING link, target;
+
+    if (!link_va) {
+        g_eax = 0xC000000Du;  /* STATUS_INVALID_PARAMETER */
+        return;
+    }
+    link.Length        = BRIDGE_MEM16(link_va + 0);
+    link.MaximumLength = BRIDGE_MEM16(link_va + 2);
+    link.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_MEM32(link_va + 4));
+
+    if (target_va) {
+        target.Length        = BRIDGE_MEM16(target_va + 0);
+        target.MaximumLength = BRIDGE_MEM16(target_va + 2);
+        target.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_MEM32(target_va + 4));
+    } else {
+        target.Length = target.MaximumLength = 0;
+        target.Buffer = NULL;
+    }
+
+    g_eax = (uint32_t)xbox_IoCreateSymbolicLink(&link,
+                                                target_va ? &target : NULL);
+}
+
+/* ── IoCreateDevice (ordinal 65, 6 args) ────────────────
+ *
+ * NTSTATUS IoCreateDevice(PDRIVER_OBJECT DriverObject,
+ *                         ULONG DeviceExtensionSize,
+ *                         PANSI_STRING DeviceName,
+ *                         DEVICE_TYPE DeviceType,
+ *                         BOOLEAN Exclusive,
+ *                         PDEVICE_OBJECT *DeviceObject);
+ *
+ * Deliberately does NOT call xbox_IoCreateDevice. That one allocates from the
+ * host heap and writes a 64-bit native pointer through this 4-byte guest
+ * out-parameter -- the memory-model mismatch the NOT ROUTED note below
+ * describes. The object has to live in guest memory because the caller
+ * immediately walks it, so allocate it there.
+ *
+ * Leaving the ordinal unbridged was not the safe option it looked like: the
+ * unresolved thunk returns 0, which is STATUS_SUCCESS, so the title proceeds
+ * with a NULL device. Wreckless reads DeviceExtension from it and `rep stosd`s
+ * DeviceExtensionSize bytes through the NULL, erasing the fake TIB at guest
+ * VA 0. The crash surfaced in SetLastError, thousands of calls later.
+ *
+ * Layout is the Xbox DEVICE_OBJECT: Flags at 0x14, DeviceExtension at 0x18,
+ * DeviceType at 0x1C, StackSize at 0x1D, header 0x38 bytes. Only the fields a
+ * title actually reads are filled; the rest is zero, which is what a freshly
+ * created device object holds anyway.
+ */
+#define XBOX_DEVICE_OBJECT_SIZE 0x38u
+
+void bridge_IoCreateDevice(void)
+{
+    uint32_t extension_size = STACK_ARG(1);
+    uint32_t device_type    = STACK_ARG(3);
+    uint32_t out_va         = STACK_ARG(5);
+    uint32_t object_va;
+
+    if (!out_va) {
+        g_eax = 0xC000000Du;   /* STATUS_INVALID_PARAMETER */
+        return;
+    }
+
+    object_va = xbox_HeapAlloc(XBOX_DEVICE_OBJECT_SIZE + extension_size, 16, XBOX_HEAP_DEVICE);
+    if (!object_va) {
+        g_eax = 0xC000009Au;   /* STATUS_INSUFFICIENT_RESOURCES */
+        return;
+    }
+
+    memset(XBOX_TO_NATIVE_NONNULL(object_va), 0,
+           XBOX_DEVICE_OBJECT_SIZE + extension_size);
+    BRIDGE_MEM16(object_va + 0x02) = (uint16_t)XBOX_DEVICE_OBJECT_SIZE;
+    BRIDGE_MEM32(object_va + 0x04) = 1;                 /* ReferenceCount   */
+    BRIDGE_MEM32(object_va + 0x08) = STACK_ARG(0);      /* DriverObject     */
+    BRIDGE_MEM32(object_va + 0x18) =                    /* DeviceExtension  */
+        extension_size ? object_va + XBOX_DEVICE_OBJECT_SIZE : 0;
+    BRIDGE_MEM8(object_va + 0x1C)  = (uint8_t)device_type;
+    BRIDGE_MEM8(object_va + 0x1D)  = 1;                 /* StackSize        */
+
+    BRIDGE_MEM32(out_va) = object_va;
+    g_eax = 0;                                          /* STATUS_SUCCESS   */
+}
+
+/* ── IoDeleteDevice (ordinal 68, 1 arg)
+ *
+ * Same memory model as MmUnmapIoSpace: bridge_IoCreateDevice allocates the
+ * device object on the guest heap, so deletion has to answer there too --
+ * HeapFree (what xbox_IoDeleteDevice calls) would free a pointer that heap
+ * never saw. */
+void bridge_IoDeleteDevice(void)
+{
+    xbox_HeapFree(STACK_ARG(0), XBOX_HEAP_DEVICE);
+    g_eax = 0;
+}
+
+/* ── I/O Manager stubs (ordinals 61, 62, 69, 73, 74, 79, 81-87, 359)
+ *
+ * The Xbox I/O manager is used internally by the XDK libraries we replace, so
+ * these are all stubs whose contract is a return value plus occasional writes
+ * to caller-supplied guest structures (IRP, IO_STATUS_BLOCK, symlink table).
+ * None of them hands back a pointer the title dereferences.
+ *
+ * IofCallDriver / IofCompleteRequest are __fastcall on Xbox, so their
+ * arguments live in ecx/edx, never on the stack -- the arg-size entries are 0
+ * and reading STACK_ARG would dereference whatever the caller left there.
+ */
+void bridge_IoBuildDeviceIoControlRequest(void)
+{
+    g_eax = (uint32_t)xbox_IoBuildDeviceIoControlRequest(
+        STACK_ARG(0), XBOX_TO_NATIVE(STACK_ARG(1)),
+        XBOX_TO_NATIVE(STACK_ARG(2)), STACK_ARG(3),
+        XBOX_TO_NATIVE(STACK_ARG(4)), STACK_ARG(5),
+        (BOOLEAN)STACK_ARG(6), bridge_resolve_handle(STACK_ARG(7)),
+        (PXBOX_IO_STATUS_BLOCK)XBOX_TO_NATIVE(STACK_ARG(8)));
+}
+
+void bridge_IoBuildSynchronousFsdRequest(void)
+{
+    g_eax = bridge_truncate_ptr((void *)xbox_IoBuildSynchronousFsdRequest(
+        STACK_ARG(0), XBOX_TO_NATIVE(STACK_ARG(1)),
+        XBOX_TO_NATIVE(STACK_ARG(2)), STACK_ARG(3),
+        XBOX_TO_NATIVE(STACK_ARG(4)), bridge_resolve_handle(STACK_ARG(5)),
+        (PXBOX_IO_STATUS_BLOCK)XBOX_TO_NATIVE(STACK_ARG(6))),
+        "IoBuildSynchronousFsdRequest");
+}
+
+void bridge_IoDeleteSymbolicLink(void)
+{
+    uint32_t name_va = STACK_ARG(0);
+    XBOX_ANSI_STRING name;
+
+    if (!name_va) {
+        g_eax = 0xC000000Du;   /* STATUS_INVALID_PARAMETER */
+        return;
+    }
+    name.Length        = BRIDGE_MEM16(name_va + 0);
+    name.MaximumLength = BRIDGE_MEM16(name_va + 2);
+    name.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_MEM32(name_va + 4));
+
+    g_eax = (uint32_t)xbox_IoDeleteSymbolicLink(&name);
+}
+
+void bridge_IoInitializeIrp(void)
+{
+    xbox_IoInitializeIrp(XBOX_TO_NATIVE(STACK_ARG(0)),
+        (USHORT)STACK_ARG(1), (CCHAR)STACK_ARG(2));
+    g_eax = 0;
+}
+
+void bridge_IoInvalidDeviceRequest(void)
+{
+    g_eax = (uint32_t)xbox_IoInvalidDeviceRequest(
+        XBOX_TO_NATIVE(STACK_ARG(0)), XBOX_TO_NATIVE(STACK_ARG(1)));
+}
+
+void bridge_IoMarkIrpMustComplete(void)
+{
+    xbox_IoMarkIrpMustComplete(XBOX_TO_NATIVE(STACK_ARG(0)));
+    g_eax = 0;
+}
+
+void bridge_IoSetIoCompletion(void)
+{
+    g_eax = (uint32_t)xbox_IoSetIoCompletion(
+        XBOX_TO_NATIVE(STACK_ARG(0)), XBOX_TO_NATIVE(STACK_ARG(1)),
+        XBOX_TO_NATIVE(STACK_ARG(2)), (NTSTATUS)STACK_ARG(3),
+        (ULONG_PTR)STACK_ARG(4));
+}
+
+void bridge_IoStartNextPacket(void)
+{
+    xbox_IoStartNextPacket(XBOX_TO_NATIVE(STACK_ARG(0)),
+        (BOOLEAN)STACK_ARG(1));
+    g_eax = 0;
+}
+
+void bridge_IoStartNextPacketByKey(void)
+{
+    xbox_IoStartNextPacketByKey(XBOX_TO_NATIVE(STACK_ARG(0)),
+        (BOOLEAN)STACK_ARG(1), STACK_ARG(2));
+    g_eax = 0;
+}
+
+void bridge_IoStartPacket(void)
+{
+    xbox_IoStartPacket(XBOX_TO_NATIVE(STACK_ARG(0)),
+        XBOX_TO_NATIVE(STACK_ARG(1)), (PULONG)XBOX_TO_NATIVE(STACK_ARG(2)),
+        XBOX_TO_NATIVE(STACK_ARG(3)));
+    g_eax = 0;
+}
+
+void bridge_IoSynchronousDeviceIoControlRequest(void)
+{
+    g_eax = (uint32_t)xbox_IoSynchronousDeviceIoControlRequest(
+        STACK_ARG(0), XBOX_TO_NATIVE(STACK_ARG(1)),
+        XBOX_TO_NATIVE(STACK_ARG(2)), STACK_ARG(3),
+        XBOX_TO_NATIVE(STACK_ARG(4)), STACK_ARG(5),
+        (PULONG)XBOX_TO_NATIVE(STACK_ARG(6)), (BOOLEAN)STACK_ARG(7));
+}
+
+void bridge_IoSynchronousFsdRequest(void)
+{
+    g_eax = (uint32_t)xbox_IoSynchronousFsdRequest(
+        STACK_ARG(0), XBOX_TO_NATIVE(STACK_ARG(1)),
+        XBOX_TO_NATIVE(STACK_ARG(2)), STACK_ARG(3),
+        XBOX_TO_NATIVE(STACK_ARG(4)));
+}
+
+void bridge_IofCallDriver(void)
+{
+    g_eax = (uint32_t)xbox_IofCallDriver(XBOX_TO_NATIVE(g_ecx),
+                                        XBOX_TO_NATIVE(g_edx));
+}
+
+void bridge_IofCompleteRequest(void)
+{
+    xbox_IofCompleteRequest(XBOX_TO_NATIVE(g_ecx), (CCHAR)g_edx);
+    g_eax = 0;
 }

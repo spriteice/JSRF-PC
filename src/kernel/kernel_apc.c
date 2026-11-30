@@ -4,8 +4,9 @@
  * A file request that names an APC routine (NtReadFile, NtWriteFile) has it
  * queued on the thread that made the request, and delivered at that thread's
  * next alertable wait: deliver_one_apc, the per-thread ring, bridge_queue_apc
- * and bridge_deliver_pending_apcs. kernel_bridge.c's file requests queue them
- * and its alertable waits deliver them.
+ * and bridge_deliver_pending_apcs. The file requests in kernel_file.c queue
+ * them, and the alertable waits in kernel_sync.c and kernel_thread.c deliver
+ * them.
  *
  * Moved out of kernel_bridge.c so that it can be linked and tested on its
  * own. An APC's routine is the title's code, and runs holding the guest lock.

@@ -109,14 +109,18 @@ def one_line(text):
 # text, its values). The values are kept apart from logsum's own patterns, so
 # the tests below say what logsum must make of them.
 GL = "src/nv2a_gl/nv2a_gl.c"
+PACE_FILE = "src/nv2a_gl/nv2a_pace.c"
+PROF_FILE = "src/nv2a_gl/nv2a_prof.c"
+PRESENT_FILE = "src/nv2a_gl/nv2a_present.c"
+TEX_FILE = "src/nv2a_gl/nv2a_tex_cache.c"
 PACE = (GL, "[PACE] %llu frames paced at the flip",
         600, 3, 21.5, 1, 2.5, 0, 10, 580, 7, 2, 1, 600)
 SPIN = (GL, "; spinning the last %.2f ms", 1.25, 2.5, 4, 0.75)
-HITCH = (GL, "[HITCH] frame %u: ", 1234, 41.7, 812, 3, 12.5, 6.0, ", pipelines 1.0 ms", 5, 8.25, 20.0, 2)
+HITCH = (PACE_FILE, "[HITCH] frame %u: ", 1234, 41.7, 812, 3, 12.5, 6.0, ", pipelines 1.0 ms", 5, 8.25, 20.0, 2)
 FENCE = ("src/kernel/nv2a_pb_exec.c", "[NV2A] waits for a fence: ", 7, 1500.0, 12.5, 3)
 TMAKE = (GL, "[GL] %u textures made in ", 120, 900.0, 600.0, 300.0, 7.5, 33.0, 40, 50.0, 80, 550.0)
 GL_DRAWS = (GL, "  [GL] %u draws, %llu triangles", 30000, *([0] * 23), *([""] * 8), *([0] * 6))
-QUEUE = ("src/kernel/xbox_memory_layout.c", "[NV2A] queue: %lu flushes", 900, 600, 64.0, 512.0, 2)
+QUEUE = ("src/kernel/nv2a_device.c", "[NV2A] queue: %lu flushes", 900, 600, 64.0, 512.0, 2)
 APU_LINE = ("src/apu/apu_core.c", "VOICE_ON, ")
 APU_VALUES = (0, 1, 0, "", "", "running", 0, 0, 5, 6, "not run", 70, 41, 29, 3, 4, 5, 6, 7, 8)
 # The prefix the 10 s report gives the APU's line (its mcpx_apu_debug_print).
@@ -125,10 +129,10 @@ CPU_HEAD = ("port/cpuprof.c", "[CPUPROF] the last %.1f s", 10.0, "")
 CPU_THREAD = ("port/cpuprof.c", "[CPUPROF]   thread %d (%s) %.0f%% of a core", 4242, "jsrf_recomp", 93.0, 9100)
 CPU_THREAD_BARE = ("port/cpuprof.c", "[CPUPROF]   thread %d (%s) %lu samples:", 4343, "exited", 800)
 CPU_FN = ("port/cpuprof.c", "%s %s %.1f%%")
-GLPROF_SHARE = (GL, "[GLPROF]   draws in all", 40.5, 12.0, 3.0, 9.5, 20.0)
-GLPROF_WALK = (GL, "[GLPROF]   pushbuffer walk", 85.0, 1800)
-GLPROF_FPS = (GL, "[GLPROF]   %.1f fps, ", 60.0, 60.0, 300.0, 9000.0)
-CARD = (GL, "the card, by its own clock: %d frames", 590, 4.5, 9.0, 16.7, 20.0, 1, "", 0.05)
+GLPROF_SHARE = (PROF_FILE, "[GLPROF]   draws in all", 40.5, 12.0, 3.0, 9.5, 20.0)
+GLPROF_WALK = (PROF_FILE, "[GLPROF]   pushbuffer walk", 85.0, 1800)
+GLPROF_FPS = (PROF_FILE, "[GLPROF]   %.1f fps, ", 60.0, 60.0, 300.0, 9000.0)
+CARD = (PROF_FILE, "the card, by its own clock: %d frames", 590, 4.5, 9.0, 16.7, 20.0, 1, "", 0.05)
 CLOCK = "src/nv2a_gl/nv2a_display_clock.c"
 DISPLAY_PACED = (CLOCK, "%lu paced by it, %.2f ms into a refresh", 598, 2.0, 0.25, 1)
 DISPLAY_BY_GAME = (CLOCK, '"by the game\'s clock (%s)"', "the counts don't agree")
@@ -138,8 +142,8 @@ DISPLAY_NOT = (CLOCK, "[PACE] the display: frames paced by the game's clock",
                "RECOMP_PACE_DISPLAY=0", 12, 0.5)
 # What the presenter's 10 s report names its window (ps_line's caller).
 PRESENT_WINDOW = "the last 10 s"
-PRESENT_HZ = (GL, "on screen for 1 refresh %llu", PRESENT_WINDOW, 590, 10, 560, 25, 3, 1, 1, 59.94)
-PRESENT_NO_HZ = (GL, "on screen under 14 ms %llu", PRESENT_WINDOW, 590, 10, 5, 570, 10, 4, 1)
+PRESENT_HZ = (PRESENT_FILE, "on screen for 1 refresh %llu", PRESENT_WINDOW, 590, 10, 560, 25, 3, 1, 1, 59.94)
+PRESENT_NO_HZ = (PRESENT_FILE, "on screen under 14 ms %llu", PRESENT_WINDOW, 590, 10, 5, 570, 10, 4, 1)
 
 
 def apu_line():
@@ -216,7 +220,7 @@ def test_display():
 
 
 def test_present_window():
-    text = (ROOT / GL).read_text(encoding="utf-8")
+    text = (ROOT / PRESENT_FILE).read_text(encoding="utf-8")
     assert f'ps_line("{PRESENT_WINDOW}", ' in text
 
 
@@ -248,13 +252,13 @@ def linux_run():
         render(GL, "[GL] anisotropic filtering: %dx from %s", 16, "the settings", 16),
         render(rt, "[GL] %d render targets, ", 2, 0, 1, 6.0,
                render(rt, target, 1, 1280, 960, "", " +depth", 4.7) + render(rt, target, 2, 640, 480, "", " no depth", 1.2)),
-        render(GL, "  [GL] DXT textures handed to the device as they are"),
+        render(TEX_FILE, "  [GL] DXT textures handed to the device as they are"),
         render("src/nv2a_gl/nv2a_display_clock.c", "[WIN] %s\\n",
                render("src/nv2a_gl/nv2a_display_clock.c", "the display refreshes at %.3f Hz", 59.998, "frames are paced by it")),
-        render(GL, "[HITCH] frame %u: ", 100, 41.7, 812, 3, 12.5, 6.0, "", 5, 8.25, 20.0, 2),
+        render(PACE_FILE, "[HITCH] frame %u: ", 100, 41.7, 812, 3, 12.5, 6.0, "", 5, 8.25, 20.0, 2),
         pace(300, 2, 1, 0, 0),
         render(*GL_DRAWS), render(*QUEUE), display_line(DISPLAY_PACED), apu_line(),
-        render(GL, "[HITCH] frame %u: ", 450, 60.2, 900, 9, 30.0, 10.0, "", 12, 20.0, 10.2, 0),
+        render(PACE_FILE, "[HITCH] frame %u: ", 450, 60.2, 900, 9, 30.0, 10.0, "", 12, 20.0, 10.2, 0),
         render(*CPU_HEAD), render(*CPU_THREAD), render(*CPU_FN, "", "sub_00191440", 41.5), "\n",
         render(*CPU_THREAD_BARE), render(*CPU_FN, "", "gl_method", 30.0), "\n",
         render(*GLPROF_SHARE), render(*GLPROF_WALK), render(*GLPROF_FPS), render(*CARD),

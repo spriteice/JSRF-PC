@@ -2024,7 +2024,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
                                 NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE)) {
                 /* Only while the front end is free to take it. The voice
                  * processor now keeps running while the front end is trapped
-                 * (apu_core.c), and a second report then would overwrite the
+                 * (apu_pacing.c), and a second report then would overwrite the
                  * method and parameter the title's handler is about to read
                  * (FEDECMETH/FEDECPARAM). An idle voice stays in its list
                  * until the handler takes it out, so it is simply reported

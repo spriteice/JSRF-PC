@@ -1,10 +1,11 @@
 """The GPU time profile's line for the graphics card on a headless EGL context.
 
 Cut by text: the profile's clock and the card's queries from
-src/nv2a_gl/nv2a_gl.c, unchanged. nv2a_gl.c doesn't link on its own.
+src/nv2a_gl/nv2a_prof.c, unchanged. nv2a_prof.c doesn't link on its own:
+the renderer's header it takes needs SDL's.
 
 Takes card_mark and card_report, and the profile's clock, from
-src/nv2a_gl/nv2a_gl.c verbatim, and drives them from test_main.c with
+src/nv2a_gl/nv2a_prof.c verbatim, and drives them from test_main.c with
 tests/gl_backend's context: OpenGL 3.3 core (Mesa's llvmpipe will do). Every
 frame shown must be read once, finished after it was handed over and soon
 after, and a 60th of a second from the last on the card's clock; frames shown
@@ -24,7 +25,7 @@ if os.name == "nt":
     sys.exit(77)   # skipped (tests/run_all.py)
 
 root = pathlib.Path(__file__).resolve().parents[2]
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
+prof = (root / "src/nv2a_gl/nv2a_prof.c").read_text(encoding="utf-8")
 cc = shlex.split(os.environ.get("CC", "cc"))
 
 
@@ -40,8 +41,8 @@ source = ("""
 #include <time.h>
 static int g_is_gl = 1;
 #define PROF_ON() 1
-""" + cut(gl, "static double prof_now(void)", "#define PROF_ON()")
-          + cut(gl, "#define CARD_QUERIES", "static void do_draw_body(void);")
+""" + cut(prof, "double prof_now(void)", "\n}\n") + "\n}\n"
+          + prof[prof.index("#define CARD_QUERIES"):]
           + (root / "tests/gl_card/test_main.c").read_text(encoding="utf-8"))
 
 line = re.compile(r"the card, by its own clock: (\d+) frames finished (-?[0-9.]+) ms after hand-over "

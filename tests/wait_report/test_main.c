@@ -5,7 +5,7 @@
  *
  * The report (Developer > Logging > RECOMP_LOCK_WATCH) counts the threads
  * that take the guest lock over at a kernel call that gives it up, and splits
- * them by whether the call had to wait (kernel_bridge.c). A wait says which,
+ * them by whether the call had to wait (kernel_sched.c). A wait says which,
  * through xbox_kernel_call_waited: with the report on, it first looks without
  * blocking, and waits only when nothing was ready. That look must change no
  * result: an object it finds ready is taken once, as the wait would take it,
@@ -30,7 +30,7 @@
 #define WAIT_ANY          1
 #define SAID_NOTHING      (-1)
 
-/* What kernel_bridge.c gives kernel_sync.c. Only the case thread waits. */
+/* What kernel_sched.c gives kernel_sync.c. Only the case thread waits. */
 void xbox_log(int level, const char *subsystem, const char *fmt, ...)
 {
     (void)level; (void)subsystem; (void)fmt;

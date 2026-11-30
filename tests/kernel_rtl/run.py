@@ -16,7 +16,11 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-sources = ["tests/kernel_rtl/test_main.c", "src/platform/recomp_log.c", "src/kernel/kernel_rtl.c", "src/platform/switches.c"]
+sources = ["tests/kernel_rtl/test_main.c", "src/platform/recomp_log.c", "src/kernel/kernel_rtl.c", "src/platform/switches.c",
+           "tests/common/kernel_stand_ins.c"]
+# What kernel_rtl.c's bridges name of the units this test does not link.
+stand_ins = ["-DSTAND_IN_XBOX_MEMORY_LAYOUT", "-DSTAND_IN_XBOX_HEAP", "-DSTAND_IN_RECOMP_LOOKUP",
+             "-DSTAND_IN_KERNEL_BRIDGE"]
 if os.name == "nt":
     flags = ["-pthread"]   # switches.c's pthread_once
 else:
@@ -25,7 +29,7 @@ else:
 
 with tempfile.TemporaryDirectory(prefix="kernel_rtl-") as directory:
     exe = str(pathlib.Path(directory) / "kernel_rtl.exe")
-    subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", *flags,
+    subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", *flags, *stand_ins,
                          "-Isrc", "-Isrc/platform", "-Isrc/kernel",
                          *sources, "-lm", "-o", exe], cwd=root, check=True)
     try:

@@ -12,6 +12,10 @@
  *   POSIX   -> open / read / write / stat / opendir ...
  * The Xbox semantics (disposition mapping, IO_STATUS_BLOCK, info classes)
  * are identical on both; only the host syscalls differ.
+ *
+ * The exports' bridges are here too, each beside the function it calls:
+ * kernel_bridge.c routes the game's kernel calls to them, and
+ * kernel_bridge.h declares them under this file.
  */
 
 #define _GNU_SOURCE   /* FNM_CASEFOLD */
@@ -33,6 +37,7 @@
 #include <dirent.h>
 #include <fnmatch.h>
 #endif
+#include "kernel_bridge.h"
 #define XBOX_BYTES_PER_SECTOR       512u
 #define XBOX_SECTORS_PER_CLUSTER    32u      /* 512 * 32 = 16384 */
 
@@ -1406,3 +1411,565 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
 }
 
 #endif /* _WIN32 */
+
+/* ── File I/O bridge helpers ─────────────────────────────── */
+
+/*
+ * Xbox structures use 32-bit pointers. On Win64, the C structs
+ * (XBOX_OBJECT_ATTRIBUTES, etc.) have 64-bit pointers, so we can't
+ * cast Xbox memory to them directly. Instead, parse the 32-bit
+ * Xbox layout manually:
+ *
+ * XBOX_OBJECT_ATTRIBUTES (12 bytes):
+ *   offset 0: RootDirectory  (uint32_t)
+ *   offset 4: ObjectName     (uint32_t, Xbox VA to ANSI_STRING)
+ *   offset 8: Attributes     (uint32_t)
+ *
+ * XBOX_ANSI_STRING (8 bytes):
+ *   offset 0: Length          (uint16_t)
+ *   offset 2: MaximumLength   (uint16_t)
+ *   offset 4: Buffer          (uint32_t, Xbox VA to char[])
+ *
+ * XBOX_IO_STATUS_BLOCK (8 bytes):
+ *   offset 0: Status          (uint32_t)
+ *   offset 4: Information     (uint32_t)
+ */
+
+/* Extract the ANSI path string from an Xbox OBJECT_ATTRIBUTES */
+static const char* bridge_get_xbox_path(uint32_t obj_attrs_va)
+{
+    uint32_t ansi_str_va, buf_va;
+    if (!obj_attrs_va) return NULL;
+    ansi_str_va = BRIDGE_MEM32(obj_attrs_va + 4);
+    if (!ansi_str_va) return NULL;
+    buf_va = BRIDGE_MEM32(ansi_str_va + 4);
+    if (!buf_va) return NULL;
+    /* Honour ANSI_STRING.Length: the buffer is not necessarily terminated
+     * there. XAPI's FindFirstFile shortens the Length of the caller's full
+     * path to the directory part and opens *that* -- reading the buffer to
+     * its NUL opened "D:\...\BGM\title.adx" as a directory instead of
+     * "D:\...\BGM\", which fails ENOTDIR, and JSRF wrote JSRF_FATAL.ERR. */
+    {
+        static char s_path[4][1024];
+        static unsigned s_slot;
+        uint32_t len = BRIDGE_MEM16(ansi_str_va);
+        const char *src = (const char*)XBOX_TO_NATIVE(buf_va);
+        char *dst;
+        if (len == 0 || len >= sizeof s_path[0])
+            return src;
+        dst = s_path[s_slot++ & 3];
+        memcpy(dst, src, len);
+        dst[len] = 0;
+        return dst;
+    }
+}
+
+/* Write NTSTATUS + Information into Xbox IO_STATUS_BLOCK */
+static void bridge_write_iostatus(uint32_t ios_va, NTSTATUS status, uint32_t info)
+{
+    if (ios_va) {
+        BRIDGE_MEM32(ios_va + 0) = (uint32_t)status;
+        BRIDGE_MEM32(ios_va + 4) = info;
+    }
+}
+
+/* Build a native OBJECT_ATTRIBUTES wrapping the translated Xbox path. */
+void bridge_build_oa(uint32_t obj_attrs_va,
+                            XBOX_OBJECT_ATTRIBUTES* oa, XBOX_ANSI_STRING* name)
+{
+    const char* path = bridge_get_xbox_path(obj_attrs_va);
+    name->Buffer        = (PCHAR)path;
+    name->Length        = path ? (USHORT)strlen(path) : 0;
+    name->MaximumLength = (USHORT)(name->Length + 1);
+    oa->RootDirectory = NULL;
+    oa->ObjectName    = name;
+    oa->Attributes    = 0;
+}
+
+/* Open a file by delegating to the ported xbox_NtCreateFile kernel HLE. */
+static NTSTATUS bridge_create_file_impl(
+    uint32_t handle_va, ACCESS_MASK access, uint32_t obj_attrs_va,
+    uint32_t iostatus_va, ULONG file_attrs, ULONG share,
+    ULONG disposition, ULONG options)
+{
+    XBOX_OBJECT_ATTRIBUTES oa;
+    XBOX_ANSI_STRING       name;
+    XBOX_IO_STATUS_BLOCK   ios;
+    HANDLE   h  = NULL;
+    NTSTATUS st;
+
+    bridge_build_oa(obj_attrs_va, &oa, &name);
+    if (!name.Buffer) {
+        bridge_write_iostatus(iostatus_va, STATUS_OBJECT_PATH_NOT_FOUND, 0);
+        return STATUS_OBJECT_PATH_NOT_FOUND;
+    }
+    memset(&ios, 0, sizeof(ios));
+
+    st = xbox_NtCreateFile(&h, access, &oa, &ios, NULL,
+                           file_attrs, share, disposition, options);
+
+    if (NT_SUCCESS(st)) {
+        bridge_write_handle(handle_va, h);
+        bridge_write_iostatus(iostatus_va, ios.Status, (uint32_t)ios.Information);
+    } else {
+        bridge_write_iostatus(iostatus_va, st, 0);
+    }
+    return st;
+}
+
+/* ── NtCreateFile (ordinal 190, 9 args = 36 bytes) ─────── */
+void bridge_NtCreateFile(void)
+{
+    uint32_t handle_va   = STACK_ARG(0);  /* PHANDLE */
+    uint32_t access      = STACK_ARG(1);  /* ACCESS_MASK */
+    uint32_t obj_attrs   = STACK_ARG(2);  /* POBJECT_ATTRIBUTES */
+    uint32_t iostatus    = STACK_ARG(3);  /* PIO_STATUS_BLOCK */
+    /* arg4: AllocationSize - ignored */
+    uint32_t file_attrs  = STACK_ARG(5);  /* FileAttributes */
+    uint32_t share       = STACK_ARG(6);  /* ShareAccess */
+    uint32_t disposition = STACK_ARG(7);  /* CreateDisposition */
+    uint32_t options     = STACK_ARG(8);  /* CreateOptions */
+
+    /* The out-parameter addresses matter as much as the result: this bridge
+     * hands them to a real Win32 call, so a bogus one has Windows itself write
+     * into Xbox memory. That is how a wild write ends up with a stack inside
+     * ntdll and no recompiled frame to blame. */
+    g_eax = (uint32_t)bridge_create_file_impl(
+        handle_va, access, obj_attrs, iostatus,
+        file_attrs, share, disposition, options);
+
+    /* Paired with the [PATH] line the translation just printed: that says what
+     * was asked for, this says whether it opened. A failed open is not itself
+     * a bug -- a title probing the cache partition before the disc expects one
+     * -- so the status is what separates a probe from a real miss. */
+    {
+        extern uint32_t xbox_LastFileError(void);
+        uint32_t _e = g_eax ? xbox_LastFileError() : 0u;
+        if (g_eax)
+            recomp_log("  [FILE] -> 0x%08X FAILED (win32 err=%u%s)\n",
+                    g_eax, _e,
+                    _e == 32u ? " ERROR_SHARING_VIOLATION"
+                  : _e ==  2u ? " ERROR_FILE_NOT_FOUND"
+                  : _e ==  3u ? " ERROR_PATH_NOT_FOUND" : "");
+        else
+            recomp_log("  [FILE] -> 0x%08X\n", g_eax);
+    }
+}
+
+/* ── NtOpenFile (ordinal 202, 6 args = 24 bytes) ──────── */
+void bridge_NtOpenFile(void)
+{
+    uint32_t handle_va = STACK_ARG(0);  /* PHANDLE */
+    uint32_t access    = STACK_ARG(1);  /* ACCESS_MASK */
+    uint32_t obj_attrs = STACK_ARG(2);  /* POBJECT_ATTRIBUTES */
+    uint32_t iostatus  = STACK_ARG(3);  /* PIO_STATUS_BLOCK */
+    uint32_t share     = STACK_ARG(4);  /* ShareAccess */
+    uint32_t options   = STACK_ARG(5);  /* OpenOptions */
+
+    /* NtOpenFile = NtCreateFile with FILE_OPEN disposition */
+    g_eax = (uint32_t)bridge_create_file_impl(
+        handle_va, access, obj_attrs, iostatus,
+        0, share, 1 /* FILE_OPEN */, options);
+}
+
+/*
+ * Completion for a file request that carried an Event or an APC routine.
+ *
+ * Both bridges below do the I/O synchronously, and used to drop args 1-3
+ * (Event, ApcRoutine, ApcContext) on the floor. A title that issues an async
+ * request and waits alertably for the completion then waits forever: Halo's
+ * cache-partition setup does exactly that, gives up after its 5-second SleepEx,
+ * and asserts "setup for new cache file failed (#0)".
+ *
+ * ponytail: the APC runs inline here rather than at the next alertable wait.
+ * The data really is ready by then, so the observable result matches; a title
+ * that depends on the APC *not* having run yet would notice. A per-thread
+ * deferred queue drained at alertable waits was tried for Halo's map streamer
+ * and made no difference (it still issues one 14 KB batch and stops), so it was
+ * dropped rather than risk changing this shared path for the other titles.
+ */
+
+static void bridge_complete_file_io(uint32_t event_token, uint32_t apc_routine,
+                                    uint32_t apc_context, uint32_t iostatus)
+{
+    const int inline_apc = sw_given(SW_RECOMP_APC_INLINE);
+    if (event_token) {
+        HANDLE ev = bridge_resolve_handle(event_token);
+        if (ev) SetEvent(ev);
+    }
+    if (apc_routine) {
+        if (inline_apc) deliver_one_apc(apc_routine, apc_context, iostatus);
+        else            bridge_queue_apc(apc_routine, apc_context, iostatus);
+    }
+}
+
+/* ── NtReadFile (ordinal 219, 8 args = 32 bytes) ──────── */
+void bridge_NtReadFile(void)
+{
+    HANDLE   handle    = bridge_resolve_handle(STACK_ARG(0));
+    uint32_t iostatus  = STACK_ARG(4);
+    uint32_t buffer_va = STACK_ARG(5);
+    uint32_t length    = STACK_ARG(6);
+    uint32_t offset_va = STACK_ARG(7);
+    XBOX_IO_STATUS_BLOCK ios;
+    LARGE_INTEGER  off;
+    PLARGE_INTEGER poff = NULL;
+
+    memset(&ios, 0, sizeof(ios));
+    if (offset_va) {
+        off.LowPart  = BRIDGE_MEM32(offset_va);
+        off.HighPart = (LONG)BRIDGE_MEM32(offset_va + 4);
+        poff = &off;
+    }
+    g_eax = (uint32_t)xbox_NtReadFile(handle, NULL, NULL, NULL, &ios,
+                XBOX_TO_NATIVE(buffer_va), length, poff);
+
+    /* What a read actually delivered. A decoder that rejects its input cannot
+     * say whether the bytes were wrong or the read was, and the two look
+     * identical from inside the title -- the first bytes settle it. */
+    if (kernel_io_on()) {
+        const uint8_t *p = (const uint8_t *)XBOX_TO_NATIVE(buffer_va);
+        uint32_t got = (uint32_t)ios.Information;
+        /* The offset matters as much as the length. A title streaming a pack
+         * file reads sector-aligned chunks, so the first bytes belong to
+         * whatever precedes the file it actually wants, and a read that stops
+         * early looks identical to one that never started -- until you can
+         * see where each one landed. */
+        if (poff)
+            recomp_log("  [READ] @%lld want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
+                    (long long)off.QuadPart, length, got,
+                    (uint32_t)ios.Status,
+                    got > 0 ? p[0] : 0, got > 1 ? p[1] : 0,
+                    got > 2 ? p[2] : 0, got > 3 ? p[3] : 0);
+        else
+            recomp_log("  [READ] @seq want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
+                    length, got, (uint32_t)ios.Status,
+                    got > 0 ? p[0] : 0, got > 1 ? p[1] : 0,
+                    got > 2 ? p[2] : 0, got > 3 ? p[3] : 0);
+    }
+    bridge_write_iostatus(iostatus, ios.Status, (uint32_t)ios.Information);
+    bridge_complete_file_io(STACK_ARG(1), STACK_ARG(2), STACK_ARG(3),
+                            iostatus);
+}
+
+/* ── NtWriteFile (ordinal 236, 8 args = 32 bytes) ─────── */
+void bridge_NtWriteFile(void)
+{
+    HANDLE   handle    = bridge_resolve_handle(STACK_ARG(0));
+    uint32_t iostatus  = STACK_ARG(4);
+    uint32_t buffer_va = STACK_ARG(5);
+    uint32_t length    = STACK_ARG(6);
+    uint32_t offset_va = STACK_ARG(7);
+    XBOX_IO_STATUS_BLOCK ios;
+    LARGE_INTEGER  off;
+    PLARGE_INTEGER poff = NULL;
+
+    memset(&ios, 0, sizeof(ios));
+    if (offset_va) {
+        off.LowPart  = BRIDGE_MEM32(offset_va);
+        off.HighPart = (LONG)BRIDGE_MEM32(offset_va + 4);
+        poff = &off;
+    }
+    g_eax = (uint32_t)xbox_NtWriteFile(handle, NULL, NULL, NULL, &ios,
+                XBOX_TO_NATIVE(buffer_va), length, poff);
+    bridge_write_iostatus(iostatus, ios.Status, (uint32_t)ios.Information);
+    bridge_complete_file_io(STACK_ARG(1), STACK_ARG(2), STACK_ARG(3),
+                            iostatus);
+}
+
+/* ── NtQueryInformationFile (ordinal 211, 5 args = 20 bytes) */
+void bridge_NtQueryInformationFile(void)
+{
+    HANDLE   handle    = bridge_resolve_handle(STACK_ARG(0));
+    uint32_t ios_va    = STACK_ARG(1);
+    uint32_t info_va   = STACK_ARG(2);
+    uint32_t length    = STACK_ARG(3);
+    uint32_t infoclass = STACK_ARG(4);
+    XBOX_IO_STATUS_BLOCK ios;
+
+    memset(&ios, 0, sizeof(ios));
+    g_eax = (uint32_t)xbox_NtQueryInformationFile(handle, &ios,
+                XBOX_TO_NATIVE(info_va), length,
+                (XBOX_FILE_INFORMATION_CLASS)infoclass);
+    bridge_write_iostatus(ios_va, ios.Status, (uint32_t)ios.Information);
+}
+
+/* ── NtSetInformationFile (ordinal 226, 5 args = 20 bytes) ─ */
+void bridge_NtSetInformationFile(void)
+{
+    HANDLE   handle    = bridge_resolve_handle(STACK_ARG(0));
+    uint32_t ios_va    = STACK_ARG(1);
+    uint32_t info_va   = STACK_ARG(2);
+    uint32_t length    = STACK_ARG(3);
+    uint32_t infoclass = STACK_ARG(4);
+    XBOX_IO_STATUS_BLOCK ios;
+
+    memset(&ios, 0, sizeof(ios));
+    g_eax = (uint32_t)xbox_NtSetInformationFile(handle, &ios,
+                XBOX_TO_NATIVE(info_va), length,
+                (XBOX_FILE_INFORMATION_CLASS)infoclass);
+    bridge_write_iostatus(ios_va, ios.Status, (uint32_t)ios.Information);
+}
+
+/* ── NtQueryVolumeInformationFile (ordinal 218, 5 args = 20 bytes) */
+void bridge_NtQueryVolumeInformationFile(void)
+{
+    HANDLE   handle    = bridge_resolve_handle(STACK_ARG(0));
+    uint32_t ios_va    = STACK_ARG(1);
+    uint32_t info_va   = STACK_ARG(2);
+    uint32_t length    = STACK_ARG(3);
+    uint32_t infoclass = STACK_ARG(4);
+    XBOX_IO_STATUS_BLOCK ios;
+
+    memset(&ios, 0, sizeof(ios));
+    g_eax = (uint32_t)xbox_NtQueryVolumeInformationFile(handle, &ios,
+                XBOX_TO_NATIVE(info_va), length,
+                (XBOX_FS_INFORMATION_CLASS)infoclass);
+    bridge_write_iostatus(ios_va, ios.Status, (uint32_t)ios.Information);
+}
+
+/* ── NtQueryFullAttributesFile (ordinal 210, 2 args = 8 bytes) */
+void bridge_NtQueryFullAttributesFile(void)
+{
+    uint32_t obj_attrs = STACK_ARG(0);
+    uint32_t info_va   = STACK_ARG(1);
+    XBOX_OBJECT_ATTRIBUTES oa;
+    XBOX_ANSI_STRING       name;
+
+    bridge_build_oa(obj_attrs, &oa, &name);
+    if (!name.Buffer) { g_eax = STATUS_OBJECT_PATH_NOT_FOUND; return; }
+    g_eax = (uint32_t)xbox_NtQueryFullAttributesFile(&oa,
+                (PXBOX_FILE_NETWORK_OPEN_INFORMATION)XBOX_TO_NATIVE(info_va));
+}
+
+/* ── NtFlushBuffersFile (ordinal 198, 2 args = 8 bytes) ─── */
+void bridge_NtFlushBuffersFile(void)
+{
+    HANDLE   handle = bridge_resolve_handle(STACK_ARG(0));
+    uint32_t ios_va = STACK_ARG(1);
+    XBOX_IO_STATUS_BLOCK ios;
+
+    memset(&ios, 0, sizeof(ios));
+    g_eax = (uint32_t)xbox_NtFlushBuffersFile(handle, &ios);
+    bridge_write_iostatus(ios_va, ios.Status, (uint32_t)ios.Information);
+}
+
+/* ── NtDeleteFile (ordinal 195, 1 arg = 4 bytes) ─────── */
+void bridge_NtDeleteFile(void)
+{
+    XBOX_OBJECT_ATTRIBUTES oa;
+    XBOX_ANSI_STRING       name;
+
+    bridge_build_oa(STACK_ARG(0), &oa, &name);
+    if (!name.Buffer) { g_eax = STATUS_OBJECT_PATH_NOT_FOUND; return; }
+    g_eax = (uint32_t)xbox_NtDeleteFile(&oa);
+}
+
+/* ── NtQueryDirectoryFile (ordinal 207, 10 args = 40 bytes) ─ */
+void bridge_NtQueryDirectoryFile(void)
+{
+    HANDLE   handle      = bridge_resolve_handle(STACK_ARG(0));
+    uint32_t ios_va      = STACK_ARG(4);
+    uint32_t info_va     = STACK_ARG(5);
+    uint32_t length      = STACK_ARG(6);
+    /* Arg 7 is FileInformationClass (always FileDirectoryInformation on
+     * Xbox); the pattern and restart flag follow it. Reading them one slot
+     * early handed the enumerator a pattern pointer of 1 and left esp off by
+     * 4 in XAPI's FindFirstFile, which then popped garbage into esi/edi. */
+    uint32_t filename_va = STACK_ARG(8);  /* PXBOX_ANSI_STRING */
+    uint32_t restart     = STACK_ARG(9);  /* BOOLEAN */
+    XBOX_IO_STATUS_BLOCK ios;
+    XBOX_ANSI_STRING     fn;
+    PXBOX_ANSI_STRING    pfn = NULL;
+
+    memset(&ios, 0, sizeof(ios));
+    if (filename_va) {
+        /* Xbox ANSI_STRING: 0=Length(u16), 2=MaximumLength(u16), 4=Buffer(u32) */
+        uint32_t fn_buf  = BRIDGE_MEM32(filename_va + 4);
+        fn.Length        = BRIDGE_MEM16(filename_va);
+        fn.MaximumLength = BRIDGE_MEM16(filename_va + 2);
+        fn.Buffer        = fn_buf ? (PCHAR)XBOX_TO_NATIVE(fn_buf) : NULL;
+        if (fn.Buffer) pfn = &fn;
+    }
+    g_eax = (uint32_t)xbox_NtQueryDirectoryFile(handle, NULL, NULL, NULL, &ios,
+                XBOX_TO_NATIVE(info_va), length, pfn, (BOOLEAN)restart);
+    bridge_write_iostatus(ios_va, ios.Status, (uint32_t)ios.Information);
+}
+
+/* ── NtOpenSymbolicLinkObject (ordinal 203, 2 args = 8 bytes) */
+void bridge_NtOpenSymbolicLinkObject(void)
+{
+    uint32_t handle_va = STACK_ARG(0);
+    /* arg1: POBJECT_ATTRIBUTES - ignored, we return a synthetic handle.
+     * Written raw (untagged) so NtClose recognises it and skips it. */
+    if (handle_va) BRIDGE_MEM32(handle_va) = 0xDEAD0001u;
+    g_eax = STATUS_SUCCESS;
+}
+
+/* ── NtQuerySymbolicLinkObject (ordinal 215, 3 args = 12 bytes) */
+void bridge_NtQuerySymbolicLinkObject(void)
+{
+    /* uint32_t handle = STACK_ARG(0); */
+    uint32_t target_va = STACK_ARG(1);
+    uint32_t retlen_va = STACK_ARG(2);
+    const char* target = "\\Device\\CdRom0";
+    USHORT len = (USHORT)strlen(target);
+
+    if (retlen_va) BRIDGE_MEM32(retlen_va) = (uint32_t)len;
+
+    /* Say so when the buffer could not be filled.
+     *
+     * Reporting STATUS_SUCCESS with an untouched output buffer is the same
+     * defect that left ordinal 215 unrouted: the caller believes it has a
+     * device path and parses whatever was already in that memory. Half-Life 2
+     * does exactly that -- it walked uninitialised bytes and dereferenced
+     * 0x68737572, the ASCII "rush", as a pointer. That only looked survivable
+     * because the RAM mirrors happened to back the address; with a mapping
+     * that does not alias, it faults immediately.
+     *
+     * STATUS_BUFFER_TOO_SMALL is the honest answer, and it is one the caller
+     * already has to handle -- it is what a real kernel returns when the
+     * ANSI_STRING it was handed has no room. */
+    if (!target_va) {
+        g_eax = 0xC0000023u;             /* STATUS_BUFFER_TOO_SMALL */
+        return;
+    }
+    {
+        uint16_t max_len = BRIDGE_MEM16(target_va + 2);
+        uint32_t buf_va  = BRIDGE_MEM32(target_va + 4);
+
+        if (!buf_va || len >= max_len) {
+            static unsigned warned;
+            if (warned++ < 4) {
+                recomp_log(
+                        "  [KERNEL] NtQuerySymbolicLinkObject: buffer 0x%08X "
+                        "max=%u cannot hold %u bytes; returning "
+                        "STATUS_BUFFER_TOO_SMALL\n",
+                        buf_va, (unsigned)max_len, (unsigned)len + 1);
+            }
+            g_eax = 0xC0000023u;         /* STATUS_BUFFER_TOO_SMALL */
+            return;
+        }
+        memcpy(XBOX_TO_NATIVE_NONNULL(buf_va), target, len + 1);
+        BRIDGE_MEM16(target_va) = len;
+    }
+    g_eax = STATUS_SUCCESS;
+}
+
+/* ── IoCreateFile (ordinal 67, 10 args = 40 bytes) ────── */
+void bridge_IoCreateFile(void)
+{
+    /* Same as NtCreateFile with an extra Options arg at the end */
+    uint32_t handle_va   = STACK_ARG(0);
+    uint32_t access      = STACK_ARG(1);
+    uint32_t obj_attrs   = STACK_ARG(2);
+    uint32_t iostatus    = STACK_ARG(3);
+    uint32_t file_attrs  = STACK_ARG(5);
+    uint32_t share       = STACK_ARG(6);
+    uint32_t disposition = STACK_ARG(7);
+    uint32_t options     = STACK_ARG(8);
+
+    g_eax = (uint32_t)bridge_create_file_impl(
+        handle_va, access, obj_attrs, iostatus,
+        file_attrs, share, disposition, options);
+}
+
+/* -- NtDeviceIoControlFile (ordinal 196, 10 args = 40 bytes) ----
+ *
+ * NTSTATUS NtDeviceIoControlFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID,
+ *                                PIO_STATUS_BLOCK, ULONG IoControlCode,
+ *                                PVOID In, ULONG InLen,
+ *                                PVOID Out, ULONG OutLen);
+ */
+#define IOCTL_DISK_GET_DRIVE_GEOMETRY 0x00070000u
+#define IOCTL_DISK_GET_PARTITION_INFO 0x00074004u
+
+/* The retail hard disk, in the units DISK_GEOMETRY reports. Deliberately the
+ * same geometry kernel_path.c writes into the partition table it synthesises,
+ * so a title that reads both sees one disk rather than two. */
+#define XBOX_DISK_BYTES_PER_SECTOR   512u
+#define XBOX_DISK_SECTORS_PER_TRACK  63u
+#define XBOX_DISK_TRACKS_PER_CYL     255u
+#define XBOX_DISK_CYLINDERS          1216u    /* ~10 GB, a retail 8 GB drive */
+
+void bridge_NtDeviceIoControlFile(void)
+{
+    uint32_t ios_va  = STACK_ARG(4);
+    uint32_t ioctl   = STACK_ARG(5);
+    uint32_t out_va  = STACK_ARG(8);
+    uint32_t out_len = STACK_ARG(9);
+
+    if (ioctl == IOCTL_DISK_GET_DRIVE_GEOMETRY) {
+        /* DISK_GEOMETRY: Cylinders (LARGE_INTEGER), MediaType,
+         * TracksPerCylinder, SectorsPerTrack, BytesPerSector -- 24 bytes. */
+        if (!out_va || out_len < 24) {
+            bridge_write_iostatus(ios_va, 0xC0000023u, 0); /* BUFFER_TOO_SMALL */
+            g_eax = 0xC0000023u;
+            return;
+        }
+        BRIDGE_MEM32(out_va +  0) = XBOX_DISK_CYLINDERS;
+        BRIDGE_MEM32(out_va +  4) = 0;
+        BRIDGE_MEM32(out_va +  8) = 0x0B;      /* FixedMedia */
+        BRIDGE_MEM32(out_va + 12) = XBOX_DISK_TRACKS_PER_CYL;
+        BRIDGE_MEM32(out_va + 16) = XBOX_DISK_SECTORS_PER_TRACK;
+        BRIDGE_MEM32(out_va + 20) = XBOX_DISK_BYTES_PER_SECTOR;
+        bridge_write_iostatus(ios_va, 0, 24);
+        g_eax = 0;
+        return;
+    }
+
+    if (ioctl == IOCTL_DISK_GET_PARTITION_INFO) {
+        /* PARTITION_INFORMATION: StartingOffset and PartitionLength as
+         * LARGE_INTEGERs, then HiddenSectors, PartitionNumber, and three
+         * bytes of type/flags -- 32 bytes. The length is the device's, from
+         * the partition table kernel_path.c writes: the image behind it
+         * holds only what has been written. */
+        HANDLE h = bridge_resolve_handle(STACK_ARG(0));
+        LARGE_INTEGER size;
+
+        if (!out_va || out_len < 32) {
+            bridge_write_iostatus(ios_va, 0xC0000023u, 0);
+            g_eax = 0xC0000023u;
+            return;
+        }
+        size.QuadPart = (LONGLONG)xbox_partition_length(h);
+        if (!size.QuadPart && h && h != INVALID_HANDLE_VALUE)
+            GetFileSizeEx(h, &size);
+        /* The length a title formats the partition to, so a log shows it. */
+        recomp_log("  [FILE] partition length %lld bytes\n", (long long)size.QuadPart);
+        BRIDGE_MEM32(out_va +  0) = 0;                       /* StartingOffset */
+        BRIDGE_MEM32(out_va +  4) = 0;
+        BRIDGE_MEM32(out_va +  8) = (uint32_t)size.LowPart;  /* PartitionLength */
+        BRIDGE_MEM32(out_va + 12) = (uint32_t)size.HighPart;
+        BRIDGE_MEM32(out_va + 16) = 0;                       /* HiddenSectors  */
+        BRIDGE_MEM32(out_va + 20) = 1;                       /* PartitionNumber*/
+        BRIDGE_MEM32(out_va + 24) = 0x00010106u;             /* type/boot/recog */
+        BRIDGE_MEM32(out_va + 28) = 0;
+        bridge_write_iostatus(ios_va, 0, 32);
+        g_eax = 0;
+        return;
+    }
+
+    recomp_log("  [FILE] NtDeviceIoControlFile(0x%X) - unhandled\n", ioctl);
+    bridge_write_iostatus(ios_va, 0xC00000BBu, 0);
+    g_eax = 0xC00000BBu; /* STATUS_NOT_SUPPORTED */
+}
+
+/* ── NtFsControlFile (ordinal 200, 10 args = 40 bytes) ──── */
+void bridge_NtFsControlFile(void)
+{
+    uint32_t fsctl = STACK_ARG(5);
+    uint32_t ios_va = STACK_ARG(4);
+    recomp_log("  [FILE] NtFsControlFile(0x%X) - stub\n", fsctl);
+    bridge_write_iostatus(ios_va, 0xC00000BBu, 0);
+    g_eax = 0xC00000BBu;
+}
+
+/* ── NtCreateDirectoryObject (ordinal 188) ──────────────── */
+void bridge_NtCreateDirectoryObject(void)
+{
+    /* Return STATUS_SUCCESS with a fake handle */
+    uint32_t handle_ptr = STACK_ARG(0);
+    if (handle_ptr) BRIDGE_MEM32(handle_ptr) = 0xBEEF0010;
+    g_eax = 0;  /* STATUS_SUCCESS */
+}

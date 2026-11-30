@@ -1,9 +1,9 @@
 """Pace the APU's frame thread against a device, without the APU.
 
-Cut by text: from src/apu/apu_core.c and src/apu/apu_sdl.c, with two
+Cut by text: from src/apu/apu_pacing.c and src/apu/apu_sdl.c, with two
 defines from src/apu/apu_regs.h, unchanged. Neither file links on its own.
 
-Takes ring_target_frames, ring_ahead and throttle from src/apu/apu_core.c,
+Takes ring_target_frames, ring_ahead and throttle from src/apu/apu_pacing.c,
 and the SDL output ring with its fake sink (a thread that pulls 512 frames
 every 10.7 ms, as the device does) from src/apu/apu_sdl.c, verbatim, and
 runs mcpx_apu_frame_thread's loop with the work left out, for three seconds,
@@ -48,7 +48,7 @@ if os.name == "nt":
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-core = (root / "src/apu/apu_core.c").read_text(encoding="utf-8")
+core = (root / "src/apu/apu_pacing.c").read_text(encoding="utf-8")
 sdl = (root / "src/apu/apu_sdl.c").read_text(encoding="utf-8")
 regs = (root / "src/apu/apu_regs.h").read_text(encoding="utf-8")
 

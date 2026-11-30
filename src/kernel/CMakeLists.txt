@@ -19,17 +19,24 @@ set(KERNEL_SOURCES
     kernel_crypto.c
     kernel_init.c
     kernel_bridge.c
+    kernel_sched.c
+    kernel_handle.c
     kernel_interrupt.c
     kernel_apc.c
     kernel_timer.c
     kernel_float.c
     nv2a_intr.c
     xbox_memory_layout.c
+    nv2a_device.c
+    recomp_abi.c
+    xbox_contig.c
     xbox_heap.c
     icall_feedback.c
     recomp_trace.c
     nv2a_pb_scan.c
     nv2a_pb_exec.c
+    nv2a_pb_raster.c
+    nv2a_pb_fence.c
 )
 
 add_library(xbox_kernel STATIC ${KERNEL_SOURCES})

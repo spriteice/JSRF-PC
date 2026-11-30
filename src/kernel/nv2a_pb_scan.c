@@ -55,7 +55,7 @@ static int s_scanned;                   /* a segment has come: the report says w
 #define NV097_ARRAY_ELEMENT16 0x1800u
 #define NV097_ARRAY_ELEMENT32 0x1808u
 
-/* DMA_GET, when the walk keeps it (RECOMP_NV2A_QUEUE, xbox_memory_layout.c):
+/* DMA_GET, when the walk keeps it (RECOMP_NV2A_QUEUE, nv2a_device.c):
  * set to each command's address as the walk reaches it, the way the GPU's
  * read pointer moves. D3D's wait for the GPU (JSRF's sub_00191440) turns a
  * NOP it reserved ahead of GET into NOP(5) and sleeps until the GPU raises

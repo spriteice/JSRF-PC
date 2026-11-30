@@ -1,9 +1,10 @@
 /* Run with: python tests/big_batch/run.py
  *
- * src/nv2a_gl/nv2a_gl.c whole, with no surface, as tests/index_runs has it:
- * the renderer never starts, and every draw returns at once. A batch of
- * BATCH indices, the longest seen, is sent each way the title can send one
- * between Begin and End, and must be kept whole and in order:
+ * src/nv2a_gl/nv2a_gl.c whole, linked with the units beside it (run.py),
+ * with no surface, as tests/index_runs has it: the renderer never starts,
+ * and every draw returns at once. A batch of BATCH indices, the longest
+ * seen, is sent each way the title can send one between Begin and End, and
+ * must be kept whole and in order:
  * - 16-bit and 32-bit index words one at a time (nv2a_gl_method), and in
  *   runs of up to RUN_MAX words (nv2a_gl_indices);
  * - DRAW_ARRAYS ranges of up to RANGE_MAX vertices;

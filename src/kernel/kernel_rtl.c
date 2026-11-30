@@ -5,6 +5,10 @@
  * NTSTATUS→Win32 error mapping, time conversion, sprintf variants.
  *
  * Most of these map 1:1 to Win32 CRT functions.
+ *
+ * The exports' bridges are here too, each beside the function it calls:
+ * kernel_bridge.c routes the game's kernel calls to them, and
+ * kernel_bridge.h declares them under this file.
  */
 
 #include "kernel.h"
@@ -18,6 +22,8 @@
 #include <string.h>
 #include <ctype.h>
 #include "platform/recomp_log.h"
+#include <float.h>
+#include "kernel_bridge.h"
 
 /* ============================================================================
  * String Conversion (ANSI ↔ Unicode)
@@ -508,4 +514,476 @@ VOID __stdcall xbox_RtlRip(PCHAR ApiName, PCHAR Expression, PCHAR Message)
 #ifdef _DEBUG
     DebugBreak();
 #endif
+}
+
+/* ── RtlCompareMemory (268) / RtlCompareMemoryUlong (269) ──
+ *
+ * Both answer "how far do these match", counted in bytes from the start, and
+ * both are used to decide whether a buffer needs work rather than to do it.
+ * Unbridged they returned 0, which reads as "differs at the first byte" -- the
+ * safe-looking answer that is wrong whenever the caller is checking for a
+ * region it can skip.
+ *
+ * RtlCompareMemoryUlong compares against a repeating ULONG and only ever
+ * examines whole ULONGs, so a length that is not a multiple of four leaves the
+ * remainder uncompared; the count it returns is still in bytes.
+ */
+void bridge_RtlCompareMemory(void)
+{
+    uint32_t a_va   = STACK_ARG(0);
+    uint32_t b_va   = STACK_ARG(1);
+    uint32_t length = STACK_ARG(2);
+    const uint8_t *a, *b;
+    uint32_t i;
+
+    if (!a_va || !b_va || !length) {
+        g_eax = 0;
+        return;
+    }
+    a = (const uint8_t *)XBOX_TO_NATIVE(a_va);
+    b = (const uint8_t *)XBOX_TO_NATIVE(b_va);
+    for (i = 0; i < length; i++) {
+        if (a[i] != b[i])
+            break;
+    }
+    g_eax = i;
+}
+
+void bridge_RtlCompareMemoryUlong(void)
+{
+    uint32_t base_va = STACK_ARG(0);
+    uint32_t length  = STACK_ARG(1);
+    uint32_t pattern = STACK_ARG(2);
+    uint32_t i;
+
+    if (!base_va) {
+        g_eax = 0;
+        return;
+    }
+    length &= ~3u;                      /* whole ULONGs only */
+    for (i = 0; i < length; i += 4) {
+        if (BRIDGE_MEM32(base_va + i) != pattern)
+            break;
+    }
+    g_eax = i;
+}
+
+/* ── RtlNtStatusToDosError (ordinal 301) ─────────────────
+ * ULONG RtlNtStatusToDosError(NTSTATUS Status)
+ *
+ * Converts an NTSTATUS to a Win32 error code.
+ */
+void bridge_RtlNtStatusToDosError(void)
+{
+    uint32_t status = STACK_ARG(0);
+
+    /* Simple mapping of common status codes */
+    switch (status) {
+    case 0x00000000: g_eax = 0; break;          /* STATUS_SUCCESS → ERROR_SUCCESS */
+    case 0xC0000034: g_eax = 2; break;          /* STATUS_OBJECT_NAME_NOT_FOUND → ERROR_FILE_NOT_FOUND */
+    case 0xC000003A: g_eax = 3; break;          /* STATUS_OBJECT_PATH_NOT_FOUND → ERROR_PATH_NOT_FOUND */
+    case 0xC0000022: g_eax = 5; break;          /* STATUS_ACCESS_DENIED → ERROR_ACCESS_DENIED */
+    case 0xC0000008: g_eax = 6; break;          /* STATUS_INVALID_HANDLE → ERROR_INVALID_HANDLE */
+    case 0xC0000017: g_eax = 8; break;          /* STATUS_NO_MEMORY → ERROR_NOT_ENOUGH_MEMORY */
+    case 0xC000000D: g_eax = 87; break;         /* STATUS_INVALID_PARAMETER → ERROR_INVALID_PARAMETER */
+    default:         g_eax = 317; break;         /* ERROR_MR_MID_NOT_FOUND (generic) */
+    }
+}
+
+/* ── RtlInitAnsiString (ordinal 289) ──────────────────────
+ * VOID RtlInitAnsiString(PANSI_STRING Destination, PCSZ Source)
+ *
+ * Fills an ANSI_STRING { USHORT Length; USHORT MaximumLength; PCHAR Buffer; }.
+ * Unbridged this returned 0 and wrote nothing, so every path a title built
+ * this way arrived at NtCreateFile as a null Buffer and failed with
+ * STATUS_OBJECT_PATH_NOT_FOUND -- which looks like a missing file rather than
+ * a missing bridge. Halo builds its map paths exactly this way.
+ */
+/* -- RtlEqualString (ordinal 279, 3 args) ----------------
+ * BOOLEAN RtlEqualString(PSTRING String1, PSTRING String2, BOOLEAN CaseInSens)
+ *
+ * The fields are read out by hand rather than casting the guest struct. A
+ * guest ANSI_STRING is {USHORT Length, USHORT MaximumLength, 32-bit Buffer},
+ * eight bytes; the native one has a 64-bit PCHAR, so a cast would read
+ * MaximumLength and Buffer from the wrong offsets and then dereference a guest
+ * VA as a host address. RtlInitAnsiString stores a guest VA in that field --
+ * see the bridge below -- so it has to be translated, not passed through.
+ *
+ * Stubbed, this returned 0: "never equal". Wreckless initialises a string and
+ * compares it in a critical-section-protected lookup, so every comparison
+ * missing turned that lookup into unbounded recursion and the process died of
+ * a host stack overflow 200 kernel calls in.
+ */
+void bridge_RtlEqualString(void)
+{
+    uint32_t s1_va  = STACK_ARG(0);
+    uint32_t s2_va  = STACK_ARG(1);
+    uint32_t nocase = STACK_ARG(2);
+    XBOX_ANSI_STRING a, b;
+
+    if (!s1_va || !s2_va) {
+        g_eax = 0;
+        return;
+    }
+    a.Length        = BRIDGE_MEM16(s1_va + 0);
+    a.MaximumLength = BRIDGE_MEM16(s1_va + 2);
+    a.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_MEM32(s1_va + 4));
+    b.Length        = BRIDGE_MEM16(s2_va + 0);
+    b.MaximumLength = BRIDGE_MEM16(s2_va + 2);
+    b.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_MEM32(s2_va + 4));
+
+    if (!a.Buffer || !b.Buffer) {
+        g_eax = 0;
+        return;
+    }
+    g_eax = xbox_RtlEqualString(&a, &b, (BOOLEAN)nocase) ? 1 : 0;
+}
+
+void bridge_RtlInitAnsiString(void)
+{
+    uint32_t dest_va = STACK_ARG(0);
+    uint32_t src_va  = STACK_ARG(1);
+
+    if (!dest_va) {
+        g_eax = 0;
+        return;
+    }
+    if (src_va) {
+        const char *src = (const char *)XBOX_TO_NATIVE(src_va);
+        size_t len = strlen(src);
+        if (len > 0xFFFE) {
+            len = 0xFFFE;
+        }
+        BRIDGE_MEM16(dest_va + 0) = (uint16_t)len;
+        BRIDGE_MEM16(dest_va + 2) = (uint16_t)(len + 1);
+        BRIDGE_MEM32(dest_va + 4) = src_va;
+    } else {
+        BRIDGE_MEM16(dest_va + 0) = 0;
+        BRIDGE_MEM16(dest_va + 2) = 0;
+        BRIDGE_MEM32(dest_va + 4) = 0;
+    }
+    g_eax = 0;
+}
+
+/* -- RtlUnwind (ordinal 312, 4 args = 16 bytes) -------------------------
+ *
+ * VOID RtlUnwind(PVOID TargetFrame, PVOID TargetIp,
+ *                PEXCEPTION_RECORD ExceptionRecord, PVOID ReturnValue);
+ *
+ * Discards the SEH registration frames between the current one and
+ * TargetFrame, letting each handler run its __finally blocks on the way past,
+ * and leaves fs:[0] pointing at TargetFrame. fs:[0] is guest address 0 here,
+ * because the runtime models the TIB at the bottom of guest memory.
+ *
+ * Left unbridged this returned 0 without touching anything, which is not a
+ * harmless stub: MSVC's _global_unwind2 calls it and then carries on as if the
+ * frames were gone, so the chain kept pointing into stack that had already
+ * been reused and the next dispatch walked records built out of live locals.
+ *
+ * The walk is bounded and checked rather than trusting the chain, since it
+ * lives in guest stack memory that a title can corrupt: records must climb
+ * toward the stack top, stay inside the stack, and stay 4-byte aligned. A
+ * chain that breaks any of those is truncated instead of followed.
+ */
+#define XBOX_SEH_END_OF_CHAIN 0xFFFFFFFFu
+#define XBOX_EXCEPTION_UNWINDING  0x02u
+#define XBOX_EXCEPTION_EXIT_UNWIND 0x04u
+#define XBOX_SEH_MAX_FRAMES 64
+
+void bridge_RtlUnwind(void)
+{
+    uint32_t target_frame = STACK_ARG(0);
+    uint32_t exc_record   = STACK_ARG(2);
+    uint32_t reg          = BRIDGE_MEM32(XBOX_FS_BASE);
+    uint32_t prev_reg     = 0;
+    uint32_t scratch      = 0;
+    int      guard;
+
+    /* An unwind with no record of its own still has to tell the handlers it
+     * is an unwind, so synthesise one below the stack pointer. */
+    if (!exc_record) {
+        g_esp -= 0x50;
+        scratch = g_esp;
+        memset(XBOX_TO_NATIVE_NONNULL(scratch), 0, 0x50);
+        BRIDGE_MEM32(scratch) = 0xC0000027u;   /* STATUS_UNWIND */
+        exc_record = scratch;
+    }
+    BRIDGE_MEM32(exc_record + 4) |= XBOX_EXCEPTION_UNWINDING
+        | (target_frame ? 0u : XBOX_EXCEPTION_EXIT_UNWIND);
+
+    for (guard = 0; guard < XBOX_SEH_MAX_FRAMES; guard++) {
+        uint32_t next, handler;
+
+        if (reg == XBOX_SEH_END_OF_CHAIN || reg == 0 || reg == target_frame)
+            break;
+        if ((reg & 3u) || reg < XBOX_STACK_BASE || reg >= XBOX_STACK_TOP)
+            break;                       /* not a stack frame: chain is broken */
+        if (prev_reg && reg <= prev_reg)
+            break;                       /* not climbing: cycle or corruption */
+
+        next    = BRIDGE_MEM32(reg);
+        handler = BRIDGE_MEM32(reg + 4);
+
+        /* Pop before dispatching. The handler may raise, and it must not see
+         * its own frame still on the chain. */
+        BRIDGE_MEM32(XBOX_FS_BASE) = next;
+
+        if (handler) {
+            recomp_func_t fn = recomp_lookup(handler);
+            if (!fn) fn = recomp_lookup_manual(handler);
+            if (!fn) fn = recomp_lookup_kernel(handler);
+            if (fn) {
+                /* EXCEPTION_DISPOSITION handler(record, frame, context,
+                 * dispatcher) -- cdecl, so the caller pops. */
+                g_esp -= 4; BRIDGE_MEM32(g_esp) = 0;
+                g_esp -= 4; BRIDGE_MEM32(g_esp) = 0;
+                g_esp -= 4; BRIDGE_MEM32(g_esp) = reg;
+                g_esp -= 4; BRIDGE_MEM32(g_esp) = exc_record;
+                g_esp -= 4; BRIDGE_MEM32(g_esp) = 0;  /* return address */
+                fn();
+                /* 16, not 20: the handler's own `ret` has already taken the
+                 * return address off, leaving just the four arguments for the
+                 * caller to drop. Cleaning 20 leaves esp four bytes high, and
+                 * every argument the unwound-into frame reads after that comes
+                 * from one slot over. */
+                g_esp += 16;
+            }
+        }
+
+        prev_reg = reg;
+        reg      = next;
+    }
+
+    /* Land on the target even if the walk stopped early: leaving fs:[0] on a
+     * discarded frame is worse than losing a __finally. */
+    if (target_frame && target_frame != XBOX_SEH_END_OF_CHAIN)
+        BRIDGE_MEM32(XBOX_FS_BASE) = target_frame;
+
+    if (scratch)
+        g_esp += 0x50;
+}
+
+/* ── RtlRaiseException (ordinal 302) ─────────────────────
+ * VOID RtlRaiseException(PEXCEPTION_RECORD ExceptionRecord)
+ *
+ * Called by CRT / SEH code to raise structured exceptions.
+ * On Xbox this triggers the kernel exception dispatcher.
+ * For recompilation, we log and continue (no real SEH dispatch yet).
+ */
+void bridge_RtlRaiseException(void)
+{
+    uint32_t record_ptr = STACK_ARG(0);
+    uint32_t code = record_ptr ? BRIDGE_MEM32(record_ptr) : 0;
+
+    static int raise_count = 0;
+    raise_count++;
+    if (raise_count <= 10) {
+        recomp_log("  [KERNEL] RtlRaiseException: record=0x%08X code=0x%08X (#%d)\n",
+                record_ptr, code, raise_count);
+    }
+
+    /* Handle float exceptions by clearing the FPU status.
+     *
+     * On the real Xbox, RtlRaiseException dispatches through the SEH chain.
+     * For float exceptions (0xC0000090-0xC0000096), the CRT exception handler
+     * clears the x87/SSE status word and continues execution. Without clearing,
+     * the caller re-checks the FPU status, sees the exception still pending,
+     * and re-raises in an infinite loop.
+     *
+     * _clearfp() clears both x87 and SSE exception flags on Windows x64.
+     */
+    if (code >= 0xC0000090u && code <= 0xC0000096u) {
+        _clearfp();
+    }
+
+    g_eax = 0;
+}
+
+/* ── RtlInitUnicodeString (ordinal 290, 2 args)
+ *
+ * Mirror of the RtlInitAnsiString bridge: the guest UNICODE_STRING is
+ * { USHORT Length; USHORT MaximumLength; 32-bit Buffer; } and the Buffer field
+ * must carry the guest VA of the source, so the fields are written by hand
+ * rather than letting the native xbox_* write a 64-bit host pointer into a
+ * 4-byte guest slot. Lengths are in bytes (wide chars x2). */
+void bridge_RtlInitUnicodeString(void)
+{
+    uint32_t dest_va = STACK_ARG(0);
+    uint32_t src_va  = STACK_ARG(1);
+
+    if (!dest_va) {
+        g_eax = 0;
+        return;
+    }
+    if (src_va) {
+        const uint16_t *wp = (const uint16_t *)XBOX_TO_NATIVE(src_va);
+        size_t bytes = 0;
+
+        while (wp[bytes / 2])
+            bytes += sizeof(uint16_t);
+        if (bytes > 0xFFFE)
+            bytes = 0xFFFE;
+        BRIDGE_MEM16(dest_va + 0) = (uint16_t)bytes;
+        BRIDGE_MEM16(dest_va + 2) = (uint16_t)(bytes + sizeof(uint16_t));
+        BRIDGE_MEM32(dest_va + 4) = src_va;
+    } else {
+        BRIDGE_MEM16(dest_va + 0) = 0;
+        BRIDGE_MEM16(dest_va + 2) = 0;
+        BRIDGE_MEM32(dest_va + 4) = 0;
+    }
+    g_eax = 0;
+}
+
+/* ── RtlTimeFieldsToTime (ordinal 304, 2 args)
+ * Counterpart of the routed RtlTimeToTimeFields: reads a XBOX_TIME_FIELDS and
+ * writes a LARGE_INTEGER, both at caller-supplied guest addresses. */
+void bridge_RtlTimeFieldsToTime(void)
+{
+    g_eax = (uint32_t)xbox_RtlTimeFieldsToTime(
+        (PXBOX_TIME_FIELDS)XBOX_TO_NATIVE(STACK_ARG(0)),
+        (PLARGE_INTEGER)XBOX_TO_NATIVE(STACK_ARG(1)));
+}
+
+/* ── RtlTimeToTimeFields (ordinal 305, 2 args) */
+void bridge_RtlTimeToTimeFields(void)
+{
+    xbox_RtlTimeToTimeFields(
+        (PLARGE_INTEGER)XBOX_TO_NATIVE(STACK_ARG(0)),
+        (PXBOX_TIME_FIELDS)XBOX_TO_NATIVE(STACK_ARG(1)));
+    g_eax = 0;
+}
+
+/* ── RtlRip (ordinal 352, 3 args)
+ * The CRT rip/assert path. All three pointers are guest C strings, so each is
+ * translated; nothing is written. */
+void bridge_RtlRip(void)
+{
+    xbox_RtlRip((PCHAR)XBOX_TO_NATIVE(STACK_ARG(0)),
+        (PCHAR)XBOX_TO_NATIVE(STACK_ARG(1)),
+        (PCHAR)XBOX_TO_NATIVE(STACK_ARG(2)));
+    g_eax = 0;
+}
+
+/* ── RtlAnsiStringToUnicodeString (ordinal 260, 3 args) ──────────────────
+ *
+ * NOT a call into xbox_RtlAnsiStringToUnicodeString. That one HeapAllocs on
+ * the host heap and stores the resulting 64-bit host pointer into the guest
+ * string's 4-byte Buffer field -- the memory-model mismatch. This bridge does
+ * the whole conversion by hand:
+ *
+ *  - Source fields are read from the guest struct (Buffer at offset 4);
+ *  - the destination stays wherever the title put it (non-allocating), or is
+ *    carved from the guest heap (allocating) and its guest VA stored at
+ *    offset 4;
+ *  - conversion writes only at guest addresses.
+ */
+void bridge_RtlAnsiStringToUnicodeString(void)
+{
+    uint32_t dst_va  = STACK_ARG(0);
+    uint32_t src_va  = STACK_ARG(1);
+    uint32_t do_alloc = STACK_ARG(2);
+    uint32_t s_len, s_buf_va, d_max, d_buf_va = 0;
+    uint32_t unicode_bytes;
+    int result;
+
+    if (!dst_va || !src_va) {
+        g_eax = 0xC000000Du;   /* STATUS_INVALID_PARAMETER */
+        return;
+    }
+    s_len   = BRIDGE_MEM16(src_va + 0);
+    s_buf_va = BRIDGE_MEM32(src_va + 4);
+    if (!s_buf_va) {
+        g_eax = 0xC000000Du;
+        return;
+    }
+    unicode_bytes = (uint32_t)(s_len + 1) * sizeof(WCHAR);
+
+    d_max = BRIDGE_MEM16(dst_va + 2);
+    if (do_alloc) {
+        d_buf_va = xbox_HeapAlloc(unicode_bytes, 16, XBOX_HEAP_POOL);
+        if (!d_buf_va) {
+            g_eax = 0xC0000017u;   /* STATUS_NO_MEMORY */
+            return;
+        }
+        BRIDGE_MEM16(dst_va + 2) = (uint16_t)unicode_bytes;
+        BRIDGE_MEM32(dst_va + 4) = d_buf_va;
+    } else {
+        if (d_max < unicode_bytes) {
+            g_eax = 0xC0000205u;   /* STATUS_BUFFER_OVERFLOW */
+            return;
+        }
+        d_buf_va = BRIDGE_MEM32(dst_va + 4);
+        if (!d_buf_va) {
+            g_eax = 0xC000000Du;
+            return;
+        }
+    }
+
+    result = MultiByteToWideChar(CP_ACP, 0,
+        (const char*)XBOX_TO_NATIVE(s_buf_va), (int)s_len,
+        (WCHAR*)XBOX_TO_NATIVE(d_buf_va), (int)(unicode_bytes / sizeof(WCHAR)));
+    if (result > 0) {
+        BRIDGE_MEM16(dst_va + 0) = (uint16_t)(result * sizeof(WCHAR));
+        ((WCHAR*)XBOX_TO_NATIVE(d_buf_va))[result] = 0;
+        g_eax = 0;
+    } else {
+        g_eax = 0xC0000001u;   /* STATUS_UNSUCCESSFUL */
+    }
+}
+
+/* ── RtlUnicodeStringToAnsiString (ordinal 308, 3 args)
+ * Mirror of the ANSI→Unicode bridge above. */
+void bridge_RtlUnicodeStringToAnsiString(void)
+{
+    uint32_t dst_va  = STACK_ARG(0);
+    uint32_t src_va  = STACK_ARG(1);
+    uint32_t do_alloc = STACK_ARG(2);
+    uint32_t s_len, s_buf_va, d_max, d_buf_va = 0;
+    uint32_t ansi_bytes;
+    int result;
+
+    if (!dst_va || !src_va) {
+        g_eax = 0xC000000Du;
+        return;
+    }
+    s_len   = BRIDGE_MEM16(src_va + 0);
+    s_buf_va = BRIDGE_MEM32(src_va + 4);
+    if (!s_buf_va) {
+        g_eax = 0xC000000Du;
+        return;
+    }
+    ansi_bytes = s_len / sizeof(WCHAR) + 1;
+
+    d_max = BRIDGE_MEM16(dst_va + 2);
+    if (do_alloc) {
+        d_buf_va = xbox_HeapAlloc(ansi_bytes, 16, XBOX_HEAP_POOL);
+        if (!d_buf_va) {
+            g_eax = 0xC0000017u;
+            return;
+        }
+        BRIDGE_MEM16(dst_va + 2) = (uint16_t)ansi_bytes;
+        BRIDGE_MEM32(dst_va + 4) = d_buf_va;
+    } else {
+        if (d_max < ansi_bytes) {
+            g_eax = 0xC0000205u;
+            return;
+        }
+        d_buf_va = BRIDGE_MEM32(dst_va + 4);
+        if (!d_buf_va) {
+            g_eax = 0xC000000Du;
+            return;
+        }
+    }
+
+    result = WideCharToMultiByte(CP_ACP, 0,
+        (const WCHAR*)XBOX_TO_NATIVE(s_buf_va), (int)(s_len / sizeof(WCHAR)),
+        (char*)XBOX_TO_NATIVE(d_buf_va), (int)ansi_bytes, NULL, NULL);
+    if (result > 0) {
+        BRIDGE_MEM16(dst_va + 0) = (uint16_t)result;
+        if ((uint16_t)result < d_max)
+            ((char*)XBOX_TO_NATIVE(d_buf_va))[result] = 0;
+        g_eax = 0;
+    } else {
+        g_eax = 0xC0000001u;
+    }
 }

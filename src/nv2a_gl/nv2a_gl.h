@@ -1,7 +1,7 @@
 /*
  * nv2a_gl.h -- OpenGL backend for the NV2A pushbuffer.
  *
- * The software rasteriser in nv2a_pb_exec.c answers "is the title drawing
+ * The software rasteriser in nv2a_pb_raster.c answers "is the title drawing
  * anything sensible". This answers "what does it look like": it keeps the
  * full NV2A pipeline state, translates the title's vertex programs to GLSL,
  * uploads its textures, and draws with a depth buffer -- so the output is the

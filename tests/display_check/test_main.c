@@ -1,6 +1,6 @@
 /* Run with: python tests/display_check/run.py
  *
- * The presenter's display check (src/nv2a_gl/nv2a_gl.c, pres_measure and
+ * The presenter's display check (src/nv2a_gl/nv2a_present.c, pres_measure and
  * pres_check), cut by text, with swap() playing the display: each call
  * hands back the time a swap ended, the gap since the last one taken from
  * the case's script for that try.

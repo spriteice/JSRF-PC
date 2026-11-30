@@ -306,7 +306,7 @@ static inline uint32_t d3d8_expand_channel(uint32_t v, uint32_t bits)
  * Bytes per 4x4 block for the DXT formats a CPU sampler can decode, or 0 if
  * the format is not one of them.
  *
- * The three listed here are the ones with a decoder (see nv2a_pb_exec.c).
+ * The three listed here are the ones with a decoder (see nv2a_pb_raster.c).
  * d3d8_format_is_swizzled() below also calls DXN, DXT3A, DXT5A and CTX1
  * compressed -- correctly, they are -- but those are different block layouts
  * with no decoder, so they return 0 here and are left unsampled rather than

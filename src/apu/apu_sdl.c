@@ -5,7 +5,7 @@
  * the emulated APU pushes on the timing of the guest's own frame delivery,
  * and a ring between them absorbs the difference. Underrun plays silence rather than stalling the guest. The
  * ring level and the time since the device last pulled are what the APU
- * paces itself on (apu_core.c, throttle), so the game's audio runs on the
+ * paces itself on (apu_pacing.c, throttle), so the game's audio runs on the
  * sound card's clock rather than drifting against it. Audio > Mute
  * (xa2_set_mute) plays silence in place of each pull, which still takes
  * from the ring, so the pacing is the same muted or not.

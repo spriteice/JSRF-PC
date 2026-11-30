@@ -1,11 +1,11 @@
 /* Run with: python tests/developer/run.py
  *
  * port/developer.c without the game or the menu, reading the engine's own
- * settings code (taken from src/nv2a_gl/nv2a_gl.c by run.py). run.py writes
- * the settings file and developer.cfg beside it, and checks the log this
- * writes: what developer_start put in the environment, that nothing reached
- * the log while Log to file was off, and that developer_restart takes out
- * what it put in and gives the log back.
+ * settings code (taken from src/nv2a_gl/nv2a_settings.c by run.py). run.py
+ * writes the settings file and developer.cfg beside it, and checks the log
+ * this writes: what developer_start put in the environment, that nothing
+ * reached the log while Log to file was off, and that developer_restart takes
+ * out what it put in and gives the log back.
  *
  * Built with the in-game menu too, where xbox_MenuAdd is stood in for: each
  * page of switches is a line in the log, its label then its rows in order,

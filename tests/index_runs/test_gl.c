@@ -1,13 +1,14 @@
 /* Run with: python tests/index_runs/run.py
  *
- * src/nv2a_gl/nv2a_gl.c whole, with no surface, so the renderer never starts
- * and every draw returns at once. A run of index words through
- * nv2a_gl_indices must leave the renderer's state as the same words one at a
- * time through nv2a_gl_method leave it, from whatever state the run starts
- * in: every byte of S but its two batch buffers, and of those, the part in
- * use (idx up to idx_count, inline_buf up to inline_count), as nothing reads
- * past it. So it is the same at any batch limits: run.py builds it at the
- * renderer's own and at the 16384 they were before upstream's 9d21bd8.
+ * src/nv2a_gl/nv2a_gl.c whole, linked with the units beside it (run.py),
+ * with no surface, so the renderer never starts and every draw returns at
+ * once. A run of index words through nv2a_gl_indices must leave the
+ * renderer's state as the same words one at a time through nv2a_gl_method
+ * leave it, from whatever state the run starts in: every byte of S but its
+ * two batch buffers, and of those, the part in use (idx up to idx_count,
+ * inline_buf up to inline_count), as nothing reads past it. So it is the
+ * same at any batch limits: run.py builds it at the renderer's own and at
+ * the 16384 they were before upstream's 9d21bd8.
  * - ARRAY_ELEMENT16 and 32, inside Begin/End and outside it;
  * - runs of 1 to 2047 words, with the list empty, part full, at an odd
  *   count, and full, so the words past its end are dropped alike (filled

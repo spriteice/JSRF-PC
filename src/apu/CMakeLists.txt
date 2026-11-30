@@ -7,6 +7,9 @@
 
 set(XBOX_APU_SOURCES
     apu_core.c
+    apu_output.c                # the sound's output and the test tone
+    apu_pacing.c                # the frame thread and its pacing
+    apu_mixer.c                 # the software mixer
     apu_vp.c
     apu_dsp.c
     apu_channels.c

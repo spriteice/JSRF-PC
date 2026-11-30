@@ -1,7 +1,9 @@
 """Compile the window's widescreen settings and the settings file code, and read them without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_gl.c, unchanged,
-through nv_window_pref_shape. nv2a_gl.c doesn't link on its own.
+Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c, unchanged,
+through nv_window_pref_shape, and the aspect key's two names it reads from
+src/nv2a_gl/nv2a_gl_units.h. nv2a_settings.c doesn't link on its own: the
+renderer's header it takes needs SDL's and GL's.
 
 And the string settings the input layer's layouts keep in remap.cfg,
 beside the settings file (nv_window_file_str and nv_window_file_set_str,
@@ -10,7 +12,7 @@ no line for a key with none, one that only starts the same, or one only in
 the settings file; kept in place of the key's lines; and a line gone for
 none, the others kept; and the settings file left as it was.
 
-Takes the settings file code from src/nv2a_gl/nv2a_gl.c verbatim
+Takes the settings file code from src/nv2a_gl/nv2a_settings.c verbatim
 (sdl_cfg_path through nv_window_pref_shape, which nv2a_widescreen() and its
 shape ask at start), as tests/intro takes it up to nv_window_pref_widescreen,
 linked with src/nv2a_gl/nv2a_wide.c for the shapes' keys, and with
@@ -27,9 +29,11 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
-settings = gl[gl.index("static void sdl_cfg_path(char *buf, size_t n)"):
-              gl.index("/* The keyboard and the mouse as a gamepad")]
+settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
+units_h = (root / "src/nv2a_gl/nv2a_gl_units.h").read_text(encoding="utf-8")
+# nv2a_settings.c to its end, less the #endif of its NV2A_GL_USE_SDL.
+settings = (units_h[units_h.index("#define SDL_CFG_ASPECT"):units_h.index("int nv_window_pref_shape(void);")]
+            + settings_c[settings_c.index("void sdl_cfg_path(char *buf, size_t n)"):settings_c.rindex("#endif")])
 source = """
 #include <stdio.h>
 #include "platform/recomp_log.h"

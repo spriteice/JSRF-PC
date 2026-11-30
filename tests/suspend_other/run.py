@@ -21,7 +21,10 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 sources = ["tests/suspend_other/test_main.c", "src/platform/recomp_log.c", "src/kernel/kernel_thread.c",
-           "src/kernel/xbox_heap.c", "src/platform/switches.c"]
+           "src/kernel/xbox_heap.c", "src/platform/switches.c", "tests/common/kernel_stand_ins.c"]
+# What kernel_thread.c's bridges name of the units this test does not link.
+stand_ins = ["-DSTAND_IN_XBOX_MEMORY_LAYOUT", "-DSTAND_IN_RECOMP_LOOKUP", "-DSTAND_IN_KERNEL_BRIDGE",
+             "-DSTAND_IN_KERNEL_SCHED", "-DSTAND_IN_KERNEL_HANDLE", "-DSTAND_IN_KERNEL_APC"]
 flags = ["-pthread"]   # switches.c's pthread_once
 if os.name != "nt":
     sources.append("src/platform/win32_compat.c")
@@ -31,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix="suspend_other-") as directory:
     exe = str(pathlib.Path(directory) / "suspend_other.exe")
     # -Wno-comment: kernel.h has a "/*" inside a comment, which is upstream's.
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Wno-comment",
-                         "-Wno-unused-parameter", *flags,
+                         "-Wno-unused-parameter", *flags, *stand_ins,
                          "-Isrc", "-Isrc/platform", "-Isrc/kernel",
                          *sources, "-lm", "-o", exe], cwd=root, check=True)
     env = {k: v for k, v in os.environ.items() if k not in ("RECOMP_SUSPEND_REAL",)}

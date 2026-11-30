@@ -2,7 +2,7 @@
  *
  * Draw distance without the game: port/draw_distance.c as it is, built with
  * the in-game menu, reading and keeping drawdistance= through the engine's own
- * settings code (taken from src/nv2a_gl/nv2a_gl.c by run.py). The menu's
+ * settings code (taken from src/nv2a_gl/nv2a_settings.c by run.py). The menu's
  * xbox_MenuAdd is stood in for, to catch the row. Each case is its own run, as
  * the setting is read once; run.py writes the settings file and checks the log
  * and the file.

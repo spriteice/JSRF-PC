@@ -1,9 +1,9 @@
 /* Run with: python tests/guest_suspend/run.py
  *
  * Who holds the guest lock across NtSuspendThread and NtResumeThread
- * (bridge_NtSuspendThread, bridge_NtResumeThread and
- * guest_lock_hand_over_to_resumed in src/kernel/kernel_bridge.c, and
- * xbox_thread_is_current in src/kernel/kernel_thread.c, verbatim), with the
+ * (bridge_NtSuspendThread, bridge_NtResumeThread and xbox_thread_is_current
+ * in src/kernel/kernel_thread.c, and guest_lock_hand_over_to_resumed in
+ * src/kernel/kernel_sched.c, verbatim), with the
  * threads of src/platform/win32_compat.c. The guest lock is a plain mutex and
  * the hand-over is recorded, not made.
  *

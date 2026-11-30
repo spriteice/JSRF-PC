@@ -1,7 +1,7 @@
 /* Run with: python tests/gl_card/run.py
  *
  * The GPU time profile's line for the graphics card -- card_mark and
- * card_report, from src/nv2a_gl/nv2a_gl.c, put before this by run.py -- on a
+ * card_report, from src/nv2a_gl/nv2a_prof.c, put before this by run.py -- on a
  * headless EGL context (Mesa's llvmpipe will do). Frames a 60th of a second
  * apart, as pacing makes them, each with some drawing for the card, its
  * timestamp as it is shown and a flush where the window's swap would be, and

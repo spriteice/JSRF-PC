@@ -1,8 +1,10 @@
 /* Run with: python tests/psh_consts/run.py
  *
- * src/nv2a_gl/nv2a_gl.c whole, with no surface, so the renderer never starts
- * and no GL call is made: the combiner constants as uniforms
- * (nv2a_psh_consts.h), from the front half's side.
+ * src/nv2a_gl/nv2a_gl.c and nv2a_program.c whole, which has the program key
+ * and the shader cache's state, linked with the other units beside them
+ * (run.py), with no surface, so the renderer never starts and no GL call is
+ * made: the combiner constants as uniforms (nv2a_psh_consts.h), from the
+ * front half's side.
  * - The program key (psh_hash) stays the same while the title writes new
  *   constants and a new alpha reference, and changes with a combiner word.
  * - The shader cache is handed one state for both (sc_state_note), the
@@ -14,6 +16,7 @@
  * are handed.
  */
 #include "nv2a_gl.c"
+#include "nv2a_program.c"
 
 #define STATE_MAX (NV2A_VSH_MAX_INSNS * 16 + sizeof(Nv2aPshState))
 

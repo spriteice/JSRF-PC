@@ -1,11 +1,11 @@
 /* Run with: python tests/soul_indicator/run.py
  *
  * The graffiti soul indicator without the game: port/soul_indicator.c as it
- * is, built with the in-game menu, reading and keeping soulindicator=
- * through the engine's own settings code (taken from src/nv2a_gl/nv2a_gl.c
- * by run.py). The menu's xbox_MenuAdd is stood in for, to catch the row.
- * Each settings case is its own run, as the setting is read once; run.py
- * writes the settings file and checks the log and the file.
+ * is, built with the in-game menu, reading and keeping soulindicator= through
+ * the engine's own settings code (taken from src/nv2a_gl/nv2a_settings.c by
+ * run.py). The menu's xbox_MenuAdd is stood in for, to catch the row. Each
+ * settings case is its own run, as the setting is read once; run.py writes the
+ * settings file and checks the log and the file.
  *
  * The game's side is a guest memory of the test's own, laid out as
  * soul_indicator.h says the game's is: a mission flow, its script and its

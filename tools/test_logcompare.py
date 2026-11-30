@@ -17,7 +17,7 @@ import pytest
 
 from tools import logcompare, logsum
 from tools.test_logdigest import CONVERSION, engine_strings
-from tools.test_logsum import GL, linux_run, render, windows_run
+from tools.test_logsum import GL, PACE_FILE, linux_run, render, windows_run
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CHECKS = ROOT / "tools" / "checks"
@@ -27,11 +27,11 @@ LOAD = "port/resource_load.c", "[LOAD] t=%.1f mission %08X asks for stage %08X (
 
 
 def hitch(frame, ms):
-    return render(GL, "[HITCH] frame %u: ", frame, ms, 800, 3, 12.5, 6.0, "", 5, 8.25, 20.0, 2)
+    return render(PACE_FILE, "[HITCH] frame %u: ", frame, ms, 800, 3, 12.5, 6.0, "", 5, 8.25, 20.0, 2)
 
 
 def apu(frames):
-    return render("src/apu/apu_core.c", "[APU] %d frames/s", frames, 12)
+    return render("src/apu/apu_pacing.c", "[APU] %d frames/s", frames, 12)
 
 
 def load(stage, t=1.0):

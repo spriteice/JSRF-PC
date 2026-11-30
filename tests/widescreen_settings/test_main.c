@@ -3,8 +3,8 @@
  * The window's widescreen settings without the game: whether widescreen is on
  * at start (nv_window_pref_widescreen) and its shape (nv_window_pref_shape),
  * read through the engine's own settings code (taken from
- * src/nv2a_gl/nv2a_gl.c by run.py). Each case is its own run, with its own
- * settings file or none.
+ * src/nv2a_gl/nv2a_settings.c by run.py). Each case is its own run, with its
+ * own settings file or none.
  *
  * With neither widescreen= nor aspect=, as on a new install, widescreen is on
  * at Match screen. A settings file from before aspect= keeps what F10 chose

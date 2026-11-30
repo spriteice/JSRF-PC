@@ -1,10 +1,11 @@
 """The renderer's timeline probe, off unless RECOMP_GL_TIMELINE asks for it.
 
-Cut by text: from src/nv2a_gl/nv2a_gl.c, unchanged. nv2a_gl.c doesn't
-link on its own.
+Cut by text: from src/nv2a_gl/nv2a_gl.c and src/nv2a_gl/nv2a_vc.c,
+unchanged. Neither links on its own: the renderer's header they take needs
+SDL's and GL's.
 
 Takes the [TIMELINE] probe from do_draw_body in src/nv2a_gl/nv2a_gl.c, and
-vc_debug_switch, verbatim, and has test_main.c play 30 seconds of frames
+vc_debug_switch from src/nv2a_gl/nv2a_vc.c, verbatim, and has test_main.c play 30 seconds of frames
 through the probe: 300 draws a frame, with skinned batches, small quads and
 a change of surface among them. With the switch not set, 0 or empty, the probe
 must print nothing; with it 1, a whole frame every five seconds, as upstream's
@@ -20,9 +21,10 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "cc"))
 gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
+vc = (root / "src/nv2a_gl/nv2a_vc.c").read_text(encoding="utf-8")
 probe = gl[gl.index("      /* [TIMELINE] -- the order things happen inside one frame."):
            gl.index("      /* The x-ray itself:")]
-switch = gl[gl.index("#if defined(_WIN32)\n#  define VC_ENVIRON"):gl.index("static int vc_on(void)")]
+switch = vc[vc.index("#if defined(_WIN32)\n#  define VC_ENVIRON"):vc.index("int vc_on(void)")]
 head = """#include <stdint.h>
 #include <stdio.h>
 #include "platform/recomp_log.h"

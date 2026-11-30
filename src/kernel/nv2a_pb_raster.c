@@ -1,0 +1,1130 @@
+/* The pushbuffer executor's software rasteriser: the state it keeps, the
+ * texture sampling, and the batches drawn into the surface. Moved from
+ * nv2a_pb_exec.c as it was. */
+
+#include "nv2a_pb_units.h"
+
+#define NV097_CLEAR_COLOR_MASK            0xF0   /* R,G,B,A bits */
+
+
+
+
+struct PbGpu s_gpu;
+
+PbUnhandled s_unhandled[PB_EXEC_MAX_UNHANDLED];
+int s_unhandled_count;
+
+uint32_t s_tex_reg[(NV_TEX_LAST - NV_TEX_FIRST) / 4 + 1];
+uint8_t  s_tex_set[(NV_TEX_LAST - NV_TEX_FIRST) / 4 + 1];
+
+/* Formats whose dimensions come from the format word and whose coordinates
+ * arrive normalised, rather than from a pitch and SET_TEXTURE_IMAGE_RECT with
+ * coordinates in texels. Swizzled and block-compressed are both in this group,
+ * and every place that used to test only for swizzled needs the pair. */
+int tex_size_from_format(uint32_t fmt)
+{
+    return d3d8_format_is_swizzled(fmt) || d3d8_format_dxt_block_bytes(fmt);
+}
+
+void record_tex_reg(uint32_t method, uint32_t param)
+{
+    s_tex_reg[(method - NV_TEX_FIRST) / 4] = param;
+    s_tex_set[(method - NV_TEX_FIRST) / 4] = 1;
+    /* A pitch is a linear texture's property. A swizzled one has no rows and
+     * so no pitch, and requiring one here refused every swizzled texture --
+     * which is nearly all of them, since swizzled is the Xbox default. That
+     * left the title's own textures unsampled and every textured quad drawn in
+     * flat vertex colour. */
+    s_gpu.tex.valid = s_gpu.tex.offset && s_gpu.tex.width && s_gpu.tex.height
+                   && (tex_size_from_format(s_gpu.tex.color)
+                       || s_gpu.tex.pitch);
+}
+
+PbTexUse s_tex_use[PB_EXEC_MAX_TEXTURES];
+int s_tex_use_count;
+
+/* Defined below, next to the sampler it goes through. */
+static void dump_texture_bmp(uint32_t seq);
+
+static void note_texture_use(void)
+{
+    int i;
+
+    if (!s_gpu.tex.valid)
+        return;
+    for (i = 0; i < s_tex_use_count; i++) {
+        if (s_tex_use[i].offset == s_gpu.tex.offset
+         && s_tex_use[i].color  == s_gpu.tex.color) {
+            s_tex_use[i].batches++;
+            return;
+        }
+    }
+    if (s_tex_use_count < PB_EXEC_MAX_TEXTURES) {
+        s_tex_use[s_tex_use_count].offset  = s_gpu.tex.offset;
+        s_tex_use[s_tex_use_count].color   = s_gpu.tex.color;
+        s_tex_use[s_tex_use_count].width   = s_gpu.tex.width;
+        s_tex_use[s_tex_use_count].height  = s_gpu.tex.height;
+        s_tex_use[s_tex_use_count].batches = 1;
+        s_tex_use_count++;
+        dump_texture_bmp((uint32_t)s_tex_use_count - 1);
+    }
+}
+
+/* Same shape, same reason, same fix as note() in nv2a_pb_scan.c: this walked
+ * its table on every method it did not recognise, and a title spends a great
+ * many methods on things this executor has no use for. A method is 13 bits and
+ * 4-aligned, so eleven bits index it directly. */
+static int16_t s_unhandled_index[2048];
+static int     s_unhandled_index_ready;
+
+void note_unhandled(uint32_t method)
+{
+    uint32_t key;
+
+    s_gpu.unhandled_total++;
+    if (!s_unhandled_index_ready) {
+        memset(s_unhandled_index, 0xFF, sizeof s_unhandled_index);
+        s_unhandled_index_ready = 1;
+    }
+    key = (method >> 2) & 0x7FFu;
+    if (s_unhandled_index[key] >= 0) {
+        s_unhandled[s_unhandled_index[key]].count++;
+        return;
+    }
+    if (s_unhandled_count < PB_EXEC_MAX_UNHANDLED) {
+        s_unhandled[s_unhandled_count].method = method;
+        s_unhandled[s_unhandled_count].count = 1;
+        s_unhandled_index[key] = (int16_t)s_unhandled_count;
+        s_unhandled_count++;
+    }
+}
+
+/* Read attribute `a` of vertex `index` as floats. Only the float and the
+ * normalised-byte types appear in practice; anything else returns 0 so a
+ * caller sees a degenerate vertex rather than reading past the array. */
+static int fetch_attr(const VertexAttr *a, uint32_t index, float out[4])
+{
+    const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
+    const uint8_t *p;
+    uint32_t i;
+
+    out[0] = out[1] = out[2] = 0.0f;
+    out[3] = 1.0f;
+    if (!a->size || !a->stride)
+        return 0;
+    if (s_gpu.inline_active) {
+        /* The batch arrived as INLINE_ARRAY, so `offset` is a byte offset into
+         * the buffered payload rather than a guest address -- and 0 is a legal
+         * one there, which is why the offset test is on the other side of this
+         * branch. */
+        size_t at = (size_t)a->offset + (size_t)index * a->stride;
+        if (at + 4 > (size_t)s_gpu.inline_count * 4)
+            return 0;
+        p = (const uint8_t *)s_gpu.inline_buf + at;
+    } else {
+        if (!a->offset)
+            return 0;
+        p = mem + a->offset + (size_t)index * a->stride;
+    }
+
+    switch (a->type) {
+    case 0:                                  /* D3DCOLOR */
+        /* A DWORD 0xAARRGGBB, so little-endian bytes are B,G,R,A -- not the
+         * component order of every other format here. Returned as R,G,B,A so
+         * callers need not know which format the title chose. */
+        out[0] = (float)p[2] / 255.0f;
+        out[1] = (float)p[1] / 255.0f;
+        out[2] = (float)p[0] / 255.0f;
+        out[3] = (float)p[3] / 255.0f;
+        return 1;
+    case 2:                                  /* float */
+        for (i = 0; i < a->size && i < 4; i++)
+            out[i] = ((const float *)p)[i];
+        return 1;
+    case 4:                                  /* unsigned byte, normalised */
+        for (i = 0; i < a->size && i < 4; i++)
+            out[i] = (float)p[i] / 255.0f;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static uint32_t surface_bpp(void)
+{
+    /* The pitch and the clip width together give the pixel size, which is more
+     * reliable than decoding the format field: the format's colour code is
+     * only meaningful alongside a type the title also sets, while the pitch is
+     * always exactly how many bytes a row occupies. */
+    if (!s_gpu.clip_w)
+        return 0;
+    return s_gpu.pitch / s_gpu.clip_w;
+}
+
+
+/* Write the current surface out as a 24-bit BMP.
+ *
+ * A framebuffer window needs someone watching it. A file does not, which makes
+ * this the only way to check what a title actually rendered on a machine you
+ * are not sitting at -- and the only way to put a picture in a bug report.
+ *
+ * ponytail: bottom-up 24bpp BMP, no palette, no compression. That is the one
+ * format every viewer reads and it is 30 lines; PNG would need a dependency.
+ */
+void dump_surface_bmp(void)
+{
+    const char *prefix = sw_text(SW_RECOMP_FB_DUMP);
+    const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
+    uint32_t bpp = surface_bpp();
+    static int seq;
+    char path[512];
+    uint32_t w = s_gpu.clip_w, h = s_gpu.clip_h, y, x;
+    uint32_t row_bytes, pad, filesz;
+    uint8_t hdr[54];
+    FILE *f;
+
+    if (!prefix || !w || !h || (bpp != 2 && bpp != 4) || !s_gpu.color_offset)
+        return;
+
+    row_bytes = w * 3;
+    pad = (4 - (row_bytes & 3)) & 3;
+    filesz = 54 + (row_bytes + pad) * h;
+
+    snprintf(path, sizeof path, "%s%03d.bmp", prefix, seq++);
+    f = fopen(path, "wb");
+    if (!f)
+        return;
+
+    memset(hdr, 0, sizeof hdr);
+    hdr[0] = 'B'; hdr[1] = 'M';
+    memcpy(hdr + 2, &filesz, 4);
+    hdr[10] = 54;
+    hdr[14] = 40;
+    memcpy(hdr + 18, &w, 4);
+    memcpy(hdr + 22, &h, 4);
+    hdr[26] = 1;
+    hdr[28] = 24;
+    fwrite(hdr, 1, sizeof hdr, f);
+
+    /* BMP rows run bottom-up. */
+    for (y = h; y-- > 0; ) {
+        const uint8_t *row = mem + dma_resolve(s_gpu.color_offset)
+                           + (size_t)(s_gpu.clip_y + y) * s_gpu.pitch;
+        for (x = 0; x < w; x++) {
+            uint8_t bgr[3];
+            if (bpp == 4) {
+                uint32_t v = ((const uint32_t *)row)[s_gpu.clip_x + x];
+                bgr[0] = (uint8_t)(v);
+                bgr[1] = (uint8_t)(v >> 8);
+                bgr[2] = (uint8_t)(v >> 16);
+            } else {
+                uint16_t v = ((const uint16_t *)row)[s_gpu.clip_x + x];
+                bgr[0] = (uint8_t)(( v        & 0x1F) << 3);
+                bgr[1] = (uint8_t)(((v >>  5) & 0x3F) << 2);
+                bgr[2] = (uint8_t)(((v >> 11) & 0x1F) << 3);
+            }
+            fwrite(bgr, 1, 3, f);
+        }
+        if (pad) {
+            static const uint8_t zero[3] = {0, 0, 0};
+            fwrite(zero, 1, pad, f);
+        }
+    }
+    fclose(f);
+    if (seq == 1)
+        recomp_log("  [GPU] framebuffer dump: %s (%ux%u from 0x%08X %ubpp)\n",
+                path, w, h, s_gpu.color_offset, bpp);
+}
+
+/* Defined below, next to the rest of the rasteriser; the clear path uses it
+ * for RECOMP_RASTER_TEST. */
+static void raster_triangle(const float a[2], const float b[2],
+                            const float c[2], uint32_t argb,
+                            const float uv[3][2]);
+
+void clear_surface(uint32_t param)
+{
+    /* With the GL backend on, the title's surface belongs to it: it clears
+     * into its own framebuffer and copies the finished frame back. Clearing
+     * here as well would wipe that frame between the copy and the dump, which
+     * looks exactly like the GL path drawing nothing. */
+    if (nv2a_gl_enabled()) return;
+
+    uint8_t *mem = (uint8_t *)xbox_GetMemoryOffset();
+    uint32_t bpp = surface_bpp();
+    uint32_t y, x;
+
+    if (!(param & NV097_CLEAR_COLOR_MASK))
+        return;                            /* depth/stencil only */
+    if (!s_gpu.color_offset || !s_gpu.pitch || !s_gpu.clip_h || bpp == 0)
+        return;
+    {
+        uint32_t base = dma_resolve(s_gpu.color_offset);
+        if (surface_write_refused(base,
+                                  (s_gpu.clip_y + s_gpu.clip_h) * s_gpu.pitch,
+                                  "clear"))
+            return;
+        s_gpu.color_base = base;
+    }
+
+    for (y = 0; y < s_gpu.clip_h; y++) {
+        uint8_t *row = mem + s_gpu.color_base
+                     + (size_t)(s_gpu.clip_y + y) * s_gpu.pitch;
+        if (bpp == 4) {
+            uint32_t *p = (uint32_t *)row + s_gpu.clip_x;
+            for (x = 0; x < s_gpu.clip_w; x++)
+                p[x] = s_gpu.clear_color;
+        } else if (bpp == 2) {
+            /* The clear value is always given as A8R8G8B8; a 16-bit surface
+             * takes the same colour reduced to 5:6:5. */
+            uint16_t v = (uint16_t)(((s_gpu.clear_color >> 8) & 0xF800)
+                                  | ((s_gpu.clear_color >> 5) & 0x07E0)
+                                  | ((s_gpu.clear_color >> 3) & 0x001F));
+            uint16_t *p = (uint16_t *)row + s_gpu.clip_x;
+            for (x = 0; x < s_gpu.clip_w; x++)
+                p[x] = v;
+        }
+    }
+    s_gpu.clears++;
+    /* Progress markers, interleaved with everything else in the log. The
+     * summary says drawing stopped; only a marker next to the surrounding
+     * activity says what the title was doing when it stopped. */
+    if ((s_gpu.clears % 100) == 0)
+        recomp_log("  [GPU] clear #%u\n", s_gpu.clears);
+    /* Distinct clear colours actually used. "Cleared to black" and "the clear
+     * never ran" look identical in the framebuffer, and only one of them is a
+     * bug -- so record what was asked for, not just how often. */
+    {
+        static uint32_t seen[8];
+        static int n;
+        int i;
+        for (i = 0; i < n; i++)
+            if (seen[i] == s_gpu.clear_color) break;
+        if (i == n && n < 8) {
+            seen[n++] = s_gpu.clear_color;
+            recomp_log("  [GPU] clear colour 0x%08X -> surface 0x%08X"
+                            " (%ubpp)\n",
+                    s_gpu.clear_color, s_gpu.color_offset, surface_bpp());
+        }
+    }
+
+    /* Prove the pixel path end to end, independent of whether the title has
+     * given us any geometry yet.
+     *
+     * "Nothing on screen" has three very different causes -- the surface
+     * address or pitch is wrong, the rasteriser is broken, or the title's
+     * vertex buffers are empty -- and they are indistinguishable from a black
+     * window. RECOMP_RASTER_TEST draws one known triangle into the surface
+     * just cleared, so a visible triangle rules out the first two and leaves
+     * only the third. On Wreckless it is the third: attribute 0 decodes
+     * correctly (float, size 2, stride 16) and the buffer it points at stays
+     * zero.
+     *
+     * ponytail: bring-up aid, not a feature. It costs one branch per clear. */
+    if (sw_given(SW_RECOMP_RASTER_TEST)) {
+        static int announced;
+        /* Every clear, not once: the title clears each frame and double-buffers,
+         * so a triangle drawn a single time is erased before anyone sees it. */
+        if (s_gpu.clip_w && s_gpu.clip_h) {
+            float a[2], b[2], c[2];
+            a[0] = s_gpu.clip_w * 0.5f; a[1] = s_gpu.clip_h * 0.15f;
+            b[0] = s_gpu.clip_w * 0.85f; b[1] = s_gpu.clip_h * 0.85f;
+            c[0] = s_gpu.clip_w * 0.15f; c[1] = s_gpu.clip_h * 0.85f;
+            raster_triangle(a, b, c, 0xFFFF00FFu, NULL);  /* magenta: never a clear colour */
+            if (announced++ == 0)
+            recomp_log("  [GPU] raster self-test: triangle (%.0f,%.0f)"
+                            " (%.0f,%.0f) (%.0f,%.0f) into 0x%08X %ubpp\n",
+                    a[0], a[1], b[0], b[1], c[0], c[1],
+                    s_gpu.color_offset, surface_bpp());
+        }
+    }
+}
+
+
+/* ── Rasteriser ──────────────────────────────────────────────────────────
+ *
+ * Fills triangles straight into the guest framebuffer, the same memory
+ * clear_surface() writes and the framebuffer window already shows. That is the
+ * whole reason it is done on the CPU rather than through D3D: nothing new has
+ * to be plumbed for the result to be visible.
+ *
+ * ponytail: flat-shaded, no depth buffer, no texturing, no perspective
+ * correction, and only batches whose attribute 0 is already in screen space.
+ * A title running a vertex program hands over object-space positions that mean
+ * nothing without executing the program, so those batches are counted and
+ * skipped rather than drawn somewhere wrong; src/nv2a_gl executes them. This
+ * exists to get the first geometry on screen for every title,
+ * which in practice is UI, HUD and 2D overlays -- all pre-transformed.
+ */
+
+/* One texel, in the title's own format.
+ *
+ * The codes are the NV097 colour field, which is the Xbox D3DFMT_ enum --
+ * src/d3d/d3d8_xbox.h is the table, and it is the table to check against
+ * rather than recollection: 0x1E is LIN_X8R8G8B8 and not, as this first read
+ * it, a byte-reversed BGRA. Getting that one wrong turned an opaque black
+ * render target into a screen of pure blue, which is the kind of wrong that
+ * looks like content.
+ *
+ * Only the linear (LIN_) formats are read. A swizzled texture stores its
+ * texels in Morton order rather than in rows, so reading one as if it had a
+ * pitch does not give a slightly wrong colour, it gives a different image --
+ * and inventing that image is exactly what this is not for. An unsupported
+ * format samples nothing and the caller keeps the vertex colour, which is
+ * visibly wrong rather than quietly wrong.
+ *
+ * ponytail: nearest texel, no filtering, whatever SET_TEXTURE_FILTER asked
+ * for. Bilinear when a title's output actually depends on it.
+ */
+/* Off the edge of the texture, the way the title asked for.
+ *
+ * Refusing to sample instead is not neutral: it hands the caller back the
+ * vertex colour, so a pass whose coordinates reach the last texel by half a
+ * texel gets a bright line down the edge of the screen. The dashboard's
+ * resolve does exactly that -- its last column and last row, 1119 pixels of
+ * white on a black frame, from a rounding step at the boundary.
+ */
+static uint32_t wrap_coord(uint32_t c, uint32_t size, uint32_t mode)
+{
+    if (!size)
+        return 0;
+    if (mode == 1)                         /* wrap */
+        return c % size;
+    return c >= size ? size - 1 : c;       /* clamp, and everything else */
+}
+
+static uint32_t expand(uint32_t v, uint32_t bits)
+{
+    return d3d8_expand_channel(v, bits);
+}
+
+/* The linear format that decodes the same texels as a swizzled one.
+ *
+ * Swizzling changes where a texel lives, not what it says: A8R8G8B8 (0x06) and
+ * LIN_A8R8G8B8 (0x12) are the same four bytes in the same order. So the whole
+ * difference is the address calculation, and one of those lets every format
+ * below serve both. Pairs read off the table in d3d8_xbox.h rather than
+ * recalled -- the comment above this one is about getting exactly that wrong. */
+static uint32_t linear_twin(uint32_t fmt)
+{
+    switch (fmt) {
+    case 0x00: return 0x13;                /* L8        -> LIN_L8        */
+    case 0x02: return 0x10;                /* A1R5G5B5  -> LIN_A1R5G5B5  */
+    case 0x03: return 0x1C;                /* X1R5G5B5  -> LIN_X1R5G5B5  */
+    case 0x04: return 0x1D;                /* A4R4G4B4  -> LIN_A4R4G4B4  */
+    case 0x05: return 0x11;                /* R5G6B5    -> LIN_R5G6B5    */
+    case 0x06: return 0x12;                /* A8R8G8B8  -> LIN_A8R8G8B8  */
+    case 0x07: return 0x1E;                /* X8R8G8B8  -> LIN_X8R8G8B8  */
+    case 0x19: return 0x1F;                /* A8        -> LIN_A8        */
+    default:   return fmt;                 /* already linear, or unhandled */
+    }
+}
+
+static int sample_texture(uint32_t u, uint32_t v, uint32_t *argb)
+{
+    const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
+    const uint8_t *p;
+    uint32_t fmt;
+
+    if (!s_gpu.tex.valid)
+        return 0;
+    u = wrap_coord(u, s_gpu.tex.width,  s_gpu.tex.addr_u);
+    v = wrap_coord(v, s_gpu.tex.height, s_gpu.tex.addr_v);
+
+    fmt = s_gpu.tex.color;
+    if (d3d8_format_dxt_block_bytes(fmt))
+        return d3d8_dxt_decode_texel(mem + s_gpu.tex.offset, fmt, u, v,
+                                     s_gpu.tex.width, argb);
+    if (d3d8_format_is_swizzled(fmt)) {
+        /* Morton order: a texel's index is interleaved from x and y instead of
+         * v*pitch + u, so index from the base of the image. The switch below
+         * casts to each format's own width, which makes that index a texel
+         * index for every one of them. */
+        fmt = linear_twin(fmt);
+        p = mem + s_gpu.tex.offset;
+        u = swizzle_offset(u, v, s_gpu.tex.width, s_gpu.tex.height);
+    } else {
+        p = mem + s_gpu.tex.offset + (size_t)v * s_gpu.tex.pitch;
+    }
+
+    switch (fmt) {
+
+    /* 32-bit, alpha-red-green-blue in the dword. */
+    case 0x12:                                      /* LIN_A8R8G8B8 */
+        *argb = ((const uint32_t *)p)[u];
+        return 1;
+    case 0x1E:                                      /* LIN_X8R8G8B8 */
+        *argb = ((const uint32_t *)p)[u] | 0xFF000000u;
+        return 1;
+
+    /* 32-bit, other channel orders. The name gives the byte order from the
+     * top of the dword down, so each is a permutation of the same four. */
+    case 0x3F: {                                    /* LIN_A8B8G8R8 */
+        uint32_t t = ((const uint32_t *)p)[u];
+        *argb = (t & 0xFF00FF00u) | ((t & 0xFF) << 16) | ((t >> 16) & 0xFF);
+        return 1;
+    }
+    case 0x40: {                                    /* LIN_B8G8R8A8 */
+        uint32_t t = ((const uint32_t *)p)[u];
+        *argb = ((t & 0xFFu) << 24)                 /* A, from the bottom */
+              | (((t >>  8) & 0xFFu) << 16)         /* R */
+              | (((t >> 16) & 0xFFu) <<  8)         /* G */
+              |  ((t >> 24) & 0xFFu);               /* B, from the top */
+        return 1;
+    }
+    case 0x41: {                                    /* LIN_R8G8B8A8 */
+        uint32_t t = ((const uint32_t *)p)[u];
+        *argb = ((t & 0xFFu) << 24) | (t >> 8);
+        return 1;
+    }
+
+    /* 16-bit. */
+    case 0x10: {                                    /* LIN_A1R5G5B5 */
+        uint32_t t = ((const uint16_t *)p)[u];
+        *argb = ((t & 0x8000u) ? 0xFF000000u : 0u)
+              | (expand((t >> 10) & 0x1F, 5) << 16)
+              | (expand((t >>  5) & 0x1F, 5) <<  8)
+              |  expand( t        & 0x1F, 5);
+        return 1;
+    }
+    case 0x1C: {                                    /* LIN_X1R5G5B5 */
+        uint32_t t = ((const uint16_t *)p)[u];
+        *argb = 0xFF000000u
+              | (expand((t >> 10) & 0x1F, 5) << 16)
+              | (expand((t >>  5) & 0x1F, 5) <<  8)
+              |  expand( t        & 0x1F, 5);
+        return 1;
+    }
+    case 0x11: {                                    /* LIN_R5G6B5 */
+        uint32_t t = ((const uint16_t *)p)[u];
+        *argb = 0xFF000000u
+              | (expand((t >> 11) & 0x1F, 5) << 16)
+              | (expand((t >>  5) & 0x3F, 6) <<  8)
+              |  expand( t        & 0x1F, 5);
+        return 1;
+    }
+    case 0x1D: {                                    /* LIN_A4R4G4B4 */
+        uint32_t t = ((const uint16_t *)p)[u];
+        *argb = (expand((t >> 12) & 0x0F, 4) << 24)
+              | (expand((t >>  8) & 0x0F, 4) << 16)
+              | (expand((t >>  4) & 0x0F, 4) <<  8)
+              |  expand( t        & 0x0F, 4);
+        return 1;
+    }
+
+    /* 8-bit. */
+    case 0x13: {                                    /* LIN_L8 */
+        uint32_t t = p[u];
+        *argb = 0xFF000000u | (t << 16) | (t << 8) | t;
+        return 1;
+    }
+    case 0x1F:                                      /* LIN_A8 */
+        *argb = ((uint32_t)p[u] << 24) | 0x00FFFFFFu;
+        return 1;
+
+    default:
+        return 0;
+    }
+}
+
+/* Write a bound texture out as a BMP, through the sampler rather than around it.
+ *
+ * "Which texture is this" is not answerable from an address and a format, and
+ * it is the question behind most of the ones that matter -- is that a font
+ * page or an icon atlas, did the swizzle decode, is the alpha inverted. Going
+ * through sample_texture means the file shows exactly what the rasteriser
+ * sees, so a decode bug appears here rather than only as a wrong-looking
+ * triangle.
+ *
+ * ponytail: RGB only, alpha dropped. A glyph page is alpha and would come out
+ * black, so alpha is composited onto mid-grey to stay legible; that is a
+ * viewing choice, not a decode. One file per distinct texture, first use only.
+ */
+static void dump_texture_bmp(uint32_t seq)
+{
+    const char *prefix = sw_text(SW_RECOMP_TEX_DUMP);
+    uint32_t w = s_gpu.tex.width, h = s_gpu.tex.height, x, y;
+    uint32_t row_bytes, pad, filesz;
+    uint8_t hdr[54];
+    char path[512];
+    FILE *f;
+
+    if (!prefix || !w || !h || w > 4096 || h > 4096)
+        return;
+    row_bytes = w * 3;
+    pad = (4 - (row_bytes & 3)) & 3;
+    filesz = 54 + (row_bytes + pad) * h;
+
+    snprintf(path, sizeof path, "%s%02u_%08X_fmt%02X.bmp",
+             prefix, seq, s_gpu.tex.offset, s_gpu.tex.color);
+    f = fopen(path, "wb");
+    if (!f)
+        return;
+    memset(hdr, 0, sizeof hdr);
+    hdr[0] = 'B'; hdr[1] = 'M';
+    memcpy(hdr + 2, &filesz, 4);
+    hdr[10] = 54; hdr[14] = 40;
+    memcpy(hdr + 18, &w, 4);
+    memcpy(hdr + 22, &h, 4);
+    hdr[26] = 1; hdr[28] = 24;
+    fwrite(hdr, 1, sizeof hdr, f);
+
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            uint32_t argb = 0, a;
+            uint8_t px[3];
+            if (!sample_texture(x, h - 1 - y, &argb))
+                argb = 0;
+            a = (argb >> 24) & 0xFFu;
+            /* over mid-grey, so an alpha-only page is visible either way */
+            px[0] = (uint8_t)(((argb & 0xFFu) * a + 128u * (255u - a)) / 255u);
+            px[1] = (uint8_t)((((argb >> 8) & 0xFFu) * a + 128u * (255u - a)) / 255u);
+            px[2] = (uint8_t)((((argb >> 16) & 0xFFu) * a + 128u * (255u - a)) / 255u);
+            fwrite(px, 1, 3, f);
+        }
+        if (pad) {
+            static const uint8_t zero[3] = {0, 0, 0};
+            fwrite(zero, 1, pad, f);
+        }
+    }
+    fclose(f);
+    recomp_log("  [TEXDUMP] %s (%ux%u fmt 0x%02X)\n",
+            path, w, h, s_gpu.tex.color);
+}
+
+static void put_pixel(uint8_t *mem, uint32_t bpp, int x, int y, uint32_t argb)
+{
+    uint8_t *row;
+
+    if (x < (int)s_gpu.clip_x || x >= (int)(s_gpu.clip_x + s_gpu.clip_w))
+        return;
+    if (y < (int)s_gpu.clip_y || y >= (int)(s_gpu.clip_y + s_gpu.clip_h))
+        return;
+    /* Same reason the clear checks: a rasterised triangle writes guest memory
+     * too, and a surface address that lands on the image is no safer one pixel
+     * at a time than 4.9 MB at once. */
+    if (surface_hits_image(dma_resolve(s_gpu.color_offset),
+                           (s_gpu.clip_y + s_gpu.clip_h) * s_gpu.pitch))
+        return;
+    row = mem + dma_resolve(s_gpu.color_offset) + (size_t)y * s_gpu.pitch;
+    if (bpp == 4) {
+        ((uint32_t *)row)[x] = argb;
+    } else if (bpp == 2) {
+        ((uint16_t *)row)[x] = (uint16_t)(((argb >> 8) & 0xF800)
+                                        | ((argb >> 5) & 0x07E0)
+                                        | ((argb >> 3) & 0x001F));
+    }
+}
+
+/* Half-space fill. Barycentric edge functions rather than scanline slopes:
+ * the same test decides both windings, so a title that emits clockwise
+ * triangles does not silently render nothing. */
+static void raster_triangle(const float a[2], const float b[2],
+                            const float c[2], uint32_t argb,
+                            const float uv[3][2])
+{
+    uint8_t *mem = (uint8_t *)xbox_GetMemoryOffset();
+    uint32_t bpp = surface_bpp();
+    float area;
+    int minx, maxx, miny, maxy, x, y;
+    int textured = uv && s_gpu.tex.valid;
+
+    if (bpp != 4 && bpp != 2)
+        return;
+
+    area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    if (area == 0.0f)
+        return;                            /* degenerate */
+
+    minx = (int)floorf(fminf(a[0], fminf(b[0], c[0])));
+    maxx = (int)ceilf (fmaxf(a[0], fmaxf(b[0], c[0])));
+    miny = (int)floorf(fminf(a[1], fminf(b[1], c[1])));
+    maxy = (int)ceilf (fmaxf(a[1], fmaxf(b[1], c[1])));
+
+    if (minx < (int)s_gpu.clip_x) minx = (int)s_gpu.clip_x;
+    if (miny < (int)s_gpu.clip_y) miny = (int)s_gpu.clip_y;
+    if (maxx > (int)(s_gpu.clip_x + s_gpu.clip_w)) maxx = (int)(s_gpu.clip_x + s_gpu.clip_w);
+    if (maxy > (int)(s_gpu.clip_y + s_gpu.clip_h)) maxy = (int)(s_gpu.clip_y + s_gpu.clip_h);
+    if (minx >= maxx || miny >= maxy) {
+        s_gpu.tris_skipped_offscreen++;
+        return;
+    }
+
+    for (y = miny; y < maxy; y++) {
+        for (x = minx; x < maxx; x++) {
+            float px = (float)x + 0.5f, py = (float)y + 0.5f;
+            float w0 = (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
+            float w1 = (c[0] - b[0]) * (py - b[1]) - (c[1] - b[1]) * (px - b[0]);
+            float w2 = (a[0] - c[0]) * (py - c[1]) - (a[1] - c[1]) * (px - c[0]);
+            if (!((w0 >= 0 && w1 >= 0 && w2 >= 0)
+               || (w0 <= 0 && w1 <= 0 && w2 <= 0)))
+                continue;
+            if (textured) {
+                /* Barycentric, straight from the edge functions already
+                 * computed: w1 is the area opposite a, w2 opposite b, w0
+                 * opposite c, and the three sum to the whole triangle.
+                 *
+                 * No perspective divide. These are screen-space vertices with
+                 * no w to divide by -- which is exactly the case a full-screen
+                 * pass is, and the only case that reaches here. */
+                uint32_t texel;
+                float su = (w1 * uv[0][0] + w2 * uv[1][0] + w0 * uv[2][0]) / area;
+                float sv = (w1 * uv[0][1] + w2 * uv[1][1] + w0 * uv[2][1]) / area;
+                if (su < 0.0f) su = 0.0f;
+                if (sv < 0.0f) sv = 0.0f;
+                if (sample_texture((uint32_t)su, (uint32_t)sv, &texel)) {
+                    put_pixel(mem, bpp, x, y, texel);
+                    continue;
+                }
+            }
+            put_pixel(mem, bpp, x, y, argb);
+        }
+    }
+    s_gpu.tris_drawn++;
+}
+
+/* Attribute 3 is diffuse colour in every NV2A layout that sets one. Absent it,
+ * white -- a visible wrong colour beats an invisible correct one during
+ * bring-up. */
+/* Which attribute carries the colour.
+ *
+ * Slot 3 is diffuse by convention and titles that follow it are read straight
+ * from there. Half-Life 2 does not: its vertex is position, colour, texcoord
+ * at stride 24, and the colour arrives in slot 5. So fall back to the format
+ * rather than the slot number -- D3DCOLOR is the one attribute type that is
+ * only ever a colour, which makes it a stronger signal than the convention. */
+static const VertexAttr *color_attr(void)
+{
+    uint32_t a;
+
+    if (s_gpu.attr[3].offset && s_gpu.attr[3].stride)
+        return &s_gpu.attr[3];
+    for (a = 0; a < NV_VERTEX_ATTRS; a++)
+        if (s_gpu.attr[a].type == 0 && s_gpu.attr[a].size == 4
+                && s_gpu.attr[a].offset && s_gpu.attr[a].stride)
+            return &s_gpu.attr[a];
+    return &s_gpu.attr[3];
+}
+
+/* Attribute 9 is texture coordinate 0 in the NV2A vertex layout, the same way
+ * 0 is position and 3 is diffuse -- for a title that follows the convention.
+ *
+ * Half-Life 2 does not, in either place. Its menu and HUD vertex is position,
+ * colour, texcoord at stride 24, with the colour in slot 5 and the texcoords
+ * in slot 7, so reading slot 9 found nothing and every batch drew untextured.
+ * That is invisible rather than wrong-looking: the menu paints a full-screen
+ * quad and then draws its text over it, and with no sampling both come out
+ * white, so the screen is blank white and nothing suggests the text was ever
+ * drawn.
+ *
+ * Falling back to the format works because the three attributes of such a
+ * vertex are distinguishable: position is float3, colour is D3DCOLOR, and a
+ * float2 is a texture coordinate and nothing else.
+ *
+ * ponytail: takes the first float2 it finds, so a title with two texcoord sets
+ * gets stage 0's -- which is what this single-texture rasteriser samples
+ * anyway. Multi-texture wants nv2a_gl, not another heuristic. */
+static const VertexAttr *texcoord_attr(void)
+{
+    uint32_t a;
+
+    if (s_gpu.attr[9].offset && s_gpu.attr[9].stride)
+        return &s_gpu.attr[9];
+    for (a = 0; a < NV_VERTEX_ATTRS; a++)
+        if (s_gpu.attr[a].type == 2 && s_gpu.attr[a].size == 2
+                && s_gpu.attr[a].offset && s_gpu.attr[a].stride)
+            return &s_gpu.attr[a];
+    return &s_gpu.attr[9];
+}
+
+/* Texel coordinates, whichever convention the title used.
+ *
+ * The two are not interchangeable and the format decides which is in force: a
+ * swizzled texture is addressed in [0,1], a linear one in texels. Both are
+ * scaled to texels here so that everything downstream -- the barycentric
+ * interpolation and the sampler -- works in one unit.
+ *
+ * This mattered the moment swizzled formats became samplable. Normalised
+ * coordinates truncated to a texel index land on texel 0 for any coordinate
+ * below 1.0, so a whole quad sampled a single texel and came out flat: the
+ * background painted one near-black colour, which looks like a texture that
+ * decoded wrong rather than one that was never indexed. */
+static int fetch_texcoord(uint32_t index, float out[2])
+{
+    float t[4];
+
+    if (!fetch_attr(texcoord_attr(), index, t))
+        return 0;
+    out[0] = t[0];
+    out[1] = t[1];
+    if (tex_size_from_format(s_gpu.tex.color)) {
+        out[0] *= (float)s_gpu.tex.width;
+        out[1] *= (float)s_gpu.tex.height;
+    }
+    return 1;
+}
+
+static uint32_t vertex_color(uint32_t index)
+{
+    float c[4];
+
+    if (!fetch_attr(color_attr(), index, c))
+        return 0xFFFFFFFFu;
+    return ((uint32_t)(c[3] * 255.0f) << 24)
+         | ((uint32_t)(c[0] * 255.0f) << 16)
+         | ((uint32_t)(c[1] * 255.0f) <<  8)
+         |  (uint32_t)(c[2] * 255.0f);
+}
+
+/* An untransformed batch drawn as if it were screen space smears a few pixels
+ * into the corner, so the batch has to be classified before it is rasterised.
+ *
+ * This used to demand that every vertex land inside the surface, which is a
+ * different question and the wrong one: geometry that extends past the
+ * viewport is ordinary, and clipping it is raster_triangle's job (it clamps
+ * its span to the clip rect). The dashboard is exactly the case that exposed
+ * it -- a full-screen pass drawn as one oversized triangle, vertices at
+ * (-0.5,-0.5), (2*w,-0.5), (-0.5,2*h), all correct and all rejected.
+ *
+ * What actually separates the two is scale. Object-space positions are model
+ * units, a handful either side of the origin; screen-space ones are measured
+ * in pixels of a surface hundreds of pixels wide. So: the batch has to be able
+ * to touch the surface at all, and it has to be bigger than object space.
+ *
+ * ponytail: a genuinely tiny screen-space sprite reads as object space and is
+ * skipped. It is counted as skipped rather than silently dropped, and the
+ * unambiguous answer needs the vertex-program state, which is not tracked yet.
+ */
+#define OBJECT_SPACE_SPAN 8.0f
+
+static int batch_is_screen_space(void)
+{
+    float p[4], lo_x, hi_x, lo_y, hi_y;
+    uint32_t i;
+
+    if (!s_gpu.clip_w || !s_gpu.clip_h || !s_gpu.idx_count)
+        return 0;
+    if (!fetch_attr(&s_gpu.attr[0], s_gpu.idx[0], p))
+        return 0;
+    lo_x = hi_x = p[0];
+    lo_y = hi_y = p[1];
+    for (i = 1; i < s_gpu.idx_count; i++) {
+        if (!fetch_attr(&s_gpu.attr[0], s_gpu.idx[i], p))
+            return 0;
+        if (p[0] < lo_x) lo_x = p[0];
+        if (p[0] > hi_x) hi_x = p[0];
+        if (p[1] < lo_y) lo_y = p[1];
+        if (p[1] > hi_y) hi_y = p[1];
+    }
+
+    /* Entirely off the surface: nothing to draw under either reading. */
+    if (hi_x < (float)s_gpu.clip_x
+     || lo_x > (float)(s_gpu.clip_x + s_gpu.clip_w)
+     || hi_y < (float)s_gpu.clip_y
+     || lo_y > (float)(s_gpu.clip_y + s_gpu.clip_h))
+        return 0;
+
+    /* Small enough to be model units rather than pixels. */
+    if (hi_x - lo_x < OBJECT_SPACE_SPAN && hi_y - lo_y < OBJECT_SPACE_SPAN)
+        return 0;
+
+    return 1;
+}
+
+/* NV097 primitive types that are triangles under some winding. */
+#define NV_PRIM_TRIANGLES      4
+#define NV_PRIM_TRIANGLE_STRIP 5
+#define NV_PRIM_TRIANGLE_FAN   6
+#define NV_PRIM_QUADS          7
+#define NV_PRIM_QUAD_STRIP     8
+
+/* How many post-draw captures to keep: enough to see whether the geometry
+ * is stable from frame to frame, few enough not to fill a directory. */
+#define FB_DUMP_AFTER_DRAW 8
+static int s_drawn_dumps;
+
+
+/* One triangle by vertex index: gather position and, if the batch has one,
+ * texture coordinate 0. A vertex whose position cannot be read is not drawn;
+ * a batch whose texcoords cannot be read is drawn untextured rather than not
+ * at all, so a missing coordinate stream costs the colour and not the shape.
+ */
+static void raster_indexed(uint32_t i0, uint32_t i1, uint32_t i2, uint32_t argb)
+{
+    float p[3][4], uv[3][2];
+    int textured;
+
+    if (!fetch_attr(&s_gpu.attr[0], i0, p[0])
+     || !fetch_attr(&s_gpu.attr[0], i1, p[1])
+     || !fetch_attr(&s_gpu.attr[0], i2, p[2]))
+        return;
+
+    textured = fetch_texcoord(i0, uv[0])
+            && fetch_texcoord(i1, uv[1])
+            && fetch_texcoord(i2, uv[2]);
+
+    raster_triangle(p[0], p[1], p[2], argb,
+                    textured ? (const float (*)[2])uv : NULL);
+}
+
+/* RECOMP_PB_EXEC_VERBOSE, from the registry (switches.h): an array's read.
+ *
+ * This was a getenv() on every pushbuffer method. getenv walks the whole
+ * environment doing a string compare per entry, and this function runs tens of
+ * thousands of times a frame -- so a diagnostic that prints six lines in total
+ * was costing more than the rasteriser. Measured on an M2 Pro, 93% of the
+ * frame was outside the GL calls entirely, and this is part of why.
+ */
+int pb_verbose(void)
+{
+    return sw_given(SW_RECOMP_PB_EXEC_VERBOSE);
+}
+
+static void raster_batch(void)
+{
+    if (nv2a_gl_enabled()) return;      /* GL owns the surface; see above */
+
+    uint32_t i;
+    uint32_t before = s_gpu.tris_drawn;
+
+    if (s_gpu.idx_count < 3)
+        return;
+    if (!batch_is_screen_space()) {
+        s_gpu.batches_untransformed++;
+        return;
+    }
+
+    /* Count why, once per batch: the texture stage cannot change inside one. */
+    {
+        const VertexAttr *tc = texcoord_attr();
+
+        if (!(tc->offset && tc->stride))
+            s_gpu.batches_no_uv++;
+        else if (!s_gpu.tex.valid)
+            s_gpu.batches_no_tex++;
+        else {
+            s_gpu.batches_textured++;
+            note_texture_use();
+        }
+    }
+
+    switch (s_gpu.prim) {
+    case NV_PRIM_TRIANGLES:
+        for (i = 0; i + 2 < s_gpu.idx_count; i += 3)
+            raster_indexed(s_gpu.idx[i], s_gpu.idx[i+1], s_gpu.idx[i+2],
+                           vertex_color(s_gpu.idx[i]));
+        break;
+    case NV_PRIM_TRIANGLE_STRIP:
+        for (i = 0; i + 2 < s_gpu.idx_count; i++)
+            raster_indexed(s_gpu.idx[i], s_gpu.idx[i+1], s_gpu.idx[i+2],
+                           vertex_color(s_gpu.idx[i]));
+        break;
+    case NV_PRIM_TRIANGLE_FAN:
+    case NV_PRIM_QUADS:
+    case NV_PRIM_QUAD_STRIP:
+        /* A fan and a quad both rasterise as a triangle fan around index 0;
+         * for a quad that is exactly its two triangles. */
+        for (i = 1; i + 1 < s_gpu.idx_count; i++)
+            raster_indexed(s_gpu.idx[0], s_gpu.idx[i], s_gpu.idx[i+1],
+                           vertex_color(s_gpu.idx[0]));
+        break;
+    default:
+        break;                             /* points and lines: not yet */
+    }
+
+    if (s_gpu.tris_drawn && (s_gpu.tris_drawn % 500) == 0)
+        recomp_log("  [GPU] %u triangles rasterised\n", s_gpu.tris_drawn);
+
+    /* Capture the surface while the geometry is still on it.
+     *
+     * The periodic report dumps too, but a title clears every frame and draws
+     * in only some of them, so a report almost always lands on a surface that
+     * was wiped a moment ago -- which reads as "nothing was drawn" when the
+     * triangles went down correctly just before it. A few frames that actually
+     * contain geometry are worth more than any number of clears. */
+    if (s_gpu.tris_drawn != before && s_drawn_dumps < FB_DUMP_AFTER_DRAW) {
+        s_drawn_dumps++;
+        dump_surface_bmp();
+    }
+}
+
+/* What a batch actually contains. Before anything can be rasterised, the
+ * question is what space attribute 0 arrives in: a title running a vertex
+ * program hands over object-space positions that mean nothing without running
+ * it, while pre-transformed screen-space coordinates can be drawn directly. */
+void draw_primitive(void)
+{
+    float v[4];
+    uint32_t i;
+
+    if (!s_gpu.prim || !s_gpu.idx_count)
+        return;
+    s_gpu.draws++;
+    if ((s_gpu.draws % 200) == 0)
+        recomp_log("  [GPU] draw #%u\n", s_gpu.draws);
+    s_gpu.verts += s_gpu.idx_count;
+
+    /* How many batches carry coordinates at all, and what range they span.
+     * A pipeline that decodes perfectly and draws nothing is indistinguishable
+     * from one that never ran, unless the vertices themselves are measured. */
+    {
+        float p[4];
+        if (fetch_attr(&s_gpu.attr[0], s_gpu.idx[0], p)) {
+            if (p[0] != 0.0f || p[1] != 0.0f || p[2] != 0.0f) {
+                s_gpu.nonzero_draws++;
+                if (p[0] < s_gpu.min_x) s_gpu.min_x = p[0];
+                if (p[0] > s_gpu.max_x) s_gpu.max_x = p[0];
+                if (p[1] < s_gpu.min_y) s_gpu.min_y = p[1];
+                if (p[1] > s_gpu.max_y) s_gpu.max_y = p[1];
+            }
+        }
+    }
+
+    raster_batch();
+
+    if (pb_verbose()) {
+        static int shown;
+        if (shown++ < 6) {
+            recomp_log("  [GPU] prim %u, %u indices, pos attr:"
+                            " off 0x%08X type %u size %u stride %u\n",
+                    s_gpu.prim, s_gpu.idx_count, s_gpu.attr[0].offset,
+                    s_gpu.attr[0].type, s_gpu.attr[0].size, s_gpu.attr[0].stride);
+            /* The texture stage, for either kind of batch. This used to print
+             * only for inline batches, which meant a title drawing through
+             * vertex arrays -- Half-Life 2's menu, for one -- showed no
+             * texture state at all, and the reason a quad sampled flat was
+             * invisible. */
+            recomp_log("  [GPU]   tex: off 0x%08X %ux%u pitch %u"
+                            " colour 0x%02X swizzled %d valid %d\n",
+                    s_gpu.tex.offset, s_gpu.tex.width, s_gpu.tex.height,
+                    s_gpu.tex.pitch, s_gpu.tex.color,
+                    d3d8_format_is_swizzled(s_gpu.tex.color), s_gpu.tex.valid);
+            {
+                uint32_t k;
+                for (k = 0; k < s_gpu.idx_count && k < 3; k++) {
+                    float t[2];
+                    if (fetch_texcoord(s_gpu.idx[k], t))
+                        recomp_log("  [GPU]   uv[%u] = %.3f %.3f\n",
+                                k, t[0], t[1]);
+                }
+            }
+            /* An inline batch has no guest buffer to go and look at -- the
+             * vertices are the payload -- so print the payload too. */
+            if (s_gpu.inline_active) {
+                uint32_t k;
+                recomp_log("  [GPU]   inline %u dwords:", s_gpu.inline_count);
+                for (k = 0; k < s_gpu.inline_count && k < 16; k++)
+                    recomp_log(" %08X", s_gpu.inline_buf[k]);
+                recomp_log("\n");
+                for (k = 0; k < s_gpu.idx_count && k < 4; k++) {
+                    float t[2];
+                    if (fetch_texcoord(s_gpu.idx[k], t))
+                        recomp_log("  [GPU]   uv[%u] = %.3f %.3f\n",
+                                k, t[0], t[1]);
+                }
+                recomp_log("  [GPU]   tex: off 0x%08X %ux%u pitch %u"
+                                " colour 0x%02X valid %d\n",
+                        s_gpu.tex.offset, s_gpu.tex.width, s_gpu.tex.height,
+                        s_gpu.tex.pitch, s_gpu.tex.color, s_gpu.tex.valid);
+            }
+            {
+                /* Every attribute the batch has, not just position. If the
+                 * other streams carry data and position does not, the problem
+                 * is one buffer rather than the whole vertex path. */
+                const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
+                uint32_t a, k;
+                for (a = 0; a < NV_VERTEX_ATTRS; a++) {
+                    const VertexAttr *at = &s_gpu.attr[a];
+                    uint32_t nz = 0;
+                    if (!at->offset || !at->size)
+                        continue;
+                    for (k = 0; k < 64; k++)
+                        if (mem[at->offset + k]) nz++;
+                    recomp_log("  [GPU]   attr%-2u off 0x%08X type %u"
+                                    " size %u stride %-3u  %u/64 bytes set\n",
+                            a, at->offset, at->type, at->size, at->stride, nz);
+                }
+            }
+            {
+                /* Raw bytes at the array, in case the values read as zero:
+                 * that looks the same whether the offset is wrong or the
+                 * buffer genuinely has not been filled yet. */
+                const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
+                uint32_t k;
+                recomp_log("  [GPU]   bytes @0x%08X:", s_gpu.attr[0].offset);
+                for (k = 0; k < 32; k++)
+                    recomp_log(" %02X", mem[s_gpu.attr[0].offset + k]);
+                recomp_log("\n");
+                recomp_log("  [GPU]   indices:");
+                for (k = 0; k < s_gpu.idx_count && k < 8; k++)
+                    recomp_log(" %u", s_gpu.idx[k]);
+                recomp_log("\n");
+            }
+            for (i = 0; i < s_gpu.idx_count && i < 3; i++) {
+                if (fetch_attr(&s_gpu.attr[0], s_gpu.idx[i], v))
+                    recomp_log("  [GPU]   v[%u] = %.3f %.3f %.3f %.3f\n",
+                            s_gpu.idx[i], v[0], v[1], v[2], v[3]);
+            }
+        }
+    }
+}
+
+/* Draw the vertices the title wrote straight into the pushbuffer.
+ *
+ * INLINE_ARRAY carries no offsets and no indices: the dwords between BEGIN and
+ * END *are* the vertex buffer, packed in attribute order using the same
+ * SET_VERTEX_DATA_ARRAY_FORMAT registers an ordinary array would use. So the
+ * whole batch is describable as a vertex array whose base happens to be that
+ * payload, which means synthesising the layout and handing it to the existing
+ * path -- rather than a second copy of the topology and rasterisation code.
+ *
+ * The title's own attribute table is saved and put back: these offsets and
+ * strides are ours, and it has not stopped using its.
+ *
+ * ponytail: each attribute is padded to a whole dword. That is exact for the
+ * float and D3DCOLOR formats every inline batch actually uses; a packed
+ * sub-dword attribute would need the unpadded layout.
+ */
+void draw_inline_array(void)
+{
+    VertexAttr saved[NV_VERTEX_ATTRS];
+    uint32_t off = 0, a, i, vsize, count;
+
+    memcpy(saved, s_gpu.attr, sizeof saved);
+
+    for (a = 0; a < NV_VERTEX_ATTRS; a++) {
+        uint32_t bytes;
+        if (!s_gpu.attr[a].size)
+            continue;
+        switch (s_gpu.attr[a].type) {
+        case 0:  bytes = 4;                        break;  /* D3DCOLOR   */
+        case 2:  bytes = 4 * s_gpu.attr[a].size;   break;  /* float      */
+        case 4:  bytes = s_gpu.attr[a].size;       break;  /* ubyte norm */
+        default: bytes = 4 * s_gpu.attr[a].size;   break;
+        }
+        s_gpu.attr[a].offset = off;
+        off += (bytes + 3u) & ~3u;
+    }
+    vsize = off;
+    if (!vsize)
+        goto out;
+
+    count = (s_gpu.inline_count * 4) / vsize;
+    if (count < 3 || count > NV_MAX_INDICES)
+        goto out;
+    for (a = 0; a < NV_VERTEX_ATTRS; a++)
+        if (s_gpu.attr[a].size)
+            s_gpu.attr[a].stride = vsize;
+
+    for (i = 0; i < count; i++)
+        s_gpu.idx[i] = (uint16_t)i;
+    s_gpu.idx_count = count;
+
+    s_gpu.inline_active = 1;
+    draw_primitive();
+    s_gpu.inline_active = 0;
+
+out:
+    memcpy(s_gpu.attr, saved, sizeof saved);
+    s_gpu.idx_count = 0;
+}

@@ -2,7 +2,7 @@
 optimised, NDEBUG, with the warnings CI counts, driven by test_main.c. And,
 by text, the shader's step it mirrors, on both of the vertex shader's paths
 (src/nv2a_gl/nv2a_vsh.c), and Display's rows with the HUD submenu
-among them (src/nv2a_gl/nv2a_gl.c): that the renderer then draws the HUD at
+among them (src/nv2a_gl/nv2a_window.c): that the renderer then draws the HUD at
 its size needs the game, the test build's HUD steps.
 Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
@@ -29,7 +29,7 @@ if steps != 2:
 if vsh.count("uniform vec3 hudSize;") != 1:
     sys.exit("hud_scale: nv2a_vsh.c doesn't declare hudSize once")
 
-# Display's rows (nv2a_gl.c, sdl_menu_display), by text: Fullscreen,
+# Display's rows (nv2a_window.c, sdl_menu_display), by text: Fullscreen,
 # Resolution, Aspect ratio, then the HUD submenu, added in that order
 # (spriteice: "Render scale up", HUD scaling "as it's own submenu under
 # aspect ratio", and its name, "HUD"; Render scale became Resolution,
@@ -43,11 +43,12 @@ if vsh.count("uniform vec3 hudSize;") != 1:
 # Default in Xbox and Match screen in the others (spriteice, 01:29 UTC on
 # 2026-11-21, and 2026-11-23).
 gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
-start = gl.find("static void sdl_menu_display(void)\n{")
+window = (root / "src/nv2a_gl/nv2a_window.c").read_text(encoding="utf-8")
+start = window.find("void sdl_menu_display(void)\n{")
 if start < 0:
-    sys.exit("hud_scale: no sdl_menu_display in nv2a_gl.c")
-display = gl[start:gl.index("\n}\n", start)]
-group = re.search(r'#define SDL_HUD_GROUP "([^"]+)"', gl)
+    sys.exit("hud_scale: no sdl_menu_display in nv2a_window.c")
+display = window[start:window.index("\n}\n", start)]
+group = re.search(r'#define SDL_HUD_GROUP "([^"]+)"', window)
 if not group or group.group(1) != "HUD":
     sys.exit(f"hud_scale: the submenu is {group and group.group(1)!r}")
 draw = (root / "port/draw_distance.c").read_text(encoding="utf-8")
@@ -100,11 +101,14 @@ for label, want in wants.items():
             sys.exit(f"hud_scale: {label}'s row has no {w}")
 if ".last" in rows["SDL_HUD_GROUP"]:
     sys.exit("hud_scale: HUD is at Display's foot")
-# kept as hudscale= and hudoff=, and read back from them
-for w in ('sdl_cfg_put("hudscale", key)', 'nv_window_pref_num("hudscale", &v)',
-          'sdl_cfg_set("hudoff", g_hud_off)', 'nv_window_pref_num("hudoff", &v)'):
-    if w not in gl:
-        sys.exit(f"hud_scale: no {w} in nv2a_gl.c")
+# kept as hudscale= and hudoff= (nv2a_window.c), and read back from them
+# (nv2a_gl.c)
+for w, text, name in (('sdl_cfg_put("hudscale", key)', window, "nv2a_window.c"),
+                      ('nv_window_pref_num("hudscale", &v)', gl, "nv2a_gl.c"),
+                      ('sdl_cfg_set("hudoff", g_hud_off)', window, "nv2a_window.c"),
+                      ('nv_window_pref_num("hudoff", &v)', gl, "nv2a_gl.c")):
+    if w not in text:
+        sys.exit(f"hud_scale: no {w} in {name}")
 
 with tempfile.TemporaryDirectory(prefix="hud_scale-") as directory:
     exe = str(pathlib.Path(directory) / "hud_scale.exe")

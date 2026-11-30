@@ -1,5 +1,6 @@
 """
-Run kernel bridge bodies, compiled verbatim from kernel_bridge.c.
+Run kernel bridge bodies, compiled verbatim from the kernel files that hold
+them: kernel_handle.c, kernel_memory.c and kernel_thread.c.
 
 Run: python3 -m pytest tools/kernel_audit/test_bridge_bodies.py
 
@@ -25,10 +26,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from tools.recomp import c_fixture  # noqa: E402
 
-BRIDGE_C = os.path.join(os.path.dirname(__file__), "..", "..",
-                        "src", "kernel", "kernel_bridge.c")
-BRIDGE_H = os.path.join(os.path.dirname(__file__), "..", "..",
-                        "src", "kernel", "kernel_bridge.h")
+KERNEL = os.path.join(os.path.dirname(__file__), "..", "..", "src", "kernel")
+HANDLE_C = os.path.join(KERNEL, "kernel_handle.c")
+MEMORY_C = os.path.join(KERNEL, "kernel_memory.c")
+THREAD_C = os.path.join(KERNEL, "kernel_thread.c")
+BRIDGE_H = os.path.join(KERNEL, "kernel_bridge.h")
 # The log the bridges write to, and the folder its header is in.
 SRC = os.path.join(os.path.dirname(__file__), "..", "..", "src")
 RECOMP_LOG_C = os.path.join(SRC, "platform", "recomp_log.c")
@@ -77,14 +79,19 @@ _FAILURES = {
 }
 
 
-def _cut(src, pattern, flags=re.M):
-    m = re.search(pattern, src, flags)
-    assert m, f"could not locate {pattern!r} in kernel_bridge.c"
+def _read(path):
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
+def _cut(path, pattern, flags=re.M):
+    m = re.search(pattern, _read(path), flags)
+    assert m, f"could not locate {pattern!r} in {os.path.basename(path)}"
     return m.group(0)
 
 
-def _function(src, name):
-    return _cut(src, r"^static \w+ %s\([^)]*\)\n\{.*?\n\}\n" % name,
+def _function(path, name):
+    return _cut(path, r"^(?:static )?\w+ %s\([^)]*\)\n\{.*?\n\}\n" % name,
                 re.M | re.S)
 
 
@@ -92,17 +99,13 @@ def test_protect_and_boost_bridges(tmp_path):
     cc = c_fixture.compiler()
     if not cc:
         pytest.skip("C compiler unavailable")
-    with open(BRIDGE_C, encoding="utf-8", errors="replace") as fh:
-        src = fh.read()
-    with open(BRIDGE_H, encoding="utf-8", errors="replace") as fh:
-        shared = fh.read()
     source = "\n".join([
         _PRELUDE,
-        _cut(shared, r"^#define BRIDGE_MEM32\(.*$"),
-        _cut(shared, r"^#define STACK_ARG\(.*$"),
-        _function(src, "bridge_out_ok"),
-        _function(src, "bridge_NtProtectVirtualMemory"),
-        _function(src, "bridge_KeSetDisableBoostThread"),
+        _cut(BRIDGE_H, r"^#define BRIDGE_MEM32\(.*$"),
+        _cut(BRIDGE_H, r"^#define STACK_ARG\(.*$"),
+        _function(HANDLE_C, "bridge_out_ok"),
+        _function(MEMORY_C, "bridge_NtProtectVirtualMemory"),
+        _function(THREAD_C, "bridge_KeSetDisableBoostThread"),
         _MAIN,
     ])
     c, exe = tmp_path / "bridges.c", tmp_path / "bridges.exe"

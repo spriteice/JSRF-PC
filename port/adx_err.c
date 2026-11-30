@@ -38,7 +38,7 @@ extern uint32_t GetCurrentThreadId(void);
 #else
 #include <windows.h>
 #endif
-/* kernel_bridge.c: fn is called on each hand-over of the guest lock, on the
+/* kernel_sched.c: fn is called on each hand-over of the guest lock, on the
  * thread that took it, with its id and its guest priority. */
 extern void xbox_guest_lock_on_handover(void (*fn)(unsigned long tid, int prio));
 

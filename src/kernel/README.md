@@ -13,7 +13,8 @@ Does on the host what the console's kernel does for the game, for each of
 the kernel's exports the game imports: memory, files, threads,
 synchronisation, timers, interrupts and DPCs, crypto, and the hardware
 abstraction layer. The game reaches each through its kernel thunk table,
-which `kernel_bridge.c` routes to the export's `bridge_*` function. This
+which `kernel_bridge.c` routes to the export's `bridge_*` function, in the
+file of its subsystem. This
 library also takes the game's loads and stores to the devices' registers
 (`kernel_mmio.c`), and runs the NV2A's interrupts and its pushbuffer.
 
@@ -25,10 +26,16 @@ Linux, src/platform's `win32_compat.c` gives the same calls on POSIX.
 | File | Purpose |
 |------|---------|
 | `kernel.h` | The public header: types, constants and prototypes |
-| `kernel_bridge.c` | The bridge: each ordinal's `bridge_*` function, the game's thunk table routed to them, the kernel data exports, and indirect calls resolved |
-| `kernel_bridge.h` | What kernel_bridge.c shares with the files split out of it |
+| `kernel_bridge.c` | The bridge: the game's thunk table routed to each ordinal's `bridge_*` function, the kernel data exports, the crypto exports' bridges, the devices' periodic work, and indirect calls resolved |
+| `kernel_bridge.h` | What the kernel files share: the guest's registers as a bridge sees them, then a block for each file, its bridges among them |
+| `kernel_sched.c` | The guest lock, its hand-overs and reports, the guest's critical sections, the wait log, what each guest thread is doing, and the freeze watch |
+| `kernel_handle.c` | The guest's handles, and the check a bridge makes before it writes through a pointer the title chose |
 | `kernel_init.c` | The kernel layer's start and end (`xbox_kernel_init`, `xbox_kernel_shutdown`), and its log (`xbox_log`) |
 | `xbox_memory_layout.h`, `.c` | The guest's address space: the XBE's sections at their addresses, RAM's mirrors, the stack, and the guest's registers |
+| `xbox_contig.c` | The allocator over the contiguous window |
+| `nv2a_device.c` | The NV2A's side of the address space: the kick, the register queue, the fence and counter mirrors, and the acknowledgement thread |
+| `recomp_abi.c` | The recompiled code's ABI check, and the native half of the guest's setjmp and longjmp |
+| `xbox_memory_units.h` | What `xbox_memory_layout.c` and the three files split from it share |
 | `xbox_heap.c` | The guest heap, behind the kernel's memory calls and the runtime's own stacks |
 | `kernel_memory.c` | Memory: MmQueryStatistics, NtFreeVirtualMemory, NtQueryVirtualMemory, page protection |
 | `kernel_file.c` | File I/O: NtCreateFile, NtReadFile, and the rest |
@@ -48,6 +55,9 @@ Linux, src/platform's `win32_compat.c` gives the same calls on POSIX.
 | `kernel_mmio.c` | The devices' registers: each guest load and store in their range, sent to the device that owns it by address |
 | `nv2a_intr.c` | The NV2A's interrupt registers, the display's vertical blank, and the GPU's software methods |
 | `nv2a_pb_scan.c`, `nv2a_pb_exec.c` | The game's NV2A pushbuffer: a read-only survey of it, and the part of it that decides the surface drawn into and clears it |
+| `nv2a_pb_raster.c` | The pushbuffer's software rasteriser |
+| `nv2a_pb_fence.c` | The GPU's semaphores, and the fences the title waits on |
+| `nv2a_pb_units.h` | What `nv2a_pb_exec.c` and the two files split from it share |
 | `icall_feedback.c`, `recomp_icall_feedback.h` | The indirect-call targets the game reaches, kept for the next run of the pipeline |
 | `recomp_trace.c` | Function tracing, for the recompiler's `--trace-functions` (a diagnosis only: project-rules.md, Never do) |
 
@@ -243,7 +253,7 @@ Always on, once a minute from the report thread, three `[MEM]` lines: the
 heap's bytes by call (the pool, virtual memory, system memory and the rest),
 each live now and at its peak, with its live blocks (`xbox_heap.c`); the
 contiguous window's live bytes, peak, blocks and how far into the window
-anything has gone (`xbox_memory_layout.c`); and each guest thread's deepest
+anything has gone (`xbox_contig.c`); and each guest thread's deepest
 stack at a kernel call, of its stack's size: the main thread's 8 MB, a
 spawned thread's own, or the 256 KB worker slice the kernel timer thread
 (for its life) and the OHCI controller's thread (for each interrupt) run the

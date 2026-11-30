@@ -1,7 +1,7 @@
-/* What the parts of src/nv2a_gl/nv2a_gl.c that run.py cuts out need around
- * them: the renderer's counters, the window, the input latency log, the box
- * and the shader cache, as stand-ins. The backend and the clock are in
- * test_main.c, after the cut code. */
+/* What the parts of src/nv2a_gl/nv2a_gl.c and nv2a_present.c that run.py
+ * cuts out need around them: the renderer's counters, the window, the input
+ * latency log, the box and the shader cache, as stand-ins. The backend and
+ * the clock are in test_main.c, after the cut code. */
 #include <stdint.h>
 #include <stdio.h>
 #include "platform/recomp_log.h"

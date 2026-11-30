@@ -1,11 +1,12 @@
 """Compile the Developer menu's start-up and restart steps, and drive them without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_gl.c,
-unchanged. nv2a_gl.c doesn't link on its own.
+Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c,
+unchanged. nv2a_settings.c doesn't link on its own: the renderer's header
+it takes needs SDL's and GL's.
 
 Takes port/developer.c as it is, and the settings file code from
-src/nv2a_gl/nv2a_gl.c verbatim, as tests/freecam does. Each case gets its own
-folder with a settings file, passed as JSRF_SETTINGS_FILE, and developer.cfg
+src/nv2a_gl/nv2a_settings.c verbatim, as tests/freecam does. Each case gets
+its own folder with a settings file, passed as JSRF_SETTINGS_FILE, and developer.cfg
 beside it, and its own run, with its output going to a log file as the
 launchers' does. Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
@@ -19,9 +20,9 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
-settings = gl[gl.index("static void sdl_cfg_path(char *buf, size_t n)"):
-              gl.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
+settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
+settings = settings_c[settings_c.index("void sdl_cfg_path(char *buf, size_t n)"):
+                       settings_c.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 source = """
 #include <stdio.h>
 #include "platform/recomp_log.h"
@@ -114,8 +115,8 @@ cases["pace_display_off"] = (None, "RECOMP_PACE_DISPLAY=0\n", {},
                              else ["started:"],
                              [] if linux else ["PACE_DISPLAY"])
 
-# D3D's wait for the GPU asleep (nv2a_pb_exec.c) and DXT textures handed
-# over as they are (nv2a_gl.c), both on by default: switches under
+# D3D's wait for the GPU asleep (nv2a_pb_fence.c) and DXT textures handed
+# over as they are (nv2a_tex_cache.c), both on by default: switches under
 # Performance that turn them off, ticked, 0 in developer.cfg
 # (tests/fence_wait and tests/tex_decode test the rest).
 cases["fence_wait_off"] = (None, "RECOMP_FENCE_WAIT=0\n", {},
@@ -180,7 +181,7 @@ with tempfile.TemporaryDirectory(prefix="developer-") as directory:
     exe = str(work / "test.exe")
     menu_exe = str(work / "menu.exe")
     # -Wno-unused-function: the settings code has helpers only the rest of
-    # nv2a_gl.c calls.
+    # the renderer calls.
     command = cc + ["-std=c11", "-Wall", "-Wextra", "-Wno-unused-function", "-DNV2A_GL_USE_SDL=1",
                "-pthread", "-Isrc", "-x", "c", "-", "src/platform/recomp_log.c", "port/developer.c", "-x", "none",
                "port/cpuprof.c", "port/pcores.c", "src/platform/switches.c"]

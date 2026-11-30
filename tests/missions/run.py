@@ -1,8 +1,9 @@
 """Compile Developer > Missions (port/missions.c, port/missions_menu.c), and
 drive it without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_gl.c, unchanged,
-as tests/developer does (nv2a_gl.c doesn't link on its own): developer.cfg
+Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c,
+unchanged, as tests/developer does (nv2a_settings.c doesn't link on its
+own, as the renderer's header it takes needs SDL's and GL's): developer.cfg
 and start-states.txt are read beside the case's settings file.
 
 Takes port/missions.c as it is and runs it on made-up guest memory, one case
@@ -89,9 +90,9 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-gl = (root / "src/nv2a_gl/nv2a_gl.c").read_text(encoding="utf-8")
-settings = gl[gl.index("static void sdl_cfg_path(char *buf, size_t n)"):
-              gl.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
+settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
+settings = settings_c[settings_c.index("void sdl_cfg_path(char *buf, size_t n)"):
+                       settings_c.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 preamble = """
 #include <stdio.h>
 #include "platform/recomp_log.h"
@@ -453,7 +454,7 @@ with tempfile.TemporaryDirectory(prefix="missions-") as directory:
     exe = str(work / "test.exe")
     menu_exe = str(work / "menu.exe")
     # -Wno-unused-function: the settings code has helpers only the rest of
-    # nv2a_gl.c calls.
+    # the renderer calls.
     flags = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-DNV2A_GL_USE_SDL=1",
                   "-pthread", "-Iport", "-Isrc", "-Isrc/kernel"]
     # Each program's own file, with the settings code in front, named apart,

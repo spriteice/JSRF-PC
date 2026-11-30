@@ -121,7 +121,7 @@ static int heap_find(uint32_t xbox_va)
  *
  * The guest lock covered this for most callers, as the kernel calls that
  * allocate run under it, but not for all. A new worker allocates its TIB
- * before it takes the guest lock (bridge_thread_main in kernel_bridge.c),
+ * before it takes the guest lock (bridge_thread_main in kernel_thread.c),
  * while the thread that spawned it, holding the lock, allocates the next
  * worker's stack; the timer thread and the USB controller's thread
  * allocate their TIBs with no lock at all. Two allocations at once read the
@@ -896,9 +896,9 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
 
 /* RECOMP_MMTRACE (Developer > Logging): a [MMTRACE] line for each block the
  * heap hands out or takes back, with its call, size, address and the game's
- * code that asked, for row 16's memory manager; kernel_bridge.c writes the
+ * code that asked, for row 16's memory manager; kernel_memory.c writes the
  * contiguous window's the same way. Off, a load and a branch. The time and
- * the caller come from the engine (src/platform/host_info.h, kernel_bridge.c),
+ * the caller come from the engine (src/platform/host_info.h, kernel_sched.c),
  * weakly, so a test of the heap alone links without them. */
 extern double host_info_seconds(void) __attribute__((weak));
 extern uint32_t kernel_guest_caller(void) __attribute__((weak));
@@ -929,7 +929,7 @@ uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
 }
 
 /* Each call's live and peak bytes, and its live blocks, for the minute's
- * [MEM] line (kernel_bridge.c): "pool 123 KB (peak 456) in 7, ..." for each
+ * [MEM] line (kernel_sched.c): "pool 123 KB (peak 456) in 7, ..." for each
  * call that has held any. Read without the heap's lock, as a log line's
  * figures (a moment apart at worst): the report thread that asks must never
  * wait on a thread that has stopped holding it. */
