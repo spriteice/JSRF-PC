@@ -82,9 +82,12 @@ def file_lines(tree, path, cwd):
 
 def changed_lines(base, new, path, cwd):
     """[(line in BASE, text)] taken out of the file and [(line in NEW,
-    text)] put into it, by git's own diff, in order."""
+    text)] put into it, by git's own diff, in order. Its smallest diff:
+    git's quick one, when whole functions leave a file, can show the
+    lines between them as taken out and put back, which a move check
+    would then have to explain."""
     out = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
-               "--diff-algorithm=myers", "-U0", base, new, "--", path], cwd)
+               "--diff-algorithm=minimal", "-U0", base, new, "--", path], cwd)
     gone, came, old_no, new_no = [], [], 0, 0
     for line in out.split("\n"):
         m = HUNK.match(line)

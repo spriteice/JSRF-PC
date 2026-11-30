@@ -355,3 +355,64 @@ def test_a_string_past_ascii_is_read_whole(tmp_path, capsys):
     code, out = run(capsys, old, new)
     assert code == 1, out.out
     assert '+lea <"last \\u2014 %u\\n">(%rip),%rdi' in out.out
+
+
+# helper and counter renamed, and nothing else (the string says "helper").
+A_RENAMED = A_BASE.replace("helper(", "a_helper(").replace("counter", "a_counter")
+
+
+@needs_objdump
+@pytest.mark.parametrize("platform", ["linux", "windows"])
+def test_a_rename_named_is_the_same(tmp_path, capsys, platform):
+    old = build(tmp_path / "old", platform, {"a.c": A_BASE})
+    new = build(tmp_path / "new", platform, {"a.c": A_RENAMED})
+    # Unnamed, the renamed static is a function in one engine only, and
+    # its caller calls something else.
+    code, out = run(capsys, old, new)
+    assert code == 1
+    assert kinds(out.out)["user"] == "anything else"
+    code, out = run(capsys, old, new, "--rename", "helper=a_helper,counter=a_counter")
+    assert code == 0, out.out
+    assert "Renamed, and read by the old name (--rename): 2 names" in out.out
+    assert kinds(out.out) == {}                    # every function the same
+    assert "Symbols changed or in one engine: 0" in out.out
+    # The same from a file, with a comment and either form.
+    names = tmp_path / "renames.txt"
+    names.write_text("# the old name, then the new\nhelper a_helper\ncounter=a_counter\n")
+    code, out = run(capsys, old, new, "--renames", str(names))
+    assert code == 0, out.out
+
+
+@needs_objdump
+def test_a_rename_named_still_shows_a_change(tmp_path, capsys):
+    old = build(tmp_path / "old", "linux", {"a.c": A_BASE})
+    new = build(tmp_path / "new", "linux", {"a.c": A_RENAMED.replace("x * 3 + 1", "x * 3 + 2")})
+    code, out = run(capsys, old, new, "--rename", "helper=a_helper", "counter=a_counter")
+    assert code == 1
+    # helper is inlined into user, where the change shows.
+    assert kinds(out.out)["user"] == "anything else"
+    assert "Symbols changed or in one engine: 0" in out.out
+
+
+@needs_objdump
+def test_a_string_holding_a_renamed_name_isnt_renamed(tmp_path, capsys):
+    # The string says "a_helper" in both engines: renaming it in the new
+    # engine's text only would make a difference that isn't there.
+    base = A_BASE.replace('"helper %d\\n"', '"a_helper %d\\n"')
+    old = build(tmp_path / "old", "linux", {"a.c": base})
+    new = build(tmp_path / "new", "linux", {"a.c": base.replace("helper(", "a_helper(")})
+    code, out = run(capsys, old, new, "--rename", "helper=a_helper")
+    assert code == 0, out.out
+
+
+@pytest.mark.parametrize("args, says", [
+    (["--rename", "helper"], "a rename is OLD=NEW"),
+    (["--rename", "helper=a", "helper=b"], "is in two renames"),
+    (["--rename", "x=a", "y=a"], "is in two renames"),
+])
+def test_a_rename_it_cannot_take(tmp_path, capsys, args, says):
+    (tmp_path / "old").mkdir()
+    (tmp_path / "new").mkdir()
+    code, out = run(capsys, tmp_path / "old", tmp_path / "new", *args)
+    assert code == 2
+    assert says in out.err

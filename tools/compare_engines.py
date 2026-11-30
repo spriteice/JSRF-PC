@@ -1,6 +1,7 @@
 """Whether two builds of the engine differ only as a move makes them.
 
     python3 tools/compare_engines.py OLD NEW [--extern NAME ...] [--objdump PROG]
+                                     [--rename OLD=NEW ...] [--renames FILE]
                                      [--out DIR]
 
 OLD and NEW are two build folders of the engine, from the base tree and
@@ -37,6 +38,15 @@ only in one engine, as a static or a compiler's copy (.constprop, .isra,
 was inlined before; and anything else.
 Data is compared by its symbols only (move_check.py checks the text that
 gives it its values). The sorting names a cause; it doesn't prove one.
+
+A rename that comes with a move, or on its own, is named with --rename
+OLD=NEW (several, or comma-separated) or --renames FILE (a line "OLD NEW"
+or "OLD=NEW" each; # starts a comment): in the new engine each of those
+names, as a symbol and wherever a function's text names it, outside a
+string's text, reads as the old one before anything is compared, so a
+function renamed and nothing else is the same, and its callers too. The
+names are whole symbols: a compiler's copy (name.constprop.0) and
+MinGW's .refptr.name follow their function's.
 
 The exit status is 0 when nothing differs or everything that differs is
 of a move's kinds, 1 when anything else does (listed first), and 2 when
@@ -625,7 +635,7 @@ def callees(lines):
     return found
 
 
-def compare(old_dir, new_dir, externs=(), objdump="objdump"):
+def compare(old_dir, new_dir, externs=(), objdump="objdump", renames=None):
     if shutil.which(objdump) is None:
         raise CompareError("%s isn't there: binutils' objdump is needed" % objdump)
     old, new = read_folder(old_dir), read_folder(new_dir)
@@ -638,7 +648,8 @@ def compare(old_dir, new_dir, externs=(), objdump="objdump"):
     only_old = sorted(k for k in old if k not in new)
     only_new = sorted(k for k in new if k not in old)
     out = {"old": old_dir, "new": new_dir, "same": same, "differ": differ,
-           "only_old": only_old, "only_new": only_new, "externs": sorted(externs)}
+           "only_old": only_old, "only_new": only_new, "externs": sorted(externs),
+           "renames": dict(renames or {})}
     if not differ and not only_old and not only_new:
         return out
     # A library's member that is byte for byte an object beside it is that
@@ -661,12 +672,65 @@ def compare(old_dir, new_dir, externs=(), objdump="objdump"):
                         (key, letter.upper() if s.glob else letter, s.size))
                 for fname, body in disassemble(obj, objdump, tmp).items():
                     funcs[fname.split("#")[0]].append((key, body))
+            if side == "new" and renames:
+                syms, funcs = _renamed(syms, funcs, renames)
             sides[side] = (syms, funcs)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     out["symbols"] = _symbols(sides["old"][0], sides["new"][0])
     out["functions"] = _functions(sides, out["symbols"], set(externs))
     return out
+
+
+STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def _renamed(syms, funcs, renames):
+    """The new engine's symbols and functions with each new name put back
+    to its old one: in their names, and in a function's text outside the
+    text of a string."""
+    pattern = re.compile(r"(?<![\w$])(%s)(?![\w$])"
+                         % "|".join(re.escape(n) for n in sorted(renames.values(),
+                                                                key=len, reverse=True)))
+    back = {new: old for old, new in renames.items()}
+
+    def name(text):
+        return pattern.sub(lambda m: back[m.group(1)], text)
+
+    def line(text):
+        out, at = [], 0
+        for m in STRING.finditer(text):
+            out += [name(text[at:m.start()]), m.group(0)]
+            at = m.end()
+        return "".join(out + [name(text[at:])])
+    new_syms = collections.defaultdict(list)
+    for sym, entries in syms.items():
+        new_syms[name(sym)] += entries
+    new_funcs = collections.defaultdict(list)
+    for fname, copies in funcs.items():
+        new_funcs[name(fname)] += [(key, [line(x) for x in body]) for key, body in copies]
+    return dict(new_syms), new_funcs
+
+
+def read_renames(pairs, files):
+    """{old: new} from --rename's OLD=NEW and --renames' files."""
+    renames = {}
+    items = [p for arg in pairs for p in arg.split(",") if p]
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                text = raw.split("#", 1)[0].strip()
+                if text:
+                    items.append("=".join(text.replace("=", " ").split()))
+    for item in items:
+        old, sep, new = item.partition("=")
+        if not sep or not re.fullmatch(r"[A-Za-z_$][\w$.]*", old) \
+                or not re.fullmatch(r"[A-Za-z_$][\w$.]*", new):
+            raise CompareError("a rename is OLD=NEW, two names: %r" % item)
+        if renames.get(old, new) != new or any(n == new and o != old for o, n in renames.items()):
+            raise CompareError("%s or %s is in two renames" % (old, new))
+        renames[old] = new
+    return renames
 
 
 def _symbols(old, new):
@@ -801,6 +865,9 @@ def report(out, write_dir=None):
                   for k in keys]
     if out["externs"]:
         lines.append("Named as gone extern (--extern): " + ", ".join(out["externs"]))
+    if out["renames"]:
+        lines.append("Renamed, and read by the old name (--rename): %d names"
+                     % len(out["renames"]))
     counts = collections.Counter(k for _n, k, _x, _y, _c in out["functions"])
     lines.append("Symbols changed or in one engine: %d" % len(out["symbols"]))
     lines.append("Functions:")
@@ -857,12 +924,15 @@ def _write(folder, funcs, diff):
 def main(argv):
     parser = argparse.ArgumentParser(
         prog="compare_engines.py",
-        usage="%(prog)s OLD NEW [--extern NAME ...] [--objdump PROG] [--out DIR]",
+        usage="%(prog)s OLD NEW [--extern NAME ...] [--objdump PROG] "
+              "[--rename OLD=NEW ...] [--renames FILE] [--out DIR]",
         description="Whether two builds of the engine differ only as a move makes them.")
     parser.add_argument("old")
     parser.add_argument("new")
     parser.add_argument("--extern", action="extend", nargs="+", default=[])
     parser.add_argument("--objdump", default="objdump")
+    parser.add_argument("--rename", action="extend", nargs="+", default=[])
+    parser.add_argument("--renames", action="append", default=[])
     parser.add_argument("--out")
     try:
         args = parser.parse_args(argv[1:])
@@ -873,7 +943,8 @@ def main(argv):
         for folder in (args.old, args.new):
             if not os.path.isdir(folder):
                 raise CompareError("%s is not a folder" % folder)
-        out = compare(args.old, args.new, externs, args.objdump)
+        renames = read_renames(args.rename, args.renames)
+        out = compare(args.old, args.new, externs, args.objdump, renames)
         text, code = report(out, args.out)
     except CompareError as e:
         print("compare_engines: %s" % e, file=sys.stderr)

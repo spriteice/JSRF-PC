@@ -440,6 +440,34 @@ docs/build-and-test-reference.md (What is kept between builds) says when it
 runs. It needs only Python's standard library, and its test,
 `tools/test_gen_diff.py`, runs on folders it makes up.
 
+## Splitting a file into units as a move: split_units
+
+`tools/split_units.py` splits one C file into units by job, as a pure
+move, from a spec that names the file, each unit and the source lines it
+takes (ranges by line number, or by the name of a function, variable,
+type or define):
+
+```bash
+python3 tools/split_units.py SPEC [--dry] [--root DIR]
+```
+
+It writes the units, a units header that the file and its units share
+(or adds to an existing header, a block per unit), and the file without
+what went, and prints what each unit made shared. Every line is moved as
+it was, with only what a move needs: a function or variable another file
+now uses loses its `static` and is declared in the header; the types,
+defines and inline functions more than one file uses go to the header,
+each with the comment above it; lines inside an `#if` are wrapped in it
+again in their unit; and each unit starts with its head comment and the
+header's `#include`. With `AUTO_DATA`, a static, or a run of defines, that
+one unit alone uses goes with that unit and stays static. It stops, saying
+why, at what it can't split as a move: a line in two units, an item cut
+between two, a range that opens an `#if` it doesn't close, or a shared
+variable whose type has no name. The spec's keys are in the tool's head
+comment. move_check (below) then checks the result. It needs only
+Python's standard library, and its test, `tools/test_split_units.py`,
+splits a made-up file, builds the units and checks them with move_check.
+
 ## Whether moved code arrived as it left: move_check
 
 `tools/move_check.py` checks a change that moves code out of one file or
@@ -510,7 +538,8 @@ at the same path, as docs/build-and-test-reference.md (The same engine)
 builds them:
 
 ```bash
-python3 tools/compare_engines.py OLD NEW [--extern NAME ...] [--objdump PROG] [--out DIR]
+python3 tools/compare_engines.py OLD NEW [--extern NAME ...] [--objdump PROG]
+                                 [--rename OLD=NEW ...] [--renames FILE] [--out DIR]
 ```
 
 OLD and NEW are the two build folders. Every object and static library
@@ -539,7 +568,12 @@ other side, or as a function named with `--extern` (a static the move made
 extern, which move_check lists); and anything else. Every function that
 differs is shown with its diff. The sorting names a cause and doesn't prove
 one, and the comparison shows where the code changed, not what the game
-does. Data is compared by its symbols only. Its exit status is 0 when
+does. Data is compared by its symbols only. A rename is named with
+`--rename OLD=NEW` (several, or comma-separated) or `--renames FILE` (a
+line `OLD NEW` each): in the new engine each of those names reads as the
+old one, as a symbol and wherever a function's text names it, but not in a
+string's text, so a function renamed and nothing else is the same, and so
+are its callers. Its exit status is 0 when
 nothing differs or everything that does is of a move's kinds, 1 when
 anything else does, and 2 when it can't run; `--out` also writes each
 function's text and each diff to a folder. It needs only Python's standard
