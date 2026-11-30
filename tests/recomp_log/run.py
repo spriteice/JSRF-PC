@@ -19,6 +19,9 @@ stderr a file, which is the log this reads afterwards:
   recomp_log_end() before _exit(), with the logger held: every line.
 - limits: RECOMP_LOG_FIRST (3 of 10) and RECOMP_LOG_EVERY (one each 100 ms,
   the next led by how many were held back).
+- report: recomp_log_on_report takes four functions and refuses a fifth;
+  each is called once, before the [LOG] line (recomp_log_report_now, as the
+  log's own thread does every ten seconds).
 - reuse: 40 threads one after another: their rings are given back, so few
   are made.
 - direct: started direct (as RECOMP_LOG_DIRECT starts it), a line is
@@ -177,6 +180,17 @@ with tempfile.TemporaryDirectory(prefix="recomp_log-") as directory:
           f"{len(every)} written, {held} held back, {calls} calls")
     if not sanitizer:
         check("limits: RECOMP_LOG_EVERY, one each 100 ms over 450 ms", 4 <= len(every) <= 6, repr(every))
+
+    # report
+    out, text, _ = run(exe, work, "report")
+    lines = lines_of(text)
+    reporters = [i for i, l in enumerate(lines) if l.startswith("[REPORTER]")]
+    report_line = next((i for i, l in enumerate(lines) if l.startswith("[LOG] the last")), -1)
+    check("report: four functions taken, a fifth refused", "taken 4" in out, out.strip())
+    check("report: each called once, before the [LOG] line",
+          [lines[i] for i in reporters] == ["[REPORTER] a"] + ["[REPORTER] b"] * 3
+          and report_line > max(reporters, default=report_line),
+          repr([lines[i] for i in reporters]) + f", the [LOG] line at {report_line}")
 
     # reuse
     out, text, _ = run(exe, work, "reuse")

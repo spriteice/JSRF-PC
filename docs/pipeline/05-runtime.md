@@ -326,3 +326,17 @@ again.
 `RECOMP_LOG_FIRST(n, ...)` logs at most n lines from its place in the code,
 and `RECOMP_LOG_EVERY(ms, ...)` at most one each ms milliseconds, the next
 after some were held back led by a line saying how many.
+
+The kernel's log limits every place in the code that writes to it, without
+being asked: an ERROR, WARN or INFO line from one place (its format string)
+is written at most ten times in a second of the clock, and the rest are held
+back and counted. The place's next line is led by one saying how many were
+held; every ten seconds, just before its `[LOG]` line, the logger asks for
+what a place that has gone quiet held (`recomp_log_on_report()`), and the
+process's end says the rest. A guest loop around a call that fails can log
+thousands of lines a second from one place, more than a thread's ring holds:
+in two of b3's Ally X plays, a suspend the game tried again each time it
+failed logged about 8,900 lines in under a second, and 6,134 were dropped.
+DEBUG and TRACE
+lines aren't limited, as they are written only when `XBOX_LOG_LEVEL` asks
+for them.

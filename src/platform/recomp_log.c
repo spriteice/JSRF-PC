@@ -58,6 +58,7 @@
 #define END_WAIT_MS 200               /* the longest recomp_log_end waits for the logger */
 #define PUT_WAIT_MS 100               /* and for the threads halfway through a piece, all told */
 #define REPORT_MS   10000             /* the [LOG] line's period */
+#define REPORTERS   4                 /* recomp_log_on_report's functions */
 #define OUT_BYTES   (64u * 1024u)     /* a file's buffer in a drain */
 
 enum { MODE_NOT_STARTED, MODE_RING, MODE_DIRECT, MODE_ENDED };
@@ -115,6 +116,8 @@ static unsigned long long s_write_longest_ns, s_dropped_window;
 static unsigned long long s_dropped_said[RINGS_MAX];
 static int s_wrote_from[RINGS_MAX];
 static long long s_report_at_ms, s_report_from_ms;
+static void (*s_reporters[REPORTERS])(void);
+static int s_reporters_n;
 
 static __thread struct ring *t_ring;
 static __thread int t_busy;           /* in recomp_log already: a signal on top of it writes at once */
@@ -691,6 +694,32 @@ static void report(void)
                    secs, lines, (bytes + 1023) / 1024, threads, took, dropped, wrote);
 }
 
+int recomp_log_on_report(void (*fn)(void))
+{
+    int i = __atomic_fetch_add(&s_reporters_n, 1, __ATOMIC_ACQ_REL);
+    if (i >= REPORTERS) {
+        __atomic_fetch_sub(&s_reporters_n, 1, __ATOMIC_ACQ_REL);
+        return 0;
+    }
+    __atomic_store_n(&s_reporters[i], fn, __ATOMIC_RELEASE);
+    return 1;
+}
+
+/* Every ten seconds: what the logs that hold lines back held, then the
+ * [LOG] line, which counts their lines with the rest. */
+static void report_all(void)
+{
+    int n = __atomic_load_n(&s_reporters_n, __ATOMIC_ACQUIRE), i;
+    for (i = 0; i < n && i < REPORTERS; i++) {
+        void (*fn)(void) = __atomic_load_n(&s_reporters[i], __ATOMIC_ACQUIRE);
+        if (fn)
+            fn();
+    }
+    report();
+}
+
+void recomp_log_report_now(void) { report_all(); }
+
 #if defined(_WIN32)
 static DWORD WINAPI logger_main(void *arg)
 #else
@@ -712,7 +741,7 @@ static void *logger_main(void *arg)
         }
         if (now_ms() >= s_report_at_ms) {
             s_report_at_ms += REPORT_MS;
-            report();
+            report_all();
         }
     }
     return 0;

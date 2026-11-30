@@ -11,6 +11,7 @@
  *   test exit                the game's exit, the logger held: the atexit handler
  *   test exit_now            recomp_log_end then _exit, as the engine's _exit() calls do
  *   test limits              RECOMP_LOG_FIRST and RECOMP_LOG_EVERY
+ *   test report              recomp_log_on_report's functions, called before the [LOG] line
  *   test reuse               40 threads one after another: their rings given back
  *   test direct <log>        started direct (RECOMP_LOG_DIRECT's): each line in <log> at once
  *   test bytes start|plain <file>  the same pieces through the rings, or written at once
@@ -292,6 +293,26 @@ static int limits(void)
     return 0;
 }
 
+/* ---- recomp_log_on_report --------------------------------------------------- */
+
+static void reporter_a(void) { recomp_log("[REPORTER] a\n"); }
+static void reporter_b(void) { recomp_log("[REPORTER] b\n"); }
+
+static int report_case(void)
+{
+    int i, taken = 0;
+    recomp_log_start(0);
+    taken += recomp_log_on_report(reporter_a);
+    for (i = 0; i < 4; i++)
+        taken += recomp_log_on_report(reporter_b);   /* three more fit; the last doesn't */
+    recomp_log("[REPORT] a line, so there is a [LOG] line\n");
+    recomp_log_sync();                               /* written, so the [LOG] line counts it */
+    recomp_log_report_now();                         /* as the log's own thread does each ten seconds */
+    recomp_log_sync();
+    printf("taken %d\n", taken);
+    return 0;
+}
+
 /* ---- a thread that ends gives its ring back -------------------------------- */
 
 THREAD_FN(one_line)
@@ -363,6 +384,7 @@ int main(int argc, char **argv)
     if (!strcmp(c, "exit")) return exit_case(0);
     if (!strcmp(c, "exit_now")) return exit_case(1);
     if (!strcmp(c, "limits")) return limits();
+    if (!strcmp(c, "report")) return report_case();
     if (!strcmp(c, "reuse")) return reuse();
     if (!strcmp(c, "direct") && argc == 3) return direct_case(argv[2]);
     if (!strcmp(c, "bytes") && argc == 4) return bytes(!strcmp(argv[2], "start"), argv[3]);

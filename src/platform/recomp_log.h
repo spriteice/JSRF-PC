@@ -88,12 +88,23 @@ void recomp_log_end(void);
 /* RECOMP_LOG_EVERY's clock: 1 when a line from its place may go now. */
 int recomp_log_due(long long *next, unsigned *held, int ms);
 
+/* A function the log's own thread calls every ten seconds, just before its
+ * [LOG] line, on that thread: for a log that holds lines back, xbox_log's
+ * limit (src/kernel/kernel_init.c), to say what it held from a place that
+ * has gone quiet. At most four; 0 when they are taken. Not called before
+ * recomp_log_start(), nor in a program that never calls it. */
+int recomp_log_on_report(void (*fn)(void));
+
 /* For the tests (tests/recomp_log): hold stops the logger draining, so a
  * ring can be filled; the counts are the pieces dropped from full rings and
  * the rings made, all run. */
 void recomp_log_hold(int on);
 unsigned long long recomp_log_dropped(void);
 int recomp_log_rings(void);
+/* For the tests too: what the log's own thread does every ten seconds, at
+ * once, on the calling thread: the recomp_log_on_report functions, then the
+ * [LOG] line. */
+void recomp_log_report_now(void);
 
 #ifdef __cplusplus
 }
