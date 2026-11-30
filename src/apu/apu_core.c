@@ -187,8 +187,15 @@ void mcpx_apu_debug_print(const char *prefix)
     extern unsigned long g_apu_voices_seen, g_apu_stream_voices, g_apu_voices_paused;
     MCPXAPUState *d = g_apu_state;
     char watchdog[48];
-    int peak = 0;
+    int peak = 0, xcnt;
+    uint32_t fectl, mode;
     if (!d) { recomp_log("%sno APU\n", prefix); return; }
+    /* The front end's mode is a field, not flags: TRAPPED (0xE0) holds
+     * HALTED's bit (0x80). And a trapped front end leaves the pipeline
+     * running, as the frame loop below runs it. */
+    xcnt = (int)GET_MASK(qatomic_read(&d->regs[NV_PAPU_SECTL]), NV_PAPU_SECTL_XCNTMODE);
+    fectl = qatomic_read(&d->regs[NV_PAPU_FECTL]);
+    mode = fectl & NV_PAPU_FECTL_FEMETHMODE;
     if (music_watchdog_peak(&peak)) snprintf(watchdog, sizeof watchdog, "at most %d", peak);
     else snprintf(watchdog, sizeof watchdog, "not run");
     recomp_log(
@@ -203,17 +210,12 @@ void mcpx_apu_debug_print(const char *prefix)
             (unsigned)qatomic_read(&d->regs[NV_PAPU_SECTL]),
             (unsigned)GET_MASK(qatomic_read(&d->regs[NV_PAPU_SECTL]),
                                NV_PAPU_SECTL_XCNTMODE),
-            (unsigned)qatomic_read(&d->regs[NV_PAPU_FECTL]),
-            (qatomic_read(&d->regs[NV_PAPU_FECTL])
-             & NV_PAPU_FECTL_FEMETHMODE_TRAPPED) ? " TRAPPED" : "",
-            (qatomic_read(&d->regs[NV_PAPU_FECTL])
-             & NV_PAPU_FECTL_FEMETHMODE_HALTED) ? " HALTED" : "",
-            ((GET_MASK(qatomic_read(&d->regs[NV_PAPU_SECTL]),
-                       NV_PAPU_SECTL_XCNTMODE) != NV_PAPU_SECTL_XCNTMODE_OFF)
-             && !(qatomic_read(&d->regs[NV_PAPU_FECTL])
-                  & NV_PAPU_FECTL_FEMETHMODE_TRAPPED)
-             && !(qatomic_read(&d->regs[NV_PAPU_FECTL])
-                  & NV_PAPU_FECTL_FEMETHMODE_HALTED)) ? "RUNNING" : "STOPPED",
+            (unsigned)fectl,
+            mode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED ? " TRAPPED" : "",
+            mode == NV_PAPU_FECTL_FEMETHMODE_HALTED ? " HALTED" : "",
+            (xcnt != NV_PAPU_SECTL_XCNTMODE_OFF
+             && (mode == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING
+                 || mode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED)) ? "RUNNING" : "STOPPED",
             (unsigned)qatomic_read(&d->regs[NV_PAPU_IEN]),
             (unsigned)qatomic_read(&d->regs[NV_PAPU_ISTS]),
             g_apu_notifies, g_apu_voice_offs, watchdog,
@@ -747,12 +749,12 @@ static void *mcpx_apu_frame_thread(void *arg)
     MCPXAPUState *d = MCPX_APU_DEVICE(arg);
     /* RECOMP_APU_STATS: what the loop did each second -- frames through
      * the whole pipeline, and frames where the APU was not running (counter
-     * mode off, front end trapped or halted), which re-send the previous
-     * output (see the lightweight branch). */
+     * mode off, front end halted), which re-send the previous output (see
+     * the lightweight branch). A trapped front end runs the pipeline. */
     int st_on = sw_given(SW_RECOMP_APU_STATS);
-    int64_t st_last = 0; int st_full = 0, st_off = 0, st_trap = 0, st_halt = 0,
+    int64_t st_last = 0; int st_full = 0, st_off = 0, st_halt = 0,
             st_run = 0, st_longest = 0;
-    int64_t st_trap_us = 0, st_halt_us = 0, st_run_us = 0, st_longest_us = 0;
+    int64_t st_halt_us = 0, st_run_us = 0, st_longest_us = 0;
     int st_ran_trapped = 0;
     /* The gaps between voice processor frames (row 12b's G8 and check 11):
      * from one se_frame to the next, the longest in the second and how many
@@ -809,8 +811,7 @@ static void *mcpx_apu_frame_thread(void *arg)
                 st_gap_was_idle = 1;
                 if (st_on) {
                     int64_t w = qemu_clock_get_us(QEMU_CLOCK_REALTIME) - t0;
-                    if (mode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED) st_trap_us += w;
-                    else st_halt_us += w;
+                    st_halt_us += w;
                     st_run_us += w;
                     if (st_run_us > st_longest_us) st_longest_us = st_run_us;
                 }
@@ -839,18 +840,17 @@ static void *mcpx_apu_frame_thread(void *arg)
             if (apu_active) { st_full++; st_run = 0; }
             else {
                 if (xcntmode == NV_PAPU_SECTL_XCNTMODE_OFF) st_off++;
-                else if (femode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED) st_trap++;
                 else st_halt++;
                 if (++st_run > st_longest) st_longest = st_run;
             }
             if (!st_last) st_last = now;
             if (now - st_last >= 1000) {
                 recomp_log("[APU] loop: %d full (%d of them trapped), %d re-sent (off %d, "
-                        "trapped %d, halted %d; longest %d frames); waited out traps %.1f ms, "
-                        "halts %.1f ms (longest %.1f ms); %d throttle resets losing %.1f ms; "
+                        "halted %d; longest %d frames); waited out halts %.1f ms "
+                        "(longest %.1f ms); %d throttle resets losing %.1f ms; "
                         "ring %d frames\n",
-                        st_full, st_ran_trapped, st_off + st_trap + st_halt, st_off, st_trap,
-                        st_halt, st_longest, st_trap_us / 1000.0, st_halt_us / 1000.0,
+                        st_full, st_ran_trapped, st_off + st_halt, st_off,
+                        st_halt, st_longest, st_halt_us / 1000.0,
                         st_longest_us / 1000.0, g_apu_throttle_resets,
                         g_apu_throttle_lost_us / 1000.0, xa2_ring_level());
                 recomp_log("[APU] gaps between voice processor frames: the longest "
@@ -860,8 +860,8 @@ static void *mcpx_apu_frame_thread(void *arg)
                         st_gap_idle_longest_us / 1000.0);
                 st_gap_longest_us = st_gap_idle_longest_us = 0;
                 st_gap_over = st_gap_idle = 0;
-                st_full = st_off = st_trap = st_halt = st_longest = 0; st_ran_trapped = 0;
-                st_trap_us = st_halt_us = st_longest_us = 0;
+                st_full = st_off = st_halt = st_longest = 0; st_ran_trapped = 0;
+                st_halt_us = st_longest_us = 0;
                 g_apu_throttle_resets = 0; g_apu_throttle_lost_us = 0;
                 st_last = now;
             }

@@ -1,7 +1,8 @@
 /* Run with: python tests/apu_debug_line/run.py
  *
  * The APU's line in the [APU], [LOCK] and [FROZEN] reports, at its longest:
- * every counter at its largest and every flag on, written by
+ * every counter at its largest and every register's bits on (the front end
+ * reads TRAPPED, its longest mode, and the pipeline RUNNING), written by
  * src/apu/apu_core.c's mcpx_apu_debug_print to the log after each prefix
  * given on the command line, which run.py takes from the three reports in
  * src/kernel/kernel_bridge.c. run.py checks each line is there whole. The

@@ -56,7 +56,7 @@ if lines[1] != "no state: no APU":
     ok = False
 for prefix, line in zip(prefixes, lines[2:]):
     whole = (line.startswith(prefix + "SECTL=0xFFFFFFFF(xcnt=")
-             and " TRAPPED HALTED -> pipeline STOPPED; " in line
+             and " TRAPPED -> pipeline RUNNING; " in line
              and f"voices turned off; the music's watchdog at most -32768 in the last 10 s; "
                  f"the title has sent {small} methods ({small} VOICE_ON, {small} VOICE_OFF)" in line
              and line.endswith(want_end))
