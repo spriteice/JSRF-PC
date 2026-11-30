@@ -176,8 +176,7 @@ graphics options. A controller is the recommended way to play.
 
 ## Status
 
-The game can be completed. Please expect minor bugs while the engine is
-still in beta.
+The game can be completed 100%. This has been verified with the main story, all the Golden Rhino's graffiti, every Graffiti Soul, every challenge run, and unlocking every character. Please still expect minor bugs while the engine is still in beta.
 
 - **Works:** The game can be played from start to finish with no major
   issues.
