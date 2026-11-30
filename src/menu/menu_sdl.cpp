@@ -167,7 +167,7 @@ template <int P> static void preset_chosen(void) { preset_pick(P); }
 
 /* Every field, in order: C++11 has no designated initializers. */
 #define FILE_NO_PRESETS XBOX_PRESETS_UNSAID, { 0, 0, 0, 0, 0 }, NULL
-#define FILE_NO_BIND    XBOX_BIND_NONE, NULL, NULL, NULL, 0
+#define FILE_NO_BIND    XBOX_BIND_NONE, NULL, NULL, NULL, 0, NULL   /* takes to ticked */
 /* A preset's row in File > Presets, by its label and question in
  * k_preset_rows and k_preset_asks. */
 #define FILE_PRESET(p, hint) \

@@ -311,6 +311,13 @@ static void switch_pick(int i)    { s_switches ^= 1 << i; s_flips++; }
 static int  asked_state(void)     { return s_asked; }
 static void asked_run(void)       { s_asked = !s_asked; s_asked_runs++; }
 static const char *const k_switches[] = { "First (Restart)", "Second (Restart)", "Third (Restart)" };
+/* And a page of more switches than an int has bits, as Developer's pages may
+ * grow to: each tick asked of ticked() (menu.h), never of state(). */
+#define MANY_TICKS 40
+static unsigned char s_many[MANY_TICKS];
+static int s_many_flips;
+static int  many_ticked(int i)    { return s_many[i]; }
+static void many_pick(int i)      { s_many[i] = !s_many[i]; s_many_flips++; }
 
 /* File > Presets' rows (menu.h): a toggle, a choice with fewer choices on
  * this device than the presets name, a number kept as a fraction, as
@@ -1536,6 +1543,36 @@ int main(void)
             xbox_MenuAdd(&added, 1);
             CHECK(menu_path_run("Audio > Just added") == MENU_PATH_OK && s_skip_runs == skips + 1);
             CHECK(menu_path_run("Audio > Just added > Now") == MENU_PATH_TOO_LONG && s_skip_runs == skips + 1);
+        }
+        {
+            /* A row of 40 ticks, added now: its 40th and its 33rd, past an
+             * int's bits, flipped and set by their labels, through
+             * ticked() and pick(). */
+            static char names[MANY_TICKS][16];
+            static const char *many[MANY_TICKS];
+            XBOX_MENU_ITEM row = {};
+            for (int i = 0; i < MANY_TICKS; i++) {
+                snprintf(names[i], sizeof names[i], "Tick %d", i + 1);
+                many[i] = names[i];
+            }
+            row.menu = XBOX_MENU_DEVELOPER;
+            row.kind = XBOX_ITEM_TOGGLES;
+            row.label = "Many ticks";
+            row.pick = many_pick;
+            row.choices = many;
+            row.nchoices = MANY_TICKS;
+            row.hint = "Has more ticks than an int has bits.";
+            row.ticked = many_ticked;
+            xbox_MenuAdd(&row, 1);
+            CHECK(menu_path_run("Developer > Many ticks > Tick 40") == MENU_PATH_OK && s_many[39]
+                  && s_many_flips == 1);
+            CHECK(menu_path_run("Developer > Many ticks > Tick 40 > On") == MENU_PATH_OK && s_many[39]
+                  && s_many_flips == 1);
+            CHECK(menu_path_run("Developer > Many ticks > Tick 40 > Off") == MENU_PATH_OK && !s_many[39]
+                  && s_many_flips == 2);
+            CHECK(menu_path_run("Developer > Many ticks > Tick 33 > On") == MENU_PATH_OK && s_many[32]
+                  && s_many_flips == 3);
+            CHECK(menu_path_run("Developer > Many ticks > Tick 41") == MENU_PATH_NO_CHOICE && s_many_flips == 3);
         }
         CHECK(strcmp(menu_path_why(MENU_PATH_ASKS), "the row asks first") == 0);
         CHECK(strcmp(menu_path_why(99), "not a result") == 0);

@@ -109,13 +109,16 @@ with tempfile.TemporaryDirectory(prefix="menu-") as tmp:
     # set (the button and the row of too many ticks after it aren't said, but
     # are left alone too, or the test would have failed setting them). And a
     # preset's lines, one a row it changes: a row of ticks' by the ticks'
-    # names, or none. And a bind row with no bind, told as it arrives.
+    # names, or none. And a bind row with no bind, told as it arrives, as is
+    # the row of too many ticks for state()'s int without ticked() (menu.h),
+    # but not the row of 40 that gives it.
     for line in ["Last row: nothing said about presets",
                  "Asks, keeps nothing: asks first, and keeps nothing for a preset",
                  "Left by all: every preset leaves it, so no preset sets it",
                  "[MENU] preset: Scale (Restart) to 1x, from the next start",
                  "[MENU] preset: Cleanup to none\n",
-                 "Broken: a bind row without what it takes, its bind or its text"]:
+                 "Broken: a bind row without what it takes, its bind or its text",
+                 "Too many ticks: 32 ticks, more than state()'s bits, and no ticked()"]:
         if run.stderr.count(line) != 1:
             sys.exit(f"menu: {line!r} is in the log {run.stderr.count(line)} times, not once")
     # Twice each: the filtering at this device's most, 4x, Quality's, and

@@ -60,7 +60,8 @@ typedef enum {
     XBOX_ITEM_NUMBER,       /* value() in a box, with - and + either side: a
                              * step down or up, from min to max; set(v)       */
     XBOX_ITEM_TOGGLES,      /* a submenu of choices[], each ticked while its
-                             * bit in state() is set; pick(i) flips it        */
+                             * bit in state() is set, or while ticked(i) is
+                             * nonzero (below); pick(i) flips it              */
     XBOX_ITEM_GROUP,        /* a submenu of the rows of its menu whose group
                              * is its label (below, group)                    */
     XBOX_ITEM_BIND          /* a control, with text() beside it: the input that
@@ -222,6 +223,11 @@ typedef struct XBOX_MENU_ITEM {
      * (XBOX_PRESETS_LEVELS). A row every preset leaves is
      * XBOX_PRESETS_LEFT instead (docs/menu-format.md, File > Presets). */
     unsigned        leave;
+    /* XBOX_ITEM_TOGGLES, set: whether choice i is ticked, nonzero when it
+     * is, asked in place of state()'s bits, so a row can have more ticks
+     * than an int has bits, as Developer > Logging can (port/developer.c).
+     * File > Presets never sets a row that gives it. */
+    int           (*ticked)(int index);
 } XBOX_MENU_ITEM;
 
 /* Display's submenu, at its foot (nv2a_gl.c adds it): Enhancements, for
@@ -274,7 +280,8 @@ typedef struct XBOX_MENU_ITEM {
 #define MENU_HINT_LONGEST 70
 
 /* The most ticks a row of them (XBOX_ITEM_TOGGLES) can have for File >
- * Presets to set it: a bit of state()'s int each. */
+ * Presets to set it, or at all without ticked(): a bit of state()'s int
+ * each. */
 #define MENU_PRESET_TICKS 31
 
 /* Adds rows to the end of their menus (above any `last` row), or under the

@@ -23,7 +23,6 @@
 #define _POSIX_C_SOURCE 200112L    /* setenv, unsetenv */
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdint.h>
 #include <string.h>
 #include <fcntl.h>
 #if defined(_WIN32)
@@ -136,10 +135,6 @@ static const DevSwitch k_tries[] = {
 #define DEV_TRIES    ((int)(sizeof k_tries / sizeof k_tries[0]) - 1)
 #define DEV_NAMED    (DEV_LOGGING + DEV_ENGINE)     /* the switches whose rows are their names */
 #define DEV_SWITCHES (DEV_NAMED + DEV_PERF + DEV_TRIES)
-/* A page's rows are a TOGGLES row's, a bit of an int each. */
-_Static_assert(DEV_LOGGING <= 31 && DEV_ENGINE <= 31 && DEV_PERF <= 31 && DEV_TRIES <= 31,
-               "a bit of an int for each of a page's rows");
-_Static_assert(DEV_SWITCHES <= 64, "a bit of s_on for each switch");
 
 /* What developer.cfg keeps for a switch ticked: 0 for one set to 0, and 1 for
  * the rest, whose value is 1 or a word. */
@@ -183,8 +178,9 @@ _Static_assert(sizeof k_tries_row / sizeof k_tries_row[0] == DEV_TRIES + 1,
                "a row for each experiment");
 #endif
 
-static uint64_t s_on;   /* a bit for each switch ticked in developer.cfg */
-static uint64_t s_ours; /* ... and for each this run put in the environment */
+/* Each switch ticked in developer.cfg, and each this run put in the
+ * environment: a page has as many rows as it has switches (menu.h, ticked). */
+static unsigned char s_on[DEV_SWITCHES], s_ours[DEV_SWITCHES];
 static int s_log = 1;
 static int s_out = -1, s_err = -1;     /* the log, kept while it is not written to */
 
@@ -234,25 +230,23 @@ static void switch_flip(int i)
 {
     const DevSwitch *sw = dev_switch(i);
     int on = dev_cfg_on(sw->on), bare = !strcmp(sw->on, "1");
-    int ticked;
-    s_on ^= (uint64_t)1 << i;
-    ticked = (int)((s_on >> i) & 1);
+    int ticked = s_on[i] = !s_on[i];
     nv_window_file_set(DEV_FILE, sw->name, ticked ? on : !on);
     fprintf(stderr, "[DEV] %s%s%s %s from the next start\n", sw->name, bare ? "" : "=",
             bare ? "" : sw->on, ticked ? "on" : "off");
 }
-/* A page's ticks, from its first switch's bit. A TOGGLES row's state and pick
- * take no context, so each page has its own pair. */
-static int  page_on(int first, int n) { return (int)((s_on >> first) & ((1u << n) - 1)); }
-static int  logging_on(void)    { return page_on(0, DEV_LOGGING); }
-static void logging_flip(int i) { switch_flip(i); }
-static int  engine_on(void)     { return page_on(DEV_LOGGING, DEV_ENGINE); }
-static void engine_flip(int i)  { switch_flip(DEV_LOGGING + i); }
+/* A page's ticks, one row at a time (menu.h, ticked), from its first
+ * switch's. A TOGGLES row's ticked and pick take no context, so each page has
+ * its own pair. */
+static int  logging_ticked(int i) { return s_on[i]; }
+static void logging_flip(int i)   { switch_flip(i); }
+static int  engine_ticked(int i)  { return s_on[DEV_LOGGING + i]; }
+static void engine_flip(int i)    { switch_flip(DEV_LOGGING + i); }
 /* Performance's rows are ticked while their switches are not. */
-static int  perf_on(void)       { return ~page_on(DEV_NAMED, DEV_PERF) & ((1 << DEV_PERF) - 1); }
-static void perf_flip(int i)    { switch_flip(DEV_NAMED + i); }
-static int  tries_on(void)      { return page_on(DEV_NAMED + DEV_PERF, DEV_TRIES); }
-static void tries_flip(int i)   { switch_flip(DEV_NAMED + DEV_PERF + i); }
+static int  perf_ticked(int i)    { return !s_on[DEV_NAMED + i]; }
+static void perf_flip(int i)      { switch_flip(DEV_NAMED + i); }
+static int  tries_ticked(int i)   { return s_on[DEV_NAMED + DEV_PERF + i]; }
+static void tries_flip(int i)     { switch_flip(DEV_NAMED + DEV_PERF + i); }
 #endif
 #endif
 
@@ -268,10 +262,10 @@ void developer_start(void)
         int on = dev_cfg_on(sw->on);
         /* Ticked when developer.cfg gives it its value on (any but 0, for 1). */
         if ((nv_window_file_get(DEV_FILE, sw->name, !on) != 0) != on) continue;
-        s_on |= (uint64_t)1 << i;
+        s_on[i] = 1;
         if (getenv(sw->name)) continue;
         set_env(sw->name, sw->on);
-        s_ours |= (uint64_t)1 << i;
+        s_ours[i] = 1;
         fprintf(stderr, "[DEV] %s=%s from " DEV_FILE "\n", sw->name, sw->on);
     }
 #if defined(XBOXRECOMP_MENU)
@@ -288,14 +282,14 @@ void developer_start(void)
               .state = log_on, .run = log_flip,
               .hint = "Writes the log to last-run.log, for bug reports." },
             { .menu = XBOX_MENU_DEVELOPER, .kind = XBOX_ITEM_TOGGLES, .label = "Logging",
-              .state = logging_on, .pick = logging_flip, .choices = s_row, .nchoices = DEV_LOGGING,
+              .ticked = logging_ticked, .pick = logging_flip, .choices = s_row, .nchoices = DEV_LOGGING,
               .hint = "Adds the engine's diagnostic lines to the log. Applies on restart." },
             { .menu = XBOX_MENU_DEVELOPER, .kind = XBOX_ITEM_TOGGLES, .label = "Engine switches",
-              .state = engine_on, .pick = engine_flip, .choices = s_row + DEV_LOGGING,
+              .ticked = engine_ticked, .pick = engine_flip, .choices = s_row + DEV_LOGGING,
               .nchoices = DEV_ENGINE,
               .hint = "Turns parts of the engine off, or changes them. Applies on restart." },
             { .menu = XBOX_MENU_DEVELOPER, .kind = XBOX_ITEM_TOGGLES, .label = "Performance",
-              .state = perf_on, .pick = perf_flip, .choices = k_perf_row, .nchoices = DEV_PERF,
+              .ticked = perf_ticked, .pick = perf_flip, .choices = k_perf_row, .nchoices = DEV_PERF,
               .hint = "Tweaks that improve performance. Turn one off only if you have issues." },
             /* Right below Performance (spriteice, 15 November 2026), shown
              * once port/missions_menu.c has put the missions in it. */
@@ -305,7 +299,7 @@ void developer_start(void)
             { .menu = XBOX_MENU_DEVELOPER, .kind = XBOX_ITEM_GROUP, .label = XBOX_GROUP_PLAYBACK,
               .hint = "Records your presses, and plays a recording back." },
             { .menu = XBOX_MENU_DEVELOPER, .kind = XBOX_ITEM_TOGGLES, .label = "Experimental",
-              .state = tries_on, .pick = tries_flip, .choices = k_tries_row,
+              .ticked = tries_ticked, .pick = tries_flip, .choices = k_tries_row,
               .nchoices = DEV_TRIES,
               .hint = "Experimental features go here. No guarantees on functionality." },
         };
@@ -336,7 +330,7 @@ void developer_restart(void)
 #if defined(NV2A_GL_USE_SDL)
     int i;
     for (i = 0; i < DEV_SWITCHES; i++)
-        if (s_ours & ((uint64_t)1 << i)) set_env(dev_switch(i)->name, "");
+        if (s_ours[i]) set_env(dev_switch(i)->name, "");
     log_output(1);
 #endif
 }

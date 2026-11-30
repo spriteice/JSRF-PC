@@ -111,7 +111,7 @@ int main(void)
     XBOX_MENU_ITEM level = { XBOX_MENU_DISPLAY, XBOX_ITEM_CHOICE, "Level", level_state, NULL, level_pick,
                              k_levels, 6, NULL, NULL, NULL, NULL, 0, 0, 0, NULL, 0, NULL,
                              "Sets the level.", XBOX_PRESETS_SET, { 0, 1, 2, 3, 4 }, NULL, NULL, NULL, NULL,
-                             XBOX_BIND_NONE, NULL, NULL, NULL, 0 };
+                             XBOX_BIND_NONE, NULL, NULL, NULL, 0, NULL };
     xbox_MenuAdd(&level, 1);
     xbox_MenuAdd(rows, n);
 

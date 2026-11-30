@@ -236,8 +236,9 @@ with tempfile.TemporaryDirectory(prefix="developer-") as directory:
                 label, _, rows = line[len("[MENU] "):].partition(": ")
                 pages[label] = rows.split(" | ")
             elif line.startswith("[TICKS] "):
+                # A 1 or a 0 for each row, first to last: the row's bit.
                 label, _, bits = line[len("[TICKS] "):].partition(": ")
-                ticks[label] = int(bits)
+                ticks[label] = int(bits[::-1] or "0", 2)
         if run.returncode != 0 or list(pages) != ["Logging", "Engine switches", "Performance",
                                                    "Experimental"]:
             raise SystemExit(f"menu: exit {run.returncode}, pages {list(pages)}\n{run.stderr}")

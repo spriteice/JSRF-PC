@@ -9,9 +9,10 @@
  *
  * Built with the in-game menu too, where xbox_MenuAdd is stood in for: each
  * page of switches is a line in the log, its label then its rows in order,
- * and a line after it with its ticks, a bit for each row; then a line of the
- * menu's own rows, its submenus among them, in order. A row without a hint,
- * or with one too long for the strip (menu.h), stops it there.
+ * and a line after it with its ticks, a 1 or a 0 for each row in order;
+ * then a line of the menu's own rows, its submenus among them, in order. A
+ * row without a hint, or with one too long for the strip (menu.h), stops it
+ * there.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +44,12 @@ void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count)
         fprintf(stderr, "[MENU] %s:", items[i].label);
         for (k = 0; k < items[i].nchoices; k++)
             fprintf(stderr, "%s%s", k ? " | " : " ", items[i].choices[k]);
-        fprintf(stderr, "\n[TICKS] %s: %d\n", items[i].label, items[i].state());
+        /* Each row's tick, asked one at a time (menu.h, ticked), first to
+         * last. */
+        fprintf(stderr, "\n[TICKS] %s: ", items[i].label);
+        for (k = 0; k < items[i].nchoices; k++)
+            fprintf(stderr, "%d", items[i].ticked(k) != 0);
+        fprintf(stderr, "\n");
     }
 }
 #endif
