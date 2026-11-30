@@ -15,6 +15,12 @@ Both checks compile against the headers a generated TU actually includes, and
 the positive sweep is paired with a negative control that feeds the same
 harness the unmangled name and requires it to fail -- a sweep that passes
 against both spellings is testing nothing.
+
+The sweep reads the lifter's own set, so a name dropped from it drops out of
+the sweep too. C_LIBRARY, a list of this test's own, pins the C library
+names a generated chunk can collide with: each must stay in the set. A list,
+not the compiler, is the oracle, as GCC accepts `void isnan(void);` where
+clang rejects it.
 """
 
 import os
@@ -50,6 +56,18 @@ SHARP_PORTABLE = ("isnan", "isinf", "isfinite", "isnormal", "signbit",
 # compile would be asserting a fact about Windows on a machine that is not
 # Windows.
 SHARP_MSVC = ("onexit",)
+
+# The <math.h> and <setjmp.h> names a guest function is most
+# likely to be recovered as, from the headers above: each must be in the
+# lifter's set. The list is the test's own, so that one dropped from the
+# lifter fails here rather than leaving the sweep with it.
+C_LIBRARY = frozenset("""
+sqrt pow exp log log10 sin cos tan asin acos atan atan2 sinh cosh tanh
+ceil floor fabs fmod frexp ldexp modf hypot nextafter copysign round trunc
+rint cbrt log2 log1p expm1 asinh acosh atanh erf erfc lgamma tgamma fmin
+fmax fma fpclassify isfinite isinf isnan isnormal signbit
+setjmp longjmp
+""".split())
 
 
 def _find_cc():
@@ -118,6 +136,16 @@ class ReservedIdentTest(unittest.TestCase):
                     f"`void {name}(void);` compiled clean, so it does not "
                     f"need to be in the reserved set -- or the headers this "
                     f"test includes no longer match a generated TU")
+
+    def test_the_c_library_names_are_reserved(self):
+        """C_LIBRARY, the test's own list, all in the lifter's set."""
+        self.assertEqual(len(C_LIBRARY), 50)
+        missing = sorted(C_LIBRARY - _FUNC_RESERVED_IDENT)
+        self.assertEqual(missing, [],
+                         "C library names the lifter would emit unmangled")
+        for name in sorted(C_LIBRARY):
+            self.assertNotEqual(_func_ident(ADDR, name), name,
+                                f"{name} was not mangled")
 
     def test_ordinary_names_are_left_alone(self):
         """Mangling is not free: it shows up in every trace and backtrace."""
