@@ -135,13 +135,14 @@ static void case_defaults(void)
         }
 }
 
-/* The pad's layout, with R3 given back to Right stick click, gives what
- * the pad's table gave with the menu there (the pad's Back is none of the
- * layout's: xinput_device.c gives it to the game itself when there is no
- * menu): every one of the fourteen buttons the table read, on or off
- * together, with the triggers at their edges and half way, and the pad's
- * Back handed to the layout or not; and the other buttons SDL has change
- * nothing. As it starts, R3 presses nothing the game sees. */
+/* The pad's Back rule and its layout, with R3 given back to Right stick
+ * click, give what the pad's table gave, as xinput_device.c reads a pad
+ * (input_layout_pad_back, then input_layout_pad): every one of the
+ * fourteen buttons the table read, on or off together, with the triggers
+ * at their edges and half way, and the pad's Back the game's (no menu) or
+ * the menu's; and the other buttons SDL has change nothing. As it starts,
+ * R3 presses nothing the game sees, and the layout has no Back of its own:
+ * the pad's, handed to it, presses nothing. */
 static void case_pad(void)
 {
     static const int read[] = {
@@ -157,7 +158,7 @@ static void case_pad(void)
     const int nread = (int)(sizeof read / sizeof read[0]);
     InputLayout l;
     unsigned mask;
-    int t1, t2, back, i, n = 0, bad = 0;
+    int t1, t2, games, i, n = 0, bad = 0;
     input_layout_pad_default(&l);
     {
         unsigned char value[INPUT_PAD_INPUTS] = { 0 }, analog[8] = { 0 };
@@ -165,12 +166,16 @@ static void case_pad(void)
         value[INPUT_PAD_RSTICK] = 255;
         input_layout_pad(&l, value, &out, analog);
         CHECK(out == 0 && !memchr(analog, 255, sizeof analog), "R3 presses %04x as it starts", out);
+        value[INPUT_PAD_RSTICK] = 0;
+        value[INPUT_PAD_BACK] = 255;
+        input_layout_pad(&l, value, &out, analog);
+        CHECK(out == 0 && !memchr(analog, 255, sizeof analog), "the pad's Back presses %04x", out);
     }
     l.bind[INPUT_CTL_RTHUMB][0] = INPUT_PAD_RSTICK;
     for (mask = 0; mask < (1u << nread); mask++)
         for (t1 = 0; t1 < (int)sizeof trig; t1++)
             for (t2 = 0; t2 < (int)sizeof trig; t2++)
-                for (back = 0; back < 2; back++) {
+                for (games = 0; games < 2; games++) {
                     int down[INPUT_PAD_BUTTONS] = { 0 };
                     unsigned char value[INPUT_PAD_INPUTS] = { 0 }, a_old[8] = { 0 }, a_new[8] = { 0 };
                     WORD o_old = 0, o_new = 0;
@@ -178,17 +183,17 @@ static void case_pad(void)
                     /* The others pressed on every other pass. */
                     for (i = 0; i < (int)(sizeof others / sizeof others[0]); i++)
                         down[others[i]] = (int)(mask & 1);
-                    old_pad(down, 0, trig[t1], trig[t2], &o_old, a_old);
+                    old_pad(down, games, trig[t1], trig[t2], &o_old, a_old);
                     for (i = 0; i < INPUT_PAD_BUTTONS; i++) value[i] = down[i] ? 255 : 0;
-                    if (!back) value[INPUT_PAD_BACK] = 0;      /* as xinput_device.c does */
+                    input_layout_pad_back(value, games, &o_new);
                     value[INPUT_PAD_LTRIGGER] = trig[t1];
                     value[INPUT_PAD_RTRIGGER] = trig[t2];
                     input_layout_pad(&l, value, &o_new, a_new);
                     n++;
                     if (o_old != o_new || memcmp(a_old, a_new, 8)) {
                         if (!bad++)
-                            printf("FAIL: pad buttons %04x triggers %u %u back %d: %04x against %04x\n",
-                                   mask, trig[t1], trig[t2], back, o_new, o_old);
+                            printf("FAIL: pad buttons %04x triggers %u %u Back the game's %d: "
+                                   "%04x against %04x\n", mask, trig[t1], trig[t2], games, o_new, o_old);
                         g_fail = 1;
                     }
                 }

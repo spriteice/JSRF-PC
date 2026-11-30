@@ -416,11 +416,10 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
              * the pad's layout (input_layout.h). The pad's Back is no
              * control's in it: the menu's whenever there is one, when the
              * game never sees it, and otherwise the game's Back, as it
-             * always was. */
+             * always was (input_layout_pad_back). */
             for (b = 0; b < INPUT_PAD_BUTTONS; b++)
                 value[b] = SDL_GameControllerGetButton(c, (SDL_GameControllerButton)b) ? 255 : 0;
-            if (value[INPUT_PAD_BACK] && pad_back_is_games()) out |= XBOX_GAMEPAD_BACK;
-            value[INPUT_PAD_BACK] = 0;
+            input_layout_pad_back(value, pad_back_is_games(), &out);
             /* SDL trigger axes are 0..32767 -> Xbox analog button 0..255 */
             value[INPUT_PAD_LTRIGGER] = (unsigned char)(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT) >> 7);
             value[INPUT_PAD_RTRIGGER] = (unsigned char)(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) >> 7);

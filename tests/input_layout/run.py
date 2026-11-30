@@ -15,11 +15,13 @@ free camera's switch and the game's Right stick click none, and the keys
 by their places, each input on one control, with the mouse's left, middle
 and right buttons second on A, B and the R trigger, keypad Enter on Start
 and a keyboard's Back key on Back, and none for the free camera. The pad,
-with R3 given back to Right stick click: every one of the fourteen buttons
-the table read, on or off together, with the triggers at their edges and
-half way and the pad's Back handed over or not, gives what the table gave
-with the menu there, and SDL's other buttons change nothing; as it starts,
-R3 presses nothing the game sees. The keys, on the window's own layout
+through the Back rule xinput_device.c uses (input_layout_pad_back) and the
+layout, with R3 given back to Right stick click: every one of the fourteen
+buttons the table read, on or off together, with the triggers at their
+edges and half way and the pad's Back the game's (no menu) or the menu's,
+gives what the table gave, and SDL's other buttons change nothing; as it
+starts, R3 presses nothing the game sees, and the layout has no Back of its
+own. The keys, on the window's own layout
 (the defaults until 2026-11-20): every one of its twenty places, held or
 not together, by its first key, its second or both, over three pads, gives
 what kb_merge gave, and says a key was held when one was. The movement keys: what

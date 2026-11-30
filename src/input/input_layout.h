@@ -107,6 +107,13 @@ void input_layout_keys_default(InputLayout *l);
 void input_layout_pad(const InputLayout *l, const unsigned char value[INPUT_PAD_INPUTS],
                       WORD *buttons, unsigned char analog[8]);
 
+/* The host pad's Back, which no control in a layout has: pressed, it is
+ * the game's Back, into *buttons, when back_is_games (there is no menu:
+ * xinput_device.c's pad_back_is_games), and the menu's alone otherwise.
+ * Either way it is taken out of value[], before the layout reads it. */
+void input_layout_pad_back(unsigned char value[INPUT_PAD_INPUTS], int back_is_games,
+                           WORD *buttons);
+
 /* The keys held (held[], a bit each) through the layout, over what the pad
  * gave: a control held presses its button into *buttons, or its analog
  * button fully; a stick a direction is held on is at full tilt that way, a

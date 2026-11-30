@@ -80,6 +80,13 @@ void input_layout_pad(const InputLayout *l, const unsigned char value[INPUT_PAD_
     }
 }
 
+void input_layout_pad_back(unsigned char value[INPUT_PAD_INPUTS], int back_is_games,
+                           WORD *buttons)
+{
+    if (value[INPUT_PAD_BACK] && back_is_games) *buttons |= XBOX_GAMEPAD_BACK;
+    value[INPUT_PAD_BACK] = 0;
+}
+
 static int key_held(const uint32_t held[INPUT_HELD_WORDS], int in)
 {
     return in >= 0 && in < INPUT_KEYS && ((held[in / 32] >> (in % 32)) & 1u);
