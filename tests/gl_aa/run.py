@@ -3,7 +3,8 @@ context: test_main.c with nv2a_gfx_gl.c and nv2a_smaa.c as the engine builds
 them, on OpenGL 3.3 core.
 
 Linux, with EGL and Mesa (llvmpipe is enough): libegl-dev and libgl-dev.
-Skips where there is no EGL context to be had.
+Fails where there is no EGL context to be had, as tests/gl_backend does:
+a test that runs none of its checks hasn't passed.
 CC, when set, is the compiler instead of cc.
 """
 import os

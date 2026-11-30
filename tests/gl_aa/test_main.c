@@ -139,7 +139,7 @@ int main(void)
     int n, max, got, i;
     GLenum err;
 
-    if (!context()) { printf("SKIP: no EGL context here\n"); return 0; }
+    if (!context()) { printf("FAIL: no EGL context here\n"); return 1; }
     G = nv2a_gfx_gl();
     if (!G->init()) { printf("FAIL: init\n"); return 1; }
     g_prog = G->prog_new(vs, fs, "the test's triangle");
