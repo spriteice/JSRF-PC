@@ -27,6 +27,7 @@ source = """
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "platform/switches.h"
 #if defined(_WIN32)
 #  include <direct.h>
 #  define mkdir(path, mode) _mkdir(path)
@@ -45,7 +46,8 @@ with tempfile.TemporaryDirectory(prefix="intro-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
     command = cc + ["-std=c11", "-DNV2A_GL_USE_SDL=1", "-DXBOXRECOMP_MENU=1",
-               "-Iport", "-Isrc/menu", "-x", "c", "-", "port/intro.c", "-o", exe]
+               "-Iport", "-Isrc/menu", "-Isrc", "-pthread", "-x", "c", "-",
+               "src/platform/switches.c", "port/intro.c", "-o", exe]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)
     for name, (text, logs) in cases.items():
         path = work / (name + ".cfg")

@@ -12,14 +12,15 @@
  * null device instead; on again, back to the log. The log file itself is left
  * as it is. It changes at once.
  *
- * The switches are environment variables that the engine reads once, at
- * start or at first use (RECOMP_GL_PROFILE and the rest), so each applies
- * from the next start -- File > Restart's, or the next launch -- and its row
- * says so. They are kept in developer.cfg, beside the settings file, as the
- * value each is to have, NAME=1 or NAME=0 (1 for one whose value is a word),
- * and the ones that are ticked go
- * into the environment at the start of the run -- unless it already has them:
- * the environment wins, as it does over the settings file. */
+ * The switches are the engine's (src/platform/switches.h): environment
+ * variables, RECOMP_GL_PROFILE and the rest, that the engine reads once, at
+ * the start of the run, so each applies from the next start -- File >
+ * Restart's, or the next launch -- and its row says so. They are kept in
+ * developer.cfg, beside the settings file, as the value each is to have,
+ * NAME=1 or NAME=0 (1 for one whose value is a word), and the ones that are
+ * ticked are put in place at the start of the run (switches_put), in the
+ * environment too -- unless it already has them: the environment wins, as it
+ * does over the settings file. */
 #define _POSIX_C_SOURCE 200112L    /* setenv, unsetenv */
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +36,7 @@
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
 #endif
+#include "platform/switches.h"
 
 void cpuprof_start(void);
 void cpuprof_stop(void);
@@ -73,61 +75,62 @@ extern void nv_window_file_set(const char *file, const char *key, int val);
  * rows are shown, word by word: a name's underscore comes before any letter,
  * as a space would. A new one goes where it falls, and tests/developer checks.
  * Each switch is kept in developer.cfg by its name, so the order is the
- * menu's alone. */
-typedef struct { const char *name; const char *on; } DevSwitch;
+ * menu's alone. Each is named by its entry in the engine's table
+ * (src/platform/switch_list.h). */
+typedef struct { RecompSwitch id; const char *on; } DevSwitch;
 static const DevSwitch k_logging[] = {
-    { "JSRF_ADX_ERR_LOG", "1" },            /* the sound library's stream errors (port/adx_err.c) */
-    { "JSRF_CAM_LOG", "1" },                /* the game's camera (port/recomp_manual.c) */
-    { "JSRF_EVT_LOG", "0.2" },              /* where skaters are posed, every 0.2 s (port/recomp_manual.c) */
-    { "JSRF_FLOW_LOG", "1" },               /* each step a mission's flow reaches (port/recomp_manual.c) */
-    { "JSRF_SUN_LOG", "1" },                /* the sun flare's line test, the game's and the real line's (port/sun_flare.h) */
-    { "JSRF_TALK_LOG", "1" },               /* talks and the event manager's calls (port/recomp_manual.c) */
-    { "RECOMP_APU_CHANNELS", "1" },
-    { "RECOMP_APU_STATS", "1" },
-    { "RECOMP_APU_WATCH", "1" },            /* the sound post-mortem's watch: voices' loop words, line B's end (src/apu/apu_vp.c) */
+    { SW_JSRF_ADX_ERR_LOG, "1" },           /* the sound library's stream errors (port/adx_err.c) */
+    { SW_JSRF_CAM_LOG, "1" },               /* the game's camera (port/recomp_manual.c) */
+    { SW_JSRF_EVT_LOG, "0.2" },             /* where skaters are posed, every 0.2 s (port/recomp_manual.c) */
+    { SW_JSRF_FLOW_LOG, "1" },              /* each step a mission's flow reaches (port/recomp_manual.c) */
+    { SW_JSRF_SUN_LOG, "1" },               /* the sun flare's line test, the game's and the real line's (port/sun_flare.h) */
+    { SW_JSRF_TALK_LOG, "1" },              /* talks and the event manager's calls (port/recomp_manual.c) */
+    { SW_RECOMP_APU_CHANNELS, "1" },
+    { SW_RECOMP_APU_STATS, "1" },
+    { SW_RECOMP_APU_WATCH, "1" },           /* the sound post-mortem's watch: voices' loop words, line B's end (src/apu/apu_vp.c) */
 #if defined(__linux__) || defined(_WIN32)
-    { "RECOMP_CPU_PROFILE", "1" },
+    { SW_RECOMP_CPU_PROFILE, "1" },
 #endif
-    { "RECOMP_GL_ERRORS_PER_DRAW", "1" },
-    { "RECOMP_GL_PROFILE", "1" },
-    { "RECOMP_GL_SEETHRU_LOG", "1" },       /* the see-through fix's census, one frame in 600 */
-    { "RECOMP_GL_TIMELINE", "1" },          /* a frame's surfaces and skinned draws, every 5 s */
-    { "RECOMP_GL_UNHANDLED", "1" },
-    { "RECOMP_GL_UPSCALE_LOG", "1" },       /* 2D, 3D and graffiti upscaling's census: what their rules take (nv2a_upscale.h) */
-    { "RECOMP_GL_VERBOSE", "1" },
-    { "RECOMP_HEAP_GUARD", "1" },           /* released memory held, and its misuse said (src/kernel/xbox_heap.c) */
-    { "RECOMP_INPUT_LATENCY", "1" },        /* each press's way to the screen (src/nv2a_gl/nv2a_latency.h) */
-    { "RECOMP_KERNEL_IO", "1" },
-    { "RECOMP_LOCK_WATCH", "1" },
-    { "RECOMP_MMTRACE", "1" },              /* each block the heap and the contiguous window hand out and take back (src/kernel/xbox_heap.c) */
-    { "RECOMP_USB_TRACE", "1" },
-    { "RECOMP_WAITLOG", "1" },
+    { SW_RECOMP_GL_ERRORS_PER_DRAW, "1" },
+    { SW_RECOMP_GL_PROFILE, "1" },
+    { SW_RECOMP_GL_SEETHRU_LOG, "1" },      /* the see-through fix's census, one frame in 600 */
+    { SW_RECOMP_GL_TIMELINE, "1" },         /* a frame's surfaces and skinned draws, every 5 s */
+    { SW_RECOMP_GL_UNHANDLED, "1" },
+    { SW_RECOMP_GL_UPSCALE_LOG, "1" },      /* 2D, 3D and graffiti upscaling's census: what their rules take (nv2a_upscale.h) */
+    { SW_RECOMP_GL_VERBOSE, "1" },
+    { SW_RECOMP_HEAP_GUARD, "1" },          /* released memory held, and its misuse said (src/kernel/xbox_heap.c) */
+    { SW_RECOMP_INPUT_LATENCY, "1" },       /* each press's way to the screen (src/nv2a_gl/nv2a_latency.h) */
+    { SW_RECOMP_KERNEL_IO, "1" },
+    { SW_RECOMP_LOCK_WATCH, "1" },
+    { SW_RECOMP_MMTRACE, "1" },             /* each block the heap and the contiguous window hand out and take back (src/kernel/xbox_heap.c) */
+    { SW_RECOMP_USB_TRACE, "1" },
+    { SW_RECOMP_WAITLOG, "1" },
 };
 static const DevSwitch k_engine[] = {
-    { "RECOMP_APU_MIX", "xemu" },           /* each voice's own sides, not the mixbins folded */
-    { "RECOMP_GL_SEETHRU_HOLD", "0" },      /* see-through pixels in place, not held back (nv2a_seethru.h) */
-    { "RECOMP_GL_STENCILVIS", "1" },        /* the stencil buffer in place of the shadows */
-    { "RECOMP_GL_VCACHE", "0" },            /* no vertex cache */
+    { SW_RECOMP_APU_MIX, "xemu" },          /* each voice's own sides, not the mixbins folded */
+    { SW_RECOMP_GL_SEETHRU_HOLD, "0" },     /* see-through pixels in place, not held back (nv2a_seethru.h) */
+    { SW_RECOMP_GL_STENCILVIS, "1" },       /* the stencil buffer in place of the shadows */
+    { SW_RECOMP_GL_VCACHE, "0" },           /* no vertex cache */
 };
 /* Performance's, each with its row in k_perf_row: something the engine does
  * by default, which the switch turns off. Use P cores is the first, and stays
  * the first: a new one goes after it. */
 static const DevSwitch k_perf[] = {
 #if defined(__linux__)
-    { "RECOMP_P_CORES", "0" },              /* the game's thread and the renderer's on any core */
+    { SW_RECOMP_P_CORES, "0" },             /* the game's thread and the renderer's on any core */
 #endif
-    { "RECOMP_NV2A_QUEUE", "0" },           /* the game no more than a kick ahead of the GPU thread */
+    { SW_RECOMP_NV2A_QUEUE, "0" },          /* the game no more than a kick ahead of the GPU thread */
 #if defined(__linux__)
-    { "RECOMP_PACE_DISPLAY", "0" },         /* frames paced by the game's clock, not the display's */
+    { SW_RECOMP_PACE_DISPLAY, "0" },        /* frames paced by the game's clock, not the display's */
 #endif
-    { "RECOMP_FENCE_WAIT", "0" },           /* the game spins while it waits for the GPU thread */
-    { "RECOMP_GL_DXT", "0" },               /* DXT textures decoded, not handed over as they are */
+    { SW_RECOMP_FENCE_WAIT, "0" },          /* the game spins while it waits for the GPU thread */
+    { SW_RECOMP_GL_DXT, "0" },              /* DXT textures decoded, not handed over as they are */
 };
 /* Experimental's, each with its row in k_tries_row. A new one goes before
  * the end. With none, Experimental is not shown. */
 static const DevSwitch k_tries[] = {
-    { "JSRF_SUN_FIX", "1" },                /* the sun flare's line tested along each piece (port/sun_flare.h) */
-    { NULL, NULL },                         /* the end */
+    { SW_JSRF_SUN_FIX, "1" },               /* the sun flare's line tested along each piece (port/sun_flare.h) */
+    { SW_COUNT, NULL },                    /* the end */
 };
 #define DEV_LOGGING  ((int)(sizeof k_logging / sizeof k_logging[0]))
 #define DEV_ENGINE   ((int)(sizeof k_engine / sizeof k_engine[0]))
@@ -184,6 +187,7 @@ static unsigned char s_on[DEV_SWITCHES], s_ours[DEV_SWITCHES];
 static int s_log = 1;
 static int s_out = -1, s_err = -1;     /* the log, kept while it is not written to */
 
+/* The environment alone: the next run's, at a restart. */
 static void set_env(const char *name, const char *val)
 {
 #if defined(_WIN32)
@@ -229,10 +233,11 @@ static void log_flip(void)
 static void switch_flip(int i)
 {
     const DevSwitch *sw = dev_switch(i);
+    const char *name = switch_name(sw->id);
     int on = dev_cfg_on(sw->on), bare = !strcmp(sw->on, "1");
     int ticked = s_on[i] = !s_on[i];
-    nv_window_file_set(DEV_FILE, sw->name, ticked ? on : !on);
-    fprintf(stderr, "[DEV] %s%s%s %s from the next start\n", sw->name, bare ? "" : "=",
+    nv_window_file_set(DEV_FILE, name, ticked ? on : !on);
+    fprintf(stderr, "[DEV] %s%s%s %s from the next start\n", name, bare ? "" : "=",
             bare ? "" : sw->on, ticked ? "on" : "off");
 }
 /* A page's ticks, one row at a time (menu.h, ticked), from its first
@@ -250,7 +255,8 @@ static void tries_flip(int i)     { switch_flip(DEV_NAMED + DEV_PERF + i); }
 #endif
 #endif
 
-/* At the start of the run, before anything reads the switches. */
+/* At the start of the run, before anything reads the switches but the start
+ * itself, and before switches_seal. */
 void developer_start(void);
 void developer_start(void)
 {
@@ -259,20 +265,21 @@ void developer_start(void)
     int i;
     for (i = 0; i < DEV_SWITCHES; i++) {
         const DevSwitch *sw = dev_switch(i);
+        const char *name = switch_name(sw->id);
         int on = dev_cfg_on(sw->on);
         /* Ticked when developer.cfg gives it its value on (any but 0, for 1). */
-        if ((nv_window_file_get(DEV_FILE, sw->name, !on) != 0) != on) continue;
+        if ((nv_window_file_get(DEV_FILE, name, !on) != 0) != on) continue;
         s_on[i] = 1;
-        if (getenv(sw->name)) continue;
-        set_env(sw->name, sw->on);
+        if (sw_given(sw->id)) continue;
+        switches_put(sw->id, sw->on);
         s_ours[i] = 1;
-        fprintf(stderr, "[DEV] %s=%s from " DEV_FILE "\n", sw->name, sw->on);
+        fprintf(stderr, "[DEV] %s=%s from " DEV_FILE "\n", name, sw->on);
     }
 #if defined(XBOXRECOMP_MENU)
     for (i = 0; i < DEV_NAMED; i++) {
         const DevSwitch *sw = dev_switch(i);
         int bare = !strcmp(sw->on, "1");
-        snprintf(s_row_text[i], DEV_ROW_MAX, "%s%s%s (Restart)", sw->name, bare ? "" : "=",
+        snprintf(s_row_text[i], DEV_ROW_MAX, "%s%s%s (Restart)", switch_name(sw->id), bare ? "" : "=",
                  bare ? "" : sw->on);
         s_row[i] = s_row_text[i];
     }
@@ -330,7 +337,7 @@ void developer_restart(void)
 #if defined(NV2A_GL_USE_SDL)
     int i;
     for (i = 0; i < DEV_SWITCHES; i++)
-        if (s_ours[i]) set_env(dev_switch(i)->name, "");
+        if (s_ours[i]) set_env(switch_name(dev_switch(i)->id), "");
     log_output(1);
 #endif
 }

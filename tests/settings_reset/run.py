@@ -50,6 +50,7 @@ source = """
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "platform/switches.h"
 #if defined(_WIN32)
 #  include <direct.h>
 #  define mkdir(path, mode) _mkdir(path)
@@ -119,7 +120,8 @@ with tempfile.TemporaryDirectory(prefix="settings_reset-") as directory:
     # -Wno-unused-function: the settings code has helpers only the rest of
     # nv2a_gl.c calls. setenv is POSIX's.
     command = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                    "-DNV2A_GL_USE_SDL=1", "-x", "c", "-", "-o", exe]
+                    "-DNV2A_GL_USE_SDL=1", "-pthread", "-Isrc", "-x", "c", "-",
+                    "src/platform/switches.c", "-o", exe]
     if sys.platform != "win32":
         command.insert(1, "-D_POSIX_C_SOURCE=200809L")
     subprocess.run(command, cwd=root, input=source, text=True, check=True)

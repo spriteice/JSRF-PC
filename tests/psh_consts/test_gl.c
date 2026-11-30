@@ -70,7 +70,7 @@ int main(void)
     uint32_t h;
     int i, sent;
 
-    g_on = 1;
+    switches_put(SW_RECOMP_GL, "1");   /* the renderer on, as RECOMP_GL=1 */
     g_prof_on = 0;
 
     /* Two stages and a final combiner, as a title sets them up. */

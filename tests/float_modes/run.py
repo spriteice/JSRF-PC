@@ -18,7 +18,7 @@ cc = shlex.split(os.environ.get("CC", "gcc"))
 sources = ["tests/float_modes/test_main.c", "src/kernel/kernel_float.c"]
 flags = []
 if os.name != "nt":
-    sources.append("src/platform/win32_compat.c")
+    sources += ["src/platform/win32_compat.c", "src/platform/switches.c"]
     flags = ["-pthread"]
 
 XBOX = "0x1F80"

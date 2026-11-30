@@ -8,7 +8,7 @@
  * that a recording plays, and a sound manager whose slot is ready when its
  * data is there, kept to the passes by port/sound_keep.c
  * (tests/playback/run.py). */
-#define _POSIX_C_SOURCE 200809L    /* setenv */
+#define _POSIX_C_SOURCE 200809L    /* mkdir */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,9 +17,6 @@
 #if defined(_WIN32)
 #  include <direct.h>
 #  define mkdir(path, mode) _mkdir(path)
-/* Windows has no setenv: _putenv_s, as tests/setup and playback.c's own
- * set_env use. */
-#  define setenv(name, value, overwrite) _putenv_s(name, value)
 #endif
 
 #include "freecam.h"
@@ -30,6 +27,7 @@
 #include "playback.h"
 #include "playback_mark.h"
 #include "sound_keep.h"
+#include "platform/switches.h"
 
 #define STATE      0x0100u          /* the game's XINPUT_STATE */
 #define FRAMES     1000             /* the recorded run's passes */
@@ -1579,8 +1577,8 @@ static void missions_start_line(void)
      * set them; the play's own left for playback_start. */
     g_started = 0;
     g_photo = 0;
-    setenv("JSRF_PLAY_MENU", folder, 1);
-    setenv("JSRF_START_LOAD", "1", 1);
+    switches_put(SW_JSRF_PLAY_MENU, folder);
+    switches_put(SW_JSRF_START_LOAD, "1");
     playback_first();
     m = getenv("JSRF_START_MISSION");
     k = getenv("JSRF_START_SKATER");
@@ -1589,10 +1587,10 @@ static void missions_start_line(void)
     CHECK(m && !strcmp(m, "0252") && k && !strcmp(k, "6") && (!l || !*l) && p && !strcmp(p, "1")
           && getenv("JSRF_PLAY_MENU"), "playback_first: JSRF_START_MISSION=%s JSRF_START_SKATER=%s"
           " JSRF_START_LOAD=%s JSRF_START_PHOTO=%s", m ? m : "-", k ? k : "-", l ? l : "-", p ? p : "-");
-    setenv("JSRF_START_MISSION", "", 1);
-    setenv("JSRF_START_SKATER", "", 1);
-    setenv(PHOTO_START_VAR, "", 1);
-    setenv("JSRF_PLAY_MENU", "", 1);
+    switches_put(SW_JSRF_START_MISSION, "");
+    switches_put(SW_JSRF_START_SKATER, "");
+    switches_put(SW_JSRF_START_PHOTO, "");
+    switches_put(SW_JSRF_PLAY_MENU, "");
 
     /* Played where it started: on route. */
     g_started = 1;
@@ -1635,25 +1633,25 @@ static void missions_start_line(void)
     snprintf(load, sizeof load, "%s/from-load", g_dir);
     CHECK(playback_record(load), "a recording from Load Game couldn't start");
     playback_stop();
-    setenv("JSRF_PLAY", load, 1);
-    setenv("JSRF_START_MISSION", "0110", 1);
+    switches_put(SW_JSRF_PLAY, load);
+    switches_put(SW_JSRF_START_MISSION, "0110");
     playback_first();
     m = getenv("JSRF_START_MISSION");
     l = getenv("JSRF_START_LOAD");
     p = getenv(PHOTO_START_VAR);
     CHECK((!m || !*m) && l && !strcmp(l, "1") && (!p || !*p), "playback_first at Load Game:"
           " JSRF_START_MISSION=%s JSRF_START_LOAD=%s JSRF_START_PHOTO=%s", m ? m : "-", l ? l : "-", p ? p : "-");
-    setenv("JSRF_START_LOAD", "", 1);
-    setenv("JSRF_PLAY", "", 1);
+    switches_put(SW_JSRF_START_LOAD, "");
+    switches_put(SW_JSRF_PLAY, "");
     CHECK(playback_play(load, 0), "the recording from Load Game refused");
     run(&g_play, &h);
     CHECK(playback_state() == PLAYBACK_FINISHED, "played from Load Game: state %d (%s)", playback_state(),
           playback_result()->why);
     /* Nothing put in place for a recording from the game's own start. */
-    setenv("JSRF_PLAY", g_run, 1);
+    switches_put(SW_JSRF_PLAY, g_run);
     playback_first();
     CHECK(!getenv("JSRF_START_MISSION") || !*getenv("JSRF_START_MISSION"), "playback_first without a start line");
-    setenv("JSRF_PLAY", "", 1);
+    switches_put(SW_JSRF_PLAY, "");
     g_started = 0;
 
     start_line("start mission 0252 6 0 1A2B3C4D\n", 1, "a start line");
@@ -1771,6 +1769,16 @@ static void camera_ticks(void)
     CHECK(!playback_play(folder, 0), "a camera line back in time, played");
 }
 
+/* The next run: started without the switches playback_start took, as a run
+ * the engine restarts is (take_env takes them out of the environment it
+ * hands on; the registry keeps what this run read). */
+static void next_run(void)
+{
+    switches_put(SW_JSRF_RECORD, NULL);
+    switches_put(SW_JSRF_PLAY, NULL);
+    switches_put(SW_JSRF_PLAY_MENU, NULL);
+}
+
 /* As the engine starts: the environment read and taken out; JSRF_RECORD
  * makes a recording beside the settings file; Developer > Playback's rows,
  * Play's choices the recordings there, newest first. */
@@ -1782,8 +1790,8 @@ static void start(void)
     write_file(older, "jsrf-pc-recording 1\nend 5\n");
     snprintf(folder, sizeof folder, "%s/recordings/not-one", g_dir);
     mkdir(folder, 0755);
-    setenv("JSRF_PLAY_MENU", g_run, 1);
-    setenv("JSRF_RECORD", "1", 1);
+    switches_put(SW_JSRF_PLAY_MENU, g_run);
+    switches_put(SW_JSRF_RECORD, "1");
     playback_start();
     CHECK(playback_state() == PLAYBACK_PLAYING && !getenv("JSRF_PLAY_MENU") && !getenv("JSRF_RECORD"),
           "JSRF_PLAY_MENU: state %d, left in the environment", playback_state());
@@ -1808,12 +1816,14 @@ static void start(void)
     CHECK(g_restarts == 2 && !strcmp(g_restart_env, older) && !getenv("JSRF_PLAY_MENU"),
           "Play: restarted %d with %s", g_restarts, g_restart_env);
 
-    setenv("JSRF_RECORD", "1", 1);
+    next_run();
+    switches_put(SW_JSRF_RECORD, "1");
     playback_start();
     CHECK(playback_state() == PLAYBACK_RECORDING && !getenv("JSRF_RECORD"), "JSRF_RECORD: state %d",
           playback_state());
     playback_stop();
-    setenv("JSRF_PLAY", g_run, 1);
+    next_run();
+    switches_put(SW_JSRF_PLAY, g_run);
     playback_start();
     CHECK(playback_state() == PLAYBACK_PLAYING && !getenv("JSRF_PLAY"), "JSRF_PLAY: state %d", playback_state());
 }
@@ -1908,12 +1918,12 @@ static void steps(void)
     snprintf(own, sizeof own, "%s/own", g_dir);
     mkdir(own, 0755);
     snprintf(path, sizeof path, "%s/" PLAYBACK_PROFILE_SETTINGS, own);
-    setenv("JSRF_SETTINGS_FILE", path, 1);
+    switches_put(SW_JSRF_SETTINGS_FILE, path);
     snprintf(path, sizeof path, "%s/cache", own);
-    setenv("JSRF_SAVE_DIR", path, 1);
+    switches_put(SW_JSRF_SAVE_DIR, path);
     snprintf(path, sizeof path, "%s/saves", own);
-    setenv("JSRF_USER_DIR", path, 1);
-    setenv("JSRF_PLAY", dir, 1);
+    switches_put(SW_JSRF_USER_DIR, path);
+    switches_put(SW_JSRF_PLAY, dir);
     playback_first();
     v = getenv("JSRF_SETTINGS_FILE");
     snprintf(path, sizeof path, "%s/" PLAYBACK_PLAYS "/", dir);
@@ -1938,7 +1948,7 @@ static void steps(void)
     CHECK(!got(path, ""), "your own settings file opened");
 
     /* Played, as playback_start plays --play's dir. */
-    setenv("JSRF_PLAY", "", 1);
+    switches_put(SW_JSRF_PLAY, "");
     g_closed = g_nshots = g_nchosen = 0;
     CHECK(playback_play(dir, 1), "the run with steps refused");
     run(&g_play, &h);
@@ -1973,9 +1983,9 @@ static void steps(void)
     run_folder(dir, "idle 1: menu " NO_ROW "\n");
     snprintf(prof, sizeof prof, "%s/" PLAYBACK_PROFILE, dir);
     mkdir(prof, 0755);
-    setenv("JSRF_PLAY", dir, 1);
+    switches_put(SW_JSRF_PLAY, dir);
     playback_first();
-    setenv("JSRF_PLAY", "", 1);
+    switches_put(SW_JSRF_PLAY, "");
     g_closed = 0;
     CHECK(playback_play(dir, 1), "the run with a row that isn't there refused");
     run(&g_play, &h);
@@ -1995,9 +2005,9 @@ static void steps(void)
     /* Play, from the menu: a profile/ left out, marks and screenshots dir. */
     snprintf(dir, sizeof dir, "%s/runs/garage", g_dir);
     run_folder(dir, "frame 50: mark from the menu\nidle 1: screenshot\n");
-    setenv("JSRF_PLAY_MENU", dir, 1);
+    switches_put(SW_JSRF_PLAY_MENU, dir);
     playback_first();
-    setenv("JSRF_PLAY_MENU", "", 1);
+    switches_put(SW_JSRF_PLAY_MENU, "");
     h.flips = 1;
     g_nshots = 0;
     CHECK(playback_play(dir, 0), "Play's run refused");

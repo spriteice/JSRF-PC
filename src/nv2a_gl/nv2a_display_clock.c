@@ -49,6 +49,7 @@
  * game's clock drifts.
  */
 #include "nv2a_display_clock.h"
+#include "platform/switches.h"
 
 #if defined(NV2A_DISPLAY_CLOCK)
 
@@ -371,7 +372,7 @@ static void find_display(void)
 
 void nv2a_dclock_open(int hz)
 {
-    const char *e = getenv("RECOMP_PACE_DISPLAY"), *phase = getenv("RECOMP_PACE_PHASE");
+    const char *e = sw_text(SW_RECOMP_PACE_DISPLAY), *phase = sw_text(SW_RECOMP_PACE_PHASE);
     if (g_dc.fd >= 0) close(g_dc.fd);
     memset(&g_dc, 0, sizeof g_dc);
     g_dc.fd = -1;

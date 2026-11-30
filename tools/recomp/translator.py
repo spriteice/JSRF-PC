@@ -3857,19 +3857,17 @@ class BatchTranslator:
             # result far downstream. RECOMP_STUB_LOG=1 names each stub the
             # first time it runs, with the return address on the guest stack
             # (for a tail jump, that is the caller's caller). Off by default:
-            # the check is one cached getenv per stub per process.
+            # the check is the engine's switch registry's, an array's read
+            # (src/platform/switches.h).
             stub_lines += [
                 "#include <stdio.h>",
                 "#include <stdlib.h>",
+                '#include "platform/switches.h"',
                 "",
                 "static int recomp_stub_log_on(void)",
                 "{",
-                "    static int on = -1;",
-                "    if (on < 0) {",
-                '        const char *e = getenv("RECOMP_STUB_LOG");',
-                "        on = e && *e && *e != '0';",
-                "    }",
-                "    return on;",
+                "    const char *e = sw_text(SW_RECOMP_STUB_LOG);",
+                "    return e && *e && *e != '0';",
                 "}",
                 "",
                 "#define RECOMP_STUB_HIT(va) do { static int _seen; \\",

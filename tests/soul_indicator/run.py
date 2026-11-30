@@ -31,6 +31,7 @@ source = """
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "platform/switches.h"
 #if defined(_WIN32)
 #  include <direct.h>
 #  define mkdir(path, mode) _mkdir(path)
@@ -90,7 +91,8 @@ with tempfile.TemporaryDirectory(prefix="soul_indicator-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
     command = cc + ["-std=gnu11", "-O2", "-DNDEBUG", "-DNV2A_GL_USE_SDL=1",
-                    "-DXBOXRECOMP_MENU=1", "-Iport", "-Isrc", "-Isrc/menu", "-x", "c", "-",
+                    "-DXBOXRECOMP_MENU=1", "-Iport", "-Isrc", "-Isrc/menu", "-pthread",
+                    "-x", "c", "-", "src/platform/switches.c",
                     "-x", "none", "port/soul_indicator.c", "-lm", "-o", exe]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)
     for name, (text, logs) in cases.items():

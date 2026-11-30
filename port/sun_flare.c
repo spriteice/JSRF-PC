@@ -1,5 +1,6 @@
 /* The sun's glare hidden behind walls (sun_flare.h). */
 #include "sun_flare.h"
+#include "platform/switches.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -13,27 +14,24 @@ _Static_assert(SUN_FLARE_WINDOW < 64 && SUN_FLARE_HIDE <= SUN_FLARE_WINDOW && SU
                && SUN_FLARE_HIDE + SUN_FLARE_SHOW > SUN_FLARE_WINDOW,
                "the window a bit each in a uint64_t, and never both a hide and a show in it");
 
-static int switch_on(const char *name)
+static int switch_on(RecompSwitch s)
 {
-    const char *e = getenv(name);
+    const char *e = sw_text(s);
     return e && *e && strcmp(e, "0") != 0;
 }
 
 int sun_flare_fix_on(void)
 {
-    static int on = -1;
-    if (on < 0) {
-        on = switch_on("JSRF_SUN_FIX");
-        if (on) fprintf(stderr, "[SUNFLARE] Sun flare fix on (JSRF_SUN_FIX): the flare's line tested along each piece\n");
-    }
+    static int said;
+    const int on = switch_on(SW_JSRF_SUN_FIX);
+    if (on && !__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+        fprintf(stderr, "[SUNFLARE] Sun flare fix on (JSRF_SUN_FIX): the flare's line tested along each piece\n");
     return on;
 }
 
 int sun_flare_log_on(void)
 {
-    static int on = -1;
-    if (on < 0) on = switch_on("JSRF_SUN_LOG");
-    return on;
+    return switch_on(SW_JSRF_SUN_LOG);
 }
 
 int sun_flare_steady(SunFlareHold *hold, uint32_t flare, int blocked)

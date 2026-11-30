@@ -7,6 +7,7 @@
  * that decides how the rest gets built.
  */
 #include "ohci.h"
+#include "platform/switches.h"
 #include "../kernel/xbox_memory_layout.h"
 #include "usb_gamepad.h"
 
@@ -878,12 +879,11 @@ void xbox_OhciInit(void)
 
     /* On unless RECOMP_USB=0: the pad is reached through these controllers,
      * and without them the title finds none. */
-    { const char *e = getenv("RECOMP_USB");
-      if (e && atoi(e) == 0)
-          return; }
+    if (sw_int(SW_RECOMP_USB) == 0)
+        return;
 
     s_enabled = 1;
-    s_trace   = getenv("RECOMP_USB_TRACE") != NULL;
+    s_trace   = sw_given(SW_RECOMP_USB_TRACE);
     ohci_reset(&s_hc[0], XBOX_OHCI0_BASE, 0);
     ohci_reset(&s_hc[1], XBOX_OHCI1_BASE, 1);
 

@@ -26,6 +26,7 @@
 #include <stddef.h>
 #include <math.h>
 #include "platform/recomp_check.h"
+#include "platform/switches.h"
 static double jsrf_now(void);   /* defined further down */
 
 #if defined(_WIN32)
@@ -319,7 +320,7 @@ void recomp_sse_approx_log(void)
 void recomp_unimpl(const char *text, uint32_t va)
 {
     static int printed;
-    const char *trap = getenv("RECOMP_UNIMPL_TRAP");
+    const char *trap = sw_text(SW_RECOMP_UNIMPL_TRAP);
     int stop = trap && *trap && *trap != '0';
 
     if (printed < 50 || stop) {
@@ -336,9 +337,8 @@ void recomp_unimpl(const char *text, uint32_t va)
 
 /* ---- Heap tracing wrappers (bring-up) ---------------------------------- */
 #define GARG(n) (*(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp + 4 * (n)))
-static int g_heap_trace = -1;
 static uint32_t g_last_freed;
-static int heap_trace_on(void) { if (g_heap_trace < 0) g_heap_trace = getenv("JSRF_HEAP_TRACE") ? 1 : 0; return g_heap_trace; }
+static int heap_trace_on(void) { return sw_given(SW_JSRF_HEAP_TRACE); }
 extern void sub_00149407_gen(void);
 extern void sub_001497DC_gen(void);
 extern void sub_00149F5E_gen(void);
@@ -384,7 +384,7 @@ void sub_0017CEC0(void)
 {
     uint32_t dst = GARG(1), src = GARG(2), n = GARG(3);
     uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
-    if (getenv("JSRF_MEMCPY_WATCH") && n >= 1024 &&
+    if (sw_given(SW_JSRF_MEMCPY_WATCH) && n >= 1024 &&
         ((dst < 0x27E074 && dst + n > 0x1EB760) || dst >= 0x04000000)) {
         fprintf(stderr, "[MEMCPY] dst=%08X src=%08X n=%u from %08X -- guest stack:\n", dst, src, n, GARG(0));
         const uint32_t *sp = (const uint32_t *)(mem + g_esp);
@@ -589,9 +589,8 @@ void sub_0013D300(void)
      * is full and the play position it reads is wrong. If it runs 3 times a
      * second, nothing is wrong with the library and its thread is starved.
      */
-    { static int on = -1; static int runs; static uint64_t last_ms;
-      if (on < 0) on = getenv("JSRF_ADX_RATE") ? 1 : 0;
-      if (on) {
+    { static int runs; static uint64_t last_ms;
+      if (sw_given(SW_JSRF_ADX_RATE)) {
           struct timespec ts; uint64_t now;
           clock_gettime(CLOCK_MONOTONIC, &ts);
           now = (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
@@ -606,9 +605,8 @@ void sub_0013D300(void)
     /* JSRF_ADX_STALL=1: while an ADXT handle sits in state 1 (preparing)
      * past a second, dump its stream (+0x14) and the cvFs handle the stream
      * reads through -- what the stream is waiting for. */
-    { static int on = -1, dumps;
-      if (on < 0) on = getenv("JSRF_ADX_STALL") ? 1 : 0;
-      if (on && h && h + 0x80 < (64u << 20) && dumps < 12) {
+    { static int dumps;
+      if (sw_given(SW_JSRF_ADX_STALL) && h && h + 0x80 < (64u << 20) && dumps < 12) {
           uint8_t *mm = (uint8_t *)g_xbox_mem_offset;
           int8_t st = (int8_t)mm[h + 1];
           int16_t c6a = *(int16_t *)(mm + h + 0x6a);
@@ -762,8 +760,8 @@ void sub_00011070(void)
     static int check = -1, depth;
     static double dump_t[16]; static int ndump = -1, idump;
     if (check < 0) {
-        const char *e = getenv("JSRF_TASK_DUMP");
-        check = getenv("JSRF_TREE_CHECK") ? 1 : 0;
+        const char *e = sw_text(SW_JSRF_TASK_DUMP);
+        check = sw_given(SW_JSRF_TREE_CHECK);
         ndump = 0;
         while (e && *e && ndump < 16) {
             char *end; double v = strtod(e, &end);
@@ -790,7 +788,7 @@ void sub_000128C0(void)
 {
     uint32_t idx = GARG(1), gm = g_ecx;
     sub_000128C0_gen();
-    if (g_eax && !jsrf_node_ok(g_eax) && getenv("JSRF_TREE_CHECK")) {
+    if (g_eax && !jsrf_node_ok(g_eax) && sw_given(SW_JSRF_TREE_CHECK)) {
         uint8_t *m = (uint8_t *)g_xbox_mem_offset;
         fprintf(stderr, "[OBJTAB] slot %d at %08X holds garbage %08X (gm=%08X) -- guest stack:\n",
                 (int)idx, gm + 0x98 + idx * 4, g_eax, gm);
@@ -813,9 +811,9 @@ __attribute__((constructor))
 static void jsrf_hook_switch(void)
 {
     extern void recomp_trace_enable_hooks(void);
-    if (getenv("JSRF_WATCH_SNDMGR") || getenv("JSRF_DEEP_ESP")
-     || getenv("JSRF_BONE_CHECK") || getenv("JSRF_CRI_CALLS")
-     || getenv("JSRF_ROBO_LOG"))
+    if (sw_given(SW_JSRF_WATCH_SNDMGR) || sw_text(SW_JSRF_DEEP_ESP)
+     || sw_given(SW_JSRF_BONE_CHECK) || sw_text(SW_JSRF_CRI_CALLS)
+     || sw_given(SW_JSRF_ROBO_LOG))
         recomp_trace_enable_hooks();
 }
 
@@ -824,11 +822,10 @@ static void jsrf_hook_switch(void)
  * called since the last report, with counts. */
 static void cri_census(uint32_t va)
 {
-    static int on = -1;
+    const int on = sw_given(SW_JSRF_CRI_CALLS);
     static struct { uint32_t va, ra; unsigned n, shown; } tab[768];
     static int ntab; static double next;
     uint32_t ra; int i;
-    if (on < 0) on = getenv("JSRF_CRI_CALLS") ? 1 : 0;
     if (!on || va < 0x00138000u || va >= 0x00145000u) return;
     ra = *(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp);
     if (ra >= 0x00138000u && ra < 0x00145000u) return;
@@ -893,9 +890,9 @@ static void jsrf_robo_log(uint32_t va)
     double now;
     if (va != 0x000ECDB0u && va != 0x000EA6A0u && va != 0x000C0B30u) return;
     if (period < 0) {
-        const char *e = getenv("JSRF_ROBO_LOG");
+        const char *e = sw_text(SW_JSRF_ROBO_LOG);
         period = e ? atof(e) : 0;
-        e = getenv("JSRF_ROBO_RIDE");
+        e = sw_text(SW_JSRF_ROBO_RIDE);
         while (e && *e && ride_n < 8) {
             char *x;
             ride_t[ride_n] = strtod(e, &x);
@@ -1001,8 +998,9 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
 {
     cri_census(va);
     jsrf_robo_log(va);
-    static int init = -1; static uint32_t mgr; static const char *last_name; static uint32_t last_va;
-    if (init < 0) { const char *e = getenv("JSRF_WATCH_SNDMGR"); mgr = e ? (uint32_t)strtoul(e, 0, 0) : 0; init = 1; }
+    static const char *last_name; static uint32_t last_va;
+    const char *sm = sw_text(SW_JSRF_WATCH_SNDMGR);
+    const uint32_t mgr = sm ? (uint32_t)strtoul(sm, 0, 0) : 0;
     if (mgr) {
         uint8_t *m = (uint8_t *)g_xbox_mem_offset;
         uint32_t n = *(uint32_t *)(m + mgr + 0x3f18);
@@ -1024,9 +1022,10 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
     /* Deep-stack snapshot: the first time the main thread's esp goes below
      * JSRF_DEEP_ESP, print who is on the stack. */
     {
-        static int init3 = -1; static uint32_t limit; static int done;
+        static int done;
         extern uint32_t xbox_current_thread_stack_top(void);
-        if (init3 < 0) { const char *e = getenv("JSRF_DEEP_ESP"); limit = e ? (uint32_t)strtoul(e, 0, 0) : 0; init3 = 1; }
+        const char *e = sw_text(SW_JSRF_DEEP_ESP);
+        const uint32_t limit = e ? (uint32_t)strtoul(e, 0, 0) : 0;
         if (limit && !done && g_esp < limit && xbox_current_thread_stack_top() == 0) {
             uint8_t *m = (uint8_t *)g_xbox_mem_offset;
             done = 1;
@@ -1047,8 +1046,7 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
      * still intact enough to name the offender.
      */
     if (va == 0x00048190) {
-        static int on = -1; static int shown;
-        if (on < 0) on = getenv("JSRF_BONE_CHECK") ? 1 : 0;
+        const int on = sw_given(SW_JSRF_BONE_CHECK); static int shown;
         if (on) {
             uint8_t *m = (uint8_t *)g_xbox_mem_offset;
             uint32_t root = GARG(3), stack[512]; int sp = 0; long n = 0; int bad = 0;
@@ -1094,10 +1092,11 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
      * (entry esp per traced function) and print the live chain, with the
      * stack each frame owns, the first time esp drops below the limit. */
     {
-        static int init4 = -1; static uint32_t limit; static int done;
+        static int done;
         static struct { const char *name; uint32_t va, esp; } sh[8192]; static int top;
         extern uint32_t xbox_current_thread_stack_top(void);
-        if (init4 < 0) { const char *e = getenv("JSRF_SHADOW"); limit = e ? (uint32_t)strtoul(e, 0, 0) : 0; init4 = 1; }
+        const char *e = sw_text(SW_JSRF_SHADOW);
+        const uint32_t limit = e ? (uint32_t)strtoul(e, 0, 0) : 0;
         static struct { const char *name; uint32_t esp, ret; } ring[64]; static unsigned rn;
         if (limit && !done && xbox_current_thread_stack_top() == 0) {
             ring[rn & 63].name = name; ring[rn & 63].esp = g_esp; ring[rn & 63].ret = *(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp); rn++;
@@ -1124,9 +1123,10 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
     /* JSRF_ESP_WATCH=<va>: print the guest esp at every entry to that function
      * (main thread only), to see whether the frame loop leaks stack. */
     {
-        static int init2 = -1; static uint32_t wva; static uint32_t last_esp; static int n;
+        static uint32_t last_esp; static int n;
         extern uint32_t xbox_current_thread_stack_top(void);
-        if (init2 < 0) { const char *e = getenv("JSRF_ESP_WATCH"); wva = e ? (uint32_t)strtoul(e, 0, 0) : 0; init2 = 1; }
+        const char *e = sw_text(SW_JSRF_ESP_WATCH);
+        const uint32_t wva = e ? (uint32_t)strtoul(e, 0, 0) : 0;
         if (wva && va == wva && xbox_current_thread_stack_top() == 0) {
             if (g_esp != last_esp && n++ < 400) { fprintf(stderr, "[ESPW] %s esp=%08X (%+d)\n", name, g_esp, (int)(g_esp - last_esp)); fflush(stderr); }
             last_esp = g_esp;
@@ -1204,9 +1204,8 @@ void sub_00144F60(void)
      * design. GARG(2) is that count, two blocks (one per channel) giving 32
      * samples.
      */
-    { static int on = -1; static int calls; static long long samples;
+    { const int on = sw_given(SW_JSRF_ADX_RATE); static int calls; static long long samples;
       static long long blocks; static uint64_t last_ms;
-      if (on < 0) on = getenv("JSRF_ADX_RATE") ? 1 : 0;
       if (on) {
           struct timespec ts; uint64_t now;
           uint32_t cnt = GARG(2);
@@ -1224,8 +1223,7 @@ void sub_00144F60(void)
           }
       } }
 
-    { static int init, n; static const char *pfx;
-      if (!init) { init = 1; pfx = getenv("JSRF_ADX_DUMP"); }
+    { static int n; const char *pfx = sw_text(SW_JSRF_ADX_DUMP);
       if (pfx && n < 4) {
           uint8_t *m = (uint8_t *)g_xbox_mem_offset;
           uint32_t src = GARG(1), cnt = GARG(2), outL = GARG(3), outR = GARG(5);
@@ -1257,7 +1255,7 @@ static unsigned s_game_frames;   /* sound-manager updates: one per game frame */
 void xbox_file_open_hook(const char *path)
 {
     extern void jsrf_protect_data_arm(void);
-    const char *t = getenv("JSRF_PROTECT_AT");
+    const char *t = sw_text(SW_JSRF_PROTECT_AT);
     if (t && strstr(path, t)) jsrf_protect_data_arm();
     /* When each ADX stream is opened, on the wall clock and the game's own
      * frame count: a cutscene timed in frames drifts from its voice track
@@ -1321,7 +1319,7 @@ static struct { double t, dur; uint16_t buttons; uint8_t analog[8];
 static int s_pad_script_n = -1;
 static void pad_script_load(void)
 {
-    const char *s = getenv("JSRF_PAD_SCRIPT");
+    const char *s = sw_text(SW_JSRF_PAD_SCRIPT);
     s_pad_script_n = 0;
     if (!s) return;
     while (*s && s_pad_script_n < 64) {
@@ -1389,7 +1387,7 @@ static volatile uint32_t s_cam_mode_now;
 static int s_auto_live;
 static void auto_load(void)
 {
-    const char *s = getenv("JSRF_AUTOPILOT");
+    const char *s = sw_text(SW_JSRF_AUTOPILOT);
     s_auto_n = 0;
     if (!s) return;
     while (*s && s_auto_n < 16) {
@@ -1416,7 +1414,7 @@ static void teleport_step(float *chw)
 {
     static int state = -1; static double t; static float x, y, z;
     if (state < 0) {
-        const char *s = getenv("JSRF_TELEPORT");
+        const char *s = sw_text(SW_JSRF_TELEPORT);
         state = (s && sscanf(s, "%lf:%f,%f,%f", &t, &x, &y, &z) == 4) ? 1 : 0;
     }
     if (state != 1 || pad_now() < t) return;
@@ -1443,9 +1441,9 @@ static void test_hooks_step(uint8_t *ch)
     uint32_t *cw = (uint32_t *)ch;
     uint32_t timer;
     if (cans_state < 0) {
-        const char *s = getenv("JSRF_CANS");
+        const char *s = sw_text(SW_JSRF_CANS);
         cans_state = (s && sscanf(s, "%lf:%d", &cans_t, &cans_n) == 2) ? 1 : 0;
-        s = getenv("JSRF_BOOST_DUMP");
+        s = sw_text(SW_JSRF_BOOST_DUMP);
         dump_state = (s && sscanf(s, "%d,%d,%d", &d_shots, &d_every, &d_frames) == 3) ? 1 : 0;
     }
     if (cans_state == 1 && pad_now() >= cans_t) {
@@ -1510,7 +1508,7 @@ static void mission_hook(const char *what)
     uint32_t *arg = (uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp + 4);
     uint32_t id = *arg; int i, seen = 0;
     if (!init) {
-        const char *e = getenv("JSRF_MISSION"); unsigned a, b; double t = 0;
+        const char *e = sw_text(SW_JSRF_MISSION); unsigned a, b; double t = 0;
         const char *at = e ? strchr(e, '@') : NULL;
         init = 1;
         /* An id is (chapter << 16) | number and the file is named after
@@ -1604,7 +1602,7 @@ static void mission_at_step(void)
 {
     static int state = -1; static double t; static uint32_t id;
     if (state < 0) {
-        const char *e = getenv("JSRF_MISSION_AT"); int v = 0;
+        const char *e = sw_text(SW_JSRF_MISSION_AT); int v = 0;
         state = (e && sscanf(e, "%lf:%i", &t, &v) == 2) ? 1 : 0; id = (uint32_t)v;
     }
     if (state != 1 || pad_now() < t || !s_mission_mgr) return;
@@ -1639,7 +1637,7 @@ static void wide_reapply_step(void)
     uint32_t sv_eax, sv_ecx, sv_edx;
     /* JSRF_WIDE_AT=<t> (test only): flip the mode at time t, as the menu would. */
     { static int st = -1; static double t;
-      if (st < 0) { const char *e = getenv("JSRF_WIDE_AT");
+      if (st < 0) { const char *e = sw_text(SW_JSRF_WIDE_AT);
                     st = (e && sscanf(e, "%lf", &t) == 1) ? 1 : 0; }
       if (st == 1 && pad_now() >= t) {
           extern void nv2a_set_widescreen(int on);
@@ -1680,7 +1678,7 @@ static void find_proj_step(void)
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t a, n = 0;
     if (state < 0) {
-        const char *e = getenv("JSRF_FIND_PROJ");
+        const char *e = sw_text(SW_JSRF_FIND_PROJ);
         state = (e && sscanf(e, "%lf", &t) == 1) ? 1 : 0;
     }
     if (state != 1 || pad_now() < t) return;
@@ -1707,7 +1705,7 @@ static void save_menu_open_step(void)
 {
     static int state = -1; static double t; static int mode;
     if (state < 0) {
-        const char *e = getenv("JSRF_OPEN_SAVE");
+        const char *e = sw_text(SW_JSRF_OPEN_SAVE);
         state = e ? 1 : 0; t = e ? atof(e) : 0;
         mode = (e && strchr(e, ':')) ? atoi(strchr(e, ':') + 1) : 0;
     }
@@ -1814,11 +1812,10 @@ void sub_0007E830(void)
  * are wrapped; RECOMP_MENU_STICK_BOTH=1 turns it off. */
 static void menu_stick_mute(uint32_t saved[5][2], int *mask)
 {
-    static int off = -1;
+    const int off = sw_given(SW_RECOMP_MENU_STICK_BOTH);
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     int i;
     *mask = 0;
-    if (off < 0) off = getenv("RECOMP_MENU_STICK_BOTH") ? 1 : 0;
     if (off) return;
     for (i = 0; i < 5; i++) {
         uint32_t b = 0x00251DE0u + 0x40u * (uint32_t)i;
@@ -1945,9 +1942,7 @@ static void mscript_dump(uint32_t flow, uint32_t state)
 static int s_wide_scene_said = -1;
 static int wide_log_on(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("JSRF_WIDE_LOG") ? 1 : 0;
-    return on;
+    return sw_given(SW_JSRF_WIDE_LOG);
 }
 /* The boot logos (SEGA, Smilebit, Dolby) are widened like the game: each is
  * an overlay on a cleared screen, so the logo keeps its shape and its
@@ -1955,7 +1950,7 @@ static int wide_log_on(void)
  * JSRF_WIDE_BOOT=0 keeps them 4:3. */
 __attribute__((constructor)) static void jsrf_wide_boot(void)
 {
-    const char *v = getenv("JSRF_WIDE_BOOT");
+    const char *v = sw_text(SW_JSRF_WIDE_BOOT);
     nv2a_set_wide_scene(v && v[0] == '0' ? 0 : 1);
 }
 /* Input playback's flow anchors (port/playback.h, playback_flow): each
@@ -1981,16 +1976,16 @@ void sub_00051FC0(void)
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t flow = g_ecx;
     if (init < 0) {
-        const char *e = getenv("JSRF_FLOW_GOTO"); int v = 0;
+        const char *e = sw_text(SW_JSRF_FLOW_GOTO); int v = 0;
         init = (e && sscanf(e, "%lf:%i", &t, &v) == 2) ? 1 : 0; id = (uint32_t)v;
-        log_on = (init || getenv("JSRF_FLOW_LOG")) ? 1 : 0;
+        log_on = (init || sw_given(SW_JSRF_FLOW_LOG)) ? 1 : 0;
     }
     if (flow >= 0x10000u && flow + 0x1100u < (64u << 20)) {
         /* JSRF_GMVAR_SET="t:idx=val[,idx=val...]" (test only): write game
          * manager variables (+0x7868 + 4*idx) once, at t seconds. */
         { static int gs = -1; static double gt; static char spec[256];
           if (gs < 0) {
-              const char *e = getenv("JSRF_GMVAR_SET"); const char *c;
+              const char *e = sw_text(SW_JSRF_GMVAR_SET); const char *c;
               gs = 0;
               if (e && (c = strchr(e, ':')) != NULL) { gt = atof(e); snprintf(spec, sizeof spec, "%s", c + 1); gs = 1; }
           }
@@ -2024,7 +2019,7 @@ void sub_00051FC0(void)
         }
         { static int ms_init = -1; static uint32_t ms_id; static uint32_t ms_done;
           uint32_t st = *(uint32_t *)(m + flow + 0x5C);
-          if (ms_init < 0) { const char *e = getenv("JSRF_MSCRIPT_DUMP"); ms_init = e ? 1 : 0; ms_id = e ? (uint32_t)strtoul(e, NULL, 0) : 0; }
+          if (ms_init < 0) { const char *e = sw_text(SW_JSRF_MSCRIPT_DUMP); ms_init = e ? 1 : 0; ms_id = e ? (uint32_t)strtoul(e, NULL, 0) : 0; }
           /* at 14 before the setup runs, and at the first 15 after a 19 --
            * once the event's own flags have been set */
           if (ms_init && *(uint32_t *)(m + flow + 0x58) == ms_id) {
@@ -2048,12 +2043,9 @@ void sub_00051FC0(void)
          * (states 93/94) has no say. */
         { uint32_t mi = *(uint32_t *)(m + flow + 0x58), st = *(uint32_t *)(m + flow + 0x5C);
           if (st != 93 && st != 94) {
-              static int title_wide = -1;
+              const char *v = sw_text(SW_JSRF_WIDE_TITLE);
+              const int title_wide = v && v[0] == '0' ? 0 : 1;
               int want;
-              if (title_wide < 0) {
-                  const char *v = getenv("JSRF_WIDE_TITLE");
-                  title_wide = v && v[0] == '0' ? 0 : 1;
-              }
               want = (mi != 0x5Au) || title_wide || widescreen_menus_title_wide(jsrf_now());
               if (want != s_wide_scene_said) {
                   s_wide_scene_said = want;
@@ -2180,8 +2172,7 @@ void sub_0007BDD0(void)
 extern void sub_0018E584_gen(void);
 void sub_0018E584(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("JSRF_GAMMA_LOG") ? 1 : 0;
+    const int on = sw_given(SW_JSRF_GAMMA_LOG);
     if (on) {
         uint8_t *m = (uint8_t *)g_xbox_mem_offset;
         uint32_t p = GARG(1);
@@ -2216,9 +2207,7 @@ void sub_0018E584(void)
  * without a player was never asked for one or lost it. */
 static int player_log_on(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("JSRF_PLAYER_LOG") ? 1 : 0;
-    return on;
+    return sw_given(SW_JSRF_PLAYER_LOG);
 }
 /* The game manager's variable store, sub_000127C0(idx, value) -- with
  * JSRF_PLAYER_LOG, name whoever writes a spawn request (0x6D..0x70). */
@@ -2296,9 +2285,7 @@ void sub_000A6110(void)
 extern void sub_0013A9A0_gen(void);
 static int voice_log_on(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("JSRF_VOICE_LOG") ? 1 : 0;
-    return on;
+    return sw_given(SW_JSRF_VOICE_LOG);
 }
 static uint32_t s_sndmgr;   /* the sound manager (task 5), seen by its update */
 
@@ -2510,12 +2497,9 @@ void sub_001912A0(void)
 extern void sub_001910E0_gen(void);
 void sub_001910E0(void)
 {
-    static int force = -1;
+    const char *e = sw_text(SW_JSRF_TEST_MAKESPACE_WAIT);
+    const int force = (e && e[0] == '1') ? 1 : 0;
     uint32_t from = GARG(0);
-    if (force < 0) {
-        const char *e = getenv("JSRF_TEST_MAKESPACE_WAIT");
-        force = (e && e[0] == '1') ? 1 : 0;
-    }
     sub_001910E0_gen();
     if (force && from == 0x001914C6u && g_eax < 0x8000u) {
         static unsigned long n;
@@ -2603,7 +2587,7 @@ static void photo_frame(uint32_t gm);
 extern void sub_00013A80_gen(void);
 void sub_00013A80(void)
 {
-    static int on = -1; static unsigned n, nopres, waitv; static double next; static uint32_t v0;
+    const int on = sw_given(SW_JSRF_FRAME_LOG); static unsigned n, nopres, waitv; static double next; static uint32_t v0;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t o = g_ecx;
     uint32_t w94 = (o > 0x10000u && o < (64u << 20)) ? *(uint32_t *)(m + o + 0x94) : 0;
@@ -2611,7 +2595,6 @@ void sub_00013A80(void)
     s_loop_passes++;
     playback_pass();
     photo_frame(o);             /* before the pass takes up the holds asked for */
-    if (on < 0) on = getenv("JSRF_FRAME_LOG") ? 1 : 0;
     sub_00013A80_gen();
     if (!on || o < 0x10000u || o >= (64u << 20)) return;
     n++;
@@ -2722,7 +2705,7 @@ static void trace_at_step(void)
 {
     static int n = -1, cur; static double t[8]; static int frames[8], shots[8], every[8];
     if (n < 0) {
-        const char *e = getenv("JSRF_TRACE_AT");
+        const char *e = sw_text(SW_JSRF_TRACE_AT);
         n = 0;
         while (e && *e && n < 8) {
             shots[n] = 0; every[n] = 1;
@@ -2824,7 +2807,7 @@ int pad_test_inputs(uint32_t port, XBOX_INPUT_STATE *st)
          * it keys on is only updated while the follow camera runs, so after
          * a cut to an event it can stay 12 and skip the event's lines. */
         if (s_talk_auto_a < 0) {
-            const char *v = getenv("JSRF_TALK_AUTO_A");
+            const char *v = sw_text(SW_JSRF_TALK_AUTO_A);
             s_talk_auto_a = v != NULL;
             s_talk_auto_a_until = (v && atof(v) > 1.0) ? atof(v) : 1e30;
         }
@@ -3148,8 +3131,8 @@ static int jsrf_snap_begin(uint32_t va)
 {
     uint32_t fl;
     if (!SN.init) {
-        const char *v = getenv("JSRF_SNAP_VA"), *s = getenv("JSRF_SNAP");
-        const char *a = getenv("JSRF_SNAP_ARG");
+        const char *v = sw_text(SW_JSRF_SNAP_VA), *s = sw_text(SW_JSRF_SNAP);
+        const char *a = sw_text(SW_JSRF_SNAP_ARG);
         SN.va = v ? (uint32_t)strtoul(v, 0, 0) : 0x0005F0F0u;
         SN.sec = -1; SN.k = 1;
         if (s) {
@@ -3163,7 +3146,7 @@ static int jsrf_snap_begin(uint32_t va)
             SN.argi = (uint32_t)strtoul(a, &e, 0);
             if (*e == '=') { SN.argv = (uint32_t)strtoul(e + 1, 0, 0); SN.have_arg = 1; }
         }
-        SN.dir = getenv("JSRF_SNAP_DIR");
+        SN.dir = sw_text(SW_JSRF_SNAP_DIR);
         if (!SN.dir) SN.dir = ".";
         SN.init = 1;
     }
@@ -3209,7 +3192,7 @@ static void jsrf_where(uint32_t fl, uint32_t obj)
     uint32_t nb, mats;
     const float *b0;
     if (period < 0) {
-        const char *e = getenv("JSRF_WHERE");
+        const char *e = sw_text(SW_JSRF_WHERE);
         period = e ? atof(e) : 0;
         next_at = period;
     }
@@ -3238,14 +3221,14 @@ static void jsrf_where(uint32_t fl, uint32_t obj)
  * from sub_00080BD0, each character's own position (+0xCA4). Enough to tell a
  * skater posed low (bones under the matrix origin) from one placed low.
  * Developer > Logging's row sets it to 0.2. */
-static double evt_period = -1;
+static double evt_period(void)
+{
+    const char *e = sw_text(SW_JSRF_EVT_LOG);
+    return e ? atof(e) : 0;
+}
 static int evt_on(void)
 {
-    if (evt_period < 0) {
-        const char *e = getenv("JSRF_EVT_LOG");
-        evt_period = e ? atof(e) : 0;
-    }
-    return evt_period > 0;
+    return evt_period() > 0;
 }
 static void jsrf_evt_pose(uint32_t caller, uint32_t obj, uint32_t motion)
 {
@@ -3274,7 +3257,7 @@ static void jsrf_evt_pose(uint32_t caller, uint32_t obj, uint32_t motion)
             seen[0].obj = obj; seen[0].caller = key; slot = 0;
         }
         if (now < seen[slot].next) return;
-        seen[slot].next = now + evt_period;
+        seen[slot].next = now + evt_period();
         nb = *(const uint32_t *)(m + obj + 0x1c);
         mats = *(const uint32_t *)(m + obj + 0x20);
         fprintf(stderr, "[EVT] t=%.2f flip %u obj %08X from %08X %s", now, nv2a_gl_flips(), obj, caller,
@@ -3312,7 +3295,7 @@ static void jsrf_evt_char(uint32_t self)
     }
     if (slot < 0) { memset(seen, 0, sizeof seen); seen[0].obj = self; slot = 0; }
     if (now < seen[slot].next) return;
-    seen[slot].next = now + evt_period;
+    seen[slot].next = now + evt_period();
     p = (const float *)(m + self + 0xCA4u);
     fprintf(stderr, "[EVTCHAR] t=%.2f flip %u char %08X at (%.2f %.2f %.2f)\n", now, nv2a_gl_flips(),
             self, p[0], p[1], p[2]);
@@ -3329,7 +3312,7 @@ void sub_0005F0F0(void)
     uint32_t fl, from, obj, model, motion, fr;
     int snap;
     if (!init) {
-        const char *c = getenv("JSRF_POSE_CENSUS");
+        const char *c = sw_text(SW_JSRF_POSE_CENSUS);
         if (c && *c == '@') census_sec = atof(c + 1);
         else census_flip = c ? (uint32_t)strtoul(c, 0, 0) : 0;
         init = 1;
@@ -3422,9 +3405,7 @@ static int jsrf_is_folded(uint32_t mo)
 }
 static int jsrf_fold_on(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("JSRF_FOLD_TRACE") ? 1 : 0;
-    return on;
+    return sw_given(SW_JSRF_FOLD_TRACE);
 }
 static void jsrf_fold_report(const char *who, uint32_t dst, const uint32_t *a, int na,
                              int was)
@@ -3465,7 +3446,7 @@ void sub_0005E7B0(void)
     float fr;
     int snap = jsrf_snap_begin(0x0005E7B0u);
     if (on < 0) {
-        const char *e = getenv("JSRF_SAMPLE_LOG"), *d = getenv("JSRF_SAMPLE_DST");
+        const char *e = sw_text(SW_JSRF_SAMPLE_LOG), *d = sw_text(SW_JSRF_SAMPLE_DST);
         on = e ? 1 : 0;
         from_sec = (e && *e == '@') ? atof(e + 1) : 0;
         if (d) { char *x; dlo = (uint32_t)strtoul(d, &x, 0); if (*x == ':') dhi = (uint32_t)strtoul(x + 1, 0, 0); }
@@ -3506,7 +3487,7 @@ void sub_0005EC20(void)
     uint32_t a[9], i;
     int snap = jsrf_snap_begin(0x0005EC20u);
     if (on < 0) {
-        const char *e = getenv("JSRF_BLEND_LOG"), *d = getenv("JSRF_SAMPLE_DST");
+        const char *e = sw_text(SW_JSRF_BLEND_LOG), *d = sw_text(SW_JSRF_SAMPLE_DST);
         on = e ? 1 : 0;
         from_sec = (e && *e == '@') ? atof(e + 1) : 0;
         if (d) { char *x; dlo = (uint32_t)strtoul(d, &x, 0); if (*x == ':') dhi = (uint32_t)strtoul(x + 1, 0, 0); }
@@ -3595,8 +3576,7 @@ void sub_001A200D(void)
 extern void sub_00038460_gen(void);
 void sub_00038460(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("JSRF_TALK_LOG") != NULL;
+    const int on = sw_given(SW_JSRF_TALK_LOG);
     if (on) {
         const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
         uint32_t cur = (g_ecx >= 0x10000u && g_ecx < (64u << 20))
@@ -3622,9 +3602,7 @@ void sub_00038460(void)
  * changes: queries are polled every frame. */
 static int ev_log_on(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("JSRF_TALK_LOG") != NULL;
-    return on;
+    return sw_given(SW_JSRF_TALK_LOG);
 }
 static int ev_changed(uint32_t from, uint32_t cmd, uint32_t arg, uint32_t res)
 {
@@ -4075,13 +4053,13 @@ static uint32_t spot_desc(const uint8_t *m, uint32_t id)
 extern void sub_0003FEC0_gen(void);
 void sub_0003FEC0(void)
 {
-    static int on = -1, nseen;
+    static int nseen;
     static uint32_t seen[128], st[128], d4c[128], d50[128];
     static uint32_t da0[128], da4[128], da8[128], de4[128];
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t spot = g_ecx;
     int k = -1, i;
-    if (on < 0) on = getenv("JSRF_SPOT_LOG") != NULL;
+    const int on = sw_given(SW_JSRF_SPOT_LOG);
     if (on && spot >= 0x10000u && spot + 0x100u < (64u << 20)) {
         const uint32_t *w = (const uint32_t *)(m + spot);
         for (i = 0; i < nseen; i++) if (seen[i] == spot) { k = i; break; }
@@ -4213,17 +4191,13 @@ void sub_0003FEC0(void)
  * their shape. JSRF_WIDE_LOG=1 logs the projections the title sets. */
 static int wide_log(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("JSRF_WIDE_LOG") ? 1 : 0;
-    return on;
+    return sw_given(SW_JSRF_WIDE_LOG);
 }
 /* JSRF_WIDE_NOPROJ=1 (test only): leave the 3D projection and culling 4:3,
  * so a widescreen run differs from a 4:3 one only by the 2D squeeze. */
 static int wide_proj(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("JSRF_WIDE_NOPROJ") ? 0 : 1;
-    return on && nv2a_wide_scene();
+    return !sw_given(SW_JSRF_WIDE_NOPROJ) && nv2a_wide_scene();
 }
 
 extern void sub_00153EC0_gen(void);
@@ -4409,14 +4383,12 @@ static int grf_depth_test(uint32_t func)
 extern void sub_00042EE0_gen(void);
 void sub_00042EE0(void)
 {
-    static int on = -1;
+    const int on = sw_given(SW_JSRF_GRF_LOG);
     static uint32_t seen[32]; static double when[32]; static int nseen;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     const uint32_t lim = 64u << 20;
     uint32_t mesh = g_ecx;
-    static int skip = -1;
-    if (on < 0) on = getenv("JSRF_GRF_LOG") != NULL;
-    if (skip < 0) skip = getenv("JSRF_GRF_SKIP") != NULL;
+    const int skip = sw_given(SW_JSRF_GRF_SKIP);
     if (skip) { g_esp += 4; return; }   /* A/B: which NV2A draw is the graffiti
                                          * (the callee's `ret` pops the return address) */
     {
@@ -6076,9 +6048,9 @@ static int prompt_device(uint32_t dev, uint32_t slot, uint32_t ra, int nargs, co
     guest_call_cdecl(fn, ra, nargs, args);
     return 1;
 }
-static uint32_t prompt_env(const char *name, uint32_t fallback)
+static uint32_t prompt_env(RecompSwitch s, uint32_t fallback)
 {
-    const char *e = getenv(name);
+    const char *e = sw_text(s);
     return e && *e ? (uint32_t)strtoul(e, NULL, 0) : fallback;
 }
 enum { A_NONE, A_THERE, A_WAITING };
@@ -6161,8 +6133,8 @@ static int prompt_a_find(double now, uint32_t *model, uint32_t *anim)
     const uint32_t anims = set ? MEM32(set + DISP_ANIMS) : 0;
     static int s_no_model;
     if (s_want_model == 0xFFFFFFFFu) {
-        s_want_model = prompt_env("JSRF_SKIP_A_MODEL", A_MODEL);
-        s_want_size = getenv("JSRF_SKIP_A_SIZE") ? (float)atof(getenv("JSRF_SKIP_A_SIZE")) : 1.0f;
+        s_want_model = prompt_env(SW_JSRF_SKIP_A_MODEL, A_MODEL);
+        s_want_size = sw_text(SW_JSRF_SKIP_A_SIZE) ? (float)atof(sw_text(SW_JSRF_SKIP_A_SIZE)) : 1.0f;
         if (!(s_want_size > 0.0f)) s_want_size = 1.0f;
     }
     *model = models && s_want_model < 0x400u ? MEM32(models + s_want_model * 4u) : 0;
@@ -6304,7 +6276,7 @@ static void prompt_draw(void)
     /* JSRF_SKIP_PROMPT_AT=t: the prompt tried once at t seconds, with no
      * scene (cutscene_skip_try), so a test run sees it drawn. */
     if (try_at == -2.0) {
-        const char *e = getenv("JSRF_SKIP_PROMPT_AT");
+        const char *e = sw_text(SW_JSRF_SKIP_PROMPT_AT);
         try_at = e && *e ? atof(e) : -1.0;
     }
     if (try_at >= 0.0 && now >= try_at) {
@@ -7593,14 +7565,13 @@ static void camscene_log(uint32_t cam, unsigned shots, unsigned hidden, int exit
 extern void sub_000A5070_gen(void);
 void sub_000A5070(void)
 {
-    static int on = -1;
+    const int on = sw_given(SW_JSRF_CAM_LOG);
     static uint32_t last[10];
     static double next;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     const uint32_t lim = 64u << 20;
     uint32_t cam = g_ecx, sprayed = 0, fixed = 0;
     uint32_t *gcam = NULL, *look = NULL, *hpipe = NULL, *fshot = NULL;
-    if (on < 0) on = getenv("JSRF_CAM_LOG") != NULL;
     if (s_rise_cam == cam) s_rise_cam = 0;
     /* The camera's mode is chosen here (0xA50BB) from what the skater asks
      * for: the mode it asks for (+0xE58), unless a fixed shot is asked for
@@ -7725,9 +7696,7 @@ void sub_000A5070(void)
     }
     if (cam >= 0x10000u && cam + 0x240u < lim)
         s_cam_mode_now = ((const uint32_t *)(m + cam))[0x208 / 4];
-    { static int hooks = -1;
-      if (hooks < 0) hooks = (getenv("JSRF_CANS") || getenv("JSRF_BOOST_DUMP")) ? 1 : 0;
-      if (hooks && cam >= 0x10000u && cam + 0x240u < lim) {
+    { if ((sw_given(SW_JSRF_CANS) || sw_given(SW_JSRF_BOOST_DUMP)) && cam >= 0x10000u && cam + 0x240u < lim) {
           uint32_t who = ((const uint32_t *)(m + cam))[0x24 / 4];
           if (who >= 0x10000u && who + 0x1000u < lim)
               test_hooks_step((uint8_t *)(uintptr_t)(m + who));
@@ -8480,9 +8449,8 @@ extern void sub_000A4C30_gen(void);
 void sub_000A4C30(void) { jsrf_camcnt[17]++; sub_000A4C30_gen(); }
 static void jsrf_cam_counts(void)
 {
-    static int on = -1; static double next;
+    const int on = sw_given(SW_JSRF_CAM_LOG); static double next;
     int i; char line[1024]; int len = 0;
-    if (on < 0) on = getenv("JSRF_CAM_LOG") != NULL;
     if (!on || jsrf_now() < next) return;
     next = jsrf_now() + 2.0;
     len += snprintf(line + len, sizeof line - len, "[CAMCNT] t=%.1f", jsrf_now());

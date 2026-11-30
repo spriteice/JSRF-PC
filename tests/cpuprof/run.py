@@ -40,9 +40,10 @@ with tempfile.TemporaryDirectory(prefix="cpuprof-") as directory:
         (work / f"cpu/cpu{cpu}/cpufreq").mkdir(parents=True)
         (work / f"cpu/cpu{cpu}/cpufreq/cpuinfo_max_freq").write_text(
             "5000000\n" if cpu == p_cpu else "3300000\n")
-    subprocess.run(cc + ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
+    subprocess.run(cc + ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread", "-Isrc",
                     f'-DPCORES_CPU_DIR="{work / "cpu"}"',
-                    "tests/cpuprof/test_main.c", "port/cpuprof.c", "port/pcores.c", "-o", exe],
+                    "tests/cpuprof/test_main.c", "port/cpuprof.c", "port/pcores.c",
+                    "src/platform/switches.c", "-o", exe],
                    cwd=root, check=True)
     env = dict(os.environ, RECOMP_CPU_PROFILE="1", RECOMP_CPU_PROFILE_SECS="1",
                CPUPROF_TEST_CPUS=f"{p_cpu},{compact_cpu}")

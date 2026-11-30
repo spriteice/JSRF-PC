@@ -34,6 +34,7 @@ source = ("""
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include "platform/switches.h"
 static double mono_now(void)
 {
     struct timespec t;
@@ -44,7 +45,8 @@ static double mono_now(void)
 
 with tempfile.TemporaryDirectory(prefix="pace_spin-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
-    command = cc + ["-std=c11", "-Wall", "-Wextra", "-x", "c", "-", "-o", exe]
+    command = cc + ["-std=c11", "-Wall", "-Wextra", "-pthread", "-Isrc", "-x", "c", "-",
+                    "src/platform/switches.c", "-o", exe]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)
     for fixed in (None, "1200"):
         env = dict(os.environ)

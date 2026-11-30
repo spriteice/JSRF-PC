@@ -12,6 +12,7 @@
  */
 
 #include "kernel.h"
+#include "platform/switches.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include "xbox_memory_layout.h"
@@ -87,7 +88,7 @@ void bridge_queue_apc(uint32_t apc_routine, uint32_t apc_context, uint32_t iosta
         return;
     }
     int i = (t_apc_head + t_apc_count) % BRIDGE_APC_RING;
-    if (getenv("JSRF_DBG")) fprintf(stderr, "  [APC] queued routine=0x%08X ctx=0x%08X (pending %d)\n", apc_routine, apc_context, t_apc_count + 1);
+    if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "  [APC] queued routine=0x%08X ctx=0x%08X (pending %d)\n", apc_routine, apc_context, t_apc_count + 1);
     t_apc_ring[i].routine = apc_routine;
     t_apc_ring[i].context = apc_context;
     t_apc_ring[i].iostatus = iostatus;
@@ -104,7 +105,7 @@ int bridge_deliver_pending_apcs(void)
         uint32_t r = t_apc_ring[i].routine, c = t_apc_ring[i].context, io = t_apc_ring[i].iostatus;
         t_apc_head = (t_apc_head + 1) % BRIDGE_APC_RING;
         t_apc_count--;
-        if (getenv("JSRF_DBG")) fprintf(stderr, "  [APC] delivering routine=0x%08X ctx=0x%08X\n", r, c);
+        if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "  [APC] delivering routine=0x%08X ctx=0x%08X\n", r, c);
         deliver_one_apc(r, c, io);
         n++;
     }

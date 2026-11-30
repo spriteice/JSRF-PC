@@ -12,6 +12,7 @@
  */
 
 #include "apu_xaudio2.h"
+#include "platform/switches.h"
 #include "apu_device_line.h"
 
 #include <SDL.h>
@@ -100,7 +101,7 @@ static void *sa_fake_sink(void *arg)
     struct timespec next;
     const long period_ns = (long)((uint64_t)SA_BUF_FRAMES * 1000000000ull / SA_RATE);
     FILE *raw = NULL;
-    { const char *p = getenv("RECOMP_APU_SINK_RAW");
+    { const char *p = sw_text(SW_RECOMP_APU_SINK_RAW);
       if (p) raw = fopen(p, "wb"); }
     (void)arg;
     clock_gettime(CLOCK_MONOTONIC, &next);
@@ -122,7 +123,7 @@ int xa2_init(void)
     atomic_store(&g_wr, 0);
     atomic_store(&g_rd, 0);
 
-    if (getenv("RECOMP_APU_FAKE_SINK")) {
+    if (sw_given(SW_RECOMP_APU_FAKE_SINK)) {
         if (pthread_create(&g_fake_thread, NULL, sa_fake_sink, NULL) != 0) {
             fprintf(stderr, "[APU] fake sink: no thread\n");
             return 0;
@@ -226,9 +227,8 @@ int xa2_submit_samples(const int16_t *samples, int num_samples)
         atomic_fetch_add_explicit(&g_drops, drop, memory_order_relaxed);
     }
     /* RECOMP_APU_STATS=1: how the ring is doing, once a second. */
-    { static int on = -1; static uint64_t last_ms; static uint32_t lu, ld;
-      if (on < 0) on = getenv("RECOMP_APU_STATS") ? 1 : 0;
-      if (on) {
+    { static uint64_t last_ms; static uint32_t lu, ld;
+      if (sw_given(SW_RECOMP_APU_STATS)) {
           uint64_t now = sa_now_ms();
           if (!last_ms) last_ms = now;
           if (now - last_ms >= 1000) {

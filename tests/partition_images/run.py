@@ -21,7 +21,8 @@ with tempfile.TemporaryDirectory(prefix="partition-images-") as directory:
     exe = str(work / "test.exe")
     command = cc + ["-std=gnu11", "-Isrc", "-Isrc/platform",
                "tests/partition_images/test_main.c",
-               "src/kernel/kernel_path.c", "src/kernel/kernel_file.c", "-o", exe]
+               "src/kernel/kernel_path.c", "src/kernel/kernel_file.c", "src/platform/switches.c",
+               "-pthread", "-o", exe]
     if sys.platform == "win32":
         command += ["-lshell32"]
     else:

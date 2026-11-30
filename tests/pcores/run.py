@@ -66,8 +66,9 @@ with tempfile.TemporaryDirectory(prefix="pcores-") as directory:
     work = pathlib.Path(directory)
     cpu_dir = work / "cpu"
     exe = str(work / "test")
-    subprocess.run(cc + ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
-                    f'-DPCORES_CPU_DIR="{cpu_dir}"', "tests/pcores/test_main.c", "port/pcores.c", "-o", exe],
+    subprocess.run(cc + ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread", "-Isrc",
+                    f'-DPCORES_CPU_DIR="{cpu_dir}"', "tests/pcores/test_main.c", "port/pcores.c",
+                    "src/platform/switches.c", "-o", exe],
                    cwd=root, check=True)
     base = {k: v for k, v in os.environ.items() if k != "RECOMP_P_CORES"}
     count = 0

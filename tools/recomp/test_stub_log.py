@@ -3,8 +3,10 @@
 A stub skips whatever code really lives at its address, so reaching one is a
 likely cause of a stall or a wrong result far away. The emitted stubs log the
 stub address, the return address and esp once per stub when RECOMP_STUB_LOG
-is set, and stay silent otherwise. The run half compiles the generated stub
-file against a minimal recomp_types.h and skips itself without a C compiler.
+is set, and stay silent otherwise, reading it from the engine's switch
+registry (src/platform/switches.h). The run half compiles the generated stub
+file against a minimal recomp_types.h and the registry, and skips itself
+without a C compiler.
 """
 
 import os
@@ -18,6 +20,7 @@ from tools.recomp.lifter import Lifter
 from tools.recomp.translator import BatchTranslator
 
 
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CALLER = 0x00120000
 MISSING = 0x00130000
 
@@ -50,7 +53,7 @@ def _emit(output_dir):
 def test_stub_calls_the_one_shot_log_and_still_pops():
     with tempfile.TemporaryDirectory() as out:
         stubs = _emit(out)
-    assert 'getenv("RECOMP_STUB_LOG")' in stubs
+    assert "sw_text(SW_RECOMP_STUB_LOG)" in stubs
     assert (f"void sub_{MISSING:08X}(void) {{ RECOMP_STUB_HIT(0x{MISSING:08X}u); "
             "g_esp += 12;") in stubs
 
@@ -92,7 +95,9 @@ def test_stub_logs_once_only_when_asked(value, lines):
         with open(os.path.join(out, "main.c"), "w") as f:
             f.write(_MAIN_C)
         exe = os.path.join(out, "stub_log")
-        subprocess.run([_cc(), "-o", exe, os.path.join(out, "main.c")],
+        subprocess.run([_cc(), "-pthread", "-I", os.path.join(_ROOT, "src"), "-o", exe,
+                        os.path.join(out, "main.c"),
+                        os.path.join(_ROOT, "src", "platform", "switches.c")],
                        check=True, cwd=out)
         env = dict(os.environ)
         env.pop("RECOMP_STUB_LOG", None)

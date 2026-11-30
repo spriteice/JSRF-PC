@@ -35,7 +35,8 @@ with tempfile.TemporaryDirectory(prefix="apu_debug_line-") as directory:
     command = cc + ["-std=gnu11", "-O2", "-Isrc/apu", "-Isrc",
                     "tests/apu_debug_line/test_main.c", "src/apu/apu_core.c",
                     "src/apu/apu_vp.c", "src/apu/apu_dsp.c",
-                    "src/apu/apu_channels.c", "src/apu/apu_gpfx.c", "-o", exe]
+                    "src/apu/apu_channels.c", "src/apu/apu_gpfx.c", "src/platform/switches.c",
+                    "-pthread", "-o", exe]
     if sys.platform != "win32":
         command += ["src/platform/win32_compat.c", "-lm", "-lpthread"]
     else:

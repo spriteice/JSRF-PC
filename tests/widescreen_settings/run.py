@@ -36,6 +36,7 @@ source = """
 #include <string.h>
 #include <sys/stat.h>
 #include "nv2a_wide.h"
+#include "platform/switches.h"
 #if defined(_WIN32)
 #  include <direct.h>
 #  define mkdir(path, mode) _mkdir(path)
@@ -61,7 +62,8 @@ remap = {"strings": ("key_a=Space\nkey_a=Left Ctrl\r\npad_b=x\n", "pad_b=x\nkey_
 with tempfile.TemporaryDirectory(prefix="widescreen-settings-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
-    command = cc + ["-std=c11", "-DNV2A_GL_USE_SDL=1", "-Isrc/nv2a_gl", "-x", "c", "-",
+    command = cc + ["-std=c11", "-DNV2A_GL_USE_SDL=1", "-Isrc/nv2a_gl", "-Isrc", "-pthread",
+                    "-x", "c", "-", "src/platform/switches.c",
                     "-x", "none", "src/nv2a_gl/nv2a_wide.c", "src/nv2a_gl/nv2a_scale.c",
                     "-lm", "-o", exe]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)

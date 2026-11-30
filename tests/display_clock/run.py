@@ -43,7 +43,8 @@ source = source.replace("/* FRAME_PACE_LOCK */\n", lock)
 with tempfile.TemporaryDirectory(prefix="display-clock-") as directory:
     exe = str(pathlib.Path(directory) / "test")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-DNV2A_GL_USE_SDL=1",
-                    "-I", str(root / "src/nv2a_gl"), "-x", "c", "-", "-o", exe, "-lm"],
+                    "-pthread", "-I", str(root / "src/nv2a_gl"), "-I", str(root / "src"),
+                    "-x", "c", "-", "src/platform/switches.c", "-o", exe, "-lm"],
                    cwd=root, input=source, text=True, check=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("RECOMP_PACE")}
     run = subprocess.run([exe], capture_output=True, text=True, timeout=120, env=env)

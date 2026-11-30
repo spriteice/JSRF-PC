@@ -28,6 +28,7 @@
  * be compared frame for frame.
  */
 #include "nv2a_gl.h"
+#include "platform/switches.h"
 #include "nv2a_vsh.h"
 #include "nv2a_psh.h"
 #include "nv2a_backend.h"
@@ -553,7 +554,7 @@ static double prof_now(void)
     return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
 }
 #define PROF_ON() (g_prof_on < 0 \
-        ? (g_prof_on = getenv("RECOMP_GL_PROFILE") ? 1 : 0) : g_prof_on)
+        ? (g_prof_on = sw_given(SW_RECOMP_GL_PROFILE)) : g_prof_on)
 #define PROF_T0() double _t0 = PROF_ON() ? prof_now() : 0.0
 #define PROF_ADD(field) do { if (PROF_ON()) g_prof.field += prof_now() - _t0; } while (0)
 /* The end of a step, on a timed draw (see DRAW_STEPS). */
@@ -719,7 +720,6 @@ static void prof_report(void)
 
 /* ---- GL objects --------------------------------------------------------- */
 
-static int      g_on = -1;
 static int      g_ready;
 static int      g_failed;
 
@@ -828,10 +828,8 @@ static uint32_t g_readback_bytes;
  * working from, side by side. */
 static int dump_slot(void)
 {
-    static long want = -2;
-    if (want == -2) { const char *v = getenv("RECOMP_GL_DUMP_SLOT");
-                      want = v ? atol(v) : -1; }
-    return (int)want;
+    const char *v = sw_text(SW_RECOMP_GL_DUMP_SLOT);
+    return (int)(v ? atol(v) : -1);
 }
 
 /* RECOMP_GL_DUMP_BIG=<verts>: the same dump, chosen by the size of the batch
@@ -841,10 +839,8 @@ static int dump_slot(void)
  * five thousand vertices in it" is the scene either way. */
 static long dump_big(void)
 {
-    static long want = -2;
-    if (want == -2) { const char *v = getenv("RECOMP_GL_DUMP_BIG");
-                      want = v ? atol(v) : -1; }
-    return want;
+    const char *v = sw_text(SW_RECOMP_GL_DUMP_BIG);
+    return v ? atol(v) : -1;
 }
 
 /*
@@ -1304,18 +1300,12 @@ void nv2a_hud_hold(int on)
 
 int nv2a_gl_enabled(void)
 {
-    if (g_on < 0) {
-        const char *e = getenv("RECOMP_GL");   /* on unless =0 */
-        g_on = e ? atoi(e) != 0 : 1;
-    }
-    return g_on;
+    return sw_int(SW_RECOMP_GL) != 0;   /* on unless =0 */
 }
 
 static int verbose(void)
 {
-    static int v = -1;
-    if (v < 0) v = getenv("RECOMP_GL_VERBOSE") ? 1 : 0;
-    return v;
+    return sw_given(SW_RECOMP_GL_VERBOSE);
 }
 
 /* RECOMP_GL_VP_TRACE: log viewport register writes that change the value in
@@ -1325,9 +1315,7 @@ static int verbose(void)
  * distinguishes "the title never set this" from "we mis-tracked the run". */
 static int vp_trace(void)
 {
-    static int v = -1;
-    if (v < 0) v = getenv("RECOMP_GL_VP_TRACE") ? 1 : 0;
-    return v;
+    return sw_given(SW_RECOMP_GL_VP_TRACE);
 }
 
 /* A DMA offset from the title, turned into something addressable.
@@ -1382,10 +1370,7 @@ int g_world_dump_pending;   /* set by present() when a frame dump is taken */
 static uint32_t resolve(uint32_t off)
 {
     extern uint32_t nv2a_dma_resolve(uint32_t) __attribute__((weak));
-    static int heap_first = -1;
-    if (heap_first < 0) { const char *v = getenv("RECOMP_GL_HEAP_FIRST");
-                          heap_first = v ? atoi(v) : 0; }
-    if (heap_first && off >= GL_HEAP_BASE && off < XBOX_CONTIG_SIZE)
+    if (sw_int(SW_RECOMP_GL_HEAP_FIRST) && off >= GL_HEAP_BASE && off < XBOX_CONTIG_SIZE)
         return off;
     if (nv2a_dma_resolve) return nv2a_dma_resolve(off);
     if (off < xbox_ContiguousAllocatedBytes()) return XBOX_CONTIG_BASE + off;
@@ -1543,8 +1528,8 @@ static int gl_init(uint32_t w, uint32_t h)
             if (wh > maxh) { ww = ww * maxh / wh; wh = maxh; }
             if (ww > maxw) { wh = wh * maxw / ww; ww = maxw; }
         }
-        if ((e = getenv("RECOMP_WINDOW_W")) && atoi(e) >= 320) ww = atoi(e);
-        if ((e = getenv("RECOMP_WINDOW_H")) && atoi(e) >= 240) wh = atoi(e);
+        if ((e = sw_text(SW_RECOMP_WINDOW_W)) && atoi(e) >= 320) ww = atoi(e);
+        if ((e = sw_text(SW_RECOMP_WINDOW_H)) && atoi(e) >= 240) wh = atoi(e);
         /* Minimized, with RECOMP_MINIMIZED: the launchers' --minimized, or a
          * restart while the window was (sdl_restart). A window for this
          * start, made hidden and then shown minimized (sdl_show_minimized):
@@ -1552,10 +1537,10 @@ static int gl_init(uint32_t w, uint32_t h)
          * the player last left it (sdl_choose_fullscreen), and full screen
          * until they choose, unless RECOMP_FULLSCREEN says otherwise: the
          * launchers' --fullscreen, or a restart's (sdl_restart). */
-        minimized = (e = getenv("RECOMP_MINIMIZED")) && atoi(e);
+        minimized = (e = sw_text(SW_RECOMP_MINIMIZED)) && atoi(e);
         if (minimized)
             flags |= SDL_WINDOW_HIDDEN;
-        else if ((e = getenv("RECOMP_FULLSCREEN")) && *e ? atoi(e) : sdl_cfg_get("fullscreen", SDL_CFG_FULLSCREEN_DEFAULT))
+        else if ((e = sw_text(SW_RECOMP_FULLSCREEN)) && *e ? atoi(e) : sdl_cfg_get("fullscreen", SDL_CFG_FULLSCREEN_DEFAULT))
             flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
         g_window = SDL_CreateWindow("JSRF-PC",
                                     SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
@@ -1576,7 +1561,7 @@ static int gl_init(uint32_t w, uint32_t h)
     /* No waiting for the display's refresh by default: the frame is paced
      * by the emulated vblank (RECOMP_FPS), and the swap happens on the
      * thread that runs the GPU. RECOMP_VSYNC=1 asks for it anyway. */
-    { const char *v = getenv("RECOMP_VSYNC");
+    { const char *v = sw_text(SW_RECOMP_VSYNC);
       SDL_GL_SetSwapInterval(v && atoi(v) ? 1 : 0); }
     /* The input latency log places each flip by its command's address. */
     if (nv2a_lat_on()) nv2a_pb_scan_keep_at(1);
@@ -1635,12 +1620,12 @@ void nv2a_set_wide_shape(int shape);
  * scale there. Only the keys this file owns are rewritten. */
 static void sdl_cfg_path(char *buf, size_t n)
 {
-    const char *f = getenv("JSRF_SETTINGS_FILE"), *x = getenv("XDG_CONFIG_HOME"),
-               *h = getenv("HOME");
+    const char *f = sw_text(SW_JSRF_SETTINGS_FILE), *x = sw_text(SW_XDG_CONFIG_HOME),
+               *h = sw_text(SW_HOME);
 #if defined(_WIN32)
     /* %LOCALAPPDATA%\JSRF-PC\settings, b2.2's, when run without the
      * launcher, which passes its own (data\settings.cfg) as JSRF_SETTINGS_FILE. */
-    const char *ad = getenv("LOCALAPPDATA");
+    const char *ad = sw_text(SW_LOCALAPPDATA);
     if (!(f && *f) && ad && *ad) { snprintf(buf, n, "%s/JSRF-PC/settings", ad); return; }
 #endif
     if (f && *f)      snprintf(buf, n, "%s", f);
@@ -2348,7 +2333,7 @@ void nv_window_reset(void)
 void nv_window_reset_at_start(void);
 void nv_window_reset_at_start(void)
 {
-    const char *e = getenv(SDL_RESET_ENV);
+    const char *e = sw_text(SW_RECOMP_RESET_SETTINGS);   /* SDL_RESET_ENV */
     if (!e || strcmp(e, "1")) return;
     sdl_reset_env("");          /* this start's alone, not File > Restart's after it */
     nv_window_settings_reset();
@@ -3219,7 +3204,7 @@ static int SDLCALL pres_main(void *arg)
 /* On the GL thread, with its context current, once the window is open. */
 static void pres_start(void)
 {
-    const char *e = getenv("RECOMP_GL_PRESENTER");
+    const char *e = sw_text(SW_RECOMP_GL_PRESENTER);
     SDL_DisplayMode m;
 #if defined(_WIN32)
     int want = !(e && e[0] == '0');
@@ -3706,16 +3691,13 @@ static char *splice_define(const char *src, const char *def)
  * than dividing it by a clip range it never used. */
 static int gl_z01(void)
 {
-    static int z01 = -1;
-    if (z01 < 0) z01 = getenv("RECOMP_GL_Z01") ? 1 : 0;
-    return z01;
+    return sw_given(SW_RECOMP_GL_Z01);
 }
 static uint32_t build_program(const char *vsrc, const char *fsrc, const char *what)
 {
-    static int zview = -1;
+    const int zview = sw_given(SW_RECOMP_GL_ZVIEW);
     char *v2 = NULL, *f2 = NULL;
     uint32_t prog;
-    if (zview < 0) zview = getenv("RECOMP_GL_ZVIEW") ? 1 : 0;
     if (zview) f2 = splice_define(fsrc, "#define NV2A_ZVIEW_ON 1\n");
     if (gl_z01()) v2 = splice_define(vsrc, "#define NV2A_Z01 1\n");
     { double t0 = mono_now(), dt;
@@ -3797,10 +3779,7 @@ static void psh_sync_textures(void)
     S.psh.alpha_func = (uint32_t)S.alpha_func;
     S.psh.alpha_ref  = S.alpha_ref;
     /* What the title wrote to CONTROL0; RECOMP_GL_WBUFFER=1 forces it on. */
-    { static int wb = -2;
-      if (wb == -2) { const char *v = getenv("RECOMP_GL_WBUFFER");
-                      wb = (v && atoi(v)) ? 1 : 0; }
-      S.psh.w_buffer = (uint8_t)(wb ? 1u : ((S.control0 >> 16) & 1u)); }
+    S.psh.w_buffer = (uint8_t)(sw_int(SW_RECOMP_GL_WBUFFER) ? 1u : ((S.control0 >> 16) & 1u));
 }
 
 /*
@@ -4013,7 +3992,7 @@ static int ff_program_for_current(void)
     if (!nv2a_vsh_emit_ff_glsl(&f, vsrc, 96 * 1024)) {
         free(vsrc); S.shader_fails++; return -1;
     }
-    if (getenv("RECOMP_GL_DUMP_FF")) {
+    if (sw_given(SW_RECOMP_GL_DUMP_FF)) {
         static int shown;
         if (shown++ < 2)
             fprintf(stderr, "----- fixed-function GLSL (inputs %04X, "
@@ -4132,7 +4111,7 @@ static int program_for_current(void)
     if (!nv2a_vsh_emit_glsl(&vp, vsrc, 96 * 1024)) {
         free(vsrc); S.shader_fails++; return -1;
     }
-    if (getenv("RECOMP_GL_DUMP_RAW")) {
+    if (sw_given(SW_RECOMP_GL_DUMP_RAW)) {
         /* The microcode itself, so a decoder can be checked against it
          * offline instead of through a rebuild each time. */
         static int dumped;
@@ -4153,7 +4132,7 @@ static int program_for_current(void)
         g_pcache[slot].dis = nv2a_vsh_disasm(&vp, dis, sizeof dis)
                            ? strdup(dis) : NULL;
     }
-    if (getenv("RECOMP_GL_DUMP_VSH") || (dump_slot() >= 0 && slot == dump_slot())) {
+    if (sw_given(SW_RECOMP_GL_DUMP_VSH) || (dump_slot() >= 0 && slot == dump_slot())) {
         char dis[16384];
         if (nv2a_vsh_disasm(&vp, dis, sizeof dis))
             fprintf(stderr, "----- NV2A program (%d slots, hash %08X) -----\n%s",
@@ -4166,21 +4145,19 @@ static int program_for_current(void)
     if (!nv2a_psh_emit_glsl(&S.psh, fsrc, 96 * 1024)) {
         free(fsrc); free(vsrc); S.shader_fails++; return -1;
     }
-    { static int solid = -1;
-      if (solid < 0) solid = (getenv("RECOMP_GL_SOLID")
-                           || getenv("RECOMP_GL_DRAWID")
-                           || getenv("RECOMP_GL_TINT_XF")
-                           || getenv("RECOMP_GL_TINT_GEQUAL")
-                           || getenv("RECOMP_GL_TINTCLIP")) ? 1 : 0;
-      if (solid) { free(fsrc); fsrc = NULL; } }
+    if (sw_given(SW_RECOMP_GL_SOLID) || sw_given(SW_RECOMP_GL_DRAWID)
+        || sw_given(SW_RECOMP_GL_TINT_XF) || sw_given(SW_RECOMP_GL_TINT_GEQUAL)
+        || sw_given(SW_RECOMP_GL_TINTCLIP)) {
+        free(fsrc); fsrc = NULL;
+    }
     /* RECOMP_GL_DUMP_PSH_3D=<n>: the generated combiner shader for the first
      * few programs compiled once the scene is up, with the raw register words
      * beside it. The logo phase compiles dozens of one-stage shaders that all
      * look the same and say nothing about why the streets are dark. */
-    { static int psh_shots; static long at3d = -2;
-      if (at3d == -2) { const char *v = getenv("RECOMP_GL_DUMP_PSH_3D");
-                        at3d = v ? atol(v) : -1; }
-      if (getenv("RECOMP_GL_DUMP_PSH")
+    { static int psh_shots;
+      const char *v = sw_text(SW_RECOMP_GL_DUMP_PSH_3D);
+      long at3d = v ? atol(v) : -1;
+      if (sw_given(SW_RECOMP_GL_DUMP_PSH)
        || (dump_slot() >= 0 && slot == dump_slot())
        || (at3d >= 0 && (long)S.draws_3d >= at3d && psh_shots < 4)) {
         int k;
@@ -4376,8 +4353,7 @@ static void tex_alpha_census(const uint8_t *rgba, uint32_t w, uint32_t h,
     uint64_t clear = 0;
     int k;
 
-    { static int on = -1;
-      if (on < 0) on = getenv("RECOMP_GL_TEXALPHA") ? 1 : 0;
+    { const int on = sw_given(SW_RECOMP_GL_TEXALPHA);
       if (!on) return; }
 
     for (i = 0; i < n; i++) if (rgba[i * 4 + 3] < 16) clear++;
@@ -4645,7 +4621,7 @@ static int up_over_draw(void)
     return nv2a_up_over_draw(&g_up_ov[i].o, S.depth_test != 0);
 }
 
-static int g_up_log = -1;   /* RECOMP_GL_UPSCALE_LOG; -1 not asked yet */
+static int up_log(void) { return sw_given(SW_RECOMP_GL_UPSCALE_LOG); }
 
 /* How a texture's texels are laid out, as the rules read it. */
 static int up_layout(int k)
@@ -4720,8 +4696,8 @@ static void up2_note(int k, int screen, int over, int mode, int alpha_only, int 
 {
     Nv2aUpBind b;
     int v, said;
-    if (!g_up_log && !up_factor() && !g_up3_now) return;
-    if (g_tcache[k].up != UP_NONE && (!g_up_log || (g_tcache[k].up_said & UP_SAID_VERDICT)))
+    if (!up_log() && !up_factor() && !g_up3_now) return;
+    if (g_tcache[k].up != UP_NONE && (!up_log() || (g_tcache[k].up_said & UP_SAID_VERDICT)))
         return;
     b.screen = screen;
     b.over = over;
@@ -4741,7 +4717,7 @@ static void up2_note(int k, int screen, int over, int mode, int alpha_only, int 
             up_took(k);
             if (g_tcache[k].up3 == UP_WANTED || g_tcache[k].up3 == UP_FAILED
              || g_tcache[k].up3 == UP_MADE) {
-                if (g_up_log) {
+                if (up_log()) {
                     Nv2aUp3Bind b3;
                     up3_bind(&b3, k, screen, over, mode, alpha_only, made);
                     up3_say(k, &b3, NV2A_UP3_TAKEN_2D);
@@ -4753,7 +4729,7 @@ static void up2_note(int k, int screen, int over, int mode, int alpha_only, int 
         }
     }
     said = v == NV2A_UP_NOT_2D ? UP_SAID_NOT_2D : UP_SAID_VERDICT;
-    if (g_up_log && !(g_tcache[k].up_said & said) && nv2a_up_census_wants(&b, v)) {
+    if (up_log() && !(g_tcache[k].up_said & said) && nv2a_up_census_wants(&b, v)) {
         char line[192];
         g_tcache[k].up_said |= (uint8_t)said;
         nv2a_up_census_line(line, sizeof line, g_tcache[k].offset, g_tcache[k].format, &b,
@@ -4777,8 +4753,8 @@ static void up3_note(int k, int screen, int over, int mode, int alpha_only, int 
 {
     Nv2aUp3Bind b;
     int v, said;
-    if (!g_up_log && !g_up3_now) return;
-    if (g_tcache[k].up3 != UP_NONE && (!g_up_log || (g_tcache[k].up_said & UP_SAID_3D)))
+    if (!up_log() && !g_up3_now) return;
+    if (g_tcache[k].up3 != UP_NONE && (!up_log() || (g_tcache[k].up_said & UP_SAID_3D)))
         return;
     up3_bind(&b, k, screen, over, mode, alpha_only, made);
     v = nv2a_up3_rule(&b);
@@ -4787,7 +4763,7 @@ static void up3_note(int k, int screen, int over, int mode, int alpha_only, int 
         else if (nv2a_up3_of_texture(v)) g_tcache[k].up3 = UP_NEVER;
     }
     said = v == NV2A_UP3_NO_DEPTH ? UP_SAID_3D_DEPTH : UP_SAID_3D;
-    if (g_up_log && !(g_tcache[k].up_said & said) && nv2a_up3_census_wants(&b, v)) {
+    if (up_log() && !(g_tcache[k].up_said & said) && nv2a_up3_census_wants(&b, v)) {
         g_tcache[k].up_said |= (uint8_t)said;
         up3_say(k, &b, v);
     }
@@ -4826,8 +4802,8 @@ static void upg_note(int k, int screen, int over, int mode, int alpha_only, int 
 {
     Nv2aUp3Bind b;
     int v, said;
-    if (!g_up_log && !g_upg_now) return;
-    if (g_tcache[k].upg != UP_NONE && (!g_up_log || (g_tcache[k].up_said & UP_SAID_G))) {
+    if (!up_log() && !g_upg_now) return;
+    if (g_tcache[k].upg != UP_NONE && (!up_log() || (g_tcache[k].up_said & UP_SAID_G))) {
         upg_capture((uint32_t)k);
         return;
     }
@@ -4840,7 +4816,7 @@ static void upg_note(int k, int screen, int over, int mode, int alpha_only, int 
     /* A texture of the 3D rule's size is never in this census. */
     if (v == NV2A_UPG_NOT_GRAFFITI) g_tcache[k].up_said |= UP_SAID_G | UP_SAID_G_DEPTH;
     said = v == NV2A_UP3_NO_DEPTH ? UP_SAID_G_DEPTH : UP_SAID_G;
-    if (g_up_log && !(g_tcache[k].up_said & said) && nv2a_upg_census_wants(&b, v)) {
+    if (up_log() && !(g_tcache[k].up_said & said) && nv2a_upg_census_wants(&b, v)) {
         char line[240];
         g_tcache[k].up_said |= (uint8_t)said;
         b.blue_alpha = up_blue_alpha();
@@ -4857,7 +4833,6 @@ static void upg_note(int k, int screen, int over, int mode, int alpha_only, int 
  * rules' notes. */
 static void up_note(int k, int screen, int over, int mode, int alpha_only, int made)
 {
-    if (g_up_log < 0) g_up_log = getenv("RECOMP_GL_UPSCALE_LOG") ? 1 : 0;
     if (k < 0) return;
     up2_note(k, screen, over, mode, alpha_only, made);
     up3_note(k, screen, over, mode, alpha_only, made);
@@ -4874,7 +4849,7 @@ static void up_other_way(int k)
     static const char *const wrap[3] = { "clamped", "repeated", "mirrored" };
     Nv2aSampler made;
     const Nv2aSampler *now = &g_tex_smp;
-    if (g_up_log <= 0 || k < 0 || !g_tcache[k].above || (g_tcache[k].up_said & UP_SAID_OTHER))
+    if (up_log() <= 0 || k < 0 || !g_tcache[k].above || (g_tcache[k].up_said & UP_SAID_OTHER))
         return;
     sampler_of_key(g_tcache[k].sampling, &made);
     if (made.wrap_s == now->wrap_s && made.wrap_t == now->wrap_t
@@ -4907,8 +4882,7 @@ static uint32_t tex_sample(uint32_t color, const uint8_t *src, uint32_t bytes, i
     uint32_t step = bytes > 4096 ? bytes / 64 : 64, hash, i;
     /* RECOMP_GL_TEXHASH_FULL=1: hash every byte (slow; for testing
      * whether a texture the CPU rewrote in place is being served stale). */
-    { static int full = -1;
-      if (full < 0) full = getenv("RECOMP_GL_TEXHASH_FULL") ? 1 : 0;
+    { const int full = sw_given(SW_RECOMP_GL_TEXHASH_FULL);
       if (full) step = 1; }
     hash = color * KNUTH_HASH;
     for (i = 0; i < bytes && step; i += step)
@@ -4978,11 +4952,11 @@ static void tcache_sweep(void)
 static void tcache_verify(void)
 {
     static uint32_t cursor;
-    static long budget = -1;
+    const char *e = sw_text(SW_RECOMP_GL_TEXCHECK_KB);
+    long budget = (e ? atol(e) : 1024) * 1024L;
     uint64_t spent = 0;
     uint32_t n;
-    if (budget < 0) { const char *e = getenv("RECOMP_GL_TEXCHECK_KB");
-                      budget = (e ? atol(e) : 1024) * 1024L; if (budget < 0) budget = 0; }
+    if (budget < 0) budget = 0;
     if (!budget) return;
     for (n = 0; n < TEX_CACHE && spent < (uint64_t)budget; n++) {
         uint32_t k = cursor, bytes;
@@ -5009,12 +4983,7 @@ static void tcache_verify(void)
  * one of the title's (tex_sampler, tex_chain), to compare. */
 static int tex_want_mips(void)
 {
-    static int want_mips = -1;
-    if (want_mips < 0) {
-        const char *v = getenv("RECOMP_GL_MIPMAP");
-        want_mips = v ? atoi(v) : 0;
-    }
-    return want_mips;
+    return sw_int(SW_RECOMP_GL_MIPMAP);
 }
 
 static void tex_sampler(const TexStage *t, uint32_t nlev, Nv2aSampler *out)
@@ -5766,7 +5735,7 @@ static void upg_capture(uint32_t k)
     last_at = g_tcache[k].offset;
     last_frame = S.frames;
     made = world_make(k, 1, &ft, &smp, r, &n, &held);
-    if (g_up_log > 0)
+    if (up_log() > 0)
         fprintf(stderr, "[UPSCALE] graffiti copy %s at the draw: %08X %ux%u at %dx, for a draw "
                         "into %08X, %ux%u\n", made ? "made" : "failed", g_tcache[k].offset,
                 g_tcache[k].w, g_tcache[k].h, ft, S.color_offset, (unsigned)S.clip_w,
@@ -5830,7 +5799,7 @@ static void up_seen_frame(void)
     char line[1024];
     size_t o = 0;
     int i;
-    if (g_up_log > 0 && g_up_seen_n) {
+    if (up_log() > 0 && g_up_seen_n) {
         up_put(line, sizeof line, &o, "[UPSCALE] larger pictures drawn this frame, of %u "
                "passes:", S.flips - g_up_seen_base);
         for (i = 0; i < g_up_seen_n; i++) {
@@ -6026,7 +5995,7 @@ static void up_take(void)
     }
     spent = world_take(0, spent);
     world_take(1, spent);
-    if (g_up_log > 0 && mono_now() - t0 >= 1.0) {
+    if (up_log() > 0 && mono_now() - t0 >= 1.0) {
         char line[224];
         t0 = mono_now();
         g_up_sec.factor = f;
@@ -6088,10 +6057,10 @@ static int g_dxt_direct = -1;   /* not asked yet; 0 decoded; 1 as they are */
 static int tex_dxt_direct(const Nv2aSampler *smp)
 {
     if (g_dxt_direct < 0) {
-        const char *v = getenv("RECOMP_GL_DXT"), *why = NULL;
+        const char *v = sw_text(SW_RECOMP_GL_DXT), *why = NULL;
         if (v && atoi(v) == 0) why = "RECOMP_GL_DXT=0";
         else if (!G->tex_new_dxt) why = "this device has no way to take them";
-        else if (getenv("RECOMP_GL_TEXALPHA") || getenv("RECOMP_GL_DUMP_TEX"))
+        else if (sw_given(SW_RECOMP_GL_TEXALPHA) || sw_text(SW_RECOMP_GL_DUMP_TEX))
             why = "the census or the dump reads their texels";
         g_dxt_direct = !why;
         if (why) fprintf(stderr, "  [GL] DXT textures decoded (%s)\n", why);
@@ -6121,8 +6090,7 @@ static uint32_t upload_texture_inner(const TexStage *t)
 
     /* Same routing census as the vertex arrays, for textures: a texture at
      * a heap VA below the arena mark is decoded from the window instead. */
-    { static int dc = -1; static uint64_t n[5]; static uint32_t said;
-      if (dc < 0) dc = getenv("RECOMP_GL_DMACENSUS") ? 1 : 0;
+    { const int dc = sw_given(SW_RECOMP_GL_DMACENSUS); static uint64_t n[5]; static uint32_t said;
       if (dc) {
           uint32_t off = t->offset, mark = xbox_ContiguousAllocatedBytes(); int cls;
           if (off & 0x80000000u)      cls = 0;
@@ -6191,7 +6159,7 @@ static uint32_t upload_texture_inner(const TexStage *t)
      * s seconds on -- where, what size and format -- to find the texture a
      * newly appearing object is drawn with. */
     { static int on = -1; static double from, t0; static int n;
-      if (on < 0) { const char *v = getenv("RECOMP_GL_TEXLOG_SEC");
+      if (on < 0) { const char *v = sw_text(SW_RECOMP_GL_TEXLOG_SEC);
                     on = v ? 1 : 0; from = v ? atof(v) : 0; t0 = mono_now(); }
       if (on && n < 400 && mono_now() - t0 >= from) {
           n++;
@@ -6276,16 +6244,15 @@ static uint32_t upload_texture_inner(const TexStage *t)
      * texture, and nothing short of looking at the texture separates them. */
     {
         static int shots;
-        static const char *pfx; static int init; static uint32_t after3d;
-        if (!init) { init = 1; pfx = getenv("RECOMP_GL_DUMP_TEX");
-                     { const char *a = getenv("RECOMP_GL_DUMP_TEX_3D");
-                       after3d = a ? (uint32_t)strtoul(a, 0, 0) : 0; } }
+        const char *pfx = sw_text(SW_RECOMP_GL_DUMP_TEX);
+        const char *a = sw_text(SW_RECOMP_GL_DUMP_TEX_3D);
+        uint32_t after3d = a ? (uint32_t)strtoul(a, 0, 0) : 0;
         /* RECOMP_GL_DUMP_TEX_OFF=<hex>: only the texture at this address. A
          * scene uploads hundreds, and the one worth looking at is usually a
          * particular address that showed up in a draw dump. */
         { static uint32_t only[8]; static int oinit, nonly;
           int hit = 0, q;
-          if (!oinit) { const char *o = getenv("RECOMP_GL_DUMP_TEX_OFF");
+          if (!oinit) { const char *o = sw_text(SW_RECOMP_GL_DUMP_TEX_OFF);
                         oinit = 1;
                         /* A comma-separated list now: "0250F000,02512000". */
                         while (o && *o && nonly < 8) {
@@ -6577,8 +6544,8 @@ static void draw_log_latch(void)
 {
     /* RECOMP_GL_DRAW_LOG_SEC=<s>: and not before s seconds into the run. */
     static long want = -2; static double sec, t0;
-    if (want == -2) { const char *v = getenv("RECOMP_GL_DRAW_LOG");
-                      const char *w = getenv("RECOMP_GL_DRAW_LOG_SEC");
+    if (want == -2) { const char *v = sw_text(SW_RECOMP_GL_DRAW_LOG);
+                      const char *w = sw_text(SW_RECOMP_GL_DRAW_LOG_SEC);
                       want = v ? atol(v) : -1; sec = w ? atof(w) : 0.0; t0 = mono_now(); }
     if (want >= 0 && g_draw_log_flip < 0 && (long)S.since_present >= want
         && (sec <= 0.0 || mono_now() - t0 >= sec))
@@ -6634,9 +6601,10 @@ static int write_bmp(const char *nm, const uint8_t *buf,
  * RECOMP_GL_DUMP_MAX (up to the 72 pictures a surface is allowed). */
 static int dump_max(void)
 {
-    static int n = -1;
-    if (n < 0) { const char *v = getenv("RECOMP_GL_DUMP_MAX");
-                 n = v ? atoi(v) : 24; if (n < 1) n = 24; if (n > 72) n = 72; }
+    const char *v = sw_text(SW_RECOMP_GL_DUMP_MAX);
+    int n = v ? atoi(v) : 24;
+    if (n < 1) n = 24;
+    if (n > 72) n = 72;
     return n;
 }
 
@@ -6682,8 +6650,7 @@ static void dump_fbo(uint32_t rt, const char *prefix, int *counter, int limit)
      *
      * Rescaled around the range actually present: a perspective depth buffer
      * is almost all 1.0 and a straight copy is a white rectangle. */
-    { static int depth = -1;
-      if (depth < 0) depth = getenv("RECOMP_GL_DUMP_DEPTH") ? 1 : 0;
+    { const int depth = sw_given(SW_RECOMP_GL_DUMP_DEPTH);
       if (depth) {
           static float *zb; static uint32_t zcap;
           uint32_t np = pw * ph;
@@ -6795,11 +6762,11 @@ static void wide_shape_init(void);
 int nv2a_widescreen(void)
 {
     if (g_wide < 0) {
-        const char *v = getenv("RECOMP_WIDESCREEN");
+        const char *v = sw_text(SW_RECOMP_WIDESCREEN);
         extern int nv_window_pref_widescreen(void) __attribute__((weak));
         if (v && *v) g_wide = atoi(v) != 0;
         else {
-            const char *w = getenv("RECOMP_WINDOW");
+            const char *w = sw_text(SW_RECOMP_WINDOW);
             g_wide = ((w ? atoi(w) != 0 : 1) && nv_window_pref_widescreen)
                    ? (nv_window_pref_widescreen() != 0) : 0;
         }
@@ -7504,8 +7471,8 @@ static int vc_on(void)
     const char *v, *mb, *why = NULL;
     int i;
     if (g_vc_on >= 0) return g_vc_on;
-    v = getenv("RECOMP_GL_VCACHE");
-    mb = getenv("RECOMP_GL_VCACHE_MB");
+    v = sw_text(SW_RECOMP_GL_VCACHE);
+    mb = sw_text(SW_RECOMP_GL_VCACHE_MB);
     g_vc_on = (v ? atoi(v) != 0 : 1)
            && G->vbuf_new && G->vbuf_free && G->vbuf_fill && G->vbuf_bind && G->draw_indexed;
     if (g_vc_on && !v && (why = vc_debug_switch()) != NULL) g_vc_on = 0;
@@ -7570,9 +7537,7 @@ static void vc_touch(int32_t e)
  */
 static int vc_verify_on(void)
 {
-    static int v = -1;
-    if (v < 0) { const char *e = getenv("RECOMP_GL_VCACHE_VERIFY"); v = (e && atoi(e)) ? 1 : 0; }
-    return v;
+    return sw_int(SW_RECOMP_GL_VCACHE_VERIFY) != 0;
 }
 
 static void vc_verify(const VtxLive *live, int nlive, uint32_t stride_floats,
@@ -7873,7 +7838,7 @@ static void points_note(int inl)
     static unsigned long draws[2], verts[2];
     int k;
     uint32_t n = inl ? S.inline_count : S.idx_count;
-    if (on < 0) { const char *v = getenv("RECOMP_GL_POINTLOG");
+    if (on < 0) { const char *v = sw_text(SW_RECOMP_GL_POINTLOG);
                   on = v ? 1 : 0; every = v ? atof(v) : 0.0; if (every <= 0) every = 10.0;
                   next = mono_now() + every; }
     if (!on) return;
@@ -7912,10 +7877,10 @@ static int texgen_note(uint32_t n)
     static uint32_t seen[64]; static int nseen;
     int s, c, any = 0;
     uint32_t key = 0;
-    if (on < 0) { const char *v = getenv("RECOMP_GL_TEXGENLOG");
+    if (on < 0) { const char *v = sw_text(SW_RECOMP_GL_TEXGENLOG);
                   on = v ? 1 : 0; every = v ? atof(v) : 0.0; if (every <= 0) every = 10.0;
                   next = mono_now() + every;
-                  { const char *k = getenv("RECOMP_GL_SKIP_TEXGEN");
+                  { const char *k = sw_text(SW_RECOMP_GL_SKIP_TEXGEN);
                     skip = !k ? 0 : (*k == 'a' || *k == 'A') ? 2 : 1; } }
     if (!on && !skip) return 0;
     for (s = 0; s < 4; s++)
@@ -7965,9 +7930,7 @@ static int texgen_note(uint32_t n)
  * that raised one. */
 static int gl_errors_per_draw(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("RECOMP_GL_ERRORS_PER_DRAW") ? 1 : 0;
-    return on;
+    return sw_given(SW_RECOMP_GL_ERRORS_PER_DRAW);
 }
 static void gl_error_check(int after_draw, uint32_t verts)
 {
@@ -8230,11 +8193,7 @@ static void ff_revz_row(float out[4])
  * one mode per pipeline. */
 static int draw_pos_mode(void)
 {
-    static int mode = -2;
-    if (mode == -2) {
-        const char *v = getenv("RECOMP_GL_POSMODE");
-        mode = v ? atoi(v) : 0;
-    }
+    const int mode = sw_int(SW_RECOMP_GL_POSMODE);
     return mode == 9 ? (S.xf_mode == NV2A_XF_MODE_FIXED ? 0 : 1) : mode;
 }
 
@@ -8962,9 +8921,8 @@ static void do_draw_body(void)
     /* RECOMP_GL_STICKYLOG=1: every lit fixed-function draw with no normal
      * array, and the normal it inherits; and the fixed-function draws with
      * no diffuse array whose inherited diffuse is not white. */
-    { static int sl = -1, nl;
-      if (sl < 0) sl = getenv("RECOMP_GL_STICKYLOG") ? 1 : 0;
-      if (sl && nl < 120 && S.xf_mode == NV2A_XF_MODE_FIXED) {
+    { static int nl;
+      if (sw_given(SW_RECOMP_GL_STICKYLOG) && nl < 120 && S.xf_mode == NV2A_XF_MODE_FIXED) {
           if (S.ff_lighting && !S.attr[2].size) {
               nl++;
               fprintf(stderr, "[STICKY] draw %u flip %u lit, no normal array: "
@@ -9003,8 +8961,7 @@ static void do_draw_body(void)
      * JSRF paints its cel shading as a second blended pass over the same
      * geometry, so this shows what is underneath -- which separates "the base
      * pass is wrong" from "the overlay is covering it". */
-    { static int no_t1 = -1;
-      if (no_t1 < 0) no_t1 = getenv("RECOMP_GL_NO_TEX1") ? 1 : 0;
+    { const int no_t1 = sw_given(SW_RECOMP_GL_NO_TEX1);
       if (no_t1 && S.tex[1].enabled) return; }
     /* RECOMP_GL_ONLY_UNTEX / _ONLY_TEX: show one half of the frame's draws.
      * Most of this screen is covered by geometry drawn with no texture stage
@@ -9012,9 +8969,8 @@ static void do_draw_body(void)
      * city, which would mean we are losing its texture, or sky and effect
      * planes, which are meant to be flat. Drawing one set without the other
      * answers it in one frame. */
-    { static int half = -2;
-      if (half == -2) half = getenv("RECOMP_GL_ONLY_UNTEX") ? 1
-                           : getenv("RECOMP_GL_ONLY_TEX")   ? 2 : 0;
+    { const int half = sw_given(SW_RECOMP_GL_ONLY_UNTEX) ? 1
+                     : sw_given(SW_RECOMP_GL_ONLY_TEX)   ? 2 : 0;
       if (half == 1 && S.psh.tex_bound[0]) return;
       if (half == 2 && !S.psh.tex_bound[0]) return; }
     /* RECOMP_GL_ONLY_XF=<mode>: draw only the batches that went through one
@@ -9027,24 +8983,21 @@ static void do_draw_body(void)
      * whether they are where the level would have put them. One frame each
      * answers it, and neither answer can be reached by looking at the two
      * drawn on top of each other. */
-    { static long only_xf = -2;
-      if (only_xf == -2) { const char *v = getenv("RECOMP_GL_ONLY_XF");
-                           only_xf = v ? atol(v) : -1; }
+    { const char *v = sw_text(SW_RECOMP_GL_ONLY_XF);
+      const long only_xf = v ? atol(v) : -1;
       if (only_xf >= 0 && (long)S.xf_mode != only_xf) return; }
     if (S.xf_mode == NV2A_XF_MODE_FIXED && texgen_note(n)) return;
     /* RECOMP_GL_SKIPVOL=1 / =2 (a probe): leave out the shadow volumes drawn
      * by vertex programs (the characters') / by the fixed-function pipeline
      * (the scenery's): the batches that only count in the stencil buffer. */
-    { static int sv = -1;
-      if (sv < 0) { const char *e = getenv("RECOMP_GL_SKIPVOL"); sv = e ? atoi(e) : 0; }
+    { const int sv = sw_int(SW_RECOMP_GL_SKIPVOL);
       if (sv && S.stencil_en && S.stencil_func == 0x207
           && (S.stencil_op[2] == 0x1E02 || S.stencil_op[2] == 0x1E03)
           && (sv == 1) == (S.xf_mode != NV2A_XF_MODE_FIXED)) return; }
     /* RECOMP_GL_SKIP_LIT=1: leave out the fixed-function batches the T&L
      * unit lights (=ab: every other displayed frame), to see what they are. */
-    { static int sk = -1;
-      if (sk < 0) { const char *k = getenv("RECOMP_GL_SKIP_LIT");
-                    sk = !k ? 0 : (*k == 'a' || *k == 'A') ? 2 : 1; }
+    { const char *k = sw_text(SW_RECOMP_GL_SKIP_LIT);
+      const int sk = !k ? 0 : (*k == 'a' || *k == 'A') ? 2 : 1;
       if (sk && S.xf_mode == NV2A_XF_MODE_FIXED && S.ff_lighting
           && (sk == 1 || (S.frames & 1u))) return; }
 
@@ -9067,9 +9020,7 @@ static void do_draw_body(void)
      * is there. Draw the moving things alone and see where they sit in an
      * empty frame. Five theories have died assuming the objects were
      * misplaced; not one of them checked that the world was complete. */
-    { static int only_a0 = -2;
-      if (only_a0 == -2) { const char *v = getenv("RECOMP_GL_ONLY_A0");
-                           only_a0 = v ? atoi(v) : -1; }
+    { const int only_a0 = sw_int(SW_RECOMP_GL_ONLY_A0);   /* -1 unless set */
       if (only_a0 >= 0 && (g_pcache[slot].uses_a0 ? 1 : 0) != only_a0) return; }
 
     /* Quad expansion: 0,1,2 2,3,0 per quad; a strip pairs successive edges. */
@@ -9130,8 +9081,8 @@ static void do_draw_body(void)
      * different from the one the title last set -- everything the sticky
      * attributes change. A line each for the first few, then a count per
      * attribute every 120 flips. */
-    { static int sl = -1, nl; static uint32_t cnt[NUM_ATTRS], since = 0, any;
-      if (sl < 0) sl = getenv("RECOMP_GL_STICKYLOG") ? 1 : 0;
+    { const int sl = sw_given(SW_RECOMP_GL_STICKYLOG);
+      static int nl; static uint32_t cnt[NUM_ATTRS], since = 0, any;
       if (sl && const_mask) {
           for (i = 0; i < NUM_ATTRS; i++) {
               if (!(const_mask & (1u << i))) continue;
@@ -9191,9 +9142,8 @@ static void do_draw_body(void)
      * whether the window bytes it reads are zero (fresh pages: geometry
      * silently absent) and whether the heap bytes it should read are not.
      */
-    { static int dc = -1; static uint64_t tri[5], nd[5], zwin, nzheap;
+    { const int dc = sw_given(SW_RECOMP_GL_DMACENSUS); static uint64_t tri[5], nd[5], zwin, nzheap;
       static uint32_t dlast, mark;
-      if (dc < 0) dc = getenv("RECOMP_GL_DMACENSUS") ? 1 : 0;
       if (dc && !inl) {
           uint32_t off = S.attr[0].offset; int cls;
           mark = xbox_ContiguousAllocatedBytes();
@@ -9285,11 +9235,8 @@ static void do_draw_body(void)
     if ((dump_slot() >= 0 && slot == dump_slot())
      || (dump_big() > 0 && (long)out_n >= dump_big())) {
         static int done;
-        static long want_n = -2, want_xf = -2;
-        if (want_n == -2) { const char *v = getenv("RECOMP_GL_DUMP_N");
-                            const char *x = getenv("RECOMP_GL_DUMP_XF");
-                            want_n = v ? atol(v) : 1;
-                            want_xf = x ? atol(x) : -1; }
+        const char *v = sw_text(SW_RECOMP_GL_DUMP_N), *x = sw_text(SW_RECOMP_GL_DUMP_XF);
+        const long want_n = v ? atol(v) : 1, want_xf = x ? atol(x) : -1;
         if (done < want_n && (want_xf < 0 || (long)S.xf_mode == want_xf)) {
             done++;
             fprintf(stderr, "===== slot %d, inputs %04X, prog_start %u, "
@@ -9468,8 +9415,7 @@ static void do_draw_body(void)
               } }
         }
         /* RECOMP_WIDE_NOSQUEEZE=1 (test only): measure, never squeeze. */
-        { static int nosq = -1;
-          if (nosq < 0) nosq = getenv("RECOMP_WIDE_NOSQUEEZE") ? 1 : 0;
+        { const int nosq = sw_given(SW_RECOMP_WIDE_NOSQUEEZE);
           if (nosq) g_wide_squeeze = 0; }
     }
     /*
@@ -9992,8 +9938,7 @@ static void do_draw_body(void)
      * while red lands elsewhere, that geometry is simply not submitted and the
      * search moves to the pushbuffer.
      */
-    { static int tc = -1;
-      if (tc < 0) tc = getenv("RECOMP_GL_TINTCLIP") ? 1 : 0;
+    { const int tc = sw_given(SW_RECOMP_GL_TINTCLIP);
       if (tc && uses(slot, NV2A_U_DRAWTINT) && out_n >= 3
              && S.xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
@@ -10025,13 +9970,11 @@ static void do_draw_body(void)
           goto tint_done;
       } }
     if (uses(slot, NV2A_U_DRAWTINT)) {
-        static int drawid = -1;
-        if (drawid < 0) drawid = getenv("RECOMP_GL_DRAWID") ? 1 : 0;
-        static int tintxf = -1, tintge = -1;
-        if (tintxf < 0) { const char *v = getenv("RECOMP_GL_TINT_XF");
-                          tintxf = v ? atoi(v) : 0;
-                          if (v && !tintxf) tintxf = 1;
-                          tintge = getenv("RECOMP_GL_TINT_GEQUAL") ? 1 : 0; }
+        const int drawid = sw_given(SW_RECOMP_GL_DRAWID);
+        const char *v = sw_text(SW_RECOMP_GL_TINT_XF);
+        int tintxf = v ? atoi(v) : 0;
+        const int tintge = sw_given(SW_RECOMP_GL_TINT_GEQUAL);
+        if (v && !tintxf) tintxf = 1;
         /* RECOMP_GL_TINT_GEQUAL: paint every draw that asks for the inverted
          * depth comparison red, and leave the rest alone.
          *
@@ -10110,9 +10053,8 @@ static void do_draw_body(void)
     if (uses(slot, NV2A_U_LITAMBIENT)) {
         /* RECOMP_GL_FF_LIGHT=<f>: how much light to add to a batch the title
          * asked the hardware to light. 0 keeps today's behaviour exactly. */
-        static float amt = -1.0f;
-        if (amt < 0.0f) { const char *v = getenv("RECOMP_GL_FF_LIGHT");
-                          amt = v ? (float)atof(v) : 0.0f; }
+        const char *v = sw_text(SW_RECOMP_GL_FF_LIGHT);
+        const float amt = v ? (float)atof(v) : 0.0f;
         uni1f(NV2A_U_LITAMBIENT, amt);
     }
     /* The fixed-function lighting's state, for a lit batch. Uploaded every
@@ -10295,7 +10237,7 @@ static void do_draw_body(void)
 
             if (S.psh.tex_bound[st]) {
                 tex = surface_texture_for(&S.tex[st], &sx, &sy, &sslot);
-                if (tex && sslot >= 0 && g_up_log > 0)
+                if (tex && sslot >= 0 && up_log() > 0)
                     up_seen(g_surf[sslot].offset, g_surf[sslot].w, g_surf[sslot].h, 1, 0);
                 if (!tex) {
                     sx = sy = 1.0f;
@@ -10315,7 +10257,7 @@ static void do_draw_body(void)
                         bsmp.above = g_tex_slot >= 0 ? g_tcache[g_tex_slot].above : 0;
                         bound = &bsmp;
                         up_other_way(g_tex_slot);
-                        if (g_tex_slot >= 0 && g_up_log > 0
+                        if (g_tex_slot >= 0 && up_log() > 0
                          && (g_tcache[g_tex_slot].w > NV2A_UP_SIDE_MAX
                           || g_tcache[g_tex_slot].h > NV2A_UP_SIDE_MAX))
                             up_seen(g_tcache[g_tex_slot].offset, g_tcache[g_tex_slot].w,
@@ -10431,9 +10373,8 @@ static void do_draw_body(void)
          * otherwise perfect triangle. A road texture whose alpha decodes to
          * zero would vanish completely while every bollard and bus standing
          * on it stayed exactly where it is -- which is the picture. */
-        static int noalpha = -1;
+        const int noalpha = sw_given(SW_RECOMP_GL_NOALPHATEST);
         int af;
-        if (noalpha < 0) noalpha = getenv("RECOMP_GL_NOALPHATEST") ? 1 : 0;
         af = (S.alpha_test && !noalpha) ? (S.alpha_func - 0x0200 + 1) : 0;
         if (af != g_last.alpha_func || S.alpha_ref != g_last.alpha_ref) {
             G->uniform_i(NV2A_U_ALPHAFUNC, af);
@@ -10479,9 +10420,8 @@ static void do_draw_body(void)
          * and the write on for every draw: if the far crowd goes behind the
          * buildings, the state is the bug and the census says which draws.
          */
-        { static int census = -1, force = -1;
-          if (census < 0) { census = getenv("RECOMP_GL_DEPTHCENSUS") ? 1 : 0;
-                            force  = getenv("RECOMP_GL_FORCE_DEPTH") ? 1 : 0; }
+        { const int census = sw_given(SW_RECOMP_GL_DEPTHCENSUS),
+                    force  = sw_given(SW_RECOMP_GL_FORCE_DEPTH);
           if (census) {
               /* And WHICH SURFACE each class is drawn into.
                *
@@ -10540,8 +10480,7 @@ static void do_draw_body(void)
            * buffer cleared to far and filled by nearer LEQUAL geometry is
            * almost nowhere. So the whole class is being thrown away. If it
            * is the road decks, this puts them back under the buses. */
-          { static int ge2le = -1;
-            if (ge2le < 0) ge2le = getenv("RECOMP_GL_GEQUAL_AS_LEQUAL") ? 1 : 0;
+          { const int ge2le = sw_given(SW_RECOMP_GL_GEQUAL_AS_LEQUAL);
             if (ge2le && rs.depth_func == 0x206) rs.depth_func = 0x203; }
         }
         rs.blend_enable = S.blend_enable;
@@ -10710,8 +10649,7 @@ static void do_draw_body(void)
      * z scale of 16,777,215 as though it were already in screen units, or the
      * matrix really does scale it and something else loses it. Multiplying one
      * real vertex by the matrix on the CPU says which, and costs one line. */
-    { static int dz = -1; static int shown;
-      if (dz < 0) dz = getenv("RECOMP_GL_DUMP_Z") ? 1 : 0;
+    { const int dz = sw_given(SW_RECOMP_GL_DUMP_Z); static int shown;
       if (dz && shown < 10 && out_n > 16 && attr_at[0] == 0
           && S.xf_mode == NV2A_XF_MODE_FIXED && S.draws > 20000) {
           const float *v = &vbuf[0];
@@ -10790,8 +10728,7 @@ static void do_draw_body(void)
      *
      * RECOMP_GL_CURTAIN=log   report the alpha once a second
      */
-    { static int mode_c = -1;
-      if (mode_c < 0) mode_c = getenv("RECOMP_GL_CURTAIN") ? 1 : 0;
+    { const int mode_c = sw_given(SW_RECOMP_GL_CURTAIN);
       if (mode_c && out_n == 4 && S.blend_enable
           && !S.tex[0].enabled && !S.tex[1].enabled
           && attr_at[3] >= 0 && attr_at[0] >= 0) {
@@ -11021,12 +10958,11 @@ static void do_draw_body(void)
      * values and say how many are wrong. And the first time the table exists,
      * arm the store watch on it (RECOMP_WATCH_SINTAB=1): the generator has
      * finished by then, so any writer the watch reports is the culprit. */
-    { static double last_st; static int armed_st = -1;
+    { static double last_st; static int armed_st;
       extern uint32_t g_recomp_watch_lo, g_recomp_watch_span;
       uint32_t tab = *(const uint32_t *)guest(0x264BA4);
       double now_st = g_probe_now;
-      if (armed_st < 0) armed_st = getenv("RECOMP_WATCH_SINTAB") ? 0 : 2;
-      if (tab && armed_st == 0) {
+      if (tab && !armed_st && sw_given(SW_RECOMP_WATCH_SINTAB)) {
           g_recomp_watch_lo = tab; g_recomp_watch_span = 0x8000;
           armed_st = 1;
           fprintf(stderr, "  [SINTAB] table at %08X; store watch armed on it\n", tab);
@@ -11099,8 +11035,7 @@ static void do_draw_body(void)
        * CPU interpreter over sampled vertices, reads back occlusion queries
        * (a GPU stall) and prints a great deal, so it stays off in the build
        * that is actually played. */
-      static int chardiag = -1;
-      if (chardiag < 0) chardiag = getenv("RECOMP_GL_CHARDIAG") ? 1 : 0;
+      const int chardiag = sw_given(SW_RECOMP_GL_CHARDIAG);
       if (chardiag && out_n >= 3 && slot >= 0 && S.xf_mode != NV2A_XF_MODE_FIXED
           /* Characters, not street furniture. Every burst so far was spent
            * on two-bone lamp posts and bollards, because they are drawn first
@@ -11746,10 +11681,8 @@ static void do_draw_body(void)
       { static double last_tl; static uint32_t tl_frame = 0xFFFFFFFFu;
         static uint32_t tl_surf; static int tl_events;
         static uint32_t tl_seen = 0xFFFFFFFFu; static int tl_arm;
-        static int tl_on = -1;
+        const int tl_on = sw_int(SW_RECOMP_GL_TIMELINE);
         double now_tl = g_probe_now;
-        if (tl_on < 0) { const char *v = getenv("RECOMP_GL_TIMELINE");
-                         tl_on = v ? atoi(v) : 0; }
         /* Arming in the middle of a frame shows only its tail, which is
          * exactly the part that cannot answer the question. Wait for the
          * frame to turn over, then record that whole frame. */
@@ -11791,9 +11724,7 @@ static void do_draw_body(void)
        * per-fragment reject removed, so the picture on screen says the same
        * thing the counter above says. Off by default now that the counter
        * exists; RECOMP_GL_XRAY=1 turns it back on. */
-      { static int xray = -1;
-        if (xray < 0) { const char *v = getenv("RECOMP_GL_XRAY");
-                        xray = v ? atoi(v) : 0; }
+      { const int xray = sw_int(SW_RECOMP_GL_XRAY);
         if (xray && is_mover && !g_surf_lost) {
             Nv2aRenderState xr = g_draw_rs;
             xr.blend_enable = 0;
@@ -11888,12 +11819,11 @@ static void do_draw_body(void)
      * for one frame and reporting where the average falls off a cliff narrows
      * it to one. Ruinously slow, which is why it runs for a single frame.
      */
-    { static int hunt = -2; static uint32_t hunt_frame; static double prev_mean;
-      static int hunt_tris = -2;
+    { const char *h = sw_text(SW_RECOMP_GL_DARKHUNT), *ht = sw_text(SW_RECOMP_GL_DARKHUNT_TRIS);
+      const int hunt = h ? atoi(h) : -1;
+      int hunt_tris = ht ? atoi(ht) : -1;
+      static uint32_t hunt_frame; static double prev_mean;
 #define hunt_at g_darkhunt_at
-      if (hunt == -2) { const char *v = getenv("RECOMP_GL_DARKHUNT");
-                        hunt = v ? atoi(v) : -1;
-                        hunt_frame = 0; }
       /* RECOMP_GL_DARKHUNT_TRIS=<n>: hunt in the first frame that has a scene
        * in it rather than in a frame number guessed in advance.
        *
@@ -11903,8 +11833,6 @@ static void do_draw_body(void)
        * loading screen in the next -- and a loading screen has nothing to
        * darken. Triangles per frame separates a logo from a city by three
        * orders of magnitude and does not care how long the disc took. */
-      if (hunt_tris == -2) { const char *v = getenv("RECOMP_GL_DARKHUNT_TRIS");
-                             hunt_tris = v ? atoi(v) : -1; }
       /* RECOMP_GL_DARKHUNT_AFTER=<presents>: don't arm before here.
        *
        * Triangles alone pick the first scene in the run, and the first scene
@@ -11915,9 +11843,7 @@ static void do_draw_body(void)
        * the one number that only ever goes up and that a dump run already
        * reports, so the frame to hunt can be read off a previous run's
        * screenshots rather than guessed. */
-      { static int after = -2;
-        if (after == -2) { const char *v = getenv("RECOMP_GL_DARKHUNT_AFTER");
-                           after = v ? atoi(v) : 0; }
+      { const int after = sw_int(SW_RECOMP_GL_DARKHUNT_AFTER);
         if (after > 0 && S.flips < (uint32_t)after) hunt_tris = hunt_tris; /* not yet */
         else if (hunt_tris > 0 && hunt_at < 0 && S.frame_tris >= (uint32_t)hunt_tris
                  && (after <= 0 || S.flips >= (uint32_t)after)) {
@@ -12070,8 +11996,7 @@ static void do_draw_body(void)
      * translation of exactly zero on something that is visibly not at the
      * world origin is the whole bug in one line.
      */
-    { static int on = -1; static uint32_t seen[64]; static int nseen;
-      if (on < 0) on = getenv("RECOMP_GL_OBJMAT") ? 1 : 0;
+    { const int on = sw_given(SW_RECOMP_GL_OBJMAT); static uint32_t seen[64]; static int nseen;
       if (on && slot >= 0 && nseen < 64 && out_n >= 3
              && S.xf_mode != NV2A_XF_MODE_FIXED) {
           int i, fresh = 1;
@@ -12211,9 +12136,7 @@ static void do_draw_body(void)
      * survives. On-screen coordinates with nothing visible means the loss is
      * in the pixel path; coordinates off in the weeds means it is the matrix.
      */
-    { static int mv = -1; static int shown; static uint32_t last_frame = ~0u;
-      if (mv < 0) { const char *v = getenv("RECOMP_GL_MOVERS");
-                    mv = v ? atoi(v) : 0; }
+    { const int mv = sw_int(SW_RECOMP_GL_MOVERS); static int shown; static uint32_t last_frame = ~0u;
       if (S.frames != last_frame) { last_frame = S.frames; }
       if (mv > 0 && shown < mv && slot >= 0 && g_pcache[slot].uses_a0
           && out_n >= 3 && S.xf_mode != NV2A_XF_MODE_FIXED) {
@@ -12311,9 +12234,8 @@ static void do_draw_body(void)
           fflush(stderr);
       } }
 
-    { static int wy = -1; static uint64_t hist[12]; static uint32_t wlast;
+    { const int wy = sw_given(SW_RECOMP_GL_WORLDY); static uint64_t hist[12]; static uint32_t wlast;
       static const float edges[11] = { -100,-20,-5,0,5,20,50,100,200,500,1000 };
-      if (wy < 0) wy = getenv("RECOMP_GL_WORLDY") ? 1 : 0;
       if (wy && slot >= 0 && g_pcache[slot].uses_a0 && out_n >= 3
              && S.xf_mode != NV2A_XF_MODE_FIXED && (S.draws & 1u) == 0) {
           Nv2aVshProgram vp;
@@ -12376,11 +12298,10 @@ static void do_draw_body(void)
      * reconstructed, and each draw carries its slot, texture and matrix
      * kind so the dots can be coloured by what drew them.
      */
-    { static int wd = -1; static FILE *fp; static uint32_t start_flip; static int shot;
+    { const int wd = sw_given(SW_RECOMP_GL_DUMP_WORLD); static FILE *fp; static uint32_t start_flip; static int shot;
       extern int g_world_dump_pending;
-      if (wd < 0) wd = getenv("RECOMP_GL_DUMP_WORLD") ? 1 : 0;
       if (wd && g_world_dump_pending && !fp) {
-          char name[256]; const char *pfx = getenv("RECOMP_GL_DUMP_FB");
+          char name[256]; const char *pfx = sw_text(SW_RECOMP_GL_DUMP_FB);
           snprintf(name, sizeof name, "%s_world_%03d.txt", pfx ? pfx : "dump", shot++);
           fp = fopen(name, "w"); start_flip = S.flips;
           if (fp) { int r;
@@ -12479,9 +12400,8 @@ static void do_draw_body(void)
      * shader once each, and each texture written into the directory as it
      * sits in memory, level 0. Which texture a skin samples, and where, is
      * what this answers. */
-    { static const char *dir = (const char *)1; static uint32_t seen[64]; static int nseen;
+    { const char *dir = sw_text(SW_RECOMP_GL_CHARLOG); static uint32_t seen[64]; static int nseen;
       static uint32_t seen_prog[64], seen_psh[64]; static int nprog, npsh;
-      if (dir == (const char *)1) dir = getenv("RECOMP_GL_CHARLOG");
       if (dir && nseen < 40 && slot >= 0 && S.xf_mode != NV2A_XF_MODE_FIXED
           && g_pcache[slot].uses_a0 && out_n >= 30 && !vc_vb) {
           uint32_t ph = psh_hash(), key, i;
@@ -12572,9 +12492,8 @@ static void do_draw_body(void)
      * blend and test state, the vertex program, and the fragment shader as
      * emitted. For a draw that comes out opaque black where the title meant
      * a soft streak, one of these is where the alpha went. */
-    { static uint32_t spy; static int sinit, shown;
-      if (!sinit) { const char *v = getenv("RECOMP_GL_SPY_TEX"); sinit = 1;
-                    spy = v ? (uint32_t)strtoul(v, 0, 16) : 0; }
+    { const char *v = sw_text(SW_RECOMP_GL_SPY_TEX);
+      const uint32_t spy = v ? (uint32_t)strtoul(v, 0, 16) : 0; static int shown;
       if (spy && shown < 4 && slot >= 0 && S.tex[0].offset == spy
           && S.xf_mode != NV2A_XF_MODE_FIXED) {
           int i; char *fs;
@@ -12644,8 +12563,7 @@ static void do_draw_body(void)
           spy_done: ;
       } }
 
-    { static int hg = -1; static int shown;
-      if (hg < 0) hg = getenv("RECOMP_GL_HUGE") ? 1 : 0;
+    { const int hg = sw_given(SW_RECOMP_GL_HUGE); static int shown;
       if (hg && shown < 40 && slot >= 0 && out_n >= 3 && out_n <= 96
              && S.xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
@@ -12692,10 +12610,9 @@ static void do_draw_body(void)
           }
       } }
 
-    { static int dcen = -1;
+    { const int dcen = sw_given(SW_RECOMP_GL_DISTCENSUS);
       static uint64_t dw[2][8], dn[2][8]; static uint32_t dlast;
       static const float edges[7] = { 50, 100, 200, 400, 800, 1600, 3200 };
-      if (dcen < 0) dcen = getenv("RECOMP_GL_DISTCENSUS") ? 1 : 0;
       if (dcen && slot >= 0 && out_n >= 3 && (S.draws & 3u) == 0
              && S.xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
@@ -12775,10 +12692,9 @@ static void do_draw_body(void)
           fflush(stderr);
       } }
 
-    { static int on = -1; static int shown_pr;
+    { const int on = sw_given(SW_RECOMP_GL_POSRANGE); static int shown_pr;
       static uint32_t pr_seen[12]; static int pr_nseen;
       int pr_fresh = 1, pr_i;
-      if (on < 0) on = getenv("RECOMP_GL_POSRANGE") ? 1 : 0;
       /* One report per PROGRAM, not per draw.
        *
        * The first version took the first six draws that matched and all six
@@ -12842,10 +12758,9 @@ static void do_draw_body(void)
           }
       } }
 
-    { static int on = -1; static int shown;
+    { const int on = sw_given(SW_RECOMP_GL_SKINDBG); static int shown;
       static uint64_t a0_draws, a0_bad; static uint32_t last_report;
       static uint64_t g_a0_hist[9];
-      if (on < 0) on = getenv("RECOMP_GL_SKINDBG") ? 1 : 0;
       if (on && slot >= 0 && g_pcache[slot].uses_a0) a0_draws++;
       if (on && S.draws - last_report >= 200000u) {
           int hb;
@@ -13134,10 +13049,10 @@ static void do_draw_body(void)
      * state from where it went blank. */
     {
         static long at = -2, at3d = -2, atflip = -2, atverts = -2; static int shown;
-        if (at == -2) { const char *v = getenv("RECOMP_GL_STATE_AT");
-                        const char *w = getenv("RECOMP_GL_STATE_AT3D");
-                        const char *f = getenv("RECOMP_GL_STATE_AT_FLIP");
-                        const char *n = getenv("RECOMP_GL_STATE_AT_VERTS");
+        if (at == -2) { const char *v = sw_text(SW_RECOMP_GL_STATE_AT);
+                        const char *w = sw_text(SW_RECOMP_GL_STATE_AT3D);
+                        const char *f = sw_text(SW_RECOMP_GL_STATE_AT_FLIP);
+                        const char *n = sw_text(SW_RECOMP_GL_STATE_AT_VERTS);
                         atverts = n ? atol(n) : -1;
                         at = v ? atol(v) : -1;
                         at3d = w ? atol(w) : -1;
@@ -13152,22 +13067,20 @@ static void do_draw_body(void)
          * moves between frames; its signature does not -- a screen-space
          * viewport, blending on, and far more vertices than the little UI
          * quads that share that viewport. */
-        { static long atov = -2;
-          if (atov == -2) { const char *v = getenv("RECOMP_GL_STATE_AT_OVERLAY");
-                            atov = v ? atol(v) : -1; }
+        { const char *v = sw_text(SW_RECOMP_GL_STATE_AT_OVERLAY);
+          const long atov = v ? atol(v) : -1;
           if (atov >= 0 && shown < 6 && (long)S.flips >= atov
            && S.u.vp_off[0] < 100.0f && out_n >= 40
            && S.blend_enable && S.blend_src == 0x0302
            && S.tex[0].enabled)
               at = (long)S.draws; }
-        { static long atsince = -2;
-          if (atsince == -2) { const char *v = getenv("RECOMP_GL_STATE_AT_SINCE");
-                               atsince = v ? atol(v) : -1; }
+        { const char *s = sw_text(SW_RECOMP_GL_STATE_AT_SINCE);
+          const long atsince = s ? atol(s) : -1;
           /* RECOMP_GL_STATE_AT_SEC=<s>: only from s seconds after the
            * renderer started -- a gate by time, for a phase whose draw
            * counts are not known in advance. */
           static double atsec = -2.0, t0;
-          if (atsec == -2.0) { const char *v = getenv("RECOMP_GL_STATE_AT_SEC");
+          if (atsec == -2.0) { const char *v = sw_text(SW_RECOMP_GL_STATE_AT_SEC);
                                atsec = v ? atof(v) : -1.0; t0 = mono_now(); }
           if (atsince >= 0) {
               if ((long)S.since_present == atsince && shown < 6
@@ -13187,9 +13100,8 @@ static void do_draw_body(void)
         /* By which inputs the program reads: the family that renders flat is
          * identified by its input mask, and nothing else about the draw
          * distinguishes it from the family beside it that renders correctly. */
-        { static long atin = -2;
-          if (atin == -2) { const char *v = getenv("RECOMP_GL_STATE_AT_INPUTS");
-                            atin = v ? strtol(v, 0, 16) : -1; }
+        { const char *v = sw_text(SW_RECOMP_GL_STATE_AT_INPUTS);
+          const long atin = v ? strtol(v, 0, 16) : -1;
           if (atin >= 0 && (long)g_pcache[slot].inputs == atin && shown < 6)
               at = (long)S.draws; }
         if (at >= 0 && (long)S.draws >= at && shown < 6) {
@@ -13318,10 +13230,10 @@ static void do_draw_body(void)
         static const char *cpfx; static int cinit;
         static long cat;
         static long cat3d = -1;
-        if (!cinit) { cinit = 1; cpfx = getenv("RECOMP_GL_CAPTURE");
-                      { const char *v = getenv("RECOMP_GL_STATE_AT");
+        if (!cinit) { cinit = 1; cpfx = sw_text(SW_RECOMP_GL_CAPTURE);
+                      { const char *v = sw_text(SW_RECOMP_GL_STATE_AT);
                         cat = v ? atol(v) : 0; }
-                      { const char *v = getenv("RECOMP_GL_CAPTURE_3D");
+                      { const char *v = sw_text(SW_RECOMP_GL_CAPTURE_3D);
                         cat3d = v ? atol(v) : -1; } }
         /* When capturing the scene rather than bring-up, wait for a batch big
          * enough to be scenery: a twelve-vertex sprite replays fine and says
@@ -13361,8 +13273,7 @@ static void do_draw_body(void)
      * geometry that was overwritten before the frame ended. */
     {
         static int shots;
-        static const char *pfx; static int init;
-        if (!init) { init = 1; pfx = getenv("RECOMP_GL_DUMP_DRAW"); }
+        const char *pfx = sw_text(SW_RECOMP_GL_DUMP_DRAW);
         if (pfx && (S.draws % 4000) == 3999) dump_fbo(g_cur_rt, pfx, &shots, 12);
     }
     /* RECOMP_GL_DRAW_LOG=<n>: one line per draw for the first frame that
@@ -13471,8 +13382,7 @@ static void do_draw_body(void)
          * incremented or decremented, colour untouched) of the first logged
          * frame, every vertex: as sent, then through the composite matrix
          * (clip x y z w, and z/w). */
-        { static int vd = -1;
-          if (vd < 0) vd = getenv("RECOMP_GL_VOLDUMP") ? 1 : 0;
+        { const int vd = sw_given(SW_RECOMP_GL_VOLDUMP);
           if (vd && (long)S.flips <= g_draw_log_flip + 1 && S.xf_mode == NV2A_XF_MODE_FIXED
               && S.stencil_en && (S.stencil_op[2] == 0x1E02 || S.stencil_op[2] == 0x1E03)
               && attr_at[0] >= 0) {
@@ -13504,8 +13414,7 @@ static void do_draw_body(void)
     {
         uint32_t k = g_ring_n % DRAW_RING, v;
         float mnx = 1e30f, mxx = -1e30f, mny = 1e30f, mxy = -1e30f;
-        static int want = -1;
-        if (want < 0) want = getenv("RECOMP_GL_DUMP_FB") ? 1 : 0;
+        const int want = sw_given(SW_RECOMP_GL_DUMP_FB);
         if (want && !vc_vb)
         for (v = 0; v < out_n; v++) {
             float x = vbuf[(size_t)v * stride_floats + 0];
@@ -13531,7 +13440,7 @@ static void do_draw_body(void)
      * lighting state of each lit fixed-function draw whenever it changes
      * (first 80 changes; directions and matrices are shown, not compared). */
     { static int on = -1, n; static float last[64]; static double from, t0;
-      if (on < 0) { const char *v = getenv("RECOMP_GL_LITLOG");
+      if (on < 0) { const char *v = sw_text(SW_RECOMP_GL_LITLOG);
                     on = v ? 1 : 0; from = v ? atof(v) : 0.0; t0 = mono_now(); }
       if (on && n < 80 && S.xf_mode == NV2A_XF_MODE_FIXED && S.ff_lighting
           && mono_now() - t0 >= from) {
@@ -13585,9 +13494,8 @@ static void do_draw_body(void)
      * drew. Distinct states rather than changes: this title switches fog on
      * and off between neighbouring batches, and a log of changes was used up
      * on the first level frames. */
-    { static int on = -1, n; static uint32_t seen[256][12];
-      if (on < 0) on = getenv("RECOMP_GL_FOGLOG") ? 1 : 0;
-      if (on && n < 256) {
+    { static int n; static uint32_t seen[256][12];
+      if (sw_given(SW_RECOMP_GL_FOGLOG) && n < 256) {
           uint32_t cur[12]; int k;
           cur[0] = S.fog_enable; cur[1] = S.fog_mode; cur[2] = S.fog_gen_mode; cur[3] = S.fog_color;
           memcpy(&cur[4], S.fog_params, 12); memcpy(&cur[7], S.fog_plane, 16);
@@ -13628,9 +13536,8 @@ static void do_draw_body(void)
      * mistake would have to be made twice, independently; if it agrees with
      * what is on screen, the translation is right and the data is wrong.
      */
-    { static int on = -1; static int shown;
-      if (on < 0) on = getenv("RECOMP_GL_INTERP") ? 1 : 0;
-      if (on && shown < 6 && out_n >= 3 && S.xf_mode != NV2A_XF_MODE_FIXED) {
+    { static int shown;
+      if (sw_given(SW_RECOMP_GL_INTERP) && shown < 6 && out_n >= 3 && S.xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
           uint32_t start = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
           int len = nv2a_vsh_decode(S.prog + start * 4,
@@ -13681,10 +13588,9 @@ static void do_draw_body(void)
      * like -- and they are the programmable pipeline's geometry. If they are
      * arriving in a format this decoder guesses at, that is the bug; if they
      * are plain floats, it is not. */
-    { static int on = -1;
+    { const int on = sw_given(SW_RECOMP_GL_ATTRFMT);
       static uint32_t seen[2][8];
       static uint32_t n;
-      if (on < 0) on = getenv("RECOMP_GL_ATTRFMT") ? 1 : 0;
       if (on) {
           int pipe = (S.xf_mode == NV2A_XF_MODE_FIXED) ? 0 : 1, j;
           for (j = 0; j < nlive; j++)
@@ -13840,14 +13746,14 @@ static void fliplog(const char *why)
     static int budget = -1;
     static uint32_t prev_draws;
     if (budget < 0) {
-        const char *e = getenv("RECOMP_GL_FLIPLOG");
+        const char *e = sw_text(SW_RECOMP_GL_FLIPLOG);
         budget = e ? atoi(e) : 0;
     }
     /* RECOMP_GL_FLIPLOG_AFTER=<flips>: start counting the budget only once
      * this many presents have gone by -- the title scene is fifteen
      * thousand presents into a run. */
-    { static long after = -1;
-      if (after < 0) { const char *a = getenv("RECOMP_GL_FLIPLOG_AFTER"); after = a ? atol(a) : 0; }
+    { const char *a = sw_text(SW_RECOMP_GL_FLIPLOG_AFTER);
+      const long after = a ? atol(a) : 0;
       if ((long)S.flips < after) { prev_draws = S.draws; return; } }
     if (budget <= 0) { prev_draws = S.draws; return; }
     budget--;
@@ -13932,7 +13838,7 @@ static int    g_pace_margin_fixed;
 static double pace_margin(void)
 {
     if (g_pace_margin < 0.0) {
-        const char *v = getenv("RECOMP_PACE_SPIN_US");
+        const char *v = sw_text(SW_RECOMP_PACE_SPIN_US);
         g_pace_margin_fixed = v != NULL;
         g_pace_margin_min = v ? atof(v) * 1e-6 : 0.0003;
         if (g_pace_margin_min < 0.0) g_pace_margin_min = 0.0;
@@ -13970,17 +13876,14 @@ static void pace_sleep_until(double until)
 
 static void frame_pace(void)
 {
-        static double period = -1.0;
+        const char *v = sw_text(SW_RECOMP_FPS);
+        const double fps = v ? atof(v) : 60.0;
+        const double period = (fps > 0.0) ? 1.0 / fps : 0.0;
         static double deadline;
         double now;
 #if defined(NV2A_DISPLAY_CLOCK)
         int by_display = 0;
 #endif
-        if (period < 0.0) {
-            const char *v = getenv("RECOMP_FPS");
-            double fps = v ? atof(v) : 60.0;
-            period = (fps > 0.0) ? 1.0 / fps : 0.0;
-        }
         /*
          * From the first frame, the boot sequence included. The title times
          * its opening cards in frames (about 360 a logo, and at least 420
@@ -14268,7 +14171,7 @@ static void present(int is_frame)
         static uint32_t fprev, dprev;
         static unsigned long vprev;
         if (pace < 0) {
-            pace = getenv("RECOMP_PACE") ? 1 : 0;
+            pace = sw_given(SW_RECOMP_PACE);
             clock_gettime(CLOCK_MONOTONIC, &t0);
             tprev = t0;
         }
@@ -14370,13 +14273,13 @@ static void present(int is_frame)
         int dump_due, chars_ok = 1;
 
         if (every < 0) {
-            const char *v = getenv("RECOMP_GL_READBACK");
-            const char *a = getenv("RECOMP_GL_DUMP_AFTER");
-            const char *e = getenv("RECOMP_GL_DUMP_EVERY");
-            const char *t = getenv("RECOMP_GL_DUMP_3D");
+            const char *v = sw_text(SW_RECOMP_GL_READBACK);
+            const char *a = sw_text(SW_RECOMP_GL_DUMP_AFTER);
+            const char *e = sw_text(SW_RECOMP_GL_DUMP_EVERY);
+            const char *t = sw_text(SW_RECOMP_GL_DUMP_3D);
             every = v ? atoi(v) : 0;
             if (every < 0) every = 0;
-            pfx = getenv("RECOMP_GL_DUMP_FB");
+            pfx = sw_text(SW_RECOMP_GL_DUMP_FB);
             dump_after = a ? (uint32_t)strtoul(a, 0, 0) : 0;
             dump_every = e ? (uint32_t)strtoul(e, 0, 0) : 90;
             dump_3d = t ? (uint32_t)strtoul(t, 0, 0) : 0;
@@ -14386,11 +14289,10 @@ static void present(int is_frame)
          * in it. A logo screen is a handful of quads; a level is thousands of
          * triangles, so triangles-per-frame separates the two far better than
          * a flip count guessed in advance. */
-        { static uint64_t prev_tris; static const char *tinit;
-          if (!tinit) { tinit = getenv("RECOMP_GL_DUMP_TRIS"); tinit = tinit ? tinit : ""; }
+        { static uint64_t prev_tris; const char *tris = sw_text(SW_RECOMP_GL_DUMP_TRIS);
           S.frame_tris = (uint32_t)(S.tris - prev_tris);
           prev_tris = S.tris;
-          if (*tinit) dump_after_tris = (uint32_t)strtoul(tinit, 0, 0); }
+          if (tris && *tris) dump_after_tris = (uint32_t)strtoul(tris, 0, 0); }
 
         /* RECOMP_GL_DARKHUNT_DROP=1: hunt the frame where the picture
          * actually goes dark, instead of one named in advance.
@@ -14404,9 +14306,9 @@ static void present(int is_frame)
          * cheap enough to leave on for a whole run, and the fade lasts long
          * enough that the following frame is still dark, so the per-draw hunt
          * gets a frame in which the darkening is still happening. */
-        { static int drop = -1; static double prev_mean = -1.0; static int armed;
-          static int drop_tris = -1;
-          if (drop < 0) drop = getenv("RECOMP_GL_DARKHUNT_DROP") ? 1 : 0;
+        { const int drop = sw_given(SW_RECOMP_GL_DARKHUNT_DROP); static double prev_mean = -1.0; static int armed;
+          const char *dt = sw_text(SW_RECOMP_GL_DARKHUNT_TRIS);
+          const int drop_tris = dt ? atoi(dt) : 5000;
           /* Only frames with a scene in them.
            *
            * The first attempt at this armed at present 1095, on a frame with
@@ -14415,8 +14317,6 @@ static void present(int is_frame)
            * is tens of thousands of triangles, so requiring a real scene on
            * both sides of the fall removes every logo, flash and fade between
            * menus without needing to know where any of them are. */
-          if (drop_tris < 0) { const char *v = getenv("RECOMP_GL_DARKHUNT_TRIS");
-                               drop_tris = v ? atoi(v) : 5000; }
           if (drop && !armed && S.frame_tris >= (uint32_t)drop_tris) {
               static uint8_t strip[64 * 48 * 4];
               double m = 0.0; int q;
@@ -14443,10 +14343,8 @@ static void present(int is_frame)
         /* RECOMP_GL_DUMP_CHARS=<n>: only frames with at least n big skinned
          * batches in them, which is what a scene with characters in it looks
          * like and a menu or loading screen never does. */
-        { static int cinit; static uint32_t want_chars;
-          if (!cinit) { const char *v = getenv("RECOMP_GL_DUMP_CHARS");
-                        want_chars = v ? (uint32_t)strtoul(v, 0, 0) : 0;
-                        cinit = 1; }
+        { const char *c = sw_text(SW_RECOMP_GL_DUMP_CHARS);
+          const uint32_t want_chars = c ? (uint32_t)strtoul(c, 0, 0) : 0;
           chars_ok = !want_chars || g_frame_chars_prev >= want_chars; }
         if (g_dump_burst_left > 0 && pfx && is_frame
          && (S.frames % (uint32_t)g_dump_burst_every) == 0 && dump_shots < 72) {
@@ -14461,13 +14359,12 @@ static void present(int is_frame)
         /* RECOMP_GL_DUMP_SECS=<s>: none before s seconds into the run --
          * flips are no clock, a loading screen runs hundreds a second. */
         { static double t0 = -1.0, after_s = -1.0;
-          if (t0 < 0.0) { const char *v = getenv("RECOMP_GL_DUMP_SECS");
+          if (t0 < 0.0) { const char *v = sw_text(SW_RECOMP_GL_DUMP_SECS);
                           t0 = mono_now(); after_s = v ? atof(v) : 0.0; }
           if (dump_due && after_s > 0.0 && mono_now() - t0 < after_s) dump_due = 0; }
         /* RECOMP_GL_DUMP_PAIRS=1: each dump and the frame straight after it. */
-        { static int pairs = -1, second;
-          if (pairs < 0) pairs = getenv("RECOMP_GL_DUMP_PAIRS") ? 1 : 0;
-          if (pairs && is_frame) {
+        { static int second;
+          if (sw_given(SW_RECOMP_GL_DUMP_PAIRS) && is_frame) {
               if (second && pfx && dump_shots < dump_max()) { dump_due = 1; second = 0; }
               else if (dump_due) second = 1;
           } }
@@ -14487,8 +14384,7 @@ static void present(int is_frame)
              * only what the window is given, for looking at the picture
              * rather than at how it was made. */
             int k;
-            static int shown_only = -1;
-            if (shown_only < 0) shown_only = getenv("RECOMP_GL_DUMP_SHOWN") ? 1 : 0;
+            const int shown_only = sw_given(SW_RECOMP_GL_DUMP_SHOWN);
             for (k = 0; k < SURF_CACHE && !shown_only; k++) {
                 char pf[256];
                 static int per_surf[SURF_CACHE];
@@ -14666,7 +14562,7 @@ static void methval_note(uint32_t method, uint32_t param)
     static int on = -1; static double every, next;
     static uint32_t meth[NM], val[NM][NV], cnt[NM][NV]; static int nm, nv[NM];
     int i, j;
-    if (on < 0) { const char *v = getenv("RECOMP_GL_METHVAL");
+    if (on < 0) { const char *v = sw_text(SW_RECOMP_GL_METHVAL);
                   on = v ? 1 : 0; every = v ? atof(v) : 0.0; if (every <= 0) every = 10.0;
                   next = mono_now() + every; }
     if (!on) return;
@@ -14927,8 +14823,7 @@ static void imm_draw(void)
      * other than "always" -- this title's shadow passes -- is replaced by
      * the stencil buffer's contents over the area it covers: 1 red, 2 green,
      * 3 blue, 4 and more white, 0 left alone. */
-    { static int vis = -1;
-      if (vis < 0) { const char *e = getenv("RECOMP_GL_STENCILVIS"); vis = e ? atoi(e) : 0; }
+    { const int vis = sw_int(SW_RECOMP_GL_STENCILVIS);
       if (vis && S.stencil_en && S.stencil_func != 0x207) {
           static const float col[4][4] = { { 1, 0, 0, 1 }, { 0, 1, 0, 1 }, { 0, 0, 1, 1 }, { 1, 1, 1, 1 } };
           uint32_t f = S.stencil_func, r = S.stencil_ref, fm = S.stencil_fmask, o2 = S.stencil_op[2];
@@ -14968,10 +14863,10 @@ static void imm_draw(void)
  * constant uploads and the vertex data itself left out). */
 static void methtrace_note(uint32_t method, uint32_t param)
 {
-    static int init; static long lo = -1, hi = -1;
+    const char *v = sw_text(SW_RECOMP_GL_METHTRACE);
+    long lo = -1, hi = -1;
     float f;
-    if (!init) { const char *v = getenv("RECOMP_GL_METHTRACE"); init = 1;
-                 if (v) { lo = atol(v); { const char *d = strchr(v, '-'); hi = d ? atol(d + 1) : lo; } } }
+    if (v) { const char *d = strchr(v, '-'); lo = atol(v); hi = d ? atol(d + 1) : lo; }
     if (lo < 0 || g_draw_log_flip < 0) return;
     if ((long)S.flips < g_draw_log_flip || (long)S.flips >= g_draw_log_flip + 2) return;
     if ((long)S.since_present < lo || (long)S.since_present > hi) return;
@@ -15161,9 +15056,8 @@ static void gl_method(uint32_t method, uint32_t param)
          * A program that reads a constant the title never writes is either a
          * capture bug or a genuinely absent upload, and only watching the
          * slot separates the two. */
-        { static int wc = -2;
-          if (wc == -2) { const char *v = getenv("RECOMP_GL_WATCH_CONST");
-                          wc = v ? atoi(v) : -1; }
+        { const char *w = sw_text(SW_RECOMP_GL_WATCH_CONST);
+          const int wc = w ? atoi(w) : -1;
           if (wc >= 0 && (int)S.const_load == wc) {
               static int n;
               float fv; memcpy(&fv, &param, 4);
@@ -15182,9 +15076,8 @@ static void gl_method(uint32_t method, uint32_t param)
          * characters would transform with the road's matrix. Counting who
          * writes where settles it. */
         { static unsigned char who[NV2A_VSH_NUM_CONSTS];
-          static int on = -1, reported;
-          if (on < 0) on = getenv("RECOMP_GL_CONST_OWNER") ? 1 : 0;
-          if (on && S.const_load < NV2A_VSH_NUM_CONSTS) {
+          static int reported;
+          if (sw_given(SW_RECOMP_GL_CONST_OWNER) && S.const_load < NV2A_VSH_NUM_CONSTS) {
               who[S.const_load] |= 1;              /* written by the title */
               if (++reported % 200000 == 0) {
                   int k, lo = -1, hi = -1, n = 0;
@@ -15264,8 +15157,7 @@ static void gl_method(uint32_t method, uint32_t param)
          * in that order or the other one is a property of the driver, not
          * something to be reasoned out from a convention -- RECOMP_GL_FF_T
          * swaps it, so both can be looked at rather than argued about. */
-        static int tr = -1;
-        if (tr < 0) tr = getenv("RECOMP_GL_FF_T") ? 1 : 0;
+        const int tr = sw_given(SW_RECOMP_GL_FF_T);
         if (tr) memcpy(&S.u.ff_mat[k & 3][k / 4], &param, 4);
         else    memcpy(&S.u.ff_mat[k / 4][k & 3], &param, 4);
         S.ff_mats_dirty = 1;
@@ -15333,9 +15225,8 @@ static void gl_method(uint32_t method, uint32_t param)
         || method == 0x1990 || method == 0x1994 || (method >= 0x1A20 && method < 0x1A30)) {
         /* (the inline vertex positions, 0x1500..0x152C, are left out) --
          * and every route to the normal's constant, attribute 2. */
-        static int on = -1, n;
-        if (on < 0) on = getenv("RECOMP_GL_INLINELOG") ? 1 : 0;
-        if (on && n < 200) { float fv; memcpy(&fv, &param, 4); n++;
+        static int n;
+        if (sw_given(SW_RECOMP_GL_INLINELOG) && n < 200) { float fv; memcpy(&fv, &param, 4); n++;
             fprintf(stderr, "[INLINE] m %04X = %08X (%g) at draw %u flip %u\n", method, param, fv, S.draws, S.flips); }
     }
     /* Every per-vertex attribute method: the attribute's current value, and
@@ -15472,8 +15363,7 @@ static void gl_method(uint32_t method, uint32_t param)
          * the paired offset makes the scene appear, the unpaired writes are
          * reaching geometry they should not, and the real question becomes
          * what they are. */
-        { static int force = -1;
-          if (force < 0) force = getenv("RECOMP_GL_VP_FORCE") ? 1 : 0;
+        { const int force = sw_given(SW_RECOMP_GL_VP_FORCE);
           if (force && sub < 2) {
               float fv; memcpy(&fv, &param, 4);
               if (fv < 100.0f && S.u.vp_scale[0] > 100.0f) return;
@@ -15719,8 +15609,7 @@ static void gl_method(uint32_t method, uint32_t param)
          * slots are written, and how many at a time, is the only way to line
          * the uploads up against the slots the programs read. */
         { static uint32_t hist[192], counts[192]; static uint32_t prev; static int have;
-          static int on = -2;
-          if (on == -2) on = getenv("RECOMP_GL_CONST_MAP") ? 1 : 0;
+          const int on = sw_given(SW_RECOMP_GL_CONST_MAP);
           if (on) {
               if (have && prev < 192) {
                   hist[prev]++;
@@ -15980,9 +15869,8 @@ static void gl_method(uint32_t method, uint32_t param)
          * before every character is not the same suspect. */
         { static unsigned char seen[0x800];
           static uint32_t count[0x800];
-          static int on = -1, reported;
-          if (on < 0) on = getenv("RECOMP_GL_UNHANDLED") ? 1 : 0;
-          if (on) {
+          static int reported;
+          if (sw_given(SW_RECOMP_GL_UNHANDLED)) {
               uint32_t k = (method >> 2) & 0x7FF;
               seen[k] = 1; count[k]++;
               if (++reported % 400000 == 0) {
@@ -16151,7 +16039,7 @@ static int g_shaders = -1;
 static int shader_cache_on(void)
 {
     if (g_shaders < 0) {
-        const char *e = getenv("RECOMP_SHADER_CACHE");
+        const char *e = sw_text(SW_RECOMP_SHADER_CACHE);
 #if defined(NV2A_GL_USE_SDL)
         g_shaders = e ? atoi(e) != 0 : sdl_cfg_get("shaders", SHADER_CACHE_DEFAULT) != 0;
 #else
@@ -16319,7 +16207,7 @@ static void shader_cache_purge(const char *dir)
 
 static void shader_cache_start(void)
 {
-    const char *save = getenv("JSRF_SAVE_DIR");
+    const char *save = sw_text(SW_JSRF_SAVE_DIR);
     char dir[1024], tag[96];
     char *v, *f;
     uint64_t fp = 0;
@@ -16352,7 +16240,7 @@ static void shader_cache_start(void)
  * window's settings (smaa=, msaa=). */
 static void aa_start(void)
 {
-    const char *vs = getenv("RECOMP_GL_SMAA"), *vm = getenv("RECOMP_GL_MSAA");
+    const char *vs = sw_text(SW_RECOMP_GL_SMAA), *vm = sw_text(SW_RECOMP_GL_MSAA);
     int smaa = SMAA_DEFAULT, msaa = MSAA_DEFAULT;
 #if defined(NV2A_GL_USE_SDL)
     smaa = sdl_cfg_get("smaa", SMAA_DEFAULT) != 0;
@@ -16379,7 +16267,7 @@ static void aa_start(void)
  * its menu row. */
 static void aniso_start(void)
 {
-    const char *v = getenv("RECOMP_GL_ANISO");
+    const char *v = sw_text(SW_RECOMP_GL_ANISO);
     int n = (v && *v) ? atoi(v) : ANISO_DEFAULT, max = 16, a = 1;
 #if defined(NV2A_GL_USE_SDL)
     if (!(v && *v)) n = sdl_cfg_get("aniso", ANISO_DEFAULT);

@@ -1,6 +1,7 @@
 /* The pad: the game's pad API answered from the host's pads (pad.h says
  * how it reaches the game). */
 #include "pad.h"
+#include "platform/switches.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -134,7 +135,7 @@ uint32_t pad_get_device_changes(uint8_t *m, uint32_t type, uint32_t pins, uint32
 uint32_t pad_open(uint32_t type, uint32_t port)
 {
     uint32_t h = (pad_mask(type) >> port) & 1 ? (XPP_HANDLE_BASE | port) : 0;
-    if (getenv("JSRF_DBG")) fprintf(stderr, "[PAD] XInputOpen(type=%08X port=%u) = %08X\n", type, port, h);
+    if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "[PAD] XInputOpen(type=%08X port=%u) = %08X\n", type, port, h);
     return h;
 }
 
@@ -178,7 +179,7 @@ uint32_t pad_get_state(uint8_t *m, uint32_t h, uint32_t st)
     memcpy(m + st + XPP_STATE_ANALOG, s.Gamepad.bAnalogButtons, 8);
     *(int16_t *)(m + st + XPP_STATE_LX) = s.Gamepad.sThumbLX; *(int16_t *)(m + st + XPP_STATE_LY) = s.Gamepad.sThumbLY;
     *(int16_t *)(m + st + XPP_STATE_RX) = s.Gamepad.sThumbRX; *(int16_t *)(m + st + XPP_STATE_RY) = s.Gamepad.sThumbRY;
-    if (getenv("JSRF_DBG") && (s.Gamepad.wButtons != last_btn || s.Gamepad.bAnalogButtons[0] != last_a)) {
+    if (sw_given(SW_JSRF_DBG) && (s.Gamepad.wButtons != last_btn || s.Gamepad.bAnalogButtons[0] != last_a)) {
         last_btn = s.Gamepad.wButtons; last_a = s.Gamepad.bAnalogButtons[0];
         fprintf(stderr, "[PAD] state buttons=%04X A=%u B=%u X=%u Y=%u\n", last_btn, last_a,
                 s.Gamepad.bAnalogButtons[1], s.Gamepad.bAnalogButtons[2], s.Gamepad.bAnalogButtons[3]);

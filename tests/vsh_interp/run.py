@@ -17,14 +17,15 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-flags = ["-std=gnu11", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Werror", "-Isrc/nv2a_gl"]
+flags = ["-std=gnu11", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Werror", "-pthread", "-Isrc/nv2a_gl",
+         "-Isrc"]
 SWITCH = "RECOMP_GL_INTERP_TRACE"
 END = "  [I] --- end of program"
 
 with tempfile.TemporaryDirectory(prefix="vsh_interp-") as directory:
     exe = str(pathlib.Path(directory) / "vsh_interp.exe")
-    subprocess.run(cc + [*flags, "src/nv2a_gl/nv2a_vsh_interp.c", "tests/vsh_interp/test_main.c",
-                         "-lm", "-o", exe], cwd=root, check=True)
+    subprocess.run(cc + [*flags, "src/nv2a_gl/nv2a_vsh_interp.c", "src/platform/switches.c",
+                         "tests/vsh_interp/test_main.c", "-lm", "-o", exe], cwd=root, check=True)
     # Each case: the switch in its environment from the start, and the runs
     # it must trace.
     for case, start, traced in (("once", None, 0), ("trace", "1", 2)):

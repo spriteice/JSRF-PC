@@ -53,6 +53,7 @@
 #include <string.h>
 #include "kernel.h"
 #include "missions.h"
+#include "platform/switches.h"
 
 #define MSN_GUEST_LOW       0x10000u /* below it, no guest address the game uses */
 
@@ -437,9 +438,9 @@ static int read_skater(const char *v)
 
 void missions_start(void)
 {
-    static const char *const k_env[] = { "JSRF_START_STATE", "JSRF_START_SKATER" };
-    const char *mission = getenv("JSRF_START_MISSION"), *state = getenv("JSRF_START_STATE"),
-               *skater = getenv("JSRF_START_SKATER"), *load = getenv("JSRF_START_LOAD");
+    static const RecompSwitch k_env[] = { SW_JSRF_START_STATE, SW_JSRF_START_SKATER };
+    const char *mission = sw_text(SW_JSRF_START_MISSION), *state = sw_text(SW_JSRF_START_STATE),
+               *skater = sw_text(SW_JSRF_START_SKATER), *load = sw_text(SW_JSRF_START_LOAD);
     static char line[STATE_MAX + 1];   /* one longer, so a line too long is seen to be */
     char mbuf[32], kbuf[32], why[160], skater_said[32] = "";
     const char *from = "JSRF_START_STATE";
@@ -454,7 +455,7 @@ void missions_start(void)
         env_remove("JSRF_START_LOAD");
         if (at_load) {
             if (mission) env_remove("JSRF_START_MISSION");
-            for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) env_remove(k_env[i]);
+            for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) env_remove(switch_name(k_env[i]));
             s.load = 1;
             s.step = STEP_TITLE;
             fprintf(stderr, "[MISSION] starting at Load Game, with the mission runs' saves%s\n",
@@ -464,9 +465,9 @@ void missions_start(void)
     }
     if (!mission) {
         for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) {
-            if (!getenv(k_env[i])) continue;
-            fprintf(stderr, "[MISSION] %s without JSRF_START_MISSION: left alone\n", k_env[i]);
-            env_remove(k_env[i]);
+            if (!sw_given(k_env[i])) continue;
+            fprintf(stderr, "[MISSION] %s without JSRF_START_MISSION: left alone\n", switch_name(k_env[i]));
+            env_remove(switch_name(k_env[i]));
         }
         return;
     }
@@ -475,7 +476,7 @@ void missions_start(void)
     snprintf(line, sizeof line, "%s", have_line ? state : "");
     /* Taken out at once, so the restart that follows a run starts as normal. */
     env_remove("JSRF_START_MISSION");
-    for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) env_remove(k_env[i]);
+    for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) env_remove(switch_name(k_env[i]));
     s.mission = read_mission(mbuf);
     s.chapter = s.mission / 100;
     s.number = s.mission % 100;

@@ -15,6 +15,7 @@
  */
 
 #include "kernel.h"
+#include "platform/switches.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -200,16 +201,11 @@ static long long g_vblank_late_max_ms;
 
 void kernel_vblank_tick(void)
 {
-    static int enabled = -1;
     static long long next_ms;
     long long now;
 
     /* On unless RECOMP_VBLANK=0. */
-    if (enabled < 0) {
-        const char *e = getenv("RECOMP_VBLANK");
-        enabled = e ? atoi(e) != 0 : 1;
-    }
-    if (!enabled)
+    if (!sw_int(SW_RECOMP_VBLANK))
         return;
 
     /* The period, in milliseconds, and why it is not simply 16.
@@ -222,14 +218,11 @@ void kernel_vblank_tick(void)
      * sequence is counted in display interrupts, doubling the rate halves the
      * boot, and if it is counted in anything else, nothing moves. */
     {
-        static long long period = -1;
-        if (period < 0) {
-            const char *e = getenv("RECOMP_VBLANK_HZ");
-            double hz = e ? atof(e) : 60.0;
-            if (hz < 1.0) hz = 60.0;
-            period = (long long)(1000.0 / hz + 0.5);
-            if (period < 1) period = 1;
-        }
+        double hz = sw_num(SW_RECOMP_VBLANK_HZ);    /* 60 unless set */
+        long long period;
+        if (hz < 1.0) hz = 60.0;
+        period = (long long)(1000.0 / hz + 0.5);
+        if (period < 1) period = 1;
         now = (long long)GetTickCount64();
         if (now < next_ms)
             return;
@@ -336,14 +329,11 @@ static volatile uint32_t g_swm_head, g_swm_tail;
 static volatile int      g_swm_in_flight;
 static unsigned long     g_swm_raised, g_swm_dropped;
 
+/* 0 none, 1 the known ones, 2 all. */
 static int swm_mode(void)
 {
-    static int mode = -1;                 /* 0 none, 1 the known ones, 2 all */
-    if (mode < 0) {
-        const char *e = getenv("RECOMP_NV2A_SWM");
-        mode = (e && !strcmp(e, "all")) ? 2 : (e && e[0] == '0') ? 0 : 1;
-    }
-    return mode;
+    const char *e = sw_text(SW_RECOMP_NV2A_SWM);
+    return (e && !strcmp(e, "all")) ? 2 : (e && e[0] == '0') ? 0 : 1;
 }
 
 static int swm_wanted(uint32_t param)

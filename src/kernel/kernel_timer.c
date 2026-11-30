@@ -16,6 +16,7 @@
  */
 
 #include "kernel.h"
+#include "platform/switches.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -153,7 +154,7 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
             static uint32_t prev[64];
             static int prev_valid, reported;
             if (on < 0) {
-                const char *v = getenv("RECOMP_TABLE_WATCH");
+                const char *v = sw_text(SW_RECOMP_TABLE_WATCH);
                 on = 0;
                 if (v) {
                     base = (uint32_t)strtoul(v, (char **)&v, 0);

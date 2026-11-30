@@ -106,6 +106,7 @@
  * after the pieces with its depth, would hide them; not done.
  */
 #include "nv2a_seethru.h"
+#include "platform/switches.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -131,18 +132,17 @@ static const Nv2aGfx *D;        /* the device */
 static Nv2aGfx        W;        /* and the wrapper round it */
 static volatile int   g_on = NV2A_SEE_DEFAULT;
 
-static int env_is(const char *name, const char *want)
+/* A switch whose value is the word want (platform/switches.h). */
+static int switch_is(RecompSwitch s, const char *want)
 {
-    const char *v = getenv(name);
+    const char *v = sw_text(s);
     return v && !strcmp(v, want);
 }
 
 /* RECOMP_GL_SEETHRU_HOLD=0: split draws' see-through pixels in place. */
 static int hold_on(void)
 {
-    static int on = -1;
-    if (on < 0) on = !env_is("RECOMP_GL_SEETHRU_HOLD", "0");
-    return on;
+    return !switch_is(SW_RECOMP_GL_SEETHRU_HOLD, "0");
 }
 
 void nv2a_seethru_set(int on) { g_on = on != 0; }
@@ -190,7 +190,7 @@ static uint32_t g_c_bytes, g_c_redrawn, g_c_marked, g_c_under;
 static int census_on(void)
 {
     if (g_c_on < 0) {
-        g_c_on = env_is("RECOMP_GL_SEETHRU_LOG", "1");
+        g_c_on = switch_is(SW_RECOMP_GL_SEETHRU_LOG, "1");
         if (g_c_on && !(g_c = (CRec *)malloc(C_RECS * sizeof *g_c))) g_c_on = 0;
         if (g_c_on)
             fprintf(stderr, "  [SEETHRU] census on: one whole frame in %u\n", NV2A_SEE_EVERY);

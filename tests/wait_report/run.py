@@ -18,7 +18,7 @@ sources = ["tests/wait_report/test_main.c", "src/kernel/kernel_sync.c"]
 if os.name == "nt":
     flags = []
 else:
-    sources.append("src/platform/win32_compat.c")
+    sources += ["src/platform/win32_compat.c", "src/platform/switches.c"]
     flags = ["-pthread"]
 
 with tempfile.TemporaryDirectory(prefix="wait_report-") as directory:

@@ -25,6 +25,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "platform/switches.h"
 
 extern ptrdiff_t xbox_GetMemoryOffset(void);
 
@@ -44,8 +45,10 @@ static uint32_t s_tot_words, s_tot_unknown, s_tot_jumps, s_tot_segments;
 extern void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param);
 extern void nv2a_pb_exec_indices(uint32_t subch, uint32_t method, const uint32_t *p, uint32_t n);
 extern void nv2a_pb_exec_report(void);
-static int s_exec_enabled = -1;
-static int s_scan_enabled = -1;
+/* RECOMP_PB_EXEC, on unless =0, and RECOMP_PB_SCAN. */
+static int exec_on(void) { return sw_int(SW_RECOMP_PB_EXEC) != 0; }
+static int scan_on(void) { return sw_given(SW_RECOMP_PB_SCAN); }
+static int s_scanned;                   /* a segment has come: the report says what ran */
 
 /* The index methods, two 16-bit indices a word or one 32-bit index. */
 #define NV097_ARRAY_ELEMENT16 0x1800u
@@ -184,9 +187,9 @@ void nv2a_pb_scan_report(void)
 {
     int i;
 
-    if (s_exec_enabled > 0)
+    if (__atomic_load_n(&s_scanned, __ATOMIC_RELAXED) && exec_on())
         nv2a_pb_exec_report();
-    if (!s_seen_count || s_scan_enabled <= 0)
+    if (!s_seen_count || !scan_on())
         return;
     fprintf(stderr, "[PB] %u segments, %u words, %u jumps, %u unrecognised"
                     " -- %d distinct (subchannel, method) pairs\n",
@@ -219,16 +222,14 @@ uint32_t nv2a_pb_scan(uint32_t start_va, uint32_t end_va)
     uint32_t va = start_va;
     uint32_t words = 0, jumps = 0, unknown = 0, jump_to = 0;
 
-    /* Both read once. This runs on every pushbuffer segment the title submits
-     * -- thousands a second -- and getenv walks the environment doing a string
-     * compare per entry every time it is called. */
-    if (s_exec_enabled < 0) {
-        const char *e = getenv("RECOMP_PB_EXEC");   /* on unless =0 */
-        s_exec_enabled = e ? atoi(e) != 0 : 1;
-    }
-    if (s_scan_enabled < 0)
-        s_scan_enabled = getenv("RECOMP_PB_SCAN") != NULL;
-    if (!(s_scan_enabled || s_exec_enabled) || end_va <= start_va)
+    /* Both from the registry (switches.h), an array's read each. This runs
+     * on every pushbuffer segment the title submits -- thousands a second --
+     * and getenv walks the environment doing a string compare per entry
+     * every time it is called. */
+    const int scan = scan_on(), exec = exec_on();
+    if (!__atomic_load_n(&s_scanned, __ATOMIC_RELAXED))
+        __atomic_store_n(&s_scanned, 1, __ATOMIC_RELAXED);
+    if (!(scan || exec) || end_va <= start_va)
         return 0;
 
     /*
@@ -269,13 +270,13 @@ uint32_t nv2a_pb_scan(uint32_t start_va, uint32_t end_va)
         if ((w & 3u) == 2u) {
             static int nocall = -1;
             uint32_t tgt = 0x80000000u | ((w & ~3u) & 0x0FFFFFFFu);
-            if (nocall < 0) nocall = getenv("RECOMP_PB_NOCALL") != NULL;
+            if (nocall < 0) nocall = sw_given(SW_RECOMP_PB_NOCALL);
             s_tot_calls++;
             if (s_tot_calls <= 12 || (s_tot_calls & (s_tot_calls - 1)) == 0)
                 fprintf(stderr, "[PB] call #%u at %08X -> %08X%s\n", s_tot_calls,
                         va - 4, tgt, s_in_sub ? " (inside a call: ignored)"
                                                : nocall ? " (RECOMP_PB_NOCALL: skipped)" : "");
-            if (!s_in_sub && !nocall && s_exec_enabled) {
+            if (!s_in_sub && !nocall && exec) {
                 uint32_t n;
                 s_in_sub = 1;
                 n = pb_walk_sub(tgt);
@@ -299,7 +300,7 @@ uint32_t nv2a_pb_scan(uint32_t start_va, uint32_t end_va)
              * the words the title sends are indices, and word by word each
              * one took three calls to land in a list. Not under the survey,
              * which counts word by word. */
-            if (noninc && s_exec_enabled && !s_scan_enabled
+            if (noninc && exec && !scan
                 && (method == NV097_ARRAY_ELEMENT16 || method == NV097_ARRAY_ELEMENT32)) {
                 /* The words the loop below would take: those that start
                  * before end_va, which the header may have passed by up to
@@ -316,11 +317,11 @@ uint32_t nv2a_pb_scan(uint32_t start_va, uint32_t end_va)
                 uint32_t m = noninc ? method : method + i * 4;
                 /* The inventory is only ever printed under RECOMP_PB_SCAN, so
                  * when nobody is going to read it, do not build it. */
-                if (s_scan_enabled) note(subch, m);
+                if (scan) note(subch, m);
                 /* Same walk, two consumers: the survey counts, the executor
                  * acts. Keeping them on one decode means they can never
                  * disagree about what the stream said. */
-                if (s_exec_enabled)
+                if (exec)
                     nv2a_pb_exec_method(subch, m,
                                         *(const uint32_t *)(mem + va));
                 va += 4;

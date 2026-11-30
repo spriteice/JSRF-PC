@@ -17,6 +17,7 @@
 #include "nv2a_shader_cache.h"
 #include "nv2a_smaa.h"
 #include "nv2a_upscale.h"
+#include "platform/switches.h"
 
 #define GL_GLEXT_PROTOTYPES 1
 #if defined(_WIN32)
@@ -613,7 +614,7 @@ static GLuint compile(GLenum stage, const char *src, const char *what)
         GLsizei n = 0;
         glGetShaderInfoLog(s, sizeof log, &n, log);
         fprintf(stderr, "  [GL] %s failed to compile:\n%.*s\n", what, (int)n, log);
-        if (getenv("RECOMP_GL_DUMP_SHADER"))
+        if (sw_given(SW_RECOMP_GL_DUMP_SHADER))
             fprintf(stderr, "----- source -----\n%s\n------------------\n", src);
         glDeleteShader(s);
         return 0;
@@ -828,11 +829,10 @@ static int glx_binaries_supported(void)
 static void glx_cache_open(const char *dir, const char *tag)
 {
     int i, n, queued = 0;
-    const char *nobin = getenv("RECOMP_SHADER_BINARIES");
     if (!nv2a_sc_open(dir, tag)) return;
     /* RECOMP_SHADER_BINARIES=0: no program binaries, only the sources --
      * for a driver whose binaries misbehave, and to try the other path. */
-    g_bin_ok = glx_binaries_supported() && !(nobin && !atoi(nobin));
+    g_bin_ok = glx_binaries_supported() && sw_int(SW_RECOMP_SHADER_BINARIES) != 0;
     if (g_bin_ok) {
         char drv[768];
         snprintf(drv, sizeof drv, "%s|%s|%s", (const char *)glGetString(GL_VENDOR),
@@ -849,8 +849,9 @@ static void glx_cache_open(const char *dir, const char *tag)
         queued++;
     }
     fprintf(stderr, "  [SHADERS] OpenGL: program binaries %s; %d programs to build on loading screens\n",
-            g_bin_ok ? "kept" : (nobin && !atoi(nobin)) ? "off (RECOMP_SHADER_BINARIES=0)"
-                                                       : "not available from this driver", queued);
+            g_bin_ok ? "kept"
+            : sw_int(SW_RECOMP_SHADER_BINARIES) == 0 ? "off (RECOMP_SHADER_BINARIES=0)"
+            : "not available from this driver", queued);
 }
 
 /* Build queued programs while the time spent, plus what one usually takes,
@@ -1155,10 +1156,7 @@ static void glx_state(const Nv2aRenderState *rs)
      * RECOMP_GL_DEPTHCLAMP=1/0 to force it either way for the experiment
      * that matters: does the distant road come back when nothing beyond the
      * far plane is thrown away. */
-    { static int force = -2;
-      int clamp;
-      if (force == -2) { const char *v = getenv("RECOMP_GL_DEPTHCLAMP");
-                         force = v ? atoi(v) : -1; }
+    { int force = sw_int(SW_RECOMP_GL_DEPTHCLAMP), clamp;   /* -1 unless set */
       /* A w-buffered draw must not be clipped on the program's z either:
        * its depth comes from w in the fragment stage, and the console's
        * range test is against w, which this title's clip range never
@@ -1179,9 +1177,7 @@ static void glx_state(const Nv2aRenderState *rs)
                       (cm >> 24) & 1 ? GL_TRUE : GL_FALSE);
           last_cm = cm;
       } }
-    { static int nob = -1;
-      if (nob < 0) nob = getenv("RECOMP_GL_NOBLEND") ? 1 : 0;
-      if (nob) { glDisable(GL_BLEND); g_last.blend_enable = -1; } }
+    if (sw_given(SW_RECOMP_GL_NOBLEND)) { glDisable(GL_BLEND); g_last.blend_enable = -1; }
     if (rs->blend_enable != g_last.blend_enable
      || rs->blend_src != g_last.blend_src || rs->blend_dst != g_last.blend_dst) {
         if (rs->blend_enable) {
@@ -1260,12 +1256,9 @@ static void glx_state(const Nv2aRenderState *rs)
      * surface, which left the city as the dark insides of its own buildings.
      */
     {
-        static int flip = -1;
-        if (flip < 0) flip = getenv("RECOMP_GL_CULLFLIP") ? 1 : 0;
+        int flip = sw_given(SW_RECOMP_GL_CULLFLIP);
         { static uint32_t seen_en[2], seen_cf[8], seen_ff[4]; static uint64_t n;
-          static int on = -2;
-          if (on == -2) on = getenv("RECOMP_GL_CULL_MAP") ? 1 : 0;
-          if (on) {
+          if (sw_given(SW_RECOMP_GL_CULL_MAP)) {
               seen_en[rs->cull_enable ? 1 : 0]++;
               seen_cf[(rs->cull_face - 0x404) & 7]++;
               seen_ff[(rs->front_face - 0x900) & 3]++;

@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "kernel/kernel.h"
+#include "platform/switches.h"
 
 /* Stubs for what the file layer reaches outside itself. */
 void xbox_log(int level, const char *subsystem, const char *fmt, ...)
@@ -71,7 +72,6 @@ static void play(void)
 
 int main(int argc, char **argv)
 {
-    static char env[600];
     char missions[600];
     const char *game, *save, *user;
 
@@ -83,8 +83,7 @@ int main(int argc, char **argv)
     /* A user dir, then another given after the init, as a run started at a
      * mission gives its own (port/missions.c): the saves go to the second,
      * made if need be, and none to the first. */
-    snprintf(env, sizeof(env), "JSRF_USER_DIR=%s", user);
-    putenv(env);
+    switches_put(SW_JSRF_USER_DIR, user);
     snprintf(missions, sizeof(missions), "%s/mission-saves", save);
     xbox_path_init(game, save);
     xbox_path_set_user_dir(missions);
@@ -95,8 +94,7 @@ int main(int argc, char **argv)
     assert(!exists(game, "TDATA") && !exists(game, "UDATA"));
 
     /* Given a user dir (not made yet): the saves go there, and only they do. */
-    snprintf(env, sizeof(env), "JSRF_USER_DIR=%s", user);
-    putenv(env);
+    switches_put(SW_JSRF_USER_DIR, user);
     xbox_path_init(game, save);
     play();
     assert(exists(user, "TDATA/5345000a"));
@@ -106,7 +104,7 @@ int main(int argc, char **argv)
     assert(exists(game, "plain.bin") && !exists(user, "plain.bin"));
 
     /* Without one: in the game dir, as Partition1 always was. */
-    putenv("JSRF_USER_DIR=");
+    switches_put(SW_JSRF_USER_DIR, NULL);
     xbox_path_init(game, save);
     play();
     assert(exists(game, "TDATA/5345000a"));

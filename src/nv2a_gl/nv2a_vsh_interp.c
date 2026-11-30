@@ -22,13 +22,15 @@
  * It is no longer only a diagnostic: the button prompts' upright buttons
  * (nv2a_gl.c, prompts_upright_draw) run it for each vertex of a face a
  * vertex program draws, several times each, every frame. So its own
- * diagnostics cost nothing while they are off: its trace switch is looked
- * up once, not on every instruction, which in Windows' C runtime, whose
- * getenv takes a lock and measures the whole environment, held the
- * graffiti menus at 25 fps.
+ * diagnostics cost nothing while they are off: its trace switch is read
+ * from the switch registry (platform/switches.h), an array's read, not with
+ * a getenv on every instruction, which in Windows' C runtime, whose getenv
+ * takes a lock and measures the whole environment, held the graffiti menus
+ * at 25 fps.
  */
 
 #include "nv2a_vsh.h"
+#include "platform/switches.h"
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
@@ -130,12 +132,12 @@ int nv2a_vsh_interp(const Nv2aVshProgram *p,
                     float out_pos[4])
 {
     /* RECOMP_GL_INTERP_TRACE: the first two runs traced, instruction by
-     * instruction (below); -1 not looked up yet. */
-    static int trace = -1, traced;
+     * instruction (below). */
+    static int traced;
+    int trace = sw_given(SW_RECOMP_GL_INTERP_TRACE);
     VshMachine m;
     int i, k;
 
-    if (trace < 0) trace = getenv("RECOMP_GL_INTERP_TRACE") ? 1 : 0;
     memset(&m, 0, sizeof m);
     for (i = 0; i < 16; i++) { m.out[i][3] = 1.0f; }
 

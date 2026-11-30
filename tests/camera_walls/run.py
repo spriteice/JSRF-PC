@@ -69,6 +69,7 @@ setting_source = """
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "platform/switches.h"
 #if defined(_WIN32)
 #  include <direct.h>
 #  define mkdir(path, mode) _mkdir(path)
@@ -169,7 +170,8 @@ with tempfile.TemporaryDirectory(prefix="camera_walls-") as directory:
     # The settings file code cut from nv2a_gl.c has functions no case calls.
     subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Wno-unused-function",
                          "-DNV2A_GL_USE_SDL=1", "-DXBOXRECOMP_MENU=1",
-                         "-Iport", "-Isrc/menu", "-x", "c", "-", "-x", "none", walls, "-o", exe, "-lm"],
+                         "-pthread", "-Iport", "-Isrc", "-Isrc/menu", "-x", "c", "-",
+                         "src/platform/switches.c", "-x", "none", walls, "-o", exe, "-lm"],
                    cwd=root, input=setting_source, text=True, check=True)
     for name, (text, logs) in setting_cases.items():
         path = work / (name + ".cfg")

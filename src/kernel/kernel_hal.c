@@ -12,6 +12,7 @@
  */
 
 #include "kernel.h"
+#include "platform/switches.h"
 #include <stdlib.h>
 #include <string.h>
 #if defined(_WIN32)
@@ -703,12 +704,9 @@ void xbox_PortOut(uint32_t port, uint32_t value, int width)
  * ========================================================================= */
 void xbox_Cpuid(uint32_t leaf, uint32_t subleaf, uint32_t out[4])
 {
-    static int no_simd = -1;
+    const char *e = sw_text(SW_RECOMP_CPUID_NO_SIMD);
+    const int no_simd = e && *e && *e != '0';
 
-    if (no_simd < 0) {
-        const char *e = getenv("RECOMP_CPUID_NO_SIMD");
-        no_simd = e && *e && *e != '0';
-    }
     (void)subleaf;
     out[0] = out[1] = out[2] = out[3] = 0;
     if (leaf > 2)

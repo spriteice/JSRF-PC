@@ -22,11 +22,13 @@
  * The hand-overs are counted the same way over every hold of CRI's lock,
  * which comes far more often (the [ADXLOCK] lines, below). */
 #define _POSIX_C_SOURCE 200112L    /* clock_gettime */
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "adx_err.h"
+#include "platform/switches.h"
 
 /* The Win32 shim's thread id, the one the runtime's own lines name threads
  * by. (On Windows it is the real one, from <windows.h>.) */
@@ -73,14 +75,14 @@ static void handed_over(unsigned long tid, int prio)
     s_rec.takes++;
 }
 
+static pthread_once_t s_hooked = PTHREAD_ONCE_INIT;
+static void hook_handovers(void) { xbox_guest_lock_on_handover(handed_over); }
+
 int adx_err_on(void)
 {
-    static int on = -1;
-    if (on < 0) {
-        on = getenv("JSRF_ADX_ERR_LOG") ? 1 : 0;
-        if (on) xbox_guest_lock_on_handover(handed_over);
-    }
-    return on;
+    if (!sw_given(SW_JSRF_ADX_ERR_LOG)) return 0;
+    pthread_once(&s_hooked, hook_handovers);    /* the first time it is asked */
+    return 1;
 }
 
 void adx_err_recovery_begin(double now, uint32_t h, int code, int restart, uint32_t from,

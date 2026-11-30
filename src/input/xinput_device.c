@@ -8,6 +8,7 @@
  */
 
 #include "xinput_xbox.h"
+#include "platform/switches.h"
 #include "input_press.h"
 #include "input_layout.h"
 #include "input_remap.h"
@@ -58,7 +59,7 @@ static int input_script(DWORD port, XBOX_INPUT_STATE *pState)
     int i;
 
     if (n < 0) {
-        const char *spec = getenv("RECOMP_AUTO_INPUT");
+        const char *spec = sw_text(SW_RECOMP_AUTO_INPUT);
         n = 0;
         if (spec) {
             char buf[512], *p, *save = NULL;
@@ -138,12 +139,8 @@ static int kb_merge(DWORD dwPort, const InputLayout *l, WORD *out, unsigned char
  * unattended runs driven by a script. */
 static int host_pad_off(void)
 {
-    static int off = -1;
-    if (off < 0) {
-        const char *e = getenv("RECOMP_HOST_PAD");
-        off = (e && e[0] == '0') ? 1 : 0;
-    }
-    return off;
+    const char *e = sw_text(SW_RECOMP_HOST_PAD);
+    return e && e[0] == '0';
 }
 
 /* ======================================================================== */

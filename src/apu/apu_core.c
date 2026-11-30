@@ -20,6 +20,7 @@
  */
 
 #include "apu_state.h"
+#include "platform/switches.h"
 #include <stdlib.h>
 #include <string.h>
 #include "apu.h"
@@ -473,16 +474,13 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
          * the sound is worse than no sound. The APU keeps running: muting here
          * rather than at the source keeps the timing the title sees identical,
          * so this changes nothing except what reaches the speakers. */
-        { static int mute = -1;
-          /* The VALUE, not merely the presence of the variable.
+        { /* The VALUE, not merely the presence of the variable.
            *
            * This used to mute whenever RECOMP_MUTE was set at all, so the
            * documented way to turn sound on -- RECOMP_MUTE=0 -- muted exactly
            * as hard as RECOMP_MUTE=1 did, and every measurement taken while
            * "unmuted" was taken on a silenced output. */
-          if (mute < 0) { const char *v = getenv("RECOMP_MUTE");
-                          mute = v ? atoi(v) : 0; }
-          g_audio_muted = mute; }
+          g_audio_muted = sw_int(SW_RECOMP_MUTE); }
 
         if (g_audio_muted)
             memset(d->monitor.frame_buf, 0, sizeof(d->monitor.frame_buf));
@@ -492,10 +490,9 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
         /* RECOMP_APU_STATS says whether anything is actually in it. "The
          * audio device opened" and "the audio device is playing sound" are
          * different claims and only one of them is worth making. */
-        { static int stats = -1; static int64_t last_ms; static int peak;
+        { static int64_t last_ms; static int peak;
           int i;
-          if (stats < 0) stats = getenv("RECOMP_APU_STATS") ? 1 : 0;
-          if (stats) {
+          if (sw_given(SW_RECOMP_APU_STATS)) {
               int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
               for (i = 0; i < chunk; i++) {
                   int a = d->monitor.frame_buf[i][0];
@@ -595,13 +592,8 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
  */
 static int ring_target_frames(void)
 {
-    static int t = -1;
-    if (t < 0) {
-        const char *v = getenv("RECOMP_APU_RING_MS");
-        int ms = v ? atoi(v) : 0;
-        t = (ms > 0 ? ms : 40) * 48;
-    }
-    return t;
+    int ms = sw_int(SW_RECOMP_APU_RING_MS);
+    return (ms > 0 ? ms : 40) * 48;
 }
 
 /* The device plays 48 frames a millisecond, at 48 kHz, and the encode
@@ -719,7 +711,7 @@ static void se_frame(MCPXAPUState *d)
     if (elapsed_ms >= 1000) {
         g_dbg.utilization = 1.0f - d->sleep_acc_us / (elapsed_ms * 1000.0f);
         g_dbg.frames_processed = (int)(d->frame_count * 1000.0 / elapsed_ms + 0.5);
-        if (getenv("RECOMP_APU_STATS")) {
+        if (sw_given(SW_RECOMP_APU_STATS)) {
             int na = 0, i;
             for (i = 0; i < 256; i++) na += g_dbg.vp.v[i].active ? 1 : 0;
             fprintf(stderr, "[APU] %d frames/s, %d voices active\n",
@@ -735,8 +727,7 @@ static void se_frame(MCPXAPUState *d)
     float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME];
     memset(mixbins, 0, sizeof(mixbins));
 
-    { static int no_vp = -1; if (no_vp < 0) no_vp = getenv("RECOMP_APU_NO_VP") ? 1 : 0;
-      if (!no_vp) mcpx_apu_vp_frame(d, mixbins); }
+    if (!sw_given(SW_RECOMP_APU_NO_VP)) mcpx_apu_vp_frame(d, mixbins);
     mcpx_apu_dsp_frame(d, mixbins);
     mcpx_apu_monitor_frame(d);
 
@@ -758,7 +749,7 @@ static void *mcpx_apu_frame_thread(void *arg)
      * the whole pipeline, and frames where the APU was not running (counter
      * mode off, front end trapped or halted), which re-send the previous
      * output (see the lightweight branch). */
-    int st_on = getenv("RECOMP_APU_STATS") ? 1 : 0;
+    int st_on = sw_given(SW_RECOMP_APU_STATS);
     int64_t st_last = 0; int st_full = 0, st_off = 0, st_trap = 0, st_halt = 0,
             st_run = 0, st_longest = 0;
     int64_t st_trap_us = 0, st_halt_us = 0, st_run_us = 0, st_longest_us = 0;
@@ -959,7 +950,7 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
     }
 
     g_apu_ram_ptr = ram_ptr;
-    g_apu_window_only = getenv("RECOMP_APU_WINDOW_ALL") ? 1 : 0;
+    g_apu_window_only = sw_given(SW_RECOMP_APU_WINDOW_ALL);
     g_state = d;
     d->ram_ptr = ram_ptr;
 
@@ -1004,7 +995,7 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
     /* On hosts without MMIO trapping nothing will ever resume the APU from
      * the register path, and a paused frame thread cannot answer the DSP
      * doorbell. Run it from the start unless a trap-capable host says not to. */
-    if (!getenv("RECOMP_APU_START_PAUSED"))
+    if (!sw_given(SW_RECOMP_APU_START_PAUSED))
         mcpx_apu_resume(d);
     qemu_mutex_unlock(&d->lock);
 

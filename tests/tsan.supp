@@ -38,21 +38,11 @@ race:^wait_get$
 race:^nv2a_pb_scan$
 #   hides at most: nv2a_queue 40000
 
-# Known bug 20: the GPU thread's kick (s_kick_on, a switch cached lazily, and
-# s_hurry), written by the game's thread and read by the GPU thread. Removed
-# with the kick itself (CODEBASE.md R3) and the switch registry (R10).
-# Fixed by b3.
-race:^s_kick_on$
-#   hides at most: nv2a_queue 8
+# Known bug 20: the GPU thread's kick (s_hurry), written by the game's
+# thread and read by the GPU thread. Removed with the kick itself
+# (CODEBASE.md R3). Fixed by b3.
 race:^s_hurry$
 #   hides at most: nv2a_queue 8
-
-# Known bug 20: switches cached lazily by whichever thread reads them first:
-# RECOMP_NV2A_QUEUE (nv2a_queue_on) and the software methods' mode
-# (swm_mode). Removed by the switch registry (CODEBASE.md R10). Fixed by b3.
-race:^nv2a_queue_on$
-#   hides at most: nv2a_queue 6
-race:^swm_mode$
 
 # Known bug 20: the GPU queue's counts, kept by the GPU thread and read for
 # the log by the game's thread. No change planned yet. Fixed by b3.

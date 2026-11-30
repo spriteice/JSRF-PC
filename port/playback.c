@@ -21,6 +21,7 @@
 #endif
 
 #include "camera_walls.h"
+#include "platform/switches.h"
 #include "cutscene_skip.h"
 #include "draw_distance.h"
 #include "intro.h"
@@ -288,6 +289,7 @@ extern void nv_window_restart(void);
 extern void nv_window_close(void);
 #endif
 
+/* The environment alone, for the next run (a restart's). */
 static void set_env(const char *name, const char *val)
 {
 #if defined(_WIN32)
@@ -1161,12 +1163,12 @@ static void profile_copy(const char *run)
     ok = copy_tree(from, s_play_dir, 0);
     snprintf(path, sizeof path, "%s/saves", s_play_dir);
     ok = make_folder(path) && ok;
-    set_env("JSRF_USER_DIR", path);
+    switches_put(SW_JSRF_USER_DIR, path);
     snprintf(path, sizeof path, "%s/cache", s_play_dir);
     ok = make_folder(path) && ok;
-    set_env("JSRF_SAVE_DIR", path);
+    switches_put(SW_JSRF_SAVE_DIR, path);
     snprintf(path, sizeof path, "%s/" PLAYBACK_PROFILE_SETTINGS, s_play_dir);
-    set_env("JSRF_SETTINGS_FILE", path);
+    switches_put(SW_JSRF_SETTINGS_FILE, path);
     fprintf(stderr, "[PLAYBACK] a copy of %s for this play, in %s: its settings, Developer switches and saves;"
             " yours aren't opened\n", from, s_play_dir);
     snprintf(path, sizeof path, "%s/" PLAYBACK_STEPS, run);
@@ -2415,7 +2417,7 @@ static int start_of(const char *folder, PbStart *st)
  * (missions_menu.c), and photo mode's. */
 void playback_first(void)
 {
-    const char *p = getenv("JSRF_PLAY"), *m = getenv("JSRF_PLAY_MENU"), *folder = p && *p ? p : m;
+    const char *p = sw_text(SW_JSRF_PLAY), *m = sw_text(SW_JSRF_PLAY_MENU), *folder = p && *p ? p : m;
     PbStart st;
     struct stat ps;
     char v[16], said[96], profile[1100];
@@ -2430,36 +2432,36 @@ void playback_first(void)
                     " on your own settings and saves\n", profile);
     }
     if (!start_of(folder, &st) || !st.set) return;
-    if (getenv("JSRF_START_MISSION") || getenv("JSRF_START_LOAD"))
+    if (sw_given(SW_JSRF_START_MISSION) || sw_text(SW_JSRF_START_LOAD))
         fprintf(stderr, "[PLAYBACK] JSRF_START_MISSION or JSRF_START_LOAD replaced by the recording's start\n");
     snprintf(v, sizeof v, "%04d", st.mission);
-    set_env("JSRF_START_MISSION", st.load ? "" : v);
+    switches_put(SW_JSRF_START_MISSION, st.load ? "" : v);
     snprintf(v, sizeof v, "%d", st.skater);
-    set_env("JSRF_START_SKATER", st.load || st.skater < 0 ? "" : v);
-    set_env("JSRF_START_LOAD", st.load ? "1" : "");
-    set_env(PHOTO_START_VAR, st.photo ? "1" : "");
+    switches_put(SW_JSRF_START_SKATER, st.load || st.skater < 0 ? "" : v);
+    switches_put(SW_JSRF_START_LOAD, st.load ? "1" : "");
+    switches_put(SW_JSRF_START_PHOTO, st.photo ? "1" : "");   /* PHOTO_START_VAR */
     say_start(&st, said, sizeof said);
     fprintf(stderr, "[PLAYBACK] the recording to play started at %s: the game starts there, as Developer >"
             " Missions starts it\n", said);
 }
 
-/* A variable read once and taken out of the environment, so the game's own
+/* A switch read and taken out of the environment, so the game's own
  * restart (File > Restart) starts afresh: its value, kept, or NULL. */
-static const char *take_env(const char *name, char *buf, size_t n)
+static const char *take_env(RecompSwitch s, char *buf, size_t n)
 {
-    const char *v = getenv(name);
+    const char *v = sw_text(s);
     if (!v || !*v) return NULL;
     snprintf(buf, n, "%s", v);
-    set_env(name, "");
+    set_env(switch_name(s), "");
     return buf;
 }
 
 void playback_start(void)
 {
     char rec[16], play[1024], menu[1024], folder[1024], path[1100];
-    const char *r = take_env(PLAYBACK_RECORD_VAR, rec, sizeof rec);
-    const char *p = take_env("JSRF_PLAY", play, sizeof play);
-    const char *m = take_env("JSRF_PLAY_MENU", menu, sizeof menu);
+    const char *r = take_env(SW_JSRF_RECORD, rec, sizeof rec);   /* PLAYBACK_RECORD_VAR */
+    const char *p = take_env(SW_JSRF_PLAY, play, sizeof play);
+    const char *m = take_env(SW_JSRF_PLAY_MENU, menu, sizeof menu);
 #if defined(XBOXRECOMP_MENU) && defined(NV2A_GL_USE_SDL)
     rows();
 #endif

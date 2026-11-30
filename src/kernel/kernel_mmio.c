@@ -21,11 +21,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "xbox_memory_layout.h"
+#include "platform/switches.h"
 
 uint32_t (*g_recomp_mmio_read_fn)(uint32_t addr, unsigned size);
 void (*g_recomp_mmio_write_fn)(uint32_t addr, uint32_t val, unsigned size);
-
-static int s_mmio_trace = -1;
 
 /* Reads of PFIFO's CACHE1_STATUS, which reads empty here, always
  * (xbox_memory_layout.c's NV2A_IDLE): how often the title asks, counted for
@@ -45,7 +44,6 @@ static inline volatile void *plain(uint32_t addr)
 uint32_t recomp_mmio_read(uint32_t addr, unsigned size)
 {
     uint32_t v;
-    if (s_mmio_trace < 0) s_mmio_trace = getenv("RECOMP_MMIO_TRACE") ? 1 : 0;
     if (addr == NV2A_CACHE1_STATUS)
         __atomic_fetch_add(&s_cache1_status_reads, 1, __ATOMIC_RELAXED);
     /* The NV2A's interrupt registers first (nv2a_intr.c): PMC_INTR_0 is
@@ -59,15 +57,14 @@ uint32_t recomp_mmio_read(uint32_t addr, unsigned size)
     case 2:  v = *(volatile uint16_t *)plain(addr); break;
     default: v = *(volatile uint32_t *)plain(addr); break;
     }
-    if (s_mmio_trace)
+    if (sw_given(SW_RECOMP_MMIO_TRACE))
         fprintf(stderr, "  [MMIO] rd%u 0x%08X -> 0x%08X\n", size * 8, addr, v);
     return v;
 }
 
 void recomp_mmio_write(uint32_t addr, uint32_t val, unsigned size)
 {
-    if (s_mmio_trace < 0) s_mmio_trace = getenv("RECOMP_MMIO_TRACE") ? 1 : 0;
-    if (s_mmio_trace)
+    if (sw_given(SW_RECOMP_MMIO_TRACE))
         fprintf(stderr, "  [MMIO] wr%u 0x%08X <- 0x%08X\n", size * 8, addr, val);
     /* The NV2A's interrupt registers are written by their model
      * (nv2a_intr.c): a status register clears the bits written as 1, as the

@@ -65,6 +65,7 @@
  * and ended. Every line starts "[APU] effects:".
  */
 #include "apu_gpfx.h"
+#include "platform/switches.h"
 #include "apu_reverb.h"
 
 #include <math.h>
@@ -126,7 +127,6 @@ static unsigned s_effects;              /* effects in the image */
 static unsigned s_found;                /* and those whose state was found */
 static int s_studied;
 static int s_loaded;                    /* an image has loaded */
-static int s_log = -1;
 static uint8_t *s_window;               /* where the CPU sees the GP's X memory, or NULL */
 static int s_window_said;
 
@@ -266,16 +266,13 @@ static void log_change(uint32_t x0, uint32_t n)
 
 static int log_on(void)
 {
-    if (s_log < 0)
-        s_log = getenv("RECOMP_APU_STATS") ? 1 : 0;
-    return s_log;
+    return sw_given(SW_RECOMP_APU_STATS);
 }
 
 void apu_gpfx_command(const uint8_t *ram, uint32_t ram_size, uint32_t doorbell)
 {
     uint32_t blk[GPFX_BLOCK_WORDS], scratch, cmd, i;
-
-    log_on();
+    const int logging = log_on();
     if (!ram || doorbell < GPFX_DOORBELL
         || (uint64_t)doorbell - GPFX_DOORBELL + GPFX_IMAGE > ram_size)
         return;
@@ -287,28 +284,28 @@ void apu_gpfx_command(const uint8_t *ram, uint32_t ram_size, uint32_t doorbell)
     cmd = blk[GPFX_COMMAND];
     if (!(cmd & (GPFX_LOAD_CODE | GPFX_LOAD_STATE)))
         return;
-    if (s_log)
+    if (logging)
         memcpy(s_before, s_x, sizeof s_x);
     if (cmd & GPFX_LOAD_CODE)
         load_image(ram, ram_size, scratch, blk);
     if ((cmd & GPFX_LOAD_STATE) && !load_state(ram, ram_size, scratch, blk)) {
-        if (s_log)
+        if (logging)
             fprintf(stderr, "[APU] effects: command %u not followed: %u words from"
                     " 0x%X in scratch to X:0x%X are not all there\n", cmd,
                     blk[GPFX_LENGTH], blk[GPFX_SOURCE], GPFX_X_STATE + blk[GPFX_DEST]);
-    } else if (s_log && (cmd & GPFX_LOAD_CODE)) {
+    } else if (logging && (cmd & GPFX_LOAD_CODE)) {
         log_image(blk);
-    } else if (s_log) {
+    } else if (logging) {
         log_change(GPFX_X_STATE + blk[GPFX_DEST], blk[GPFX_LENGTH]);
     }
     start_effects();
     show_copy();
-    if (s_log && s_window && !s_window_said) {
+    if (logging && s_window && !s_window_said) {
         s_window_said = 1;
         fprintf(stderr, "[APU] effects: kept at 0x%08X too, where DirectSound reads"
                 " the GP's memory back\n", APU_GPFX_X_WINDOW);
     }
-    if (s_log)
+    if (logging)
         fflush(stderr);
 }
 
@@ -364,7 +361,6 @@ int apu_gpfx_studied(void)
 #define GPFX_LIFE_MS        300u     /* a 3D voice placed this long gets a line when it stops */
 #define GPFX_FRAMES_PER_S   (GPFX_RATE / GPFX_FRAME)
 
-static int s_on = -1;                    /* RECOMP_APU_GPFX, or what was chosen */
 static int s_chosen;                     /* audioeffects= (apu_gpfx_choose) */
 static int s_said;                       /* the line when the limiter starts */
 static int s_place_said;                 /* and the placing */
@@ -420,13 +416,11 @@ static struct {
     int64_t ns;
 } s_rv_second;                           /* for the log, a second at a time */
 
+/* RECOMP_APU_GPFX, or what was chosen. */
 static int switch_on(void)
 {
-    if (s_on < 0) {
-        const char *v = getenv("RECOMP_APU_GPFX");
-        s_on = v ? atoi(v) != 0 : s_chosen;
-    }
-    return s_on;
+    const char *v = sw_text(SW_RECOMP_APU_GPFX);
+    return v ? atoi(v) != 0 : s_chosen;
 }
 
 void apu_gpfx_choose(int on)

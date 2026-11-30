@@ -13,6 +13,7 @@
  */
 
 #include "kernel.h"
+#include "platform/switches.h"
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -383,7 +384,7 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
      * gives one (JSRF_USER_DIR: both launchers' data folder's saves);
      * without it they stay in the game dir. */
     {
-        const char* user_dir = getenv("JSRF_USER_DIR");
+        const char* user_dir = sw_text(SW_JSRF_USER_DIR);
         s_user_dir[0] = L'\0';
         if (user_dir && user_dir[0]
             && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, user_dir, -1, s_user_dir, MAX_PATH))
@@ -770,11 +771,11 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
         snprintf(s_save_dir, sizeof(s_save_dir), "%s", save_dir);
     } else {
         /* XDG base-directory spec: $XDG_DATA_HOME or ~/.local/share */
-        const char* xdg = getenv("XDG_DATA_HOME");
+        const char* xdg = sw_text(SW_XDG_DATA_HOME);
         if (xdg && xdg[0]) {
             snprintf(s_save_dir, sizeof(s_save_dir), "%s/xboxrecomp", xdg);
         } else {
-            const char* home = getenv("HOME");
+            const char* home = sw_text(SW_HOME);
             snprintf(s_save_dir, sizeof(s_save_dir), "%s/.local/share/xboxrecomp",
                      (home && home[0]) ? home : ".");
         }
@@ -784,7 +785,7 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
      * gives one (JSRF_USER_DIR: both launchers' data folder's saves);
      * without it they stay in the game dir. */
     {
-        const char* user_dir = getenv("JSRF_USER_DIR");
+        const char* user_dir = sw_text(SW_JSRF_USER_DIR);
         snprintf(s_user_dir, sizeof(s_user_dir), "%s", user_dir ? user_dir : "");
     }
 

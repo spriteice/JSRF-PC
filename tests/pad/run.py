@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix="pad-") as directory:
     exe = str(pathlib.Path(directory) / "pad")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-I", "port", "-I", "src", "-I", "src/input",
-                    "port/pad.c", "tests/pad/test_main.c",
+                    "port/pad.c", "src/platform/switches.c", "tests/pad/test_main.c",
                     "-pthread", "-o", exe], cwd=root, check=True)
     run = subprocess.run([exe], capture_output=True, text=True, timeout=60)
     print(run.stdout + run.stderr, end="")

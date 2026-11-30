@@ -27,6 +27,7 @@ source = """
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "platform/switches.h"
 #if defined(_WIN32)
 #  include <direct.h>
 #  define mkdir(path, mode) _mkdir(path)
@@ -180,9 +181,8 @@ with tempfile.TemporaryDirectory(prefix="developer-") as directory:
     # -Wno-unused-function: the settings code has helpers only the rest of
     # nv2a_gl.c calls.
     command = cc + ["-std=c11", "-Wall", "-Wextra", "-Wno-unused-function", "-DNV2A_GL_USE_SDL=1",
-               "-x", "c", "-", "port/developer.c", "-x", "none", "port/cpuprof.c", "port/pcores.c"]
-    if linux:
-        command.insert(1, "-pthread")
+               "-pthread", "-Isrc", "-x", "c", "-", "port/developer.c", "-x", "none",
+               "port/cpuprof.c", "port/pcores.c", "src/platform/switches.c"]
     subprocess.run([*command, "-o", exe], cwd=root, input=source, text=True, check=True)
     subprocess.run([*command, "-DXBOXRECOMP_MENU=1", "-Isrc/menu", "-o", menu_exe],
                    cwd=root, input=source, text=True, check=True)

@@ -386,10 +386,8 @@ static void fresh(const char *title, const char *pace_display, const char *phase
     K.t = 1000.0;
     deadline = 0.0;
     stub_lp = 0.0;
-    if (pace_display) setenv("RECOMP_PACE_DISPLAY", pace_display, 1);
-    else unsetenv("RECOMP_PACE_DISPLAY");
-    if (phase) setenv("RECOMP_PACE_PHASE", phase, 1);
-    else unsetenv("RECOMP_PACE_PHASE");
+    switches_put(SW_RECOMP_PACE_DISPLAY, pace_display);   /* NULL: not given */
+    switches_put(SW_RECOMP_PACE_PHASE, phase);
 }
 
 /* A display's rate changed at the clock's time, its mode with it. */

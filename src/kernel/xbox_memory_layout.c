@@ -13,6 +13,7 @@
  */
 
 #include "xbox_memory_layout.h"
+#include "platform/switches.h"
 #include <stdlib.h>
 #include <unistd.h>
 #include "kernel.h"
@@ -161,7 +162,8 @@ static volatile LONG g_nv2a_ack_stop = 0;
  */
 #include <pthread.h>
 #include <sched.h>
-static int s_kick_on = -1;
+/* RECOMP_NV2A_KICK, on unless =0. */
+static int kick_on(void) { return sw_int(SW_RECOMP_NV2A_KICK) != 0; }
 static volatile int s_hurry;
 #if defined(_WIN32)
 /* On Windows the wait is Windows' own: an auto-reset event for the kick and a
@@ -229,14 +231,12 @@ static int nv2a_ack_wait(long us)
 #endif
 void xbox_nv2a_kick(void)
 {
-    if (s_kick_on < 0) { const char *e = getenv("RECOMP_NV2A_KICK"); s_kick_on = e ? atoi(e) : 1; }
-    if (!s_kick_on) return;
+    if (!kick_on()) return;
     nv2a_kick_signal();
 }
 void xbox_nv2a_hurry(int on)
 {
-    if (s_kick_on < 0) { const char *e = getenv("RECOMP_NV2A_KICK"); s_kick_on = e ? atoi(e) : 1; }
-    if (!s_kick_on) return;
+    if (!kick_on()) return;
     s_hurry = on;
     if (on) xbox_nv2a_kick();   /* out of its sleep now, not at the end of it */
 }
@@ -355,11 +355,10 @@ static const struct { uint32_t offset; uint32_t idle_mask; } NV2A_IDLE[] = {
 #define NV2A_PFB_WBC       0x100410u
 #define NV2A_PFB_WBC_FLUSH 0x00010000u
 
+/* On unless RECOMP_NV2A_QUEUE=0. */
 static int nv2a_queue_on(void)
 {
-    static int on = -1;
-    if (on < 0) { const char *e = getenv("RECOMP_NV2A_QUEUE"); on = e ? atoi(e) != 0 : 1; }
-    return on;
+    return sw_int(SW_RECOMP_NV2A_QUEUE) != 0;
 }
 
 /* What the queue did, for the report every ten seconds. */
@@ -629,14 +628,12 @@ static void fence_mirrors_tick(void)
      * when it reaches them. Mirroring PUT on top of that would answer every
      * fence "done" before the work behind it had been read -- which is what
      * let JSRF rewrite its dynamic buffers under the renderer. */
-    { static int on = -1;
-      if (on < 0) { const char *e = getenv("RECOMP_FENCE_MIRROR");
-                    /* Off by default whenever the executor is running: it
-                     * writes the real semaphores. On for a run without it,
-                     * where nothing else would ever complete a fence. */
-                    const char *x = getenv("RECOMP_PB_EXEC");
-                    on = e ? atoi(e) : (x && atoi(x) == 0); }
-      if (!on) return; }
+    /* Off by default whenever the executor is running (RECOMP_PB_EXEC, on
+     * unless =0): it writes the real semaphores. On for a run without it,
+     * where nothing else would ever complete a fence. */
+    if (!(sw_given(SW_RECOMP_FENCE_MIRROR) ? sw_int(SW_RECOMP_FENCE_MIRROR)
+                                           : sw_int(SW_RECOMP_PB_EXEC) == 0))
+        return;
     for (int i = 0; i < g_fence_mirror_count; i++) {
         uint32_t dev, get_ptr;
 
@@ -660,9 +657,8 @@ static void fence_mirrors_tick(void)
             /* RECOMP_PB_SEMLOG=1: where the block is and what is in it,
              * so the semaphore offsets the executor logs can be matched
              * against it. Once a second. */
-            { static int lg = -1; static DWORD last;
-              if (lg < 0) lg = getenv("RECOMP_PB_SEMLOG") ? 1 : 0;
-              if (lg && GetTickCount() - last > 1000) { int k; last = GetTickCount();
+            { static DWORD last;
+              if (sw_given(SW_RECOMP_PB_SEMLOG) && GetTickCount() - last > 1000) { int k; last = GetTickCount();
                   fprintf(stderr, "  [SEM] fence block at VA 0x%08X (dev 0x%08X put 0x%08X):", get_ptr, dev, put);
                   for (k = 0; k < 24; k++) fprintf(stderr, " %08X", fence[k]);
                   fprintf(stderr, "\n"); fflush(stderr); } }
@@ -869,11 +865,9 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                  * when nothing has been submitted for two seconds (the case
                  * the pair is for), or at every kick with RECOMP_NV2A_TRACE. */
                 {
-                    static int every = -1;
                     uint32_t g = *(volatile uint32_t *)
                                  ((char *)regs + NV2A_USER_DMA_GET);
-                    if (every < 0) every = getenv("RECOMP_NV2A_TRACE") != NULL;
-                    if (every || idle || reported) {
+                    if (sw_given(SW_RECOMP_NV2A_TRACE) || idle || reported) {
                         fprintf(stderr, "  [NV2A] DMA_PUT = 0x%08X  DMA_GET = "
                                 "0x%08X%s\n", put, g,
                                 g == put ? "" : "  (GPU behind)");
@@ -905,15 +899,10 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
          * POSIX) keeps this thread from eating a whole core; the pushbuffer
          * ack latency it adds is well under a frame. */
         {
-            static int us = -1;
-            if (us < 0) {
-                const char *e = getenv("RECOMP_ACK_SLEEP_US");
-                us = e ? atoi(e) : 200;
-            }
+            const int us = sw_int(SW_RECOMP_ACK_SLEEP_US);   /* 200 unless set */
             if (us > 0) {
-                if (s_kick_on < 0) { const char *e = getenv("RECOMP_NV2A_KICK"); s_kick_on = e ? atoi(e) : 1; }
-                if (s_kick_on && s_hurry) sched_yield();
-                else if (s_kick_on) nv2a_ack_wait(us);
+                if (kick_on() && s_hurry) sched_yield();
+                else if (kick_on()) nv2a_ack_wait(us);
                 else { struct timespec ts = { 0, (long)us * 1000L }; nanosleep(&ts, NULL); }
             }
             else Sleep(0);
@@ -1056,11 +1045,11 @@ static void recomp_abi_summary(void)
 __attribute__((constructor))
 static void recomp_abi_switches(void)
 {
-    if (getenv("RECOMP_ABI_RESTORE")) {
+    if (sw_given(SW_RECOMP_ABI_RESTORE)) {
         g_recomp_abi_restore = 1;
         g_recomp_abi_check = 1;
     }
-    if (getenv("RECOMP_ABI_CHECK"))
+    if (sw_given(SW_RECOMP_ABI_CHECK))
         g_recomp_abi_check = 1;
     if (g_recomp_abi_check)
         atexit(recomp_abi_summary);
@@ -1202,7 +1191,7 @@ int recomp_guest_longjmp(uint32_t buf_va, uint32_t value)
  * title actually is. Same GS format the crash handler uses, so tools/
  * stackwalk.py reads either.
  *
- * Off unless RECOMP_WATCHDOG_SECS is set, so it costs a getenv in normal runs.
+ * Off unless RECOMP_WATCHDOG_SECS is set.
  */
 /* Defined below, after the watchdog. */
 extern volatile uint32_t g_icall_trace[16];
@@ -1260,7 +1249,7 @@ static DWORD WINAPI xbox_watchdog_thread(LPVOID unused)
      * CPU loop polling a global is exactly the case neither of those covers.
      */
     {
-        const char *spec = getenv("RECOMP_PEEK");
+        const char *spec = sw_text(SW_RECOMP_PEEK);
         char buf[256], *q, *end;
         if (spec && *spec) {
             strncpy(buf, spec, sizeof buf - 1);
@@ -1292,7 +1281,7 @@ static DWORD WINAPI xbox_watchdog_thread(LPVOID unused)
 
 void xbox_WatchdogStart(void)
 {
-    const char *secs = getenv("RECOMP_WATCHDOG_SECS");
+    const char *secs = sw_text(SW_RECOMP_WATCHDOG_SECS);
     HANDLE h;
 
     if (!secs || !*secs)
@@ -1587,7 +1576,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
      * expects whether or not the page is trapped.
      *
      * Best-effort: failing to protect it costs only the diagnostic. */
-    if (XBOX_MAP_START == 0 && getenv("RECOMP_TRAP_NULL")) {
+    if (XBOX_MAP_START == 0 && sw_given(SW_RECOMP_TRAP_NULL)) {
         DWORD old_protect;
         if (VirtualProtect(g_memory_base, 0x1000, PAGE_NOACCESS, &old_protect))
             fprintf(stderr, "  guest page 0 is PAGE_NOACCESS"
@@ -1982,10 +1971,9 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
         );
         /* The pushbuffer survey rides on the same poll, so either
          * variable arms it. */
-        { const char *x = getenv("RECOMP_PB_EXEC");   /* on unless =0 */
-          s_nv2a_trace = getenv("RECOMP_NV2A_TRACE") != NULL
-                      || getenv("RECOMP_PB_SCAN") != NULL
-                      || (x ? atoi(x) != 0 : 1); }
+        s_nv2a_trace = sw_given(SW_RECOMP_NV2A_TRACE)
+                    || sw_given(SW_RECOMP_PB_SCAN)
+                    || sw_int(SW_RECOMP_PB_EXEC) != 0;   /* on unless =0 */
         if (g_nv2a_memory) {
             fprintf(stderr, "  NV2A register aperture: %u MB at Xbox VA "
                     "0x%08X (zeroed, no register semantics)\n",

@@ -49,8 +49,8 @@ cases = {
 failed = 0
 with tempfile.TemporaryDirectory(prefix="voice_follow-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
-    subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Iport", "-Isrc/apu",
-                    "port/voice_follow.c", "src/apu/apu_gpfx.c",
+    subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Iport", "-Isrc/apu", "-Isrc", "-pthread",
+                    "port/voice_follow.c", "src/apu/apu_gpfx.c", "src/platform/switches.c",
                     "tests/voice_follow/test_main.c", "-o", exe, "-lm"], cwd=root, check=True)
     env = {k: v for k, v in os.environ.items()
            if k not in ("RECOMP_APU_STATS", "RECOMP_APU_GPFX")}

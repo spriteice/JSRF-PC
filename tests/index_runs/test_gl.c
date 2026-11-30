@@ -85,14 +85,14 @@ int main(void)
     uint32_t i;
     double t0, one_by_one, whole;
 
-    g_on = 1;
+    switches_put(SW_RECOMP_GL, "1");   /* the renderer on, as RECOMP_GL=1 */
     g_prof_on = 0;
 
     /* Off, and failed: nothing either way. */
     fill(100);
-    g_on = 0;
+    switches_put(SW_RECOMP_GL, "0");
     run(M_ARRAY_ELEMENT16, 100, "renderer off");
-    g_on = 1;
+    switches_put(SW_RECOMP_GL, "1");
     g_failed = 1;
     run(M_ARRAY_ELEMENT32, 100, "renderer failed");
     g_failed = 0;

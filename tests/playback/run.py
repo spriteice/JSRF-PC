@@ -124,6 +124,7 @@ with tempfile.TemporaryDirectory(prefix="playback-") as directory:
                     "-DXBOXRECOMP_MENU", "-DNV2A_GL_USE_SDL",
                     "-I", "port", "-I", "src", "-I", "src/input", "-I", "src/menu",
                     "port/playback.c", "port/playback_mark.c", "port/sound_keep.c", "port/pad.c",
+                    "src/platform/switches.c",
                     "port/freecam.c",
                     "tests/playback/test_main.c",
                     "-pthread", "-lm", "-o", exe], cwd=root, check=True)

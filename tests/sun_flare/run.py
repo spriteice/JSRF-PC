@@ -44,8 +44,9 @@ cases = {
 
 with tempfile.TemporaryDirectory(prefix="sun-flare-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
-    command = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Iport",
-                    "tests/sun_flare/test_main.c", "port/sun_flare.c", "-lm", "-o", exe]
+    command = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Iport", "-Isrc", "-pthread",
+                    "tests/sun_flare/test_main.c", "port/sun_flare.c", "src/platform/switches.c",
+                    "-lm", "-o", exe]
     subprocess.run(command, cwd=root, check=True)
     for name, (arg, extra, want, unwanted) in cases.items():
         env = {k: v for k, v in os.environ.items() if k not in ("JSRF_SUN_FIX", "JSRF_SUN_LOG")}

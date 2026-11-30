@@ -35,6 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "freecam.h"
+#include "platform/switches.h"
 #include "pad.h"
 #include "photo_mode.h"
 
@@ -110,7 +111,7 @@ static int photo_mouse_wanted(void)
 
 void photo_mode_start(void)
 {
-    const char *e = getenv(PHOTO_START_VAR);
+    const char *e = sw_text(SW_JSRF_START_PHOTO);   /* PHOTO_START_VAR */
     s_ticked = e && !strcmp(e, "1");
     if (e && *e && !s_ticked)
         fprintf(stderr, "[PHOTO] %s=%s isn't 1; photo mode off\n", PHOTO_START_VAR, e);

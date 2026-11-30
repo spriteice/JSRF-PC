@@ -35,8 +35,9 @@ cc = shlex.split(os.environ.get("CC", "gcc"))
 with tempfile.TemporaryDirectory(prefix="input_latency-") as directory:
     exe = str(pathlib.Path(directory) / "input_latency")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
-                    "-I", "src", "-I", "src/input", "-I", "src/nv2a_gl",
+                    "-I", "src", "-I", "src/input", "-I", "src/nv2a_gl", "-pthread",
                     "src/input/input_press.c", "src/nv2a_gl/nv2a_latency.c",
+                    "src/platform/switches.c",
                     "tests/input_latency/test_main.c", "-o", exe], cwd=root, check=True)
     for case, value in (("on", "1"), ("off", "0")):
         env = dict(os.environ, RECOMP_INPUT_LATENCY=value)

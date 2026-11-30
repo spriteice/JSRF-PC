@@ -26,6 +26,7 @@
  * first frame. Off, it costs a test of one flag per frame and per voice.
  */
 #include "apu_channels.h"
+#include "platform/switches.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -44,7 +45,7 @@
 
 int g_apu_ch_capture;
 
-static int s_on = -1;
+static int s_said;                     /* the line that says it is on */
 static int s_samples;                  /* samples in this tenth so far */
 static int s_pk[2];                    /* this tenth's peaks, left and right */
 static unsigned long s_tenths;         /* tenths since the first frame */
@@ -198,15 +199,13 @@ void apu_ch_frame(const int16_t out[NUM_SAMPLES_PER_FRAME][2],
 {
     int i, s, b;
 
-    if (s_on < 0) {
-        const char *v = getenv("RECOMP_APU_CHANNELS");
-        s_on = v && atoi(v) ? 1 : 0;
-        if (s_on)
-            fprintf(stderr, "[AUDIO-CH] on: a line when one side is %.0f dB below the"
-                    " other for %.1f s, a summary every %d s\n",
-                    20.0 * log10(CH_QUIET_RATIO), CH_ONSET / 10.0, CH_SUMMARY / 10);
+    if (!sw_int(SW_RECOMP_APU_CHANNELS)) return;
+    if (!s_said) {
+        s_said = 1;
+        fprintf(stderr, "[AUDIO-CH] on: a line when one side is %.0f dB below the"
+                " other for %.1f s, a summary every %d s\n",
+                20.0 * log10(CH_QUIET_RATIO), CH_ONSET / 10.0, CH_SUMMARY / 10);
     }
-    if (!s_on) return;
 
     for (i = 0; i < NUM_SAMPLES_PER_FRAME; i++)
         for (s = 0; s < 2; s++) {

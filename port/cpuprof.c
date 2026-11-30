@@ -74,6 +74,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #endif
+#include "platform/switches.h"
 
 void cpuprof_start(void);
 void cpuprof_stop(void);
@@ -487,11 +488,11 @@ static void at_exit(void)
 
 void cpuprof_start(void)
 {
-    const char *e = getenv("RECOMP_CPU_PROFILE");
+    const char *e = sw_text(SW_RECOMP_CPU_PROFILE);
     struct sigaction sa;
     pthread_t th;
     if (!e || !atoi(e) || s_on) return;
-    if ((e = getenv("RECOMP_CPU_PROFILE_SECS")) && atoi(e) > 0) s_window_s = atoi(e);
+    if ((e = sw_text(SW_RECOMP_CPU_PROFILE_SECS)) && atoi(e) > 0) s_window_s = atoi(e);
     load_symbols();
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = on_sample;
@@ -816,10 +817,10 @@ static DWORD WINAPI sampler(LPVOID timer)
 
 void cpuprof_start(void)
 {
-    const char *e = getenv("RECOMP_CPU_PROFILE");
+    const char *e = sw_text(SW_RECOMP_CPU_PROFILE);
     HANDLE timer;
     if (!e || !atoi(e) || s_sampler) return;
-    if ((e = getenv("RECOMP_CPU_PROFILE_SECS")) && atoi(e) > 0) s_window_s = atoi(e);
+    if ((e = sw_text(SW_RECOMP_CPU_PROFILE_SECS)) && atoi(e) > 0) s_window_s = atoi(e);
     s_describe = (GetThreadDescriptionFn)(void (*)(void))GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
                                                                         "GetThreadDescription");
     load_symbols();
@@ -863,7 +864,7 @@ void cpuprof_stop(void)
 
 void cpuprof_start(void)
 {
-    const char *e = getenv("RECOMP_CPU_PROFILE");
+    const char *e = sw_text(SW_RECOMP_CPU_PROFILE);
     if (e && atoi(e))
         fprintf(stderr, "[CPUPROF] not on this system: the CPU profile is Linux and Windows only for now\n");
 }

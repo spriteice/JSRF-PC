@@ -20,6 +20,7 @@
  */
 
 #include "apu_state.h"
+#include "platform/switches.h"
 #include <string.h>
 #include "fpconv.h"
 #include "apu_channels.h"
@@ -257,7 +258,6 @@ static void set_hrir_coeff_tar(MCPXAPUState *d, int channel, int coeff_idx,
 extern double host_info_seconds(void) __attribute__((weak));
 static double watch_seconds(void) { return host_info_seconds ? host_info_seconds() : 0.0; }
 
-static int s_vp_stats = -1, s_vp_watch = -1;   /* set by mcpx_apu_vp_init */
 static uint32_t s_vp_frame;   /* frames since the start, from 1; the frame thread writes it */
 
 static struct {
@@ -287,7 +287,7 @@ static int vp_trapped(MCPXAPUState *d)
 void mcpx_apu_vp_fedecparam_read(MCPXAPUState *d, uint32_t value);
 void mcpx_apu_vp_fedecparam_read(MCPXAPUState *d, uint32_t value)
 {
-    if (s_vp_stats <= 0 || !vp_trapped(d)) return;
+    if (!sw_given(SW_RECOMP_APU_STATS) || !vp_trapped(d)) return;
     __atomic_fetch_add(&s_g1.reads, 1, __ATOMIC_RELAXED);
     if (value != __atomic_load_n(&s_trap_voice, __ATOMIC_RELAXED))
         __atomic_fetch_add(&s_g1.reads_other, 1, __ATOMIC_RELAXED);
@@ -296,7 +296,7 @@ void mcpx_apu_vp_fedecparam_read(MCPXAPUState *d, uint32_t value)
 /* A frame's walk of the lists: voice v idle in one, reported or not. */
 static void g1_idle(uint16_t v, int reported)
 {
-    if (s_vp_stats <= 0 || v >= MCPX_HW_MAX_VOICES) return;
+    if (!sw_given(SW_RECOMP_APU_STATS) || v >= MCPX_HW_MAX_VOICES) return;
     if (s_idle_seen[v] != s_vp_frame && s_idle_now_n < 3 * MCPX_HW_MAX_VOICES)
         s_idle_now[s_idle_now_n++] = v;
     s_idle_seen[v] = s_vp_frame;
@@ -308,7 +308,7 @@ static void g1_idle(uint16_t v, int reported)
 static void g1_walked(void)
 {
     int i;
-    if (s_vp_stats <= 0) return;
+    if (!sw_given(SW_RECOMP_APU_STATS)) return;
     for (i = 0; i < s_idle_last_n; i++) {
         uint16_t v = s_idle_last[i];
         int64_t off;
@@ -340,7 +340,7 @@ static void g1_walked(void)
 static void g1_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
 {
     uint32_t v;
-    if (s_vp_stats <= 0) return;
+    if (!sw_given(SW_RECOMP_APU_STATS)) return;
     if (vp_trapped(d)) __atomic_fetch_add(&s_g1.trapped_methods, 1, __ATOMIC_RELAXED);
     if (method == NV1BA0_PIO_VOICE_OFF) {
         int64_t none = 0;
@@ -366,7 +366,7 @@ static void g1_report(void)
     int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
     unsigned long n;
     unsigned long long us;
-    if (s_vp_stats <= 0) return;
+    if (!sw_given(SW_RECOMP_APU_STATS)) return;
     if (!last_ms) last_ms = now;
     if (now - last_ms < APU_G1_REPORT_MS) return;
     last_ms = now;
@@ -476,7 +476,7 @@ static void watch_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
 {
     uint32_t v = d->regs[NV_PAPU_FECV];
     int bit = 0;
-    if (s_vp_watch <= 0) return;
+    if (!sw_given(SW_RECOMP_APU_WATCH)) return;
     switch (method) {
     case NV1BA0_PIO_SET_VOICE_CFG_BUF_BASE: bit = W_BA; break;
     case NV1BA0_PIO_SET_VOICE_CFG_BUF_LBO:  bit = W_LBO; break;
@@ -550,7 +550,7 @@ static void watch_before(MCPXAPUState *d, uint16_t v)
 {
     uint32_t w[4];
     int k, m;
-    if (s_vp_watch <= 0 || v >= MCPX_HW_MAX_VOICES) return;
+    if (!sw_given(SW_RECOMP_APU_WATCH) || v >= MCPX_HW_MAX_VOICES) return;
     watch_words(d, v, w);
     m = __atomic_exchange_n(&s_w_method[v], 0, __ATOMIC_RELAXED);
     if (__atomic_exchange_n(&s_w_on[v], 0, __ATOMIC_RELAXED)) {
@@ -585,7 +585,7 @@ static void watch_before(MCPXAPUState *d, uint16_t v)
 static void watch_after(MCPXAPUState *d, uint16_t v)
 {
     uint32_t before;
-    if (s_vp_watch <= 0 || v >= MCPX_HW_MAX_VOICES) return;
+    if (!sw_given(SW_RECOMP_APU_WATCH) || v >= MCPX_HW_MAX_VOICES) return;
     before = s_w[v].w[2];
     watch_words(d, v, s_w[v].w);
     if (!s_w[v].valid) { s_w[v].valid = 1; before = 0; }
@@ -612,14 +612,13 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
      * file. Counted rather than printed per call -- DirectSound issues these
      * by the thousand. */
     {
-        static int trace = -1;
+        const int trace = sw_given(SW_RECOMP_APU_TRACE);
         static int64_t last_ms;
 #define n_on    g_apu_fe_on
 #define n_off   g_apu_fe_off
 #define n_cfg   g_apu_fe_cfg
 #define n_other g_apu_fe_other
 #define n_total g_apu_fe_total
-        if (trace < 0) trace = getenv("RECOMP_APU_TRACE") ? 1 : 0;
         /* Counted unconditionally now, not only under the trace switch.
          *
          * "The front end stopped being called" and "the front end is being
@@ -998,7 +997,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
             d->regs[NV_PAPU_FECTL] &= ~NV_PAPU_FECTL_FETRAPREASON;
             d->regs[NV_PAPU_FECTL] |= NV_PAPU_FECTL_FETRAPREASON_REQUESTED;
             d->set_irq = true;
-            if (s_vp_stats > 0) {
+            if (sw_given(SW_RECOMP_APU_STATS)) {
                 __atomic_fetch_add(&s_g1.traps, 1, __ATOMIC_RELAXED);
                 __atomic_store_n(&s_trap_voice, argument, __ATOMIC_RELAXED);
             }
@@ -1120,9 +1119,8 @@ static hwaddr get_data_ptr(hwaddr sge_base, unsigned int max_sge, uint32_t addr)
      * repeating period. Which is exactly what this title's one active voice
      * sounds like.
      */
-    { static int on = -1, said;
-      if (on < 0) on = getenv("RECOMP_APU_ADDR") ? 1 : 0;
-      if (on && said < 8) {
+    { static int said;
+      if (sw_given(SW_RECOMP_APU_ADDR) && said < 8) {
           said++;
           fprintf(stderr, "  [APU-ADDR] sge table at %08X, entry %u -> "
                   "%08X, virtual %08X -> physical %08X%s\n",
@@ -1339,10 +1337,8 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
      * the mix. The base address plus a peak of the bytes actually there tells
      * them apart in one line. */
     {
-        static int trace = -1;
         static int64_t last_ms[MCPX_HW_MAX_VOICES];
-        if (trace < 0) trace = getenv("RECOMP_APU_VOICE") ? 1 : 0;
-        if (trace && v < MCPX_HW_MAX_VOICES) {
+        if (sw_given(SW_RECOMP_APU_VOICE) && v < MCPX_HW_MAX_VOICES) {
             int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
             if (now - last_ms[v] >= 1000) {
                 const uint8_t *base = apu_phys_ptr(ba);
@@ -1491,11 +1487,11 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
              * this reads it with the wrong stride. Dumping what is actually
              * there separates them: audio is smooth from one sample to the
              * next, and nothing else is. */
-            { static int done, looked; static const char *pth;
-              /* Look the variable up once: this runs for every voice on
-               * every audio frame, and a getenv per call was six percent of
-               * the audio thread with nothing set. */
-              if (!looked) { looked = 1; pth = getenv("RECOMP_APU_SRC"); }
+            { static int done;
+              /* The registry's (switches.h), an array's read: this runs for
+               * every voice on every audio frame, and a getenv per call was
+               * six percent of the audio thread with nothing set. */
+              const char *pth = sw_text(SW_RECOMP_APU_SRC);
               if (!done) {
                   if (pth && !stream && ebo > 4096) {
                       done = 1;
@@ -1873,7 +1869,7 @@ static void voice_process(MCPXAPUState *d,
      * against a reference decode of the title's own .adx.
      */
     { static int init; static FILE *vf; static int want = -1;
-      if (!init) { const char *e = getenv("RECOMP_APU_VDUMP");
+      if (!init) { const char *e = sw_text(SW_RECOMP_APU_VDUMP);
           init = 1;
           if (e) { const char *c = strchr(e, ':');
                    if (c) { want = atoi(e); vf = fopen(c + 1, "wb");
@@ -1901,9 +1897,8 @@ static void voice_process(MCPXAPUState *d,
      * rate the title expects. Sampled often enough to see a jump, not so
      * often as to fill the log.
      */
-    { static int want = -2; static uint64_t last_ms; static uint32_t prev; static int n;
-      if (want == -2) { const char *e = getenv("RECOMP_APU_CBO");
-                        want = e ? atoi(e) : -1; }
+    { static uint64_t last_ms; static uint32_t prev; static int n;
+      const int want = sw_int(SW_RECOMP_APU_CBO);  /* -1 unless set */
       if (want >= 0 && v == (uint16_t)want) {
           uint64_t now = (uint64_t)qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
           if (now - last_ms >= 100 && n++ < 200) {
@@ -1924,10 +1919,8 @@ static void voice_process(MCPXAPUState *d,
      * -- and from the encode processor's output they are indistinguishable.
      * Printed once a second per voice, so a running title stays readable. */
     {
-        static int trace = -1;
         static int64_t last_ms[MCPX_HW_MAX_VOICES];
-        if (trace < 0) trace = getenv("RECOMP_APU_VOICE") ? 1 : 0;
-        if (trace && v < MCPX_HW_MAX_VOICES) {
+        if (sw_given(SW_RECOMP_APU_VOICE) && v < MCPX_HW_MAX_VOICES) {
             int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
             if (now - last_ms[v] >= 1000) {
                 float pk = 0.0f;
@@ -2093,11 +2086,9 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
     /* RECOMP_APU_STATS: how many frames waited for a voice the title had
      * locked, and for how long. */
     {
-        static int stats = -1;
         static int64_t last_ms, total_us, longest_us;
         static int waits;
-        if (stats < 0) stats = getenv("RECOMP_APU_STATS") ? 1 : 0;
-        if (stats) {
+        if (sw_given(SW_RECOMP_APU_STATS)) {
             int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
             if (wait_start) {
                 waits++;
@@ -2143,17 +2134,13 @@ void mcpx_apu_vp_init(MCPXAPUState *d)
 {
     /* Single-threaded - no worker dispatch needed */
 
-    /* The trap's and the watch's switches, read once, before the threads. */
-    s_vp_stats = getenv("RECOMP_APU_STATS") ? 1 : 0;
-    s_vp_watch = getenv("RECOMP_APU_WATCH") ? 1 : 0;
-
     /* RECOMP_APU_MIX=xemu: the sound as xemu plays it with Use DSP off, as
      * it comes set. Each voice's own left and right at the loudest of its
      * eight volumes, and the 3D voices through the HRTF filter, whichever
      * mixbins the title sends them to -- in place of the mixbins folded to
      * stereo (apu_dsp.c). A sound that loses a side with the fold and keeps
      * it with this lost it in the routing or the fold. */
-    const char *mix = getenv("RECOMP_APU_MIX");
+    const char *mix = sw_text(SW_RECOMP_APU_MIX);
     if (mix && !strcmp(mix, "xemu")) {
         d->monitor.point = MCPX_APU_DEBUG_MON_VP;
         g_config.audio.hrtf = true;

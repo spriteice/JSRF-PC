@@ -29,9 +29,9 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-sources = ["tests/heap_usage/test_main.c", "src/kernel/xbox_heap.c"]
+sources = ["tests/heap_usage/test_main.c", "src/kernel/xbox_heap.c", "src/platform/switches.c"]
 if os.name == "nt":
-    flags = []
+    flags = ["-pthread"]   # switches.c's pthread_once
 else:
     sources.append("src/platform/win32_compat.c")
     flags = ["-pthread"]

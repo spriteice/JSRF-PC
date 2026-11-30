@@ -23,6 +23,7 @@
  */
 
 #include "apu_state.h"
+#include "platform/switches.h"
 #include "fpconv.h"
 #include "apu_channels.h"
 #include "apu_gpfx.h"
@@ -63,7 +64,7 @@ static int s_dsp_ack_count = -1;
 
 static void dsp_ack_init(void)
 {
-    const char *spec = getenv("RECOMP_APU_DSP_ACK");
+    const char *spec = sw_text(SW_RECOMP_APU_DSP_ACK);
     char buf[256], *p, *end;
 
     s_dsp_ack_count = 0;
@@ -237,12 +238,10 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
      * processor peak 0". Naming the bins turns "the DSP is stubbed" into a
      * routing that can be written down. */
     {
-        static int on = -1;
         static float peak[NUM_MIXBINS];
         static int64_t last;
         int b, i;
-        if (on < 0) on = getenv("RECOMP_APU_BINS") ? 1 : 0;
-        if (on) {
+        if (sw_given(SW_RECOMP_APU_BINS)) {
             int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
             for (b = 0; b < NUM_MIXBINS; b++)
                 for (i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
@@ -290,10 +289,8 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
             float left = mixbins[0][i];
             float right = mixbins[1][i];
             {
-                static float xg = -1.0f;
+                const float xg = (float)sw_num(SW_RECOMP_APU_XTLK_GAIN);   /* 0.35 unless set */
                 const float k = 0.70710678f;
-                if (xg < 0.0f) { const char *v = getenv("RECOMP_APU_XTLK_GAIN");
-                                 xg = v ? (float)atof(v) : 0.35f; }
                 left  += k * (mixbins[4][i] + mixbins[2][i])
                        + xg * (mixbins[6][i] + k * mixbins[8][i]);
                 right += k * (mixbins[5][i] + mixbins[2][i])
@@ -349,7 +346,7 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
         static FILE *wav = NULL;
         static int tried;
         if (!tried) {
-            const char *path = getenv("RECOMP_APU_WAV");
+            const char *path = sw_text(SW_RECOMP_APU_WAV);
             tried = 1;
             if (path) {
                 wav = fopen(path, "wb");
@@ -379,12 +376,10 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
      * claims, and when they disagree the difference names the bug -- which is
      * exactly how the memset that erased this buffer was found. */
     {
-        static int stats = -1;
         static int64_t last_ms;
         static int peak;
         int i;
-        if (stats < 0) stats = getenv("RECOMP_APU_STATS") ? 1 : 0;
-        if (stats) {
+        if (sw_given(SW_RECOMP_APU_STATS)) {
             int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
             for (i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
                 int a = d->monitor.frame_buf[off + i][0];

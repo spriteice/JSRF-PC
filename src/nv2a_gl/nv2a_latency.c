@@ -1,5 +1,6 @@
 /* The input latency log (nv2a_latency.h). */
 #include "nv2a_latency.h"
+#include "platform/switches.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,12 +13,7 @@ enum { LAT_WAITING, LAT_PASSED, LAT_HANDED, LAT_DONE };
 
 int nv2a_lat_on(void)
 {
-    static int on = -1;
-    if (on < 0) {
-        const char *e = getenv("RECOMP_INPUT_LATENCY");
-        on = e && *e && atoi(e) != 0;
-    }
-    return on;
+    return sw_int(SW_RECOMP_INPUT_LATENCY) != 0;
 }
 
 static void say(Nv2aLat *L, const char *line)

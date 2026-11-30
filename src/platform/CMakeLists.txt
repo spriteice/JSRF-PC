@@ -5,10 +5,11 @@ project(platform C)
 #   xbox_winnt.h   - Win32 / NT type vocabulary (header only)
 #   win32_compat.* - POSIX implementation of generic Win32 host primitives
 #   host_info.*    - what the host says about a run, for the log
+#   switches.*     - every switch the engine reads, read once (switch_list.h)
 #
 # On Windows the real <windows.h> is used, so the library carries only
-# host_info.c there, with the src/ include path. On Linux it also carries
-# the POSIX primitive implementations.
+# host_info.c and switches.c there, with the src/ include path. On Linux it
+# also carries the POSIX primitive implementations.
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -22,7 +23,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 get_filename_component(XBOXRECOMP_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 
 if(WIN32)
-    add_library(platform STATIC host_info.c)
+    add_library(platform STATIC host_info.c switches.c)
     target_include_directories(platform PUBLIC ${XBOXRECOMP_SRC_DIR})
     # win32_compat.h is included by name from code shared with POSIX; on
     # Windows it is empty.
@@ -33,7 +34,7 @@ if(WIN32)
     target_link_libraries(platform PUBLIC Threads::Threads)
     target_compile_options(platform PRIVATE -Wall -Wextra -O2)
 else()
-    add_library(platform STATIC win32_compat.c host_info.c)
+    add_library(platform STATIC win32_compat.c host_info.c switches.c)
     target_include_directories(platform PUBLIC
         ${XBOXRECOMP_SRC_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}

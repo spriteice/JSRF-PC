@@ -27,6 +27,7 @@ head = """#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "platform/switches.h"
 static struct { uint32_t frames, draws, color_offset; } S;
 static double g_probe_now;
 """ + switch + """
@@ -39,7 +40,8 @@ main = (root / "tests/timeline/test_main.c").read_text(encoding="utf-8")
 with tempfile.TemporaryDirectory(prefix="timeline-") as tmp:
     exe = str(pathlib.Path(tmp) / "test")
     subprocess.run(cc + ["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
-                         "-x", "c", "-", "-o", exe],
+                         "-pthread", "-I", str(root / "src"), "-x", "c", "-",
+                         str(root / "src/platform/switches.c"), "-o", exe],
                    input=head + main, text=True, check=True)
     base = {k: v for k, v in os.environ.items() if not k.startswith("RECOMP_")}
     for name, value, on in (("unset", None, False), ("zero", "0", False), ("empty", "", False),

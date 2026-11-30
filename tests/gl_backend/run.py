@@ -27,12 +27,13 @@ with tempfile.TemporaryDirectory(prefix="gl-backend-") as tmp:
     for test in sorted((root / "tests/gl_backend").glob("test_*.c")):
         exe = str(pathlib.Path(tmp) / test.stem)
         subprocess.run(cc + ["-std=c11", "-O1", "-Wall", "-Wextra", "-D_POSIX_C_SOURCE=200809L",
-                             "-I" + str(gl), "-o", exe,
+                             "-pthread", "-I" + str(gl), "-I" + str(root / "src"), "-o", exe,
                              str(test), str(gl / "nv2a_gfx_gl.c"), str(gl / "nv2a_smaa.c"),
                              str(gl / "nv2a_uniforms.c"), str(gl / "nv2a_shader_cache.c"),
                              str(gl / "nv2a_vsh.c"), str(gl / "nv2a_psh.c"),
                              str(gl / "nv2a_fit.c"), str(gl / "nv2a_scale.c"),
                              str(gl / "nv2a_wide.c"), str(gl / "nv2a_upscale_glsl.c"),
+                             str(root / "src/platform/switches.c"),
                              "-lEGL", "-lGL", "-lm"],
                        check=True)
         subprocess.run([exe], check=True, timeout=60)

@@ -36,6 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 #endif
+#include "platform/switches.h"
 
 void pcores_start(void);
 void pcores_stop(void);
@@ -173,7 +174,7 @@ void pcores_unpin(void)
  * (port/developer.c), before the game starts its threads. */
 void pcores_start(void)
 {
-    const char *v = getenv("RECOMP_P_CORES");
+    const char *v = sw_text(SW_RECOMP_P_CORES);
     char cpus[256];
     int kinds;
     if (v && (!*v || !strcmp(v, "0"))) return;     /* on unless it is 0 or empty */
@@ -204,7 +205,7 @@ void pcores_stop(void)
 
 void pcores_start(void)
 {
-    const char *v = getenv("RECOMP_P_CORES");
+    const char *v = sw_text(SW_RECOMP_P_CORES);
     if (v && *v && strcmp(v, "0"))
         fprintf(stderr, "[PCORES] RECOMP_P_CORES: Linux only for now; nothing changed\n");
 }

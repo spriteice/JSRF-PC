@@ -26,6 +26,7 @@
  */
 
 #include "kernel.h"
+#include "platform/switches.h"
 #include <string.h>
 #include "xbox_memory_layout.h"
 #include "kernel_bridge.h"
@@ -191,7 +192,7 @@ static void kernel_data_init(void)
      * a level the way the console would tell it: "+map intro".
      */
     {
-        const char *cmdline = getenv("RECOMP_CMDLINE");
+        const char *cmdline = sw_text(SW_RECOMP_CMDLINE);
 
         if (cmdline && *cmdline) {
             uint32_t page = xbox_HeapAlloc(0x1000 + 0x0C00, 4096, XBOX_HEAP_RUNTIME);
@@ -330,15 +331,10 @@ static int g_kernel_call_count = 0;
  */
 static long kernel_log_budget(void)
 {
-    static long budget = -1;
+    const char *env = sw_text(SW_RECOMP_KERNEL_LOG_BUDGET);
+    long budget = env ? strtol(env, NULL, 0) : 200;
 
-    if (budget < 0) {
-        const char *env = getenv("RECOMP_KERNEL_LOG_BUDGET");
-        budget = env ? strtol(env, NULL, 0) : 200;
-        if (budget < 0)
-            budget = 0;
-    }
-    return budget;
+    return budget < 0 ? 0 : budget;
 }
 
 #define KERNEL_LOG_ON()      (g_kernel_call_count <= kernel_log_budget())
@@ -351,9 +347,7 @@ static long kernel_log_budget(void)
  * unbuffered stderr, and the event lines written with the guest lock held. */
 static int kernel_io_on(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("RECOMP_KERNEL_IO") ? 1 : 0;
-    return on;
+    return sw_given(SW_RECOMP_KERNEL_IO);
 }
 
 /* Guest return address of the call currently in a bridge. */
@@ -604,7 +598,7 @@ static void bridge_PsCreateSystemThreadEx(void)
                  * only goes wrong with two guest threads running, this says so
                  * in one run, and the answer separates a concurrency bug from
                  * everything else it might have been. */
-                const char *inline_workers = getenv("RECOMP_WORKERS");
+                const char *inline_workers = sw_text(SW_RECOMP_WORKERS);
                 uint32_t stack_top;
 
                 if (inline_workers && !strcmp(inline_workers, "inline")) {
@@ -683,10 +677,8 @@ static void bridge_NtClose(void)
  * code addresses found on the stack -- which title component owns a block. */
 static void contig_trace(const char *what, uint32_t va, uint32_t size)
 {
-    static int on = -1;
     char buf[256]; int len = 0, shown = 0, k;
-    if (on < 0) on = getenv("RECOMP_CONTIG_LOG") ? 1 : 0;
-    if (!on) return;
+    if (!sw_given(SW_RECOMP_CONTIG_LOG)) return;
     len += snprintf(buf + len, sizeof buf - len, "[CONTIGLOG] %s %08X %u |", what, va, size);
     for (k = -1; k < 24 && shown < 5; k++) {
         uint32_t w = BRIDGE_MEM32(g_esp + (uint32_t)(k * 4));
@@ -2177,12 +2169,10 @@ void kernel_apu_tick(void)
 {
 #define raised g_apu_raised
     extern int mcpx_apu_irq_pending_global(void) __attribute__((weak));
-    static int off = -1;
     static unsigned declined, backoff;
     int claimed, forced;
 
-    if (off < 0) off = getenv("RECOMP_APU_NO_IRQ") ? 1 : 0;
-    if (off || !mcpx_apu_irq_pending_global) return;
+    if (sw_given(SW_RECOMP_APU_NO_IRQ) || !mcpx_apu_irq_pending_global) return;
     if (backoff) { backoff--; return; }
     if (!xbox_GetConnectedInterrupt(APU_VECTOR)) return;
 
@@ -2220,9 +2210,9 @@ void kernel_apu_tick(void)
           fflush(stderr);
       } }
 
-    { static long hz = -1; static long long next;
-      if (hz < 0) { const char *e = getenv("RECOMP_APU_FORCE_HZ");
-                    hz = e ? atol(e) : 0; }
+    { static long long next;
+      const char *e = sw_text(SW_RECOMP_APU_FORCE_HZ);
+      long hz = e ? atol(e) : 0;
       forced = hz > 0;
       if (hz > 0) {
           long long now = (long long)GetTickCount64();
@@ -2286,15 +2276,13 @@ void kernel_apu_tick(void)
 #define CVFS_COUNT   40
 void kernel_cvfs_watch(void)
 {
-    static int on = -1;
     static long long next;
     static uint32_t last_pos[CVFS_COUNT];
     static uint8_t  last_state[CVFS_COUNT];
     long long now;
     int n, live = 0;
 
-    if (on < 0) on = getenv("RECOMP_CVFS_WATCH") ? 1 : 0;
-    if (!on) return;
+    if (!sw_given(SW_RECOMP_CVFS_WATCH)) return;
     now = (long long)GetTickCount64();
     if (next && now < next) return;
     next = now + 1000;
@@ -2807,8 +2795,7 @@ static void bridge_NtOpenFile(void)
 static void bridge_complete_file_io(uint32_t event_token, uint32_t apc_routine,
                                     uint32_t apc_context, uint32_t iostatus)
 {
-    static int inline_apc = -1;
-    if (inline_apc < 0) inline_apc = getenv("RECOMP_APC_INLINE") ? 1 : 0;
+    const int inline_apc = sw_given(SW_RECOMP_APC_INLINE);
     if (event_token) {
         HANDLE ev = bridge_resolve_handle(event_token);
         if (ev) SetEvent(ev);
@@ -3600,7 +3587,7 @@ static void bridge_KeSetBasePriorityThread(void)
     LONG inc = (LONG)STACK_ARG(1);
     g_eax = (uint32_t)xbox_KeSetBasePriorityThread(
         (PVOID)bridge_thread_object(tok), inc);
-    if (getenv("JSRF_DBG")) fprintf(stderr, "  [PRIO] KeSetBasePriorityThread(tok=%08X, inc=%d) from %08X\n", tok, (int)inc, g_xbox_kernel_caller);
+    if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "  [PRIO] KeSetBasePriorityThread(tok=%08X, inc=%d) from %08X\n", tok, (int)inc, g_xbox_kernel_caller);
     /* THREAD_PRIORITY_IDLE (-15 -> KeSetBasePriorityThread(-16)) on the
      * calling thread: it opts out of the guest scheduler lock. */
     if ((tok == 0xFFFFFFFEu) && inc <= -15) {
@@ -5296,7 +5283,7 @@ static void kernel_watch_arm_once(void)
     if (done)
         return;
     done = 1;
-    env = getenv("RECOMP_KERNEL_WATCH");
+    env = sw_text(SW_RECOMP_KERNEL_WATCH);
     if (env)
         g_kernel_watch_va = (uint32_t)strtoul(env, NULL, 0);
 }
@@ -5414,9 +5401,7 @@ static void lock_pair_note(int from, int to)
 }
 static int lock_watch(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("RECOMP_LOCK_WATCH") ? 1 : 0;
-    return on;
+    return sw_given(SW_RECOMP_LOCK_WATCH);
 }
 static unsigned lock_slot(void)
 {
@@ -5437,12 +5422,7 @@ static int g_guest_lock_enabled = -1;
  * longer depends on this. */
 int xbox_guest_lock_idle_takes_lock(void)
 {
-    static int v = -1;
-    if (v < 0) {
-        const char *e = getenv("RECOMP_LOCK_IDLE");
-        v = e ? atoi(e) != 0 : 1;
-    }
-    return v;
+    return sw_int(SW_RECOMP_LOCK_IDLE) != 0;   /* on unless =0 */
 }
 static RECOMP_TLS int t_guest_holds;
 static RECOMP_TLS int t_guest_idle;
@@ -5451,7 +5431,7 @@ static RECOMP_TLS long long t_guest_since;
 static int guest_lock_on(void)
 {
     if (g_guest_lock_enabled < 0) {
-        const char *e = getenv("RECOMP_GUEST_LOCK");
+        const char *e = sw_text(SW_RECOMP_GUEST_LOCK);
         g_guest_lock_enabled = !(e && !strcmp(e, "0"));
         InitializeCriticalSection(&g_guest_lock);
     }
@@ -5809,10 +5789,10 @@ static void guest_lock_hand_over(int even_if_none_queued,
 {
     unsigned long taken = __atomic_load_n(&g_lock_acquires, __ATOMIC_RELAXED);
     xbox_guest_lock_release();
-    { static long handoff = -1;
-      if (handoff < 0) { const char *e = getenv("RECOMP_HANDOFF_US");
-                         handoff = e ? atol(e) : 0; if (handoff <= 0) handoff = 1000;
-                         if (handoff > 1000000) handoff = 1000000; }
+    { const char *e = sw_text(SW_RECOMP_HANDOFF_US);
+      long handoff = e ? atol(e) : 0;
+      if (handoff <= 0) handoff = 1000;
+      if (handoff > 1000000) handoff = 1000000;
       if (even_if_none_queued
           || __atomic_load_n(&g_xbox_guest_cpu_preempt, __ATOMIC_RELAXED) > 0) {
           LARGE_INTEGER freq, t0, t;
@@ -5904,18 +5884,17 @@ void xbox_guest_lock_yield_now(void)
      * IRQL late hands over at once; and past RECOMP_SLICE_RAISED_MS (50) it
      * hands over anyway, for a spin at raised IRQL that waits on an
      * interrupt only the timer thread can deliver. */
-    { static long long slice = -1, raised = -1;
-      static int from_retake = -1;
+    { const char *e = sw_text(SW_RECOMP_SLICE_MS);
+      long long slice = e ? atoll(e) : 4, raised;
+      const int from_retake = sw_given(SW_RECOMP_SLICE_FROM_RETAKE);
       long long ran;
-      if (slice < 0) { const char *e = getenv("RECOMP_SLICE_MS");
-                       slice = e ? atoll(e) : 4; if (slice < 0) slice = 0; }
-      if (from_retake < 0) from_retake = getenv("RECOMP_SLICE_FROM_RETAKE") ? 1 : 0;
+      if (slice < 0) slice = 0;
       ran = (long long)GetTickCount64() - (from_retake ? t_guest_since : g_slice_since);
       if (ran < slice) return;
       if (!from_retake) {
           extern unsigned char xbox_KeCurrentIrql(void);
-          if (raised < 0) { const char *e = getenv("RECOMP_SLICE_RAISED_MS");
-                            raised = e ? atoll(e) : 50; }
+          e = sw_text(SW_RECOMP_SLICE_RAISED_MS);
+          raised = e ? atoll(e) : 50;
           if (ran < raised && (t_in_callback || xbox_KeCurrentIrql() >= DISPATCH_LEVEL)) {
               g_slice_held_raised++;
               return;
@@ -6050,7 +6029,7 @@ static int g_waitlog_on = -1;
 static int waitlog_on(void)
 {
     if (g_waitlog_on < 0) {
-        const char *e = getenv("RECOMP_WAITLOG");
+        const char *e = sw_text(SW_RECOMP_WAITLOG);
         g_waitlog_on = (e && *e && *e != '0') ? 1 : 0;
         if (g_waitlog_on) InitializeCriticalSection(&g_waitlog_cs);
     }
@@ -6972,7 +6951,7 @@ static void kernel_thunk_dispatch(void)
          * that was already wrong before the first call sampled it. Printing
          * every sample under RECOMP_KERNEL_WATCH_ALL shows when it changed
          * even if no single bridge did it. */
-        if (getenv("RECOMP_KERNEL_WATCH_ALL")) {
+        if (sw_given(SW_RECOMP_KERNEL_WATCH_ALL)) {
             static uint32_t seen = 0xDEADBEEFu;
             if (_watch_before != seen) {
                 seen = _watch_before;
@@ -7335,8 +7314,8 @@ static void watch_parse(const char *v, uint32_t *lo, uint32_t *span)
 
 __attribute__((constructor)) static void watch_init(void)
 {
-    watch_parse(getenv("RECOMP_WATCH"),  &g_recomp_watch_lo,  &g_recomp_watch_span);
-    watch_parse(getenv("RECOMP_WATCH2"), &g_recomp_watch2_lo, &g_recomp_watch2_span);
+    watch_parse(sw_text(SW_RECOMP_WATCH),  &g_recomp_watch_lo,  &g_recomp_watch_span);
+    watch_parse(sw_text(SW_RECOMP_WATCH2), &g_recomp_watch2_lo, &g_recomp_watch2_span);
 }
 
 __attribute__((noinline, used))
@@ -7500,9 +7479,7 @@ void recomp_zyx_log(uint32_t p, uint32_t guest_ret)
      * about 115 degrees -- the value that wheel angle had wrapped to. Zero
      * the angle for those two calls only; if the characters stand up, this
      * is the cause. */
-    { static int zw = -1;
-      if (zw < 0) zw = getenv("RECOMP_ZERO_WHEEL") ? 1 : 0;
-      if (zw && (guest_ret == 0x000AD10Bu || guest_ret == 0x000AD159u)) {
+    { if (sw_given(SW_RECOMP_ZERO_WHEEL) && (guest_ret == 0x000AD10Bu || guest_ret == 0x000AD159u)) {
           int32_t *w = (int32_t *)((uint8_t *)xbox_GetMemoryOffset() + p);
           w[0] = w[1] = w[2] = 0;
       } }
@@ -7530,12 +7507,12 @@ void recomp_zyx_log(uint32_t p, uint32_t guest_ret)
     /* RECOMP_WATCH_LEAN=1: the first time the lean routine (sub_000AD040) is
      * handed an out-of-range triple, point the second store-watch window at
      * that triple. Whatever writes it from then on is the runaway. */
-    { static int arm = -1;
-      if (arm < 0) arm = getenv("RECOMP_WATCH_LEAN") ? 1 : 0;
-      if (arm == 1 && bad && (guest_ret == 0x000AD10Bu || guest_ret == 0x000AD159u)) {
+    { static int armed;
+      if (!armed && sw_given(SW_RECOMP_WATCH_LEAN) && bad
+          && (guest_ret == 0x000AD10Bu || guest_ret == 0x000AD159u)) {
           /* +0x68 is only a per-frame copy of +0x204 (sub_000AD7C0 copies it
            * across); the value is computed into +0x204, so watch that. */
-          g_recomp_watch2_lo = p - 0x68 + 0x204; g_recomp_watch2_span = 12; arm = 2;
+          g_recomp_watch2_lo = p - 0x68 + 0x204; g_recomp_watch2_span = 12; armed = 1;
           fprintf(stderr, "[ZYX] lean triple at %08X = (%d %d %d): store watch armed on"
                   " its source %08X\n", p, a[0], a[1], a[2], p - 0x68 + 0x204);
       } }

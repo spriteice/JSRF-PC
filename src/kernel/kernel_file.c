@@ -16,6 +16,7 @@
 
 #define _GNU_SOURCE   /* FNM_CASEFOLD */
 #include "kernel.h"
+#include "platform/switches.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>      /* getenv -- gcc lets an implicit declaration slide,
@@ -1130,7 +1131,7 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
     int fd = w32_handle_fd(FileHandle);
     if (fd < 0)
         return STATUS_INVALID_HANDLE;
-    if (getenv("JSRF_DBG")) fprintf(stderr, "  [FILE] NtSetInformationFile class %d len %u fd %d\n", (int)FileInformationClass, (unsigned)Length, fd);
+    if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "  [FILE] NtSetInformationFile class %d len %u fd %d\n", (int)FileInformationClass, (unsigned)Length, fd);
 
     switch (FileInformationClass) {
         case XboxFilePositionInformation: {
@@ -1398,7 +1399,7 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
         memcpy(entry->FileName, de->d_name, name_len);
     IoStatusBlock->Status = STATUS_SUCCESS;
     IoStatusBlock->Information = header_size + name_len;
-    if (getenv("JSRF_DBG"))
+    if (sw_given(SW_JSRF_DBG))
         fprintf(stderr, "  [DIR] %s: %s size=%lld attrs=0x%X (hdr %u, len %u)\n",
                 dpath ? dpath : "?", de->d_name, (long long)st.st_size,
                 (unsigned)entry->FileAttributes, (unsigned)header_size, Length);

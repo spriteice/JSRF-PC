@@ -48,6 +48,7 @@ wait_source = ("""
 #include <pthread.h>
 #include "xbox_winnt.h"
 #include "platform/host_info.h"
+#include "platform/switches.h"
 typedef UCHAR KIRQL;
 #define DISPATCH_LEVEL 2
 static uint8_t g_guest[0x2000];
@@ -99,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix="fence_wait-") as directory:
                     "src/platform/win32_compat.c", "-o", compat], cwd=root, check=True)
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-pthread",
                     "-I", "src", "-I", "src/platform", "-x", "c", "-", "-x", "none", compat,
-                    "src/platform/host_info.c", "-lm", "-o", wait_exe],
+                    "src/platform/host_info.c", "src/platform/switches.c", "-lm", "-o", wait_exe],
                    cwd=root, input=wait_source, text=True, check=True)
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-x", "c", "-",
                     "-o", wrapper_exe], cwd=root, input=wrapper_source, text=True, check=True)

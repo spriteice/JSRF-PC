@@ -32,6 +32,7 @@ source = """
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "platform/switches.h"
 #if defined(_WIN32)
 #  include <direct.h>
 #  define mkdir(path, mode) _mkdir(path)
@@ -121,7 +122,8 @@ with tempfile.TemporaryDirectory(prefix="freecam-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
     command = cc + ["-std=c11", "-DNV2A_GL_USE_SDL=1", "-DXBOXRECOMP_MENU=1", "-Iport", "-Isrc",
-               "-Isrc/input", "-Isrc/menu", "-x", "c", "-", "port/freecam.c", "-o", exe, "-lm"]
+               "-Isrc/input", "-Isrc/menu", "-pthread", "-x", "c", "-", "src/platform/switches.c",
+               "port/freecam.c", "-o", exe, "-lm"]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)
     for name, (text, logs) in cases.items():
         path = work / (name + ".cfg")

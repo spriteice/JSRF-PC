@@ -55,6 +55,7 @@ source = ("""
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "platform/switches.h"
 typedef uint32_t DWORD;
 typedef void *LPVOID;
 typedef long LONG;
@@ -92,7 +93,7 @@ static void framebuffer_probe_tick(void) { }
 ptrdiff_t xbox_GetMemoryOffset(void);
 void xbox_Nv2aRegisterWritten(uint32_t addr, unsigned size);
 """
-          + cut(layout, "#include <pthread.h>\n#include <sched.h>\nstatic int s_kick_on",
+          + cut(layout, "#include <pthread.h>\n#include <sched.h>\n/* RECOMP_NV2A_KICK, on unless =0. */",
                 "/*\n * NV2A busy-bit acknowledgement.")
           + cut(layout, "static const struct { uint32_t offset; uint32_t busy_mask; } NV2A_ACK[]",
                 "/*\n * PFIFO channel DMA pointers.")
@@ -122,8 +123,8 @@ sanitizer = os.environ.get("TEST_SANITIZER")
 
 with tempfile.TemporaryDirectory(prefix="nv2a_queue-") as directory:
     exe = str(pathlib.Path(directory) / "test")
-    command = cc + ["-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", "-x", "c", "-",
-               "src/kernel/nv2a_pb_scan.c", "-o", exe]
+    command = cc + ["-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", "-Isrc",
+               "-x", "c", "-", "src/kernel/nv2a_pb_scan.c", "src/platform/switches.c", "-o", exe]
     # nv2a_intr.c and win32_compat.c build as the runtime builds them, with
     # the runtime's headers and without -Werror.
     objects = []

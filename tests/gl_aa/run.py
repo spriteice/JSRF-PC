@@ -20,11 +20,11 @@ if os.name == "nt":
 root = pathlib.Path(__file__).resolve().parents[2]
 sources = ["tests/gl_aa/test_main.c", "src/nv2a_gl/nv2a_gfx_gl.c", "src/nv2a_gl/nv2a_smaa.c",
            "src/nv2a_gl/nv2a_shader_cache.c", "src/nv2a_gl/nv2a_uniforms.c",
-           "src/nv2a_gl/nv2a_upscale_glsl.c"]
+           "src/nv2a_gl/nv2a_upscale_glsl.c", "src/platform/switches.c"]
 cc = shlex.split(os.environ.get("CC", "cc"))
 with tempfile.TemporaryDirectory(prefix="gl-aa-") as directory:
     exe = str(pathlib.Path(directory) / "test")
-    subprocess.run(cc + ["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Isrc/nv2a_gl"]
+    subprocess.run(cc + ["-std=gnu11", "-O1", "-Wall", "-Wextra", "-pthread", "-Isrc/nv2a_gl", "-Isrc"]
                    + sources + ["-o", exe, "-lEGL", "-lGL", "-lm"], cwd=root, check=True)
     r = subprocess.run([exe], timeout=300)
 sys.exit(1 if r.returncode != 0 else 0)

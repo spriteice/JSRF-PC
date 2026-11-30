@@ -214,8 +214,10 @@ RECOMP_TLS int g_df = 0;
 RECOMP_TLS uint32_t g_eflags = 0x00000202u;
 RECOMP_TLS uint32_t g_ebp, g_seh_ebp;
 void recomp_unimpl(const char *text, uint32_t va) { (void)text; (void)va; }
-/* xbox_Cpuid reads RECOMP_CPUID_NO_SIMD; the test pins its value per build. */
-#define getenv(name) ((void)(name), (const char *)CPUID_NO_SIMD_ENV)
+/* xbox_Cpuid reads RECOMP_CPUID_NO_SIMD from the switch registry
+   (src/platform/switches.h); the test pins its value per build. */
+#define SW_RECOMP_CPUID_NO_SIMD 0
+#define sw_text(id) ((void)(id), (const char *)CPUID_NO_SIMD_ENV)
 %(cpuid)s
 
 static uint32_t eax, ebx, ecx, edx, esi, esp, ebp;

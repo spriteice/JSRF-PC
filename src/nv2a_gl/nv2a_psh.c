@@ -26,6 +26,7 @@
 #include "nv2a_vsh.h"   /* nv2a_glsl_revz */
 #include "nv2a_backend.h"   /* NV2A_GLSL_VERSION */
 #include "nv2a_psh_consts.h"   /* where each constant sits in pshC[] */
+#include "platform/switches.h"
 
 #include <stdarg.h>
 #include <stdlib.h>
@@ -203,15 +204,11 @@ int nv2a_psh_emit_glsl(const Nv2aPshState *ps, char *buf, int bufsize)
     /* Bring-up switches. A frame that comes out black has three plausible
      * causes -- the colour is black, the alpha test throws it away, or the
      * blend adds nothing -- and each of these removes one of them. */
-    static int probe = -1;
-    if (probe < 0) {
-        probe = 0;
-        if (getenv("RECOMP_GL_NOALPHATEST")) probe |= 1;
-        if (getenv("RECOMP_GL_OPAQUE"))      probe |= 2;
-        if (getenv("RECOMP_GL_TEX0ONLY"))    probe |= 4;
-        { const char *p = getenv("RECOMP_GL_PROBE");
-          if (p) probe |= (atoi(p) & 7) << 3; }
-    }
+    int probe = 0;
+    if (sw_given(SW_RECOMP_GL_NOALPHATEST)) probe |= 1;
+    if (sw_given(SW_RECOMP_GL_OPAQUE))      probe |= 2;
+    if (sw_given(SW_RECOMP_GL_TEX0ONLY))    probe |= 4;
+    probe |= (sw_int(SW_RECOMP_GL_PROBE) & 7) << 3;
 
     if (stages < 1) stages = 1;
     if (stages > NV2A_PSH_STAGES) stages = NV2A_PSH_STAGES;

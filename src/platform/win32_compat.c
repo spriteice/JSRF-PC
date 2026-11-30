@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 
 #include "win32_compat.h"
+#include "switches.h"
 
 #include <pthread.h>
 #include <sys/time.h>
@@ -1212,14 +1213,12 @@ DWORD SuspendThread(HANDLE h)
      * banked-resume counter, not at this. So this stays, behind a switch, for
      * when the lost resumes are understood.
      */
-    { static int real = -1;
-      if (real < 0) real = getenv("RECOMP_SUSPEND_REAL") ? 1 : 0;
-      if (real) {
-          w32_suspend_signal_install();
-          pthread_mutex_lock(&o->lock);
-          if (o->thread && !o->exited) pthread_kill(o->thread, W32_SUSPEND_SIGNAL);
-          pthread_mutex_unlock(&o->lock);
-      } }
+    if (sw_given(SW_RECOMP_SUSPEND_REAL)) {
+        w32_suspend_signal_install();
+        pthread_mutex_lock(&o->lock);
+        if (o->thread && !o->exited) pthread_kill(o->thread, W32_SUSPEND_SIGNAL);
+        pthread_mutex_unlock(&o->lock);
+    }
     handoff_note('s', o->tid, (int)prev + 1);
     return prev;
 }
@@ -1605,7 +1604,7 @@ BOOL VirtualFree(LPVOID address, SIZE_T size, DWORD freeType)
         return munmap(address, size) == 0;
     }
     if (freeType & MEM_DECOMMIT) {
-        if (getenv("JSRF_DBG")) fprintf(stderr, "  [VM] DECOMMIT %p size 0x%zx\n", address, size);
+        if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "  [VM] DECOMMIT %p size 0x%zx\n", address, size);
         return protect_within_host_pages(address, size, PROT_NONE) == 0;
     }
     return TRUE;
@@ -1614,7 +1613,7 @@ BOOL VirtualFree(LPVOID address, SIZE_T size, DWORD freeType)
 BOOL VirtualProtect(LPVOID address, SIZE_T size, DWORD newProtect, PDWORD oldProtect)
 {
     if (oldProtect) *oldProtect = PAGE_READWRITE;
-    if (getenv("JSRF_DBG")) fprintf(stderr, "  [VM] PROTECT %p size 0x%zx -> 0x%x\n", address, size, (unsigned)newProtect);
+    if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "  [VM] PROTECT %p size 0x%zx -> 0x%x\n", address, size, (unsigned)newProtect);
     return protect_within_host_pages(address, size,
                                      prot_from_page(newProtect)) == 0;
 }

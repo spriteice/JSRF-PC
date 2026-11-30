@@ -16,9 +16,10 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-sources = ["tests/vblank_ack/test_main.c", "src/kernel/nv2a_intr.c", "src/kernel/kernel_mmio.c"]
+sources = ["tests/vblank_ack/test_main.c", "src/kernel/nv2a_intr.c", "src/kernel/kernel_mmio.c",
+           "src/platform/switches.c"]
 if os.name == "nt":
-    flags = []
+    flags = ["-pthread"]   # switches.c's pthread_once
 else:
     sources.append("src/platform/win32_compat.c")
     flags = ["-pthread"]

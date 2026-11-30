@@ -62,6 +62,7 @@
 #include "xbox_memory_layout.h"
 #include "ohci.h"
 #include "platform/host_info.h"
+#include "platform/switches.h"
 
 /* generated dispatch table (src/recomp/gen/recomp_types.h) */
 int recomp_dispatch_init(void);
@@ -226,7 +227,7 @@ void recomp_restart_self(void)
 
 static const char *game_dir(void)
 {
-    const char *e = getenv("JSRF_GAME_DIR");
+    const char *e = sw_text(SW_JSRF_GAME_DIR);
     if (e && e[0]) return e;
     if (g_game_dir_arg && g_game_dir_arg[0]) return g_game_dir_arg;
     return JSRF_GAME_DIR_DEFAULT;
@@ -349,7 +350,7 @@ static void term_handler(int sig)
 void jsrf_protect_data_arm(void)
 {
     static int said;
-    if (getenv("JSRF_PROTECT_DATA") && !said++)
+    if (sw_given(SW_JSRF_PROTECT_DATA) && !said++)
         fprintf(stderr, "[PROTECT] JSRF_PROTECT_DATA is not available on Windows\n");
 }
 #else
@@ -375,7 +376,7 @@ static int jsrf_trap_page_of(uint32_t va, uint32_t *alias_base)
 }
 void jsrf_protect_data_arm(void)
 {
-    if (g_protect_data_armed || !getenv("JSRF_PROTECT_DATA")) return;
+    if (g_protect_data_armed || !sw_given(SW_JSRF_PROTECT_DATA)) return;
     g_protect_data_armed = 1;
     for (size_t i = 0; i < sizeof k_trap_pages / sizeof k_trap_pages[0]; i++) {
         for (uint32_t k = 0; k < 29; k++) {
@@ -738,18 +739,24 @@ static int host_main(void)
 
     printf("=== JSRF-PC %s -- Jet Set Radio Future, statically recompiled ===\n",
            JSRF_VERSION);
+    /* Every switch from the environment, once (src/platform/switches.h):
+     * from here the engine reads them from the registry. */
+    switches_load();
 #if defined(NV2A_GL_USE_SDL)
     /* File > Presets > Reset's start: every setting back to its default
      * before anything reads one (src/nv2a_gl/nv2a_gl.c). */
     { extern void nv_window_reset_at_start(void); nv_window_reset_at_start(); }
 #endif
     /* A recording about to be played that starts at a mission puts that
-     * start in the environment, for Missions and Photo mode to read below
+     * start in place, for Missions and Photo mode to read below
      * (port/playback.c). */
     { extern void playback_first(void); playback_first(); }
-    /* The Developer menu's switches into the environment, before anything
-     * reads them, and the log off if it was left off (port/developer.c). */
+    /* The Developer menu's switches in place, before anything reads them,
+     * and the log off if it was left off (port/developer.c). */
     { extern void developer_start(void); developer_start(); }
+    /* The run's switches are what they are from here: nothing changes one
+     * (switches_put) once the game's threads can read them. */
+    switches_seal();
     /* When the run started, by the UTC clock, the switches it has, and the
      * power state: the [RUN] and [HOST] lines (src/platform/host_info.h). */
     host_info_start();
@@ -869,7 +876,7 @@ static int host_main(void)
      * JSRF_ANY_XBE=1 runs it anyway. */
     {
         char why[512];
-        const char *any = getenv("JSRF_ANY_XBE");
+        const char *any = sw_text(SW_JSRF_ANY_XBE);
         if (jsrf_xbe_check((const unsigned char *)xbe_data, xbe_size, why, sizeof why) != JSRF_XBE_OK) {
             if (any && atoi(any)) {
                 fprintf(stderr, "[XBE] %s\n  (%s)\n[XBE] JSRF_ANY_XBE is set: running it anyway.\n",
@@ -888,10 +895,10 @@ static int host_main(void)
 
     /* Step 2: Initialize Xbox memory layout */
     printf("Initializing Xbox memory layout...\n");
-    if (getenv("JSRF_RAM_MB")) {
+    if (sw_given(SW_JSRF_RAM_MB)) {
         extern void xbox_SetTotalRam(size_t);
         extern void xbox_SetMapSize(size_t);
-        size_t mb = (size_t)atoi(getenv("JSRF_RAM_MB"));
+        size_t mb = (size_t)atoi(sw_text(SW_JSRF_RAM_MB));
         xbox_SetTotalRam(mb << 20);
         xbox_SetMapSize(mb << 20);
     }
@@ -919,7 +926,7 @@ static int host_main(void)
         extern void xbox_path_init(const char *game_dir, const char *save_dir);
         extern void missions_paths(const char *save_dir);
         extern void missions_menu_start(const uint8_t *mem, uint32_t size);
-        const char *sv = getenv("JSRF_SAVE_DIR");
+        const char *sv = sw_text(SW_JSRF_SAVE_DIR);
         const char *save = (sv && sv[0]) ? sv : "save";
         xbox_path_init(game_dir(), save);
         /* A run started at a mission: its mission's file checked for, and
@@ -967,14 +974,14 @@ static int host_main(void)
      * Not optional boilerplate: without this call RECOMP_WATCHDOG_SECS is
      * silently inert, and the one diagnostic that tells a hang from slowness
      * does nothing while appearing to be set. */
-    { extern int g_icall_verbose; g_icall_verbose = getenv("JSRF_ICALLV") != NULL; }
+    { extern int g_icall_verbose; g_icall_verbose = sw_given(SW_JSRF_ICALLV); }
     RECOMP_ICALL_FEEDBACK_INIT();
 
     /* .rdata is read-only on the console. Making it so here turns a stray
      * write into the kernel thunk table (or a vtable) into an immediate,
      * attributable fault instead of a mystery call to the wrong kernel
      * function three seconds later. Whole pages only: 0x1C4000-0x1EB000. */
-    if (getenv("JSRF_RO_RDATA")) {
+    if (sw_given(SW_JSRF_RO_RDATA)) {
         DWORD old;
         VirtualProtect((void *)((uint8_t *)g_xbox_mem_offset + 0x1C4000u), 0x27000u, PAGE_READONLY, &old);
         fprintf(stderr, "  .rdata pages 0x001C4000-0x001EB000 made read-only\n");
@@ -990,7 +997,7 @@ static int host_main(void)
     /* Audio processor: the frame thread is what answers the DSP doorbell
      * (RECOMP_APU_DSP_ACK), which DirectSound spins on after downloading
      * its effects image. Physical address 0 is guest VA 0x80000000 here. */
-    if (!getenv("JSRF_NO_APU")) {
+    if (!sw_given(SW_JSRF_NO_APU)) {
         /* The APU addresses *physical* memory, and in this runtime physical
          * page P lives in the contiguous window at guest VA 0x80000000 + P
          * (MmAllocateContiguousMemory hands out addresses there), not at
@@ -1007,7 +1014,7 @@ static int host_main(void)
          * the emulation; the lifted code's memory macros call these for
          * any access in [RECOMP_MMIO_LO, RECOMP_MMIO_HI). Without it the
          * VP never runs and DirectSound's play cursor never moves. */
-        if (!getenv("JSRF_NO_APU_MMIO")) {
+        if (!sw_given(SW_JSRF_NO_APU_MMIO)) {
             extern uint32_t (*g_recomp_mmio_read_fn)(uint32_t, unsigned);
             extern void (*g_recomp_mmio_write_fn)(uint32_t, uint32_t, unsigned);
             g_recomp_mmio_read_fn = jsrf_apu_mmio_read;

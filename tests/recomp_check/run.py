@@ -23,7 +23,7 @@ sources = ["tests/recomp_check/test_main.c"]
 if os.name == "nt":
     flags = []
 else:
-    sources.append("src/platform/win32_compat.c")
+    sources += ["src/platform/win32_compat.c", "src/platform/switches.c"]
     flags = ["-pthread"]
 # As the engine builds: optimised, NDEBUG, and the menu's C++ flags.
 release = ["-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Isrc", "-Isrc/platform"]

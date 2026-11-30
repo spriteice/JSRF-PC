@@ -22,8 +22,8 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 sources = ["tests/usb_interrupt/test_main.c", "src/usb/ohci.c", "src/kernel/kernel_interrupt.c",
-           "src/platform/host_info.c"]
-flags = []
+           "src/platform/host_info.c", "src/platform/switches.c"]
+flags = ["-pthread"]   # switches.c's pthread_once
 if os.name != "nt":
     sources.append("src/platform/win32_compat.c")
     flags = ["-pthread"]

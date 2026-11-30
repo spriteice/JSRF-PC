@@ -52,7 +52,7 @@ int main(void)
 {
     uint32_t k, n;
 
-    g_on = 1;
+    switches_put(SW_RECOMP_GL, "1");   /* the renderer on, as RECOMP_GL=1 */
     g_prof_on = 0;
 
     for (k = 0; k < BATCH / PAIR; k++) s_words[k] = PAIR * k | (PAIR * k + 1) << PAIR_SHIFT;

@@ -122,7 +122,8 @@ with tempfile.TemporaryDirectory(prefix="guest_suspend-") as directory:
     # -Wno-comment: kernel.h has a "/*" inside a comment, which is upstream's.
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-comment",
                     "-pthread", "-I", "src", "-I", "src/platform",
-                    "-x", "c", "-", "-x", "none", compat, "-lm", "-o", exe],
+                    "-x", "c", "-", "-x", "none", compat, "src/platform/switches.c", "-lm",
+                    "-o", exe],
                    cwd=root, input=source, text=True, check=True)
     env = {k: v for k, v in os.environ.items()
            if k not in ("RECOMP_SUSPEND_REAL",)}

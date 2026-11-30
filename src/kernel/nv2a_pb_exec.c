@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "kernel.h"   /* XBOX_CONTIG_BASE / XBOX_CONTIG_SIZE */
+#include "platform/switches.h"
 /* The swizzle decoder nv2a_gl uses too -- one implementation of Morton
  * order, not a second one that can disagree with it. */
 #include "../d3d/d3d8_swizzle.h"
@@ -414,7 +415,7 @@ static uint32_t surface_bpp(void)
  */
 static void dump_surface_bmp(void)
 {
-    const char *prefix = getenv("RECOMP_FB_DUMP");
+    const char *prefix = sw_text(SW_RECOMP_FB_DUMP);
     const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
     uint32_t bpp = surface_bpp();
     static int seq;
@@ -562,7 +563,7 @@ static void clear_surface(uint32_t param)
      * zero.
      *
      * ponytail: bring-up aid, not a feature. It costs one branch per clear. */
-    if (getenv("RECOMP_RASTER_TEST")) {
+    if (sw_given(SW_RECOMP_RASTER_TEST)) {
         static int announced;
         /* Every clear, not once: the title clears each frame and double-buffers,
          * so a triangle drawn a single time is erased before anyone sees it. */
@@ -783,7 +784,7 @@ static int sample_texture(uint32_t u, uint32_t v, uint32_t *argb)
  */
 static void dump_texture_bmp(uint32_t seq)
 {
-    const char *prefix = getenv("RECOMP_TEX_DUMP");
+    const char *prefix = sw_text(SW_RECOMP_TEX_DUMP);
     uint32_t w = s_gpu.tex.width, h = s_gpu.tex.height, x, y;
     uint32_t row_bytes, pad, filesz;
     uint8_t hdr[54];
@@ -1110,7 +1111,7 @@ static void raster_indexed(uint32_t i0, uint32_t i1, uint32_t i2, uint32_t argb)
                     textured ? (const float (*)[2])uv : NULL);
 }
 
-/* RECOMP_PB_EXEC_VERBOSE, read once.
+/* RECOMP_PB_EXEC_VERBOSE, from the registry (switches.h): an array's read.
  *
  * This was a getenv() on every pushbuffer method. getenv walks the whole
  * environment doing a string compare per entry, and this function runs tens of
@@ -1120,9 +1121,7 @@ static void raster_indexed(uint32_t i0, uint32_t i1, uint32_t i2, uint32_t argb)
  */
 static int pb_verbose(void)
 {
-    static int v = -1;
-    if (v < 0) v = getenv("RECOMP_PB_EXEC_VERBOSE") ? 1 : 0;
-    return v;
+    return sw_given(SW_RECOMP_PB_EXEC_VERBOSE);
 }
 
 static void raster_batch(void)
@@ -1526,13 +1525,12 @@ int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time)
     extern KIRQL xbox_KeCurrentIrql(void);
     extern int xbox_guest_lock_drop(void);
     extern void xbox_guest_lock_retake(int held);
-    static int on = -1;
+    const int on = sw_int(SW_RECOMP_FENCE_WAIT) != 0;   /* on unless =0 */
     volatile uint32_t *word = (volatile uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + va);
     LARGE_INTEGER t0, t1, hz;
     unsigned long long us;
     int held;
 
-    if (on < 0) { const char *e = getenv("RECOMP_FENCE_WAIT"); on = e ? atoi(e) != 0 : 1; }
     if (!on || !__atomic_load_n(&s_fences_written, __ATOMIC_ACQUIRE)
         || xbox_KeCurrentIrql() >= DISPATCH_LEVEL
         || __atomic_exchange_n(&s_fw.busy, 1, __ATOMIC_ACQUIRE)) {
@@ -1585,8 +1583,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
         xbox_nv2a_software_method(subch, param);
     }
     if (subch == 0 && (method == 0x1D6C || method == 0x1D70 || method == 0x01A4)) {
-        static int lg = -1, shown;
-        if (lg < 0) lg = getenv("RECOMP_PB_SEMLOG") ? 1 : 0;
+        static int shown;
+        const int lg = sw_given(SW_RECOMP_PB_SEMLOG);
         if (method == 0x1D6C) s_sem_offset = param;
         if (method == 0x01A4) { s_sem_handle = param; s_sem_base_known = 0; }
         if (lg && shown < 60) { shown++;
@@ -1598,9 +1596,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
             /* Execute the fence: the GPU has reached this point in the
              * stream -- every draw before it has been issued -- so the value
              * goes into the semaphore now and not a tick earlier. */
-            static int off = -1;
-            if (off < 0) off = getenv("RECOMP_PB_NOSEM") ? 1 : 0;
-            if (!off) {
+            if (!sw_given(SW_RECOMP_PB_NOSEM)) {
                 uint32_t va;
                 if (!s_sem_base_known) { int ok; uint32_t b = dma_object_base(s_sem_handle, &ok);
                     s_sem_base = ok ? b : 0; s_sem_base_known = 1;
@@ -1634,9 +1630,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          * RECOMP_PB_SOFT=1 keeps it, for comparing the two rasterisers or for
          * debugging the software one.
          */
-        static int keep_soft = -1;
-        if (keep_soft < 0) keep_soft = getenv("RECOMP_PB_SOFT") ? 1 : 0;
-        if (!keep_soft) return;
+        if (!sw_given(SW_RECOMP_PB_SOFT)) return;
     }
 
     static int inited;
@@ -1834,9 +1828,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
  * run goes to the renderer in one call (nv2a_gl_indices). */
 void nv2a_pb_exec_indices(uint32_t subch, uint32_t method, const uint32_t *p, uint32_t n)
 {
-    static int keep_soft = -1;      /* RECOMP_PB_SOFT, as nv2a_pb_exec_method reads it */
-    if (keep_soft < 0) keep_soft = getenv("RECOMP_PB_SOFT") ? 1 : 0;
-    if (subch == 0 && nv2a_gl_enabled() && !keep_soft) {
+    /* RECOMP_PB_SOFT, as nv2a_pb_exec_method reads it */
+    if (subch == 0 && nv2a_gl_enabled() && !sw_given(SW_RECOMP_PB_SOFT)) {
         nv2a_gl_indices(method, p, n);
         return;
     }
@@ -1931,7 +1924,7 @@ static void find_nan_matrices(void)
  * pointer or a number", and guessing wrong costs a run. */
 static void peek_addresses(void)
 {
-    const char *spec = getenv("RECOMP_PEEK");
+    const char *spec = sw_text(SW_RECOMP_PEEK);
     const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
     char buf[256];
     char *tok, *ctx = NULL;
@@ -1962,7 +1955,7 @@ static void peek_addresses(void)
  */
 static void peek_chain(void)
 {
-    const char *spec = getenv("RECOMP_PEEK_CHAIN");
+    const char *spec = sw_text(SW_RECOMP_PEEK_CHAIN);
     const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
     char buf[256], *tok, *ctx = NULL;
     uint32_t cur = 0;
@@ -2057,13 +2050,13 @@ void nv2a_pb_exec_report(void)
 
     peek_addresses();
     peek_chain();
-    if (getenv("RECOMP_FIND_NAN")) {
+    if (sw_given(SW_RECOMP_FIND_NAN)) {
         /* Every report, not once: the matrix is fine early on and only turns
          * to NaN later, so a single scan at startup finds nothing and says
          * nothing. */
         find_nan_matrices();
     }
-    if (getenv("RECOMP_FIND_QUAD")) {
+    if (sw_given(SW_RECOMP_FIND_QUAD)) {
         static int done;
         if (!done) { done = 1; find_quad_vertices(); }
     }
@@ -2105,7 +2098,7 @@ void nv2a_pb_exec_report(void)
                     : d3d8_format_is_swizzled(s_tex_use[i].color) ? " swz" : " lin",
                 s_tex_use[i].batches);
 
-    if (getenv("RECOMP_TEX_STATE")) {
+    if (sw_given(SW_RECOMP_TEX_STATE)) {
         uint32_t k;
         for (k = 0; k < sizeof s_tex_set / sizeof s_tex_set[0]; k++)
             if (s_tex_set[k])
@@ -2122,7 +2115,7 @@ void nv2a_pb_exec_report(void)
      * stopped on, the answer is as likely to be the one seen twice as the
      * one seen a thousand times, and ten hides it. */
     {
-        int shown = getenv("RECOMP_PB_UNHANDLED_ALL") ? s_unhandled_count : 10;
+        int shown = sw_text(SW_RECOMP_PB_UNHANDLED_ALL) ? s_unhandled_count : 10;
     for (i = 0; i < shown && i < s_unhandled_count; i++) {
         int best = i;
         for (j = i + 1; j < s_unhandled_count; j++)

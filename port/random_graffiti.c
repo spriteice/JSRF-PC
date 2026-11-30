@@ -1,6 +1,7 @@
 /* random_graffiti.c -- the designs the player sprays, drawn at random from
  * the unlocked ones, a design for each spot (random_graffiti.h). */
 #include "random_graffiti.h"
+#include "platform/switches.h"
 #include "random_graffiti_kept.h"
 
 #include <stdarg.h>
@@ -85,7 +86,7 @@ static uint32_t s_unread_row, s_unread_size;
 int random_graffiti_on(void)
 {
     if (s_switch < 0) {
-        const char *v = getenv("JSRF_RANDOM_GRAFFITI");
+        const char *v = sw_text(SW_JSRF_RANDOM_GRAFFITI);
         s_switch = v && *v && strcmp(v, "0") != 0;
     }
     return s_switch;

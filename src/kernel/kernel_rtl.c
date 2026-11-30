@@ -8,6 +8,7 @@
  */
 
 #include "kernel.h"
+#include "platform/switches.h"
 /* RECOMP_TLS, and the guest stack pointer the contention report walks. */
 #include "xbox_memory_layout.h"
 #include <stdio.h>
@@ -159,7 +160,7 @@ static int          g_cs_table_full;
  */
 static CRITICAL_SECTION g_cs_single;
 static INIT_ONCE g_cs_single_once = INIT_ONCE_STATIC_INIT;
-static int g_cs_single_mode = -1;
+static int g_cs_single_said;
 
 static BOOL CALLBACK xbox_cs_single_init(PINIT_ONCE o, PVOID p, PVOID *c)
 {
@@ -170,14 +171,11 @@ static BOOL CALLBACK xbox_cs_single_init(PINIT_ONCE o, PVOID p, PVOID *c)
 
 static CRITICAL_SECTION* xbox_cs_shadow(PRTL_CRITICAL_SECTION guest)
 {
-    if (g_cs_single_mode < 0) {
-        const char* mode = getenv("RECOMP_CS_MODE");
-        g_cs_single_mode = (mode && !strcmp(mode, "single")) ? 1 : 0;
-        if (g_cs_single_mode)
+    const char* mode = sw_text(SW_RECOMP_CS_MODE);
+    if (mode && !strcmp(mode, "single")) {
+        if (!__atomic_exchange_n(&g_cs_single_said, 1, __ATOMIC_RELAXED))
             fprintf(stderr, "  [CS] RECOMP_CS_MODE=single: every guest lock "
                             "shares one recursive lock\n");
-    }
-    if (g_cs_single_mode) {
         if (!guest)
             return NULL;
         InitOnceExecuteOnce(&g_cs_single_once, xbox_cs_single_init, NULL, NULL);
@@ -316,19 +314,13 @@ static int xbox_crt_lock_index(uint32_t guest_va)
  * and the CRT locks are hot. */
 static void crt_lock_trace(const char *what, PRTL_CRITICAL_SECTION guest)
 {
-    static int enabled = -1;
-    int idx;
-
-    static int all;
+    const char *v = sw_text(SW_RECOMP_CS_TRACE_CRT);
+    int idx, all;
     uint32_t va;
 
-    if (enabled < 0) {
-        const char *v = getenv("RECOMP_CS_TRACE_CRT");
-        enabled = v != NULL;
-        all = v && !strcmp(v, "all");
-    }
-    if (!enabled)
+    if (!v)
         return;
+    all = !strcmp(v, "all");
     va = (uint32_t)((uintptr_t)guest - (uintptr_t)g_xbox_mem_offset);
     idx = xbox_crt_lock_index(va);
     /* "all" logs by address as well as index. Whether a lock's release is
@@ -341,14 +333,8 @@ static void crt_lock_trace(const char *what, PRTL_CRITICAL_SECTION guest)
      * call sites, because the question is whether the guest computed different
      * addresses or we did. */
     {
-        static int watch = -1;
-        static uint32_t watch_va;
-        if (watch < 0) {
-            const char *w = getenv("RECOMP_CS_WATCH");
-            watch = w != NULL;
-            watch_va = w ? (uint32_t)strtoul(w, NULL, 0) : 0;
-        }
-        if (watch && va == watch_va) {
+        const char *w = sw_text(SW_RECOMP_CS_WATCH);
+        if (w && va == (uint32_t)strtoul(w, NULL, 0)) {
             fprintf(stderr, "  [CSWATCH] t%-6lu %s 0x%08X\n",
                     (unsigned long)GetCurrentThreadId(), what, va);
             xbox_guest_backtrace(8);

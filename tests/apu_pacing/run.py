@@ -57,6 +57,7 @@ def define(text, name):
 source = ("""
 #define _GNU_SOURCE
 #include <pthread.h>
+#include "platform/switches.h"
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -143,8 +144,8 @@ def run_case(exe, args, env, stalled):
 
 with tempfile.TemporaryDirectory(prefix="apu_pacing-") as directory:
     exe = str(pathlib.Path(directory) / "test")
-    command = cc + ["-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", "-x", "c", "-",
-               "-o", exe]
+    command = cc + ["-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", "-Isrc",
+               "-x", "c", "-", "src/platform/switches.c", "-o", exe]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)
     raw = pathlib.Path(directory) / "sink.raw"
     for name, args, stalled in (("ring", [], False), ("wall clock", ["wall"], False),

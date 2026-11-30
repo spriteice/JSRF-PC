@@ -40,6 +40,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "kernel.h"              /* xbox_translate_path, the kernel's path layer */
+#include "platform/switches.h"
 #include "random_graffiti.h"
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
@@ -146,7 +147,7 @@ static const char *const k_shuffle_hint[] = {
 
 void random_graffiti_start(void)
 {
-    const char *env = getenv(RG_SWITCH_ENV);
+    const char *env = sw_text(SW_JSRF_RANDOM_GRAFFITI);   /* RG_SWITCH_ENV */
     double v;
     int k, from_old = 0;
 

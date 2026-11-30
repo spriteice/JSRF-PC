@@ -22,6 +22,7 @@
  */
 
 #include "kernel.h"
+#include "platform/switches.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -649,7 +650,7 @@ static void guard_stray(uint32_t xbox_va, XboxHeapCall call)
 void xbox_HeapInit(void)
 {
     InitializeCriticalSection(&g_heap_lock);
-    if (getenv("RECOMP_HEAP_GUARD") && !g_guard_ring) {
+    if (sw_given(SW_RECOMP_HEAP_GUARD) && !g_guard_ring) {
         g_guard_ring = calloc(HEAP_GUARD_RECORDS, sizeof *g_guard_ring);
         g_guard_high = g_heap_next;
         if (g_guard_ring)
@@ -672,10 +673,8 @@ int xbox_HeapGuardOn(void)
  * address order, no overlap, nothing past the bump pointer. */
 static void heap_check(const char *where)
 {
-    static int on = -1;
     extern uint32_t g_heap_next_for_check(void);
-    if (on < 0) on = getenv("RECOMP_HEAP_CHECK") ? 1 : 0;
-    if (!on) return;
+    if (!sw_given(SW_RECOMP_HEAP_CHECK)) return;
     for (int i = 0; i < g_heap_block_count; i++) {
         uint32_t a = g_heap_blocks[i].addr, e = a + g_heap_blocks[i].size;
         int bad = 0;
@@ -909,9 +908,7 @@ extern double host_info_seconds(void) __attribute__((weak));
 extern uint32_t kernel_guest_caller(void) __attribute__((weak));
 int xbox_mmtrace_on(void)
 {
-    static int on = -1;
-    if (on < 0) on = getenv("RECOMP_MMTRACE") ? 1 : 0;
-    return on;
+    return sw_given(SW_RECOMP_MMTRACE);
 }
 void xbox_mmtrace(const char *what, uint32_t size, uint32_t alignment, uint32_t va)
 {

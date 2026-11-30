@@ -39,7 +39,8 @@ with tempfile.TemporaryDirectory(prefix="apu_mix-") as directory:
     command = cc + ["-std=gnu11", "-Isrc/apu", "-Isrc",
                "src/apu/apu_vp.c", "src/apu/apu_dsp.c",
                "src/apu/apu_channels.c", "src/apu/apu_gpfx.c",
-               "tests/apu_mix/test_main.c", "-o", exe]
+               "tests/apu_mix/test_main.c", "src/platform/switches.c", "-pthread",
+               "-o", exe]
     if sys.platform != "win32":
         command += ["src/platform/win32_compat.c", "-lm", "-lpthread"]
     subprocess.run(command, cwd=root, check=True)

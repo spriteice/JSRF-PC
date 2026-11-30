@@ -55,8 +55,9 @@ cases = {
 failed = 0
 with tempfile.TemporaryDirectory(prefix="apu_channels-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
-    subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Isrc/apu",
-                    "src/apu/apu_channels.c", "tests/apu_channels/test_main.c",
+    subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Isrc/apu", "-Isrc", "-pthread",
+                    "src/apu/apu_channels.c", "src/platform/switches.c",
+                    "tests/apu_channels/test_main.c",
                     "-o", exe, "-lm"], cwd=root, check=True)
     env = {k: v for k, v in os.environ.items() if k != "RECOMP_APU_CHANNELS"}
     for case, (must, must_not) in cases.items():

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "audio.h"
+#include "platform/switches.h"
 #include "apu_gpfx.h"
 #include "apu_xaudio2.h"
 #if defined(XBOXRECOMP_MENU)
@@ -77,7 +78,7 @@ static void menu_effects_flip(void)
 
 void audio_start(void)
 {
-    const char *env = getenv(AUDIO_EFFECTS_ENV);
+    const char *env = sw_text(SW_RECOMP_APU_GPFX);   /* AUDIO_EFFECTS_ENV */
     double v;
     /* As the settings file has it, or the default. */
     s_effects = nv_window_pref_num(AUDIO_EFFECTS_KEY, &v) > 0 ? v != 0 : AUDIO_EFFECTS_DEFAULT;

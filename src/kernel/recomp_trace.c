@@ -11,6 +11,7 @@
  * usually "what was the last thing that happened before it died".
  */
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -18,6 +19,7 @@
 #include <string.h>
 
 #include "xbox_memory_layout.h"
+#include "platform/switches.h"
 
 extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
 extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
@@ -31,7 +33,7 @@ static long trace_budget(void)
 {
     static long budget = -1;
     if (budget < 0) {
-        const char *env = getenv("RECOMP_TRACE_BUDGET");
+        const char *env = sw_text(SW_RECOMP_TRACE_BUDGET);
         budget = env ? strtol(env, NULL, 0) : 400000;
         if (budget < 0) budget = 0;
     }
@@ -97,26 +99,30 @@ static void prof_report(void)
  * report, in calls. The default suits a title burning a core in a spin loop;
  * a title that no longer has one may never reach it, and then the only report
  * is the one at exit -- which a killed run never gets. */
+static pthread_once_t s_prof_once = PTHREAD_ONCE_INIT;
+static unsigned long long s_prof_every;
+
+/* The profile's start, once, at its first call: the interval, and the
+ * report at exit. */
+static void prof_start(void)
+{
+    const char *v = sw_text(SW_RECOMP_TRACE_PROFILE);
+    unsigned long long n = v ? strtoull(v, NULL, 0) : 0;
+    s_prof_every = n > 1 ? n : 20000000ull;
+    atexit(prof_report);
+}
+
 static unsigned long long prof_interval(void)
 {
-    static unsigned long long every;
-    if (!every) {
-        const char *v = getenv("RECOMP_TRACE_PROFILE");
-        unsigned long long n = v ? strtoull(v, NULL, 0) : 0;
-        every = n > 1 ? n : 20000000ull;
-    }
-    return every;
+    return s_prof_every;
 }
 
 static int prof_enabled(void)
 {
-    static int on = -1;
-    if (on < 0) {
-        on = getenv("RECOMP_TRACE_PROFILE") ? 1 : 0;
-        if (on)
-            atexit(prof_report);
-    }
-    return on;
+    if (!sw_given(SW_RECOMP_TRACE_PROFILE))
+        return 0;
+    pthread_once(&s_prof_once, prof_start);
+    return 1;
 }
 
 static void prof_count(const char *name, uint32_t va)
@@ -148,15 +154,12 @@ static void prof_count(const char *name, uint32_t va)
  * so the budget is spent on the interesting window rather than on boot. */
 static int trace_armed(uint32_t va)
 {
-    static int state = -1;           /* -1 unread, 0 waiting, 1 armed */
-    static uint32_t trigger;
-    if (state < 0) {
-        const char *env = getenv("RECOMP_TRACE_AFTER_VA");
-        trigger = env ? (uint32_t)strtoul(env, NULL, 0) : 0;
-        state = trigger ? 0 : 1;
-    }
-    if (state == 0 && va == trigger) state = 1;
-    return state == 1;
+    static int armed;                /* the function has been entered */
+    const char *env = sw_text(SW_RECOMP_TRACE_AFTER_VA);
+    uint32_t trigger = env ? (uint32_t)strtoul(env, NULL, 0) : 0;
+    if (!trigger) return 1;
+    if (va == trigger) __atomic_store_n(&armed, 1, __ATOMIC_RELAXED);
+    return __atomic_load_n(&armed, __ATOMIC_RELAXED);
 }
 
 /* Optional per-entry hook a title's bring-up code can supply (weak). */
@@ -396,11 +399,11 @@ void recomp_fp_exit(uint32_t va)
 __attribute__((constructor))
 static void recomp_trace_switches(void)
 {
-    if (getenv("RECOMP_TRACE_PROFILE") || getenv("RECOMP_TRACE_AFTER_VA")
-     || getenv("RECOMP_TRACE_ARGS")    || getenv("RECOMP_TRACE_DEREF")
-     || getenv("RECOMP_TRACE_FUNCS"))
+    if (sw_given(SW_RECOMP_TRACE_PROFILE) || sw_text(SW_RECOMP_TRACE_AFTER_VA)
+     || sw_given(SW_RECOMP_TRACE_ARGS)    || sw_text(SW_RECOMP_TRACE_DEREF)
+     || sw_given(SW_RECOMP_TRACE_FUNCS))
         g_recomp_hooks = 1;
-    if (getenv("RECOMP_FP_CHECK")) {
+    if (sw_given(SW_RECOMP_FP_CHECK)) {
         g_recomp_fpcheck = 1;
         atexit(recomp_fp_summary);
     }
@@ -425,9 +428,9 @@ void recomp_trace_enter(const char *name, uint32_t va)
     /* The stack arguments too, when asked. Registers alone do not say which
      * argument arrived null, and for a function with a long argument list,
      * counting pushes back from the call site is guesswork. */
-    if (getenv("RECOMP_TRACE_ARGS")) {
+    if (sw_given(SW_RECOMP_TRACE_ARGS)) {
         const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
-        int n = atoi(getenv("RECOMP_TRACE_ARGS"));
+        int n = atoi(sw_text(SW_RECOMP_TRACE_ARGS));
         int i;
 
         if (n <= 0 || n > 32)
@@ -443,7 +446,7 @@ void recomp_trace_enter(const char *name, uint32_t va)
         /* Follow the pointer arguments one level. A matrix that arrives as
          * NaN was copied from somewhere, and the object it came from is what
          * needs looking at -- the value alone says only that it is wrong. */
-        if (getenv("RECOMP_TRACE_DEREF")) {
+        if (sw_given(SW_RECOMP_TRACE_DEREF)) {
             for (i = 1; i <= n; i++) {
                 uint32_t a = *(const uint32_t *)(mem + g_esp + i * 4);
                 int k;
