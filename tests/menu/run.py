@@ -1,9 +1,7 @@
 """The in-game menu, without a window, GPU or SDL.
 
-Cut by text: the input layer's gate from src/input/xinput_device.c,
-unchanged, as that file doesn't link without the rest of the input layer;
-and the window's side of the menu from src/menu/menu_sdl.cpp, unchanged,
-as that file needs SDL, a window and OpenGL.
+Cut by text: the window's side of the menu from src/menu/menu_sdl.cpp,
+unchanged, as that file needs SDL, a window and OpenGL.
 
 1. The menu's own drawing (src/menu/menu.cpp, with its look,
    menu_style.cpp), driven with a pad: compiled with Dear ImGui's core and
@@ -13,8 +11,8 @@ as that file needs SDL, a window and OpenGL.
    set_open and the state they share, and xbox_MenuEvent with what finds a
    bind row's press in SDL's events, from src/menu/menu_sdl.cpp), with the
    same and test_window.cpp, which stands in for SDL and the backends.
-3. The input layer's gate (menu_gate in src/input/xinput_device.c), taken
-   from that file verbatim, with test_gate.c.
+3. The input layer's gate (src/input/menu_gate.c, as it is), linked with
+   test_gate.c.
 5. File's rows (src/menu/menu_sdl.cpp's File section, unchanged), with the
    same and test_file.cpp, which stands in for SDL and the window's
    restarts: the rows in order, Presets' five with a line after Modern, its
@@ -40,13 +38,6 @@ imgui = root / "third_party/imgui"
 here = root / "tests/menu"
 cc = shlex.split(os.environ.get("CC", "cc"))
 cxx = shlex.split(os.environ.get("CXX", "c++"))
-
-device = (root / "src/input/xinput_device.c").read_text(encoding="utf-8")
-start = device.index("extern int nv_window_menu_open(void)")
-gate = device[start:device.index("DWORD xbox_InputGetState", start)]
-gate_source = ('#include <string.h>\n#include "input/xinput_xbox.h"\n' + gate
-               + (here / "test_gate.c").read_text(encoding="utf-8"))
-
 
 def cut(text, start, end):
     at = text.index(start)
@@ -167,6 +158,6 @@ with tempfile.TemporaryDirectory(prefix="menu-") as tmp:
 
     gate_exe = pathlib.Path(tmp) / "gate_test"
     subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-I" + str(root / "src"),
-                         "-x", "c", "-", "-o", str(gate_exe)],
-                   input=gate_source, text=True, check=True)
+                         str(root / "src/input/menu_gate.c"), str(here / "test_gate.c"),
+                         "-o", str(gate_exe)], check=True)
     subprocess.run([str(gate_exe)], check=True, timeout=10)

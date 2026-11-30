@@ -1,0 +1,16 @@
+/* The engine starting itself again, as it was started: File > Restart in
+ * the in-game menu (src/menu/menu_sdl.cpp), and the settings that take a
+ * restart. port/restart.c. */
+#ifndef JSRF_RESTART_H
+#define JSRF_RESTART_H
+
+/* main()'s arguments, which a restart starts the engine with again
+ * (port/main.c keeps them). */
+extern char **g_argv;
+
+/* Starts the engine again, on this run's standard handles and nothing else
+ * it has open, and ends this run. Returns only if the new run couldn't
+ * start, which it logs. */
+void recomp_restart_self(void);
+
+#endif

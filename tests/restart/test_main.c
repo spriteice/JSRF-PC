@@ -1,11 +1,39 @@
 /* Run with: python tests/restart/run.py
  *
- * The restart without the game: port/main.c's recomp_restart_self as it is
- * (run.py puts it above this). The first run opens files the ways the engine
- * does and restarts; the second, with RESTART_TEST_RUN=2 in its environment,
- * says what came across. Both write to standard output, which the second run
- * must still have.
+ * The restart without the game: port/restart.c's recomp_restart_self as it
+ * is, linked (run.py). The first run opens files the ways the engine does
+ * and restarts; the second, with RESTART_TEST_RUN=2 in its environment, says
+ * what came across. Both write to standard output, which the second run must
+ * still have.
  */
+#define _GNU_SOURCE 1
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if defined(_WIN32)
+#  include <windows.h>
+#else
+#  include <fcntl.h>
+#  include <unistd.h>
+#endif
+#include "restart.h"
+
+/* What recomp_restart_self calls before it restarts: here they do nothing. */
+void developer_restart(void) { }
+void playback_restart(void) { }
+
+/* RESTART_TEST_LOOP: as where close_range is missing (glibc has it from
+ * 2.34, and Linux before 5.11 answers it with ENOSYS), so the restart marks
+ * each descriptor in turn. This one is linked in place of the C library's. */
+#if defined(RESTART_TEST_LOOP) && defined(CLOSE_RANGE_CLOEXEC)
+int close_range(unsigned int first, unsigned int last, int flags)
+{
+    (void)first; (void)last; (void)flags;
+    errno = ENOSYS;
+    return -1;
+}
+#endif
 
 #if defined(_WIN32)
 
@@ -72,7 +100,7 @@ static int first(const char *dir, int fail)
 #endif
     if (dup2(fds[0], FAR_FD) < 0) return perror("dup2"), 1;
     fds[n++] = FAR_FD;
-#if defined(__GLIBC__) && defined(CLOSE_RANGE_CLOEXEC)
+#if defined(__GLIBC__) && defined(CLOSE_RANGE_CLOEXEC) && !defined(RESTART_TEST_LOOP)
     printf("first run: marked by close_range\n");
 #else
     printf("first run: marked one at a time\n");

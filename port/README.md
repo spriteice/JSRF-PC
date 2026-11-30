@@ -8,7 +8,8 @@ Future* and nothing else, and these two files are its core.
 - **`main.c`** — the port's entry point. Loads the XBE for its data sections,
   maps the Xbox address space, starts the kernel and the hardware models, and
   calls the recompiled entry point. It knows the game's entry-point address
-  and where to find its files.
+  and where to find its files. Starting itself again, for File > Restart, is
+  `restart.c`, apart from it so that tests/restart links it.
 
 - **`recomp_manual.c`** — hand-written overrides for individual recompiled
   functions, by guest address. Most are instrumentation that answers a

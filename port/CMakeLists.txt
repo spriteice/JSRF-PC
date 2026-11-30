@@ -114,6 +114,7 @@ file(GLOB JSRF_GEN_SOURCES CONFIGURE_DEPENDS "${JSRF_GEN_DIR}/*.c")
 
 set(JSRF_SOURCES
     main.c
+    restart.c
     recomp_manual.c
     pad.c
     playback.c

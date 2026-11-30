@@ -4,17 +4,17 @@
 /* mcpx_apu_frame_thread's loop, less the work: pace a voice processor frame
  * (throttle, verbatim), note when it ran, and every eighth frame send the
  * encode processor's 256 samples to the ring, as mcpx_apu_monitor_frame does.
- * The device is the SDL ring's fake sink (verbatim): 512 frames every
- * 10.7 ms. With the argument "wall", there is no ring and no device, as with
- * XAudio2 (xa2_ring_level is -1), and throttle paces by the wall clock. With
- * "mute", the ring and the device muted from the start (xa2_set_mute, as
- * Audio > Mute): the device is given silence, and takes from the ring as
- * ever, so the pacing is the ring's (run.py reads what it was given, from
- * RECOMP_APU_SINK_RAW). The samples sent are never silence. With "hold",
- * the ring as ever, and another thread taking the APU's lock for HOLD_US once
- * a second, as a game thread's long register write would (the APU's register
- * handlers take d->lock): a block inside the pacing, which run.py's checks
- * must fail.
+ * The device is the ring's fake sink (src/apu/apu_ring.c, linked): 512
+ * frames every 10.7 ms. With the argument "wall", there is no ring and no
+ * device, as with XAudio2 (xa2_ring_level is -1), and throttle paces by the
+ * wall clock. With "mute", the ring and the device muted from the start
+ * (xa2_set_mute, as Audio > Mute): the device is given silence, and takes
+ * from the ring as ever, so the pacing is the ring's (run.py reads what it
+ * was given, from RECOMP_APU_SINK_RAW). The samples sent are never silence.
+ * With "hold", the ring as ever, and another thread taking the APU's lock
+ * for HOLD_US once a second, as a game thread's long register write would
+ * (the APU's register handlers take d->lock): a block inside the pacing,
+ * which run.py's checks must fail.
  * DirectSound waits for the next voice processor frame each time it
  * restarts a sound, so what matters is how long, from any moment, until the
  * next frame: the mean of that is the sum of the squared gaps over twice
@@ -101,7 +101,6 @@ int main(int argc, char **argv)
     int hold = argc > 1 && !strcmp(argv[1], "hold");
     pthread_t holding;
 
-    (void)g_dev; (void)sa_callback;         /* the real device's side: not here */
     for (i = 0; i < (int)(sizeof eight / sizeof eight[0]); i++) eight[i] = SENT;
     xa2_set_mute(mute);
     if (xa2_muted() != mute) return 4;

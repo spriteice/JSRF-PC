@@ -15,8 +15,9 @@ set(XBOX_APU_SOURCES
     apu_channels.c
     apu_gpfx.c
     # SDL2's audio, answering the sound back end's entry points
-    # (apu_xaudio2.h), on Linux and Windows.
+    # (apu_xaudio2.h), on Linux and Windows, and the ring it pulls from.
     apu_sdl.c
+    apu_ring.c
 )
 
 add_library(xbox_apu STATIC ${XBOX_APU_SOURCES})

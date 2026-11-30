@@ -27,7 +27,7 @@ The sound goes out through SDL2's audio (`apu_sdl.c`), on Linux and Windows, at 
   through src/kernel's `kernel_mmio.c`, which port/main.c points at its APU
   handlers.
 - **Frames:** the VP runs in its own thread (`apu_pacing.c`), at the
-  hardware's frame rate, paced on the output's ring (`apu_sdl.c`).
+  hardware's frame rate, paced on the output's ring (`apu_ring.c`).
 
 ## Files
 
@@ -45,7 +45,8 @@ The sound goes out through SDL2's audio (`apu_sdl.c`), on Linux and Windows, at 
 | `apu_dsp.c` | The GP and EP, not run: the mixbins passed through |
 | `apu_gpfx.c`, `apu_gpfx.h` | The GP's effects settings, followed, and JSRF-PC's own effects run from them |
 | `apu_reverb.h`, `apu_hrtf.h` | JSRF-PC's reverb, and the 3D voices placed from their HRTF settings |
-| `apu_sdl.c`, `apu_xaudio2.h` | The output, with SDL2's audio, behind the entry points apu_xaudio2.h declares (named for the toolkit's XAudio2 output); with Audio > Mute (`xa2_set_mute`), silence in place of what the device takes from the ring, at the same pace |
+| `apu_sdl.c`, `apu_xaudio2.h` | The output, with SDL2's audio, behind the entry points apu_xaudio2.h declares (named for the toolkit's XAudio2 output) |
+| `apu_ring.c`, `apu_ring.h` | The output's ring, without SDL: what the APU pushes, what the device pulls, the counts the APU paces itself on, `RECOMP_APU_FAKE_SINK`'s thread, and Audio > Mute (`xa2_set_mute`), silence in place of what the device takes from the ring, at the same pace; apart from `apu_sdl.c` so that tests/apu_pacing links it |
 | `apu_device_line.h` | The `[APU]` line saying what the sound device took, made from plain values (tests/apu_device_line) |
 | `apu_channels.c`, `apu_channels.h` | The two sides of the sound, in the log (Developer > Logging > RECOMP_APU_CHANNELS) |
 | `apu_shim.h` | QEMU compatibility (threads, atomics, clocks), on `qemu_shim.h` |
@@ -68,7 +69,7 @@ the device could find it itself (`apu_dsp.c`).
 
 Under Developer > Logging's `RECOMP_APU_STATS`, beside the once-a-second
 lines it had: how many times the device pulled and the longest time between
-two pulls (`apu_sdl.c`); the gaps between voice processor frames, the
+two pulls (`apu_ring.c`); the gaps between voice processor frames, the
 longest and how many over 5 ms, with a gap across a halt, the counter off or
 a pause counted apart (`apu_pacing.c`); and every ten seconds two lines from
 `apu_vp.c`: the front end's traps for an idle voice, the title's methods run

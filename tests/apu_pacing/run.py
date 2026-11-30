@@ -1,11 +1,11 @@
 """Pace the APU's frame thread against a device, without the APU.
 
-Cut by text: from src/apu/apu_pacing.c and src/apu/apu_sdl.c, with two
-defines from src/apu/apu_regs.h, unchanged. Neither file links on its own.
+Cut by text: from src/apu/apu_pacing.c, with two defines from
+src/apu/apu_regs.h, unchanged. apu_pacing.c doesn't link on its own.
 
 Takes ring_target_frames, ring_ahead and throttle from src/apu/apu_pacing.c,
-and the SDL output ring with its fake sink (a thread that pulls 512 frames
-every 10.7 ms, as the device does) from src/apu/apu_sdl.c, verbatim, and
+verbatim, and links the output's ring with its fake sink (a thread that
+pulls 512 frames every 10.7 ms, as the device does), src/apu/apu_ring.c, and
 runs mcpx_apu_frame_thread's loop with the work left out, for three seconds,
 with the ring (the default) and on the wall clock (the argument "wall": no
 ring, as with XAudio2). The voice processor must make its frames at 48 kHz,
@@ -29,7 +29,8 @@ APU's lock for 30 ms once a second, as a game thread's long register write
 would, and that block inside the pacing must not pass as the machine's.
 For each gap set aside, the test prints the time throttle waited beside
 the time it asked for. POSIX only (the fake sink is pthreads'); requires
-GCC on PATH.
+GCC on PATH. Built as C 11 with GNU extensions (gnu11), as CMake builds the
+engine.
 CC, when set, is the compiler instead of gcc.
 """
 import os
@@ -49,7 +50,6 @@ if os.name == "nt":
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 core = (root / "src/apu/apu_pacing.c").read_text(encoding="utf-8")
-sdl = (root / "src/apu/apu_sdl.c").read_text(encoding="utf-8")
 regs = (root / "src/apu/apu_regs.h").read_text(encoding="utf-8")
 
 
@@ -113,13 +113,10 @@ static void qemu_cond_timedwait(QemuCond *c, QemuMutex *m, int ms)
     since = xa2_ms_since_pull();
     if (since > g_pull_overdue_ms) g_pull_overdue_ms = since;
 }
-typedef uint32_t SDL_AudioDeviceID;
-typedef uint8_t Uint8;
 int g_apu_throttle_resets;
 int64_t g_apu_throttle_lost_us;
 """ + define(regs, "NUM_SAMPLES_PER_FRAME") + define(regs, "EP_FRAME_US")
-          + cut(sdl, "#define SA_RATE", "int xa2_init(void)")
-          + sdl[sdl.index("int xa2_get_buffer_size(void)"):]
+          + '#include "apu/apu_ring.h"\n#include "apu/apu_xaudio2.h"\n'
           + cut(core, "static int ring_target_frames(void)",
                 "/* ============================================================\n * se_frame")
           + (root / "tests/apu_pacing/test_main.c").read_text(encoding="utf-8"))
@@ -189,8 +186,9 @@ CASES = (("ring", [], False), ("wall clock", ["wall"], False),
 
 with tempfile.TemporaryDirectory(prefix="apu_pacing-") as directory:
     exe = str(pathlib.Path(directory) / "test")
-    command = cc + ["-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", "-Isrc",
-               "-x", "c", "-", "src/platform/recomp_log.c", "src/platform/switches.c", "-o", exe]
+    command = cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-pthread", "-Isrc",
+               "-x", "c", "-", "-x", "none", "src/apu/apu_ring.c", "src/platform/recomp_log.c",
+               "src/platform/switches.c", "-o", exe]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)
     raw = pathlib.Path(directory) / "sink.raw"
     for name, args, stalled in CASES:

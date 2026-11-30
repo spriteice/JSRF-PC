@@ -12,7 +12,7 @@ add_custom_command(OUTPUT ${_prompt_data}
     COMMENT "The button prompts' pictures, built in")
 set(_miniz ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/miniz/miniz.c)
 
-add_library(xbox_input STATIC xinput_device.c input_layout.c input_remap.c input_prompts.c
+add_library(xbox_input STATIC xinput_device.c menu_gate.c input_layout.c input_remap.c input_prompts.c
             prompt_art.c ${_prompt_data} ${_miniz} rumble_hold.c input_press.c stick_shape.c)
 # miniz's own warnings aren't ours; it reads no file and writes no archive.
 set_source_files_properties(${_miniz} PROPERTIES COMPILE_OPTIONS "-w"

@@ -1,12 +1,13 @@
 /* Run with: python3 tests/menu/run.py
  *
- * The input layer's side of the in-game menu (menu_gate, taken verbatim from
- * src/input/xinput_device.c by run.py): while the menu is open the game sees
- * a pad with nothing pressed, and what was held as it shut stays unseen
- * until it is let go -- then works again at once. A pad's Back is the
- * menu's whenever there is one (pad_back_is_games, from the same file). */
+ * The input layer's side of the in-game menu (src/input/menu_gate.c, linked
+ * by run.py): while the menu is open the game sees a pad with nothing
+ * pressed, and what was held as it shut stays unseen until it is let go --
+ * then works again at once. A pad's Back is the menu's whenever there is one
+ * (pad_back_is_games, from the same file). */
 #include <assert.h>
 #include <stdio.h>
+#include "input/menu_gate.h"
 
 static int g_open;             /* 1 open, 0 shut, -1 no menu */
 int nv_window_menu_open(void) { return g_open; }
