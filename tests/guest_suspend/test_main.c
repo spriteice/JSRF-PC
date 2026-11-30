@@ -2,10 +2,12 @@
  *
  * Who holds the guest lock across NtSuspendThread and NtResumeThread
  * (bridge_NtSuspendThread, bridge_NtResumeThread and xbox_thread_is_current
- * in src/kernel/kernel_thread.c, and guest_lock_hand_over_to_resumed in
- * src/kernel/kernel_sched.c, verbatim), with the
- * threads of src/platform/win32_compat.c. The guest lock is a plain mutex and
- * the hand-over is recorded, not made.
+ * in src/kernel/kernel_thread.c, linked, and guest_lock_hand_over_to_resumed
+ * from src/kernel/kernel_sched.c, verbatim), with the threads of
+ * src/platform/win32_compat.c. The guest lock is a plain mutex and the
+ * hand-over is recorded, not made. The threads' handles go into the handle
+ * table (src/kernel/kernel_handle.c, linked) as a kernel call's do, and the
+ * tokens it gives are what the title would pass.
  *
  * - A thread that suspends itself, through -2, through its own handle and
  *   through a duplicate of it, gives the lock up while it is parked and takes
@@ -33,8 +35,18 @@ static void fail(const char *what)
     _exit(1);
 }
 
-#define TOKEN(i)   (BRIDGE_HANDLE_TAG | (uint32_t)(i))
 #define SELF_TOKEN 0xFFFFFFFEu   /* NtCurrentThread() */
+
+/* A host handle into the handle table, as a kernel call that makes one
+ * does (bridge_write_handle): the token the title is given. And out of it
+ * again, as NtClose takes it (bridge_take_handle). */
+#define HANDLE_WORD 0x0F00u
+static uint32_t token_for(HANDLE h)
+{
+    bridge_write_handle(HANDLE_WORD, h);
+    if ((BRIDGE_MEM32(HANDLE_WORD) & 0xFF000000u) != BRIDGE_HANDLE_TAG) fail("no token for a handle");
+    return BRIDGE_MEM32(HANDLE_WORD);
+}
 
 /* Each thread's guest stack: the two arguments, and a word for the count. */
 static uint32_t stack_for(int slot) { return 0x1000u + (uint32_t)slot * 0x100u; }
@@ -78,20 +90,21 @@ static void self_suspend(int how)
 {
     static const char *const name[] = { "-2", "its own handle", "a duplicate of its handle" };
     HANDLE h, dup = NULL;
+    uint32_t token, dup_token = 0;
     int n = g_hand_overs;
 
     g_go = 0;
     g_returned = 0;
     h = CreateThread(NULL, 0, parks_itself, NULL, 0, NULL);
     if (!h) fail("CreateThread");
-    s_handle_table[1] = h;
+    token = token_for(h);
     if (how == 2) {
         if (!DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &dup,
                              0, FALSE, DUPLICATE_SAME_ACCESS))
             fail("DuplicateHandle");
-        s_handle_table[2] = dup;
+        dup_token = token_for(dup);
     }
-    g_self_token = how == 0 ? SELF_TOKEN : TOKEN(how);
+    g_self_token = how == 0 ? SELF_TOKEN : how == 1 ? token : dup_token;
     __atomic_store_n(&g_go, 1, __ATOMIC_RELEASE);
 
     /* Until it has parked: once it has, its own suspend is in the count, so
@@ -112,7 +125,7 @@ static void self_suspend(int how)
              "when its park ran out)");
     }
     t_releases = t_acquires = 0;
-    call(bridge_NtResumeThread, 0, TOKEN(1), count_word(0));
+    call(bridge_NtResumeThread, 0, token, count_word(0));
     if (g_eax != 0) fail("the resume failed");
     if (BRIDGE_MEM32(count_word(0)) != 1)
         fail("the resume did not find it parked (its count was not 1)");
@@ -128,9 +141,10 @@ static void self_suspend(int how)
     if (!g_self_holds_after) fail("it came back without the guest lock");
     if (g_self_releases != 1 || g_self_acquires != 1)
         fail("it did not give the lock up once and take it back once");
+    if (bridge_take_handle(token) != h) fail("the handle table lost its handle");
+    if (dup_token && bridge_take_handle(dup_token) != dup) fail("the handle table lost the duplicate");
     CloseHandle(h);
     if (dup) CloseHandle(dup);
-    s_handle_table[1] = s_handle_table[2] = NULL;
     printf("guest_suspend: a thread suspending itself through %s gives the lock up "
            "and takes it back\n", name[how]);
 }
@@ -138,6 +152,7 @@ static void self_suspend(int how)
 /* ---- suspends and resumes of another thread ----------------------------- */
 
 static HANDLE g_stop;
+static uint32_t g_other;                 /* the other thread's token */
 
 static DWORD WINAPI waits(LPVOID arg)
 {
@@ -153,7 +168,7 @@ static void kept(const char *what)
 
 static void suspend_other(void)
 {
-    call(bridge_NtSuspendThread, 0, TOKEN(3), count_word(0));
+    call(bridge_NtSuspendThread, 0, g_other, count_word(0));
     if (g_eax != 0) fail("a suspend of another thread failed");
     kept("suspending another thread");
 }
@@ -163,7 +178,7 @@ static void suspend_other(void)
 static int resume_other(uint32_t want_count)
 {
     int n = g_hand_overs;
-    call(bridge_NtResumeThread, 0, TOKEN(3), count_word(0));
+    call(bridge_NtResumeThread, 0, g_other, count_word(0));
     if (g_eax != 0) fail("a resume failed");
     if (BRIDGE_MEM32(count_word(0)) != want_count) {
         printf("count %u, wanted %u\n", (unsigned)BRIDGE_MEM32(count_word(0)), (unsigned)want_count);
@@ -185,7 +200,7 @@ static void others(void)
     g_stop = CreateEventA(NULL, TRUE, FALSE, NULL);
     h = CreateThread(NULL, 0, waits, NULL, 0, NULL);
     if (!g_stop || !h) fail("CreateThread");
-    s_handle_table[3] = h;
+    g_other = token_for(h);
 
     if (xbox_thread_is_current(NULL)) fail("a null handle is the calling thread");
     if (xbox_thread_is_current(h)) fail("another thread's handle is the calling thread");
@@ -221,7 +236,7 @@ static void others(void)
     t_in_callback = 0;
 
     xbox_guest_lock_release();
-    call(bridge_NtSuspendThread, 0, TOKEN(3), count_word(0));
+    call(bridge_NtSuspendThread, 0, g_other, count_word(0));
     if (resume_other(1)) fail("a resume without the lock handed it over");
     if (kernel_sched_guest_holds) fail("a resume without the lock took it");
     xbox_guest_lock_acquire();
@@ -240,7 +255,7 @@ static void others(void)
     kept("resuming at the same or a lower priority");
 
     suspend_other();
-    call(bridge_NtResumeThread, 0, TOKEN(3), 0);
+    call(bridge_NtResumeThread, 0, g_other, 0);
     if (g_eax != 0) fail("a resume with no pointer for the count failed");
     kept("resuming with no pointer for the count");
     printf("guest_suspend: a resume keeps the lock when the thread stays suspended, "
@@ -256,9 +271,9 @@ static void others(void)
     xbox_guest_lock_release();
     SetEvent(g_stop);
     if (WaitForSingleObject(h, 5000) != WAIT_OBJECT_0) fail("the waiting thread did not end");
+    if (bridge_take_handle(g_other) != h) fail("the handle table lost its handle");
     CloseHandle(h);
     CloseHandle(g_stop);
-    s_handle_table[3] = NULL;
 }
 
 /* ---- kernel_call_blocks -------------------------------------------------- */

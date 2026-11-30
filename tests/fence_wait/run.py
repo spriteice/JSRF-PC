@@ -1,17 +1,17 @@
 """Compile the game thread's wait for a fence and drive it without the game.
 
-Cut by text: from src/kernel/nv2a_pb_fence.c, src/kernel/nv2a_pb_units.h
-and port/recomp_manual.c,
-with recomp_manual.c's GARG, unchanged. Neither links on its own.
+Cut by text: from port/recomp_manual.c, with its GARG, unchanged, for the
+second program: recomp_manual.c doesn't link on its own.
 
-Takes nv2a_pb_wait_fence and fence_written from src/kernel/nv2a_pb_fence.c,
-with the wait's state from src/kernel/nv2a_pb_units.h, verbatim, and builds them with src/platform/win32_compat.c's events (and
-src/platform/host_info.c's clock, which the long waits' note reads), against
-a GPU thread that writes fences the way the executor does (test_main.c). Run
-once as it ships and once with RECOMP_FENCE_WAIT=0. Then port/recomp_manual.c's
-sub_00191440 and guest_call_cdecl, verbatim, against stand-ins for the game
-functions it calls (test_wrapper.c), the long wait's timing among them. POSIX only (win32_compat.c is the Linux
-side); requires GCC on PATH.
+Links the push buffer's fences, src/kernel/nv2a_pb_fence.c, with
+src/platform/win32_compat.c's events (and src/platform/host_info.c's clock,
+which the long waits' note reads), against a GPU thread that writes fences
+the way the executor does (test_main.c, which is also the rest of the
+engine the unit calls). Run once as it ships and once with
+RECOMP_FENCE_WAIT=0. Then port/recomp_manual.c's sub_00191440 and
+guest_call_cdecl, verbatim, against stand-ins for the game functions it
+calls (test_wrapper.c), the long wait's timing among them. POSIX only
+(win32_compat.c is the Linux side); requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
 """
 import os
@@ -28,8 +28,6 @@ if os.name == "nt":
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-pb_fence = (root / "src/kernel/nv2a_pb_fence.c").read_text(encoding="utf-8")
-pb_units = (root / "src/kernel/nv2a_pb_units.h").read_text(encoding="utf-8")
 manual = (root / "port/recomp_manual.c").read_text(encoding="utf-8")
 here = root / "tests/fence_wait"
 
@@ -37,43 +35,6 @@ here = root / "tests/fence_wait"
 def cut(text, start, end):
     return text[text.index(start):text.index(end, text.index(start))]
 
-
-wait_source = ("""
-#define _GNU_SOURCE
-#include <sched.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
-#include "platform/recomp_log.h"
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include <pthread.h>
-#include "xbox_winnt.h"
-#include "platform/host_info.h"
-#include "platform/switches.h"
-typedef UCHAR KIRQL;
-#define DISPATCH_LEVEL 2
-static uint8_t g_guest[0x2000];
-ptrdiff_t xbox_GetMemoryOffset(void) { return (ptrdiff_t)(uintptr_t)g_guest; }
-static __thread KIRQL t_irql;
-KIRQL xbox_KeCurrentIrql(void) { return t_irql; }
-static pthread_mutex_t g_guest_lock = PTHREAD_MUTEX_INITIALIZER;
-static __thread int t_holds;
-int xbox_guest_lock_drop(void)
-{
-    if (!t_holds) return 0;
-    t_holds = 0;
-    pthread_mutex_unlock(&g_guest_lock);
-    return 1;
-}
-void xbox_guest_lock_retake(int held)
-{
-    if (held) { pthread_mutex_lock(&g_guest_lock); t_holds = 1; }
-}
-""" + cut(pb_units, "/*\n * A guest thread waiting for a fence", "/* Shared between the units since the split. */")
-    + pb_fence[pb_fence.index("struct PbFenceWait pb_fw;"):]
-    + (here / "test_main.c").read_text(encoding="utf-8"))
 
 garg = re.search(r"^#define GARG\(n\).*$", manual, re.M).group(0)
 wrapper_source = ("""
@@ -104,10 +65,11 @@ with tempfile.TemporaryDirectory(prefix="fence_wait-") as directory:
     subprocess.run(cc + ["-O2", "-std=gnu11", "-pthread", "-I", "src", "-I", "src/platform", "-c",
                     "src/platform/win32_compat.c", "-o", compat], cwd=root, check=True)
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-pthread",
-                    "-I", "src", "-I", "src/platform", "-x", "c", "-", "-x", "none", compat,
+                    "-I", "src", "-I", "src/platform", "-I", "src/kernel", "-I", "src/nv2a_gl",
+                    "tests/fence_wait/test_main.c", "src/kernel/nv2a_pb_fence.c", compat,
                     "src/platform/host_info.c", "src/platform/switches.c",
                     "src/platform/recomp_log.c", "-lm", "-o", wait_exe],
-                   cwd=root, input=wait_source, text=True, check=True)
+                   cwd=root, check=True)
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", "src", "-x", "c", "-",
                     "src/platform/recomp_log.c", "-o", wrapper_exe], cwd=root, input=wrapper_source, text=True, check=True)
     runs = [("on", [wait_exe], "fence_wait: all cases pass"),

@@ -1,8 +1,10 @@
 /* Run with: python tests/fence_wait/run.py
  *
  * The game thread's wait for a fence, asleep (nv2a_pb_wait_fence and
- * fence_written in src/kernel/nv2a_pb_fence.c, verbatim), with the events of
- * src/platform/win32_compat.c. A GPU thread writes the fence word and then
+ * fence_written in src/kernel/nv2a_pb_fence.c, linked), with the events of
+ * src/platform/win32_compat.c. What the unit calls of the rest of the engine
+ * is this file's, below: the guest's memory, the thread's IRQL and the guest
+ * lock, a plain mutex here. A GPU thread writes the fence word and then
  * calls fence_written, as the executor does, while the game thread hands out
  * numbers and waits for them, holding a guest lock everywhere but in the
  * wait. The numbers start just short of 2^32, so they wrap.
@@ -23,8 +25,42 @@
  * With "off" as its argument (and RECOMP_FENCE_WAIT=0), it must decline
  * every time.
  */
+#define _GNU_SOURCE
 #include <pthread.h>
+#include <sched.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
+#include <unistd.h>
+#include "nv2a_pb_units.h"
+
+/* Port/recomp_manual.c's declaration of the wait, the one caller's. */
+extern int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time);
+
+/* What nv2a_pb_fence.c calls of the rest of the engine. */
+static uint8_t g_guest[0x2000];
+ptrdiff_t xbox_GetMemoryOffset(void) { return (ptrdiff_t)(uintptr_t)g_guest; }
+static __thread KIRQL t_irql;
+KIRQL xbox_KeCurrentIrql(void);
+KIRQL xbox_KeCurrentIrql(void) { return t_irql; }
+static pthread_mutex_t g_guest_lock = PTHREAD_MUTEX_INITIALIZER;
+static __thread int t_holds;
+int xbox_guest_lock_drop(void);
+int xbox_guest_lock_drop(void)
+{
+    if (!t_holds) return 0;
+    t_holds = 0;
+    pthread_mutex_unlock(&g_guest_lock);
+    return 1;
+}
+void xbox_guest_lock_retake(int held);
+void xbox_guest_lock_retake(int held)
+{
+    if (held) { pthread_mutex_lock(&g_guest_lock); t_holds = 1; }
+}
 
 static int by_value(const void *a, const void *b)
 {
@@ -58,14 +94,16 @@ static double thread_cpu_s(void)
 static volatile uint32_t *word(void) { return (volatile uint32_t *)(g_guest + WORD); }
 
 /* The GPU thread: writes each number the game hands out, in order, then
- * calls fence_written, as nv2a_pb_exec_method does. g_stop and g_pause_us
- * are read and written atomically, and it draws its own random numbers,
- * apart from the game thread's (g_seed). */
+ * calls fence_written, as nv2a_pb_exec_method does, and notes that it has
+ * (g_fenced): from then on the wait mustn't decline. g_stop, g_pause_us and
+ * g_fenced are read and written atomically, and it draws its own random
+ * numbers, apart from the game thread's (g_seed). */
 static volatile uint32_t g_handed;
 static uint32_t g_stop;
 static int g_pause_us = -1;                     /* -1: random, 0 to 200 us */
 static double g_written_at[64];                 /* by number / 2, mod 64 */
 static unsigned g_seed = 1;
+static int g_fenced;                            /* fence_written has returned */
 
 static void pause_us(int us)
 {
@@ -89,6 +127,7 @@ static void *gpu(void *arg)
         g_written_at[((w + 2) >> 1) & 63] = now_s();
         *(volatile uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + WORD) = w + 2;
         fence_written(w + 2);
+        __atomic_store_n(&g_fenced, 1, __ATOMIC_RELEASE);
     }
     return NULL;
 }
@@ -131,7 +170,7 @@ int main(int argc, char **argv)
         g_seed = g_seed * 1103515245u + 12345u;
         time = top - 2u * ((g_seed >> 16) % 3);
         if (!nv2a_pb_wait_fence(WORD, top, time)) {
-            if (!off && __atomic_load_n(&s_fences_written, __ATOMIC_ACQUIRE))
+            if (!off && __atomic_load_n(&g_fenced, __ATOMIC_ACQUIRE))
                 fail("declined a wait");
             declined++;
             while (top - *word() > top - time) { }

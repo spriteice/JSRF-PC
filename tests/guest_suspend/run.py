@@ -1,24 +1,25 @@
-"""Compile the guest lock's handling of suspend and resume and drive it.
+"""Build the guest lock's handling of suspend and resume and drive it.
 
-Cut by text: from src/kernel/kernel_handle.c, kernel_thread.c, kernel_sched.c
-and kernel_bridge.h, unchanged. kernel_thread.c and kernel_sched.c don't link
-on their own.
+Cut by text: from src/kernel/kernel_sched.c, unchanged:
+guest_lock_hand_over_to_resumed and kernel_call_blocks. kernel_sched.c
+holds the guest lock itself, which the test stands in for, and the hand-over
+the test records is a static of its.
 
-Takes bridge_resolve_handle from src/kernel/kernel_handle.c,
-bridge_NtSuspendThread and bridge_NtResumeThread from src/kernel/kernel_thread.c,
-guest_lock_hand_over_to_resumed and kernel_call_blocks from
-src/kernel/kernel_sched.c, and xbox_thread_guest_priority,
-xbox_thread_is_current, xbox_NtSuspendThread and xbox_NtResumeThread, with
-the suspend and resume they call, from src/kernel/kernel_thread.c, all
-verbatim, and builds them with
-src/platform/win32_compat.c's threads, against a guest lock that is a plain
-mutex and a hand-over that is recorded rather than made (test_main.c). POSIX
-only (win32_compat.c is the Linux side); requires GCC on PATH.
+Links the handle table, src/kernel/kernel_handle.c, and the threads,
+src/kernel/kernel_thread.c (bridge_NtSuspendThread and
+bridge_NtResumeThread, xbox_thread_guest_priority, xbox_thread_is_current,
+xbox_NtSuspendThread and xbox_NtResumeThread, with the suspend and resume
+they call), with src/platform/win32_compat.c's threads. With the two pieces
+of kernel_sched.c above, verbatim, they run against a guest lock that is a
+plain mutex and a hand-over that is recorded rather than made (the stand-ins
+below and test_main.c). What else kernel_thread.c calls of the rest of the
+engine is left unresolved, as tests/big_batch does: nothing here reaches it,
+and anything that did would crash. POSIX only (win32_compat.c is the Linux
+side); requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
 """
 import os
 import pathlib
-import re
 import shlex
 import subprocess
 import sys
@@ -30,19 +31,12 @@ if os.name == "nt":
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-handle = (root / "src/kernel/kernel_handle.c").read_text(encoding="utf-8")
 sched = (root / "src/kernel/kernel_sched.c").read_text(encoding="utf-8")
-shared = (root / "src/kernel/kernel_bridge.h").read_text(encoding="utf-8")
-thread = (root / "src/kernel/kernel_thread.c").read_text(encoding="utf-8")
 here = root / "tests/guest_suspend"
 
 
 def cut(text, start, end):
     return text[text.index(start):text.index(end, text.index(start))]
-
-
-def line(text, pattern):
-    return re.search(pattern, text, re.M).group(0) + "\n"
 
 
 source = ("""
@@ -58,18 +52,14 @@ source = ("""
 #include <unistd.h>
 #include "xbox_winnt.h"
 #include "kernel/kernel.h"
+#include "kernel/kernel_bridge.h"
 
 /* Guest memory and the guest registers the bridges use. */
 static uint8_t g_guest[0x10000];
 ptrdiff_t g_xbox_mem_offset;
-static __thread uint32_t g_eax, g_esp;
-""" + line(shared, r"^#define BRIDGE_MEM32\(addr\).*$")
-    + line(shared, r"^#define XBOX_TO_NATIVE\(va\).*$")
-    + line(shared, r"^#define STACK_ARG\(n\).*$")
-    + cut(shared, "#ifndef BRIDGE_HANDLE_TAG\n#define BRIDGE_HANDLE_TAG  0x48000000u\n#endif\n", "\n\n") + "\n"
-    + cut(handle, "#define BRIDGE_HANDLE_MASK", "\n\n")
-    + """
-static uint32_t gcs_caller(void) { return 0; }
+RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
+
+uint32_t gcs_caller(void) { return 0; }
 void xbox_log(int level, const char *subsystem, const char *fmt, ...)
 {
     (void)level; (void)subsystem; (void)fmt;
@@ -77,10 +67,10 @@ void xbox_log(int level, const char *subsystem, const char *fmt, ...)
 
 /* The guest lock: a mutex, with each thread's gives and takes counted. */
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static __thread int kernel_sched_guest_holds, t_in_callback;
+RECOMP_TLS int kernel_sched_guest_holds, t_in_callback;
 static __thread int t_releases, t_acquires;
 static __thread unsigned char t_irql;
-unsigned char xbox_KeCurrentIrql(void) { return t_irql; }
+KIRQL xbox_KeCurrentIrql(void) { return t_irql; }
 void xbox_guest_lock_acquire(void)
 {
     if (kernel_sched_guest_holds) return;
@@ -107,16 +97,9 @@ static void guest_lock_hand_over(int even_if_none_queued,
     g_hand_over_counters_ok = handoffs == &g_resume_handoffs
                            && timeouts == &g_resume_handoff_timeouts;
 }
-""" + cut(handle, "HANDLE bridge_resolve_handle(uint32_t token)\n{", "HANDLE bridge_take_handle")
-    + line(shared, r"^void guest_lock_hand_over_to_resumed\(void\);$")
-    + cut(thread, "/* -- NtSuspendThread (ordinal 231, 2 args)", "/* ── KeAlertThread")
-    + cut(sched, "/* After a resume that let go a thread above the caller's priority", "/* Called from the function-entry trace hook")
+""" + cut(sched, "/* After a resume that let go a thread above the caller's priority", "/* Called from the function-entry trace hook")
     + cut(sched, "/* Kernel calls that can block:", "\n\n/* ---- what each guest thread is doing")
     + "\n"
-    + line(thread, r"^static int\s+guest_priority_get\(HANDLE h\)\s+\{ return GetThreadPriority\(h\); \}$")
-    + cut(thread, "/* The priority the title gave a thread (the guest lock asks it). */", "LONG __stdcall xbox_KeSetBasePriorityThread")
-    + cut(thread, "/* ============================================================================\n * NtSuspendThread / NtResumeThread",
-          "/* ================================================================\n * Worker stack slices")
     + (here / "test_main.c").read_text(encoding="utf-8"))
 
 with tempfile.TemporaryDirectory(prefix="guest_suspend-") as directory:
@@ -125,10 +108,22 @@ with tempfile.TemporaryDirectory(prefix="guest_suspend-") as directory:
     subprocess.run(cc + ["-O2", "-std=gnu11", "-pthread", "-I", "src", "-I", "src/platform", "-c",
                     "src/platform/win32_compat.c", "-o", compat], cwd=root, check=True)
     # -Wno-comment: kernel.h has a "/*" inside a comment, which is upstream's.
+    units = []
+    for name in ("src/kernel/kernel_handle.c", "src/kernel/kernel_thread.c"):
+        obj = str(pathlib.Path(directory) / (pathlib.Path(name).stem + ".o"))
+        # as the runtime builds them, with its headers and its warnings
+        subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-pthread", "-I", "src",
+                             "-I", "src/platform", "-I", "src/kernel", "-c", name, "-o", obj],
+                       cwd=root, check=True)
+        units.append(obj)
+    # -Wno-comment: kernel.h has a "/*" inside a comment, which is upstream's.
+    # -no-pie, as tests/big_batch: a position-independent program's names
+    # left unresolved stop it loading (clang's), where these are only never
+    # called.
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-comment",
-                    "-pthread", "-I", "src", "-I", "src/platform",
-                    "-x", "c", "-", "-x", "none", compat, "src/platform/switches.c",
-                    "src/platform/recomp_log.c", "-lm",
+                    "-pthread", "-I", "src", "-I", "src/platform", "-I", "src/kernel",
+                    "-x", "c", "-", "-x", "none", *units, compat, "src/platform/switches.c",
+                    "src/platform/recomp_log.c", "-no-pie", "-Wl,--unresolved-symbols=ignore-all", "-lm",
                     "-o", exe],
                    cwd=root, input=source, text=True, check=True)
     env = {k: v for k, v in os.environ.items()

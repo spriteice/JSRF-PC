@@ -1,15 +1,15 @@
 """Pace the APU's frame thread against a device, without the APU.
 
-Cut by text: from src/apu/apu_pacing.c, with two defines from
-src/apu/apu_regs.h, unchanged. apu_pacing.c doesn't link on its own.
-
-Takes ring_target_frames, ring_ahead and throttle from src/apu/apu_pacing.c,
-verbatim, and links the output's ring with its fake sink (a thread that
-pulls 512 frames every 10.7 ms, as the device does), src/apu/apu_ring.c, and
-runs mcpx_apu_frame_thread's loop with the work left out, for three seconds,
-with the ring (the default) and on the wall clock (the argument "wall": no
-ring, as with XAudio2). The voice processor must make its frames at 48 kHz,
-close together: DirectSound waits for the next one each time it restarts a
+Links the APU's frame thread and its pacing, src/apu/apu_pacing.c, and the
+output's ring with its fake sink (a thread that pulls 512 frames every 10.7
+ms, as the device does), src/apu/apu_ring.c, with the Win32 layer they run
+on, src/platform/win32_compat.c. test_main.c is the rest of the APU, with
+the work left out, and runs mcpx_apu_frame_thread as the engine does for
+three seconds, with the ring (the default) and on the wall clock (the
+argument "wall": no ring, as with XAudio2). The link wraps
+SleepConditionVariableCS (--wrap), so the test notes the waits throttle
+asks for. The voice processor must make its frames at 48 kHz, close
+together: DirectSound waits for the next one each time it restarts a
 sound. With the ring, the device must never run dry. And with the ring
 muted (the argument "mute", xa2_set_mute, as Audio > Mute): the same
 pacing, the device still taking every frame from the ring, and given
@@ -29,8 +29,9 @@ APU's lock for 30 ms once a second, as a game thread's long register write
 would, and that block inside the pacing must not pass as the machine's.
 For each gap set aside, the test prints the time throttle waited beside
 the time it asked for. POSIX only (the fake sink is pthreads'); requires
-GCC on PATH. Built as C 11 with GNU extensions (gnu11), as CMake builds the
-engine.
+GCC on PATH, and a linker that wraps (GNU ld or lld). Built as C 11 with GNU
+extensions (gnu11) and the engine's warnings, as CMake builds the engine;
+test_main.c also with -Werror.
 CC, when set, is the compiler instead of gcc.
 """
 import os
@@ -49,78 +50,6 @@ if os.name == "nt":
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-core = (root / "src/apu/apu_pacing.c").read_text(encoding="utf-8")
-regs = (root / "src/apu/apu_regs.h").read_text(encoding="utf-8")
-
-
-def cut(text, start, end):
-    return text[text.index(start):text.index(end, text.index(start))]
-
-
-def define(text, name):
-    return re.search(r"^#define " + name + r"\b.*$", text, re.M).group(0) + "\n"
-
-
-source = ("""
-#define _GNU_SOURCE
-#include <pthread.h>
-#include "platform/switches.h"
-#include <stdatomic.h>
-#include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
-#include "platform/recomp_log.h"
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-typedef pthread_mutex_t QemuMutex;
-typedef pthread_cond_t QemuCond;
-typedef struct {
-    QemuMutex lock;
-    QemuCond cond;
-    bool pause_requested;
-    int ep_frame_div;
-    int sleep_acc_us;
-    int64_t next_frame_time_us;
-} MCPXAPUState;
-#define QEMU_CLOCK_REALTIME 1
-static int64_t qemu_clock_get_us(int type)
-{
-    struct timespec ts;
-    (void)type;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
-}
-/* What the test notes of throttle's waits, to tell a stall of the machine
- * from the pacing (test_main.c): how long it has asked to wait, in all, how
- * long it waited, the lock taken back included, and the longest the device
- * had gone without a pull when a wait ended. */
-static int64_t g_asked_us, g_waited_us;
-static int g_pull_overdue_ms;
-int xa2_ms_since_pull(void);
-static void qemu_cond_timedwait(QemuCond *c, QemuMutex *m, int ms)
-{
-    struct timespec ts, from, to;
-    int since;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_nsec += (long)ms * 1000000L;
-    while (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
-    clock_gettime(CLOCK_MONOTONIC, &from);
-    pthread_cond_timedwait(c, m, &ts);
-    clock_gettime(CLOCK_MONOTONIC, &to);
-    g_asked_us += (int64_t)ms * 1000;
-    g_waited_us += (int64_t)(to.tv_sec - from.tv_sec) * 1000000 + (to.tv_nsec - from.tv_nsec) / 1000;
-    since = xa2_ms_since_pull();
-    if (since > g_pull_overdue_ms) g_pull_overdue_ms = since;
-}
-int g_apu_throttle_resets;
-int64_t g_apu_throttle_lost_us;
-""" + define(regs, "NUM_SAMPLES_PER_FRAME") + define(regs, "EP_FRAME_US")
-          + '#include "apu/apu_ring.h"\n#include "apu/apu_xaudio2.h"\n'
-          + cut(core, "static int ring_target_frames(void)",
-                "/* ============================================================\n * se_frame")
-          + (root / "tests/apu_pacing/test_main.c").read_text(encoding="utf-8"))
-
 # Under the thread sanitizer (tests/run_all.py --tsan sets TEST_SANITIZER),
 # which slows every access, the timings aren't checked.
 sanitizer = os.environ.get("TEST_SANITIZER")
@@ -186,10 +115,18 @@ CASES = (("ring", [], False), ("wall clock", ["wall"], False),
 
 with tempfile.TemporaryDirectory(prefix="apu_pacing-") as directory:
     exe = str(pathlib.Path(directory) / "test")
-    command = cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-pthread", "-Isrc",
-               "-x", "c", "-", "-x", "none", "src/apu/apu_ring.c", "src/platform/recomp_log.c",
-               "src/platform/switches.c", "-o", exe]
-    subprocess.run(command, cwd=root, input=source, text=True, check=True)
+    test_o = str(pathlib.Path(directory) / "test_main.o")
+    flags = ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-pthread"]
+    # test_main.c with -Werror; the engine's headers it takes as the system's,
+    # as their own warnings are the engine's (CI counts them)
+    subprocess.run(cc + flags + ["-Werror", "-isystem", "src", "-isystem", "src/apu", "-c",
+                                 "tests/apu_pacing/test_main.c", "-o", test_o],
+                   cwd=root, check=True)
+    command = cc + flags + ["-Isrc", "-Isrc/apu", test_o, "src/apu/apu_pacing.c", "src/apu/apu_ring.c",
+               "src/platform/win32_compat.c", "src/platform/recomp_log.c",
+               "src/platform/switches.c", "-Wl,--wrap=SleepConditionVariableCS",
+               "-lm", "-o", exe]
+    subprocess.run(command, cwd=root, check=True)
     raw = pathlib.Path(directory) / "sink.raw"
     for name, args, stalled in CASES:
         control = args == ["hold"]

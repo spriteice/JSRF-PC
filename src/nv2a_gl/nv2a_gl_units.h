@@ -102,9 +102,15 @@ double mono_now(void);
  * triangles -- lost its tail, and an inline batch more than 16384 words --
  * 2048 vertices of eight words -- lost the vertices after that. Room for a
  * million of either now; batch_size_note says how often a batch went past
- * the old limits (and, should one ever reach these, that it was cut). */
+ * the old limits (and, should one ever reach these, that it was cut).
+ * A build can set others with -D, as tests/index_runs does to build the
+ * renderer at the old limits too; the engine takes these. */
+#ifndef MAX_INDICES
 #define MAX_INDICES   (1u << 20)
+#endif
+#ifndef MAX_INLINE
 #define MAX_INLINE    (1u << 22)
+#endif
 #define NUM_ATTRS     16
 #define NUM_STAGES    4
 

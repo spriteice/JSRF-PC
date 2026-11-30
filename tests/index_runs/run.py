@@ -1,11 +1,5 @@
 """Runs of index words handed over whole, against the same words one at a time.
 
-Cut by text: not a piece but all of src/nv2a_gl/nv2a_gl.c and the units
-beside it, built twice: as they are, and with MAX_INDICES and MAX_INLINE
-(nv2a_gl_units.h) set to OLD_BATCH_MAX (nv2a_diag.c, below), each linked
-with their GL and the rest of the engine left unresolved. They don't link
-on their own.
-
 The walk: src/kernel/nv2a_pb_scan.c as it is, over random commands
 (test_walk.c), once with RECOMP_PB_SCAN, where it hands over each word on its
 own, and once without, where it hands over runs of index words whole: the
@@ -20,9 +14,11 @@ nv2a_gl_method do: every byte of it but the two batch buffers, and of those
 the part in use, as nothing reads past it (at the batch limits the state is
 over 20 MB, too much to copy whole for every run). It is built at the
 renderer's own batch limits (MAX_INDICES, MAX_INLINE), where a list is filled
-past 16384 to its end, and again with them put back to the renderer's
-OLD_BATCH_MAX, the 16384 they were before upstream's 9d21bd8, where the many
-runs at random fill a list now and then.
+past 16384 to its end, and again with them set at build time (-D, which
+nv2a_gl_units.h takes in place of its own) to the renderer's OLD_BATCH_MAX
+(nv2a_diag.c), the 16384 they were before upstream's 9d21bd8, where the many
+runs at random fill a list now and then. Both builds are of the files as
+they are.
 
 Linux, with the EGL and GL headers (libegl-dev, libgl-dev); requires GCC on
 PATH.
@@ -76,31 +72,26 @@ with tempfile.TemporaryDirectory(prefix="index-runs-") as directory:
                          f"{len(logs['whole'])} whole")
     print("index_runs walk: the same", len(logs["scan"]), "lines of log both ways")
 
-    # The renderer and its units copied beside the header with the old
-    # limits, which sizes the state they share: a unit takes the header
-    # from its own folder first.
+    # The old limits, which size the state the renderer and its units
+    # share, set for the whole build: the header's #ifndef rounds take them
+    # in place of its own.
     diag = (root / "src/nv2a_gl/nv2a_diag.c").read_text(encoding="utf-8")
     old = re.search(r"^#define OLD_BATCH_MAX\s+(\d+)u?\b", diag, flags=re.M)
     if not old:
         raise SystemExit("index_runs: nv2a_diag.c no longer defines OLD_BATCH_MAX")
     header = (root / "src/nv2a_gl/nv2a_gl_units.h").read_text(encoding="utf-8")
-    header, limits = re.subn(r"^#define (MAX_INDICES|MAX_INLINE)\b.*$", r"#define \g<1> " + old.group(1),
-                             header, flags=re.M)
-    if limits != 2:
-        raise SystemExit("index_runs: nv2a_gl_units.h no longer defines MAX_INDICES and MAX_INLINE")
-    (tmp / "old").mkdir()
-    (tmp / "old" / "nv2a_gl_units.h").write_text(header, encoding="utf-8")
-    for path in [root / "src/nv2a_gl/nv2a_gl.c", *units]:
-        (tmp / "old" / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
-    # The renderer's own limits (from src), then OLD_BATCH_MAX's.
-    for name, first, folder in (("the renderer's limits", [], root / "src/nv2a_gl"),
-                                ("OLD_BATCH_MAX", ["-I", str(tmp / "old")], tmp / "old")):
+    for limit in ("MAX_INDICES", "MAX_INLINE"):
+        if not re.search(rf"^#ifndef {limit}\n#define {limit}\b", header, flags=re.M):
+            raise SystemExit(f"index_runs: nv2a_gl_units.h no longer lets a build set {limit}")
+    limits = [f"-D{limit}={old.group(1)}u" for limit in ("MAX_INDICES", "MAX_INLINE")]
+    # The renderer's own limits, then OLD_BATCH_MAX's.
+    for name, first in (("the renderer's limits", []), ("OLD_BATCH_MAX", limits)):
         gl = str(tmp / "gl")
         subprocess.run(cc + ["-O2", "-std=gnu11", "-w", "-no-pie"] + first
                        + ["-I", str(root / "src"), "-I", str(root / "src/input"),
                           "-I", str(root / "src/nv2a_gl"),
                           "-I", str(root / "src/d3d"), str(here / "test_gl.c"),
-                          *(str(folder / p.name) for p in units),
+                          *(str(p) for p in units),
                           str(root / "src/platform/recomp_log.c"), "-o", gl,
                           str(root / "src/platform/switches.c"), "-pthread",
                           "-Wl,--unresolved-symbols=ignore-all", "-lm"], check=True)

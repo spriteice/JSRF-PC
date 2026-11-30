@@ -4,6 +4,17 @@
  * lifted code does it, through the device window, while the GPU thread walks
  * two 32 KB segments of NOPs with src/kernel/nv2a_pb_scan.c.
  *
+ * Linked: the GPU thread, its wake and the queue (src/kernel/nv2a_device.c),
+ * the device window's reads and writes (src/kernel/kernel_mmio.c, with
+ * templates/runtime/recomp_types.h's window), the walk, the NV2A's
+ * interrupts and the Win32 layer, started as the runtime starts them
+ * (xbox_Nv2aAckStart). This file is the rest: the guest's memory, the
+ * executor (a stand-in in which one command takes 30 ms), and the clock the
+ * GPU thread reads, wrapped by run.py's link (--wrap=GetTickCount) so that
+ * the test sets it: the thread reports the queue once ten seconds have
+ * passed since it last did, so the clock starts with the test, and the test
+ * moves it on at the end to have the report then, with all the run did.
+ *
  * Each NOP's parameter is its own address, so the executor's stand-in can
  * check DMA_GET against the command it is running. One of them takes 30 ms
  * -- a slow draw, or frame pacing at a flip -- and the game kicks again while
@@ -22,8 +33,73 @@
  * the ring. Every command in it, and those after the jump up to PUT, must
  * run.
  */
+#define _GNU_SOURCE
 #include <pthread.h>
+#include <sched.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+#include "xbox_memory_units.h"
+#include "recomp_types.h"
+
+/* The NV2A's registers the test uses, as D3D addresses them. */
+#define NV2A_USER_DMA_PUT  0x800040u
+#define NV2A_USER_DMA_GET  0x800044u
+#define NV2A_PFB_WBC       0x100410u
+#define NV2A_PFB_WBC_FLUSH 0x00010000u
+
+/* The guest's memory, which xbox_memory_layout.c keeps in the runtime. */
+void *g_memory_base;
+size_t g_memory_size;
+ptrdiff_t g_memory_offset;
+void *g_contig_memory;
+void *g_nv2a_memory;
+RECOMP_TLS uint32_t g_fs_base;
+
+/* What src/kernel/nv2a_intr.c needs, for interrupts no case raises. */
+ptrdiff_t g_xbox_mem_offset;
+uint32_t xbox_GetConnectedInterrupt(uint32_t vector);
+uint32_t xbox_GetConnectedInterrupt(uint32_t vector) { (void)vector; return 0; }
+int kernel_raise_interrupt(uint32_t vector);
+int kernel_raise_interrupt(uint32_t vector) { (void)vector; return -1; }
+
+void xbox_Nv2aAckStart(void);
+extern HANDLE g_nv2a_ack_thread;
+extern volatile LONG g_nv2a_ack_stop;
+extern int nv2a_device_trace;
+void xbox_nv2a_kick(void);
+void xbox_nv2a_hurry(int on);
+
+/* The GPU thread's clock: the Win32 layer's, from when the test started
+ * (g_clock_from), and moved on by g_clock_ahead_ms. In the runtime it is the
+ * time since the machine started, so the thread reports at its first turn;
+ * here that report would race the test's first flush, and the count after
+ * it would be 2 or 3 flushes by which came first. From the test's start, the
+ * thread reports only when the test moves its clock on. */
+static DWORD g_clock_from, g_clock_ahead_ms;
+DWORD __real_GetTickCount(void);
+DWORD __wrap_GetTickCount(void);
+DWORD __wrap_GetTickCount(void)
+{
+    return __real_GetTickCount() - __atomic_load_n(&g_clock_from, __ATOMIC_ACQUIRE)
+           + __atomic_load_n(&g_clock_ahead_ms, __ATOMIC_ACQUIRE);
+}
+/* The walk's report, which the GPU thread makes just before the queue's:
+ * noted, so the test knows the queue's report is under way. */
+static int g_reported;
+void __real_nv2a_pb_scan_report(void);
+void __wrap_nv2a_pb_scan_report(void);
+void __wrap_nv2a_pb_scan_report(void)
+{
+    __real_nv2a_pb_scan_report();
+    __atomic_store_n(&g_reported, 1, __ATOMIC_RELEASE);
+}
+
 
 #define SLOW_MS 30
 #define SEG1 0x00010000u
@@ -146,8 +222,6 @@ static int wait_get(uint32_t want)
     return 1;
 }
 
-static void *gpu_thread(void *p) { nv2a_ack_thread(p); return NULL; }
-
 /* A wrap with most of the ring behind it. The game kicks the first stretch,
  * and while the walk is held at the slow command in it, runs on to the
  * ring's end, jumps to its start and kicks again: the GPU thread's next PUT
@@ -219,11 +293,18 @@ static void wake_test(void)
            "wake-ups lost: %u\n", slept, spun, passed, lost);
 }
 
+/* The GPU thread stopped, as the runtime stops it. */
+static void stop_gpu(void)
+{
+    __atomic_store_n(&g_nv2a_ack_stop, 1, __ATOMIC_RELEASE);
+    WaitForSingleObject(g_nv2a_ack_thread, INFINITE);
+}
+
 int main(void)
 {
-    pthread_t gpu;
     double flush_idle, flush_busy;
     void *guest;
+    const char *queue = getenv("RECOMP_NV2A_QUEUE");
 
     printf("window: KickOff's flush %s, DMA_GET %s, the pushbuffer %s\n",
            RECOMP_IS_MMIO(0xFD100410u) ? "in" : "out",
@@ -236,17 +317,20 @@ int main(void)
     if (guest == MAP_FAILED) return 2;
     s_guest = guest;
     s_regs = s_guest + XBOX_NV2A_BASE;
+    g_memory_base = s_guest;
+    g_memory_size = (size_t)1 << 32;
+    g_memory_offset = (ptrdiff_t)(uintptr_t)s_guest;
     g_nv2a_memory = s_regs;
-    g_memory_offset = (uintptr_t)&s_tick_sink;
     nv2a_device_trace = 1;                    /* the executor is on */
     write_nops(SEG1, END);
-    pthread_create(&gpu, NULL, gpu_thread, s_regs);
+    __atomic_store_n(&g_clock_from, __real_GetTickCount(), __ATOMIC_RELEASE);
+    xbox_Nv2aAckStart();
+    if (!g_nv2a_ack_thread) return 2;
 
     if (getenv("QUEUE_TEST_WAKE") || getenv("QUEUE_TEST_RING")) {
         if (getenv("QUEUE_TEST_WAKE")) wake_test();
         else ring_test();
-        __atomic_store_n(&g_nv2a_ack_stop, 1, __ATOMIC_RELEASE);
-        pthread_join(gpu, NULL);
+        stop_gpu();
         return 0;
     }
 
@@ -264,9 +348,15 @@ int main(void)
            flush_busy < 5.0 ? "at once" : flush_busy >= SLOW_MS / 2 ? "after the walk" : "late");
     printf("commands run: %u; DMA_GET at the command each time: %s\n", LOAD(s_ran),
            !LOAD(s_get_not) ? "yes" : LOAD(s_get_at) ? "not always" : "never");
-    if (nv2a_queue_on()) nv2a_queue_report();
-
-    __atomic_store_n(&g_nv2a_ack_stop, 1, __ATOMIC_RELEASE);
-    pthread_join(gpu, NULL);
+    fflush(stdout);
+    if (!queue || strcmp(queue, "0")) {
+        /* The queue on: its report, with all the run did, as the GPU
+         * thread hasn't reported before. It reports once ten seconds have
+         * passed; with its clock moved on, at its next turn. */
+        __atomic_store_n(&g_reported, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_clock_ahead_ms, 20000u, __ATOMIC_RELEASE);
+        if (!wait_for(&g_reported, 1)) { printf("the GPU thread never reported\n"); return 1; }
+    }
+    stop_gpu();
     return 0;
 }
