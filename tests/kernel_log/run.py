@@ -4,7 +4,8 @@ A line at ERROR, WARN or INFO is written at most ten times in a second of the
 clock from the place in the code that logs it; the rest are held back and
 counted, and said: by the next line from that place, by the log's own thread
 every ten seconds (recomp_log_report_now does it at once here), and at the
-process's end. Builds the unit with test_main.c, src/platform/recomp_log.c and
+process's end. Builds test_main.c, which has the unit built in so that it can
+set the unit's clock, with src/platform/recomp_log.c and
 src/platform/switches.c, and runs each case as its own process in a folder of
 its own, whose xbox_kernel.log this reads afterwards:
 
@@ -16,6 +17,13 @@ its own, whose xbox_kernel.log this reads afterwards:
 - levels: with XBOX_LOG_LEVEL 3, 100 DEBUG lines from one place all written,
   and 100 INFO lines from another limited.
 - exit: 100 lines from one place, and the process's end says the rest.
+- late: 100 lines from one place, every other one's clock a second behind
+  (a thread that read the clock just before it turned, and logs after
+  another thread's line in the next second): 10 written, as the second never
+  goes back; then one in the second after, led by the 90 held. Before the
+  fix, each late line took the second back and its count started again, so
+  all 100 were written; the threads case showed it only now and then, under
+  the thread sanitizer (GitHub's run 176).
 
 Why: in two of b3's Ally X plays a guest loop logged about 8,900 lines from
 one place in under a second, more than a thread's log ring holds, and 6,134
@@ -92,8 +100,7 @@ def count(messages, pattern, fmt):
 with tempfile.TemporaryDirectory(prefix="kernel_log-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
-    sources = ["tests/kernel_log/test_main.c", "src/kernel/kernel_init.c", "src/platform/recomp_log.c",
-               "src/platform/switches.c"]
+    sources = ["tests/kernel_log/test_main.c", "src/platform/recomp_log.c", "src/platform/switches.c"]
     if os.name != "nt":
         sources.append("src/platform/win32_compat.c")
     # -Wno-comment: kernel.h has a "/*" inside a comment, which is upstream's.
@@ -140,6 +147,15 @@ with tempfile.TemporaryDirectory(prefix="kernel_log-") as directory:
     written, held = count(messages, r"at the end \d+", "at the end %d")
     check("exit: the process's end says what was held", written + held == 100 and held > 0
           and SAID.fullmatch(messages[-1] if messages else ""), f"{written} written, {held} said held")
+
+    # late
+    messages, seconds = run(exe, work, "late")
+    late = [m for m in messages if re.fullmatch(r"late \d+", m)]
+    check("late: a line late for its second counts in the next one, so 10 of 100 written",
+          late[:-1] == [f"late {i}" for i in range(10)], f"{len(late)} written: {late[:12]}")
+    check("late: the second after writes its line, led by the 90 held",
+          messages[-2:] == ["90 more like the next held back, at most 10 a second", "late 100"],
+          repr(messages[-2:]))
 
 if failures:
     sys.exit(f"kernel_log: {len(failures)} failed: {', '.join(failures)}")

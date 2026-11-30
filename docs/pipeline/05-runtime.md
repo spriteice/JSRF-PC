@@ -330,7 +330,9 @@ after some were held back led by a line saying how many.
 The kernel's log limits every place in the code that writes to it, without
 being asked: an ERROR, WARN or INFO line from one place (its format string)
 is written at most ten times in a second of the clock, and the rest are held
-back and counted. The place's next line is led by one saying how many were
+back and counted. A line from a thread that read the clock just before its
+second turned, and comes after another thread's line in the next second,
+counts in that next second: a place's second never goes back. The place's next line is led by one saying how many were
 held; every ten seconds, just before its `[LOG]` line, the logger asks for
 what a place that has gone quiet held (`recomp_log_on_report()`), and the
 process's end says the rest. A guest loop around a call that fails can log

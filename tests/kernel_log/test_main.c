@@ -11,15 +11,29 @@
  *                  100 INFO lines, limited
  *   test exit      100 lines from one place, and the process's end says
  *                  what was held
+ *   test late      100 lines from one place, each one's clock a second behind
+ *                  the one before's, then one in the second after: a line
+ *                  late for its second counts in the next one, which never
+ *                  goes back
  *
  * stdout says what run.py can't read from the log: the seconds of the clock
  * each flood spanned.
+ *
+ * kernel_init.c is built in here, so that its clock is this file's: the
+ * real one, or in the case late one the case sets.
  */
 #include "kernel.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "platform/recomp_log.h"
+#include "platform/switches.h"
+
+static ULONGLONG set_ms;               /* the case late's clock, or 0: the real one */
+static ULONGLONG test_clock(void) { return set_ms ? set_ms : GetTickCount64(); }
+#define GetTickCount64 test_clock
+#include "kernel_init.c"
+#undef GetTickCount64
 
 /* What xbox_kernel_init's first lines name. */
 XBOX_KRNL_VERSION xbox_KrnlVersion = { 1, 0, 5849, 0 };
@@ -102,6 +116,24 @@ static int exit_case(void)
     return 0;                          /* the held ones are said by the exit handler */
 }
 
+/* A thread that reads the clock just before its second turns, and logs after
+ * another thread's line in the next second, is late: its line counts in that
+ * next second. Here every other line is late, for the same two seconds. */
+static int late(void)
+{
+    int i;
+    for (i = 0; i < 100; i++) {
+        set_ms = i % 2 ? 5000500 : 5001500;
+        xbox_log(XBOX_LOG_WARN, XBOX_LOG_SYNC, "late %d", i);
+    }
+    set_ms = 5002500;                  /* the second after: written, and says the 90 */
+    xbox_log(XBOX_LOG_WARN, XBOX_LOG_SYNC, "late %d", 100);
+    set_ms = 0;
+    recomp_log_sync();
+    printf("seconds 2\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *c = argc > 1 ? argv[1] : "";
@@ -112,6 +144,7 @@ int main(int argc, char **argv)
     if (!strcmp(c, "threads")) return threads();
     if (!strcmp(c, "levels")) return levels();
     if (!strcmp(c, "exit")) return exit_case();
+    if (!strcmp(c, "late")) return late();
     fprintf(stderr, "usage: see the comment at the top of test_main.c\n");
     return 2;
 }

@@ -66,10 +66,13 @@ struct xbox_log_place {
     const char *fmt;               /* the place, or NULL while this entry is free */
     const char *subsystem;         /* its first line's, for the line saying what it held */
     int level;
-    long long second;              /* the second of the clock 'lines' counts */
-    unsigned lines;                /* lines from it in that second, written or held */
+    unsigned long long window;     /* the second of the clock it counts, above
+                                    * XBOX_LOG_COUNT_BITS, and the lines written in it
+                                    * below: one word, changed whole */
     unsigned held;                 /* held back since it last said so */
 };
+#define XBOX_LOG_COUNT_BITS 8      /* holds XBOX_LOG_PER_SECOND */
+_Static_assert(XBOX_LOG_PER_SECOND < (1 << XBOX_LOG_COUNT_BITS), "the count fits below the second");
 static struct xbox_log_place g_places[XBOX_LOG_PLACES];
 
 static struct xbox_log_place *xbox_log_place_of(const char *fmt, int level, const char *subsystem)
@@ -91,18 +94,33 @@ static struct xbox_log_place *xbox_log_place_of(const char *fmt, int level, cons
     return NULL;
 }
 
-/* -1 when this line is held back; else how many were held before it. */
+/* -1 when this line is held back; else how many were held before it.
+ *
+ * The second and its count are one word, changed by a compare-exchange, so a
+ * line is written only when the count it saw is still the place's: a line
+ * from another thread can't land between the second's turn and its count's
+ * start again. And the second only goes forward: a thread that read the
+ * clock just before it turned, and gets here after another thread has begun
+ * the next second, counts its line in that next second. Before (b3 row 11's
+ * follow-up, f1ca0b6), such a thread moved the second back and started its
+ * count again, and the next thread moved it forward and started it again,
+ * so a second could write more than ten: GitHub's run 176 caught it under
+ * the thread sanitizer, 22 lines in 2 seconds. */
 static long long xbox_log_place_due(struct xbox_log_place *p)
 {
-    long long second = (long long)(GetTickCount64() / 1000u);
-    long long was = __atomic_load_n(&p->second, __ATOMIC_RELAXED);
-    if (was != second && __atomic_compare_exchange_n(&p->second, &was, second, 0,
-                                                     __ATOMIC_RELAXED, __ATOMIC_RELAXED))
-        __atomic_store_n(&p->lines, 0, __ATOMIC_RELAXED);
-    if (__atomic_add_fetch(&p->lines, 1, __ATOMIC_RELAXED) > XBOX_LOG_PER_SECOND) {
-        __atomic_add_fetch(&p->held, 1, __ATOMIC_RELAXED);
-        return -1;
-    }
+    const unsigned long long one = 1, count = (one << XBOX_LOG_COUNT_BITS) - 1;
+    unsigned long long second = GetTickCount64() / 1000u;
+    unsigned long long was = __atomic_load_n(&p->window, __ATOMIC_RELAXED), now;
+    do {
+        if ((was >> XBOX_LOG_COUNT_BITS) < second)
+            now = (second << XBOX_LOG_COUNT_BITS) | 1;      /* a new second, and its first line */
+        else if ((was & count) < XBOX_LOG_PER_SECOND)
+            now = was + 1;                                  /* one more in the place's second */
+        else {
+            __atomic_add_fetch(&p->held, 1, __ATOMIC_RELAXED);
+            return -1;
+        }
+    } while (!__atomic_compare_exchange_n(&p->window, &was, now, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
     return __atomic_exchange_n(&p->held, 0, __ATOMIC_RELAXED);
 }
 
