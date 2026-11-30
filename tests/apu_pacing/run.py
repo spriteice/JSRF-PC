@@ -21,8 +21,15 @@ second after it (test_main.c says how one is told from the pacing): known
 bug 22 was a container stalling for 44 to 90 ms, about one run in six, and
 the test failing on that one gap. So each case runs twice: as it is, and
 with the whole test stopped for STALL_S twice (SIGSTOP, as a container
-stops it), which must be set aside and leave the same pacing. POSIX only
-(the fake sink is pthreads'); requires GCC on PATH.
+stops it), which must be set aside and leave the same pacing. A case may
+set aside MACHINE_STALLS more than it was stopped for, and no more: lost
+time that this thread didn't ask for is the machine's only now and then.
+A sixth case must fail: with the argument "hold", another thread takes the
+APU's lock for 30 ms once a second, as a game thread's long register write
+would, and that block inside the pacing must not pass as the machine's.
+For each gap set aside, the test prints the time throttle waited beside
+the time it asked for. POSIX only (the fake sink is pthreads'); requires
+GCC on PATH.
 CC, when set, is the compiler instead of gcc.
 """
 import os
@@ -85,20 +92,24 @@ static int64_t qemu_clock_get_us(int type)
     return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
 /* What the test notes of throttle's waits, to tell a stall of the machine
- * from the pacing (test_main.c): how long it has asked to wait, in all, and
- * the longest the device had gone without a pull when a wait ended. */
-static int64_t g_asked_us;
+ * from the pacing (test_main.c): how long it has asked to wait, in all, how
+ * long it waited, the lock taken back included, and the longest the device
+ * had gone without a pull when a wait ended. */
+static int64_t g_asked_us, g_waited_us;
 static int g_pull_overdue_ms;
 int xa2_ms_since_pull(void);
 static void qemu_cond_timedwait(QemuCond *c, QemuMutex *m, int ms)
 {
-    struct timespec ts;
+    struct timespec ts, from, to;
     int since;
     clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_nsec += (long)ms * 1000000L;
     while (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
+    clock_gettime(CLOCK_MONOTONIC, &from);
     pthread_cond_timedwait(c, m, &ts);
+    clock_gettime(CLOCK_MONOTONIC, &to);
     g_asked_us += (int64_t)ms * 1000;
+    g_waited_us += (int64_t)(to.tv_sec - from.tv_sec) * 1000000 + (to.tv_nsec - from.tv_nsec) / 1000;
     since = xa2_ms_since_pull();
     if (since > g_pull_overdue_ms) g_pull_overdue_ms = since;
 }
@@ -120,6 +131,7 @@ sanitizer = os.environ.get("TEST_SANITIZER")
 STALL_S = 0.07          # how long the test is stopped: bug 22's were 44 to 90 ms
 STALL_AT = (1.0, 2.0)   # seconds into its three, after the half second it warms up in
 MEASURED_S = 1.25       # at least this much of the 2.5 s left to measure
+MACHINE_STALLS = 1      # set aside in a run at most, besides STALL_AT's: bug 22's had one
 
 
 def run_case(exe, args, env, stalled):
@@ -143,19 +155,49 @@ def run_case(exe, args, env, stalled):
     return process.returncode, text
 
 
+def faults(args, stalled, stalls, measured, rate, wait, p99, under):
+    """Why the case fails the pacing's checks, if it does: one line each."""
+    found = []
+    if stalled and stalls < len(STALL_AT):
+        found.append(f"stopped {len(STALL_AT)} times for {STALL_S * 1000:.0f} ms, "
+                     f"and {stalls} set aside")
+    allowed = MACHINE_STALLS + (len(STALL_AT) if stalled else 0)
+    if stalls > allowed:
+        found.append(f"{stalls} stalls set aside, more than {allowed}: lost time that "
+                     f"many times is the pacing's, not the machine's")
+    if measured < MEASURED_S:
+        found.append(f"the machine stalled {stalls} times, and only {measured} s of the "
+                     f"pacing could be measured")
+    # 48 kHz in frames of 32 samples
+    if abs(rate - 1500) > 30:
+        found.append(f"{rate:.0f} frames a second, not 1500")
+    # the waits are whole milliseconds: a frame or two at each
+    if wait > 1.0 or p99 > 2.5:
+        found.append(f"frames too far apart ({wait:.2f} ms to the next on average, "
+                     f"99% of gaps under {p99:.2f} ms)")
+    if args != ["wall"] and under:
+        found.append(f"the device ran dry {under} times")
+    return found
+
+
+CASES = (("ring", [], False), ("wall clock", ["wall"], False),
+         ("ring, muted", ["mute"], False),
+         ("ring, the machine stalled", [], True),
+         ("wall clock, the machine stalled", ["wall"], True),
+         # must fail: another thread holds the APU's lock inside the pacing
+         ("ring, the lock held", ["hold"], False))
+
 with tempfile.TemporaryDirectory(prefix="apu_pacing-") as directory:
     exe = str(pathlib.Path(directory) / "test")
     command = cc + ["-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", "-Isrc",
                "-x", "c", "-", "src/platform/recomp_log.c", "src/platform/switches.c", "-o", exe]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)
     raw = pathlib.Path(directory) / "sink.raw"
-    for name, args, stalled in (("ring", [], False), ("wall clock", ["wall"], False),
-                                ("ring, muted", ["mute"], False),
-                                ("ring, the machine stalled", [], True),
-                                ("wall clock, the machine stalled", ["wall"], True)):
+    for name, args, stalled in CASES:
+        control = args == ["hold"]
         env = {k: v for k, v in os.environ.items()
                if k not in ("RECOMP_APU_RING_MS", "RECOMP_APU_SINK_RAW", "RECOMP_APU_STATS")}
-        if args != ["wall"] and not stalled:
+        if args in ([], ["mute"]) and not stalled:
             env["RECOMP_APU_SINK_RAW"] = str(raw)    # what the device was given
         code, text = run_case(exe, args, env, stalled)
         if code != 0:
@@ -175,20 +217,13 @@ with tempfile.TemporaryDirectory(prefix="apu_pacing-") as directory:
         print(f"apu_pacing {name}:", "; ".join(text.splitlines()))
         if sanitizer:
             continue
-        if stalled and int(stalls) < len(STALL_AT):
-            raise SystemExit(f"apu_pacing {name}: stopped {len(STALL_AT)} times for "
-                             f"{STALL_S * 1000:.0f} ms, and {stalls} set aside")
-        if float(measured) < MEASURED_S:
-            raise SystemExit(f"apu_pacing {name}: the machine stalled {stalls} times, and only "
-                             f"{measured} s of the pacing could be measured")
-        # 48 kHz in frames of 32 samples
-        if abs(rate - 1500) > 30:
-            raise SystemExit(f"apu_pacing {name}: {rate:.0f} frames a second, not 1500")
-        # the waits are whole milliseconds: a frame or two at each
-        if wait > 1.0 or p99 > 2.5:
-            raise SystemExit(f"apu_pacing {name}: frames too far apart "
-                             f"({wait:.2f} ms to the next on average, 99% of gaps under {p99:.2f} ms)")
-        if args != ["wall"] and under:
-            raise SystemExit(f"apu_pacing {name}: the device ran dry {under} times")
-print("apu_pacing: all five cases ran; timings not checked under the sanitizer" if sanitizer
-      else "apu_pacing: all five cases pass")
+        found = faults(args, stalled, int(stalls), float(measured), rate, wait, p99, under)
+        if control and not found:
+            raise SystemExit(f"apu_pacing {name}: passed, so a lock held inside the pacing "
+                             f"would be set aside as the machine's")
+        if control:
+            print(f"apu_pacing {name}: failed, as it must:", "; ".join(found))
+        elif found:
+            raise SystemExit(f"apu_pacing {name}: " + "; ".join(found))
+print("apu_pacing: all six cases ran; timings not checked under the sanitizer" if sanitizer
+      else "apu_pacing: all six cases pass")
