@@ -1,8 +1,9 @@
 """Runs of index words handed over whole, against the same words one at a time.
 
-Cut by text: not a piece but all of src/nv2a_gl/nv2a_gl.c, with
-MAX_INDICES and MAX_INLINE set to OLD_BATCH_MAX (below), linked with its GL
-and the rest of the engine left unresolved. It doesn't link on its own.
+Cut by text: not a piece but all of src/nv2a_gl/nv2a_gl.c, built twice:
+as it is, and with MAX_INDICES and MAX_INLINE set to OLD_BATCH_MAX (below),
+each linked with its GL and the rest of the engine left unresolved. It
+doesn't link on its own.
 
 The walk: src/kernel/nv2a_pb_scan.c as it is, over random commands
 (test_walk.c), once with RECOMP_PB_SCAN, where it hands over each word on its
@@ -13,11 +14,14 @@ The renderer: src/nv2a_gl/nv2a_gl.c whole (test_gl.c includes it), with no
 surface, so it never starts and no GL call is made. Its GL and the rest of
 the engine are left out and their names left unresolved: anything that
 reached one would crash, and the test would fail. A run through
-nv2a_gl_indices must leave every byte of its state as the same words through
-nv2a_gl_method do. Its batch limits (MAX_INDICES, MAX_INLINE) are put back
-to the renderer's OLD_BATCH_MAX, the 16384 they were before upstream's
-9d21bd8, here only: a list then fills in a few runs, and the state is small
-enough to copy whole for every run (at the real limits it is over 20 MB).
+nv2a_gl_indices must leave its state as the same words through
+nv2a_gl_method do: every byte of it but the two batch buffers, and of those
+the part in use, as nothing reads past it (at the batch limits the state is
+over 20 MB, too much to copy whole for every run). It is built at the
+renderer's own batch limits (MAX_INDICES, MAX_INLINE), where a list is filled
+past 16384 to its end, and again with them put back to the renderer's
+OLD_BATCH_MAX, the 16384 they were before upstream's 9d21bd8, where the many
+runs at random fill a list now and then.
 
 Linux, with the EGL and GL headers (libegl-dev, libgl-dev); requires GCC on
 PATH.
@@ -75,15 +79,20 @@ with tempfile.TemporaryDirectory(prefix="index-runs-") as directory:
                              source, flags=re.M)
     if limits != 2:
         raise SystemExit("index_runs: nv2a_gl.c no longer defines MAX_INDICES and MAX_INLINE")
-    (tmp / "nv2a_gl.c").write_text(source, encoding="utf-8")
-    gl = str(tmp / "gl")
-    subprocess.run(cc + ["-O2", "-std=gnu11", "-w", "-no-pie", "-I", str(tmp), "-I", str(root / "src"), "-I", str(root / "src/input"),
-                    "-I", str(root / "src/nv2a_gl"),
-                    "-I", str(root / "src/d3d"), str(here / "test_gl.c"), str(root / "src/platform/recomp_log.c"), "-o", gl,
-                    str(root / "src/platform/switches.c"), "-pthread",
-                    "-Wl,--unresolved-symbols=ignore-all", "-lm"], check=True)
-    run = subprocess.run([gl], capture_output=True, text=True, timeout=120)
-    print(run.stdout.strip())
-    if run.returncode != 0:
-        raise SystemExit(f"index_runs renderer: exit {run.returncode}\n{run.stderr}")
+    (tmp / "old").mkdir()
+    (tmp / "old" / "nv2a_gl.c").write_text(source, encoding="utf-8")
+    # The renderer's own limits (nv2a_gl.c from src), then OLD_BATCH_MAX's.
+    for name, first in (("the renderer's limits", []), ("OLD_BATCH_MAX", ["-I", str(tmp / "old")])):
+        gl = str(tmp / "gl")
+        subprocess.run(cc + ["-O2", "-std=gnu11", "-w", "-no-pie"] + first
+                       + ["-I", str(root / "src"), "-I", str(root / "src/input"),
+                          "-I", str(root / "src/nv2a_gl"),
+                          "-I", str(root / "src/d3d"), str(here / "test_gl.c"),
+                          str(root / "src/platform/recomp_log.c"), "-o", gl,
+                          str(root / "src/platform/switches.c"), "-pthread",
+                          "-Wl,--unresolved-symbols=ignore-all", "-lm"], check=True)
+        run = subprocess.run([gl], capture_output=True, text=True, timeout=120)
+        print(f"index_runs renderer, {name}:", run.stdout.strip())
+        if run.returncode != 0:
+            raise SystemExit(f"index_runs renderer, {name}: exit {run.returncode}\n{run.stderr}")
 print("index_runs: all cases pass")

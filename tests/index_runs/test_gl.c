@@ -2,12 +2,16 @@
  *
  * src/nv2a_gl/nv2a_gl.c whole, with no surface, so the renderer never starts
  * and every draw returns at once. A run of index words through
- * nv2a_gl_indices must leave the renderer's state (S, every byte of it) as
- * the same words one at a time through nv2a_gl_method leave it, from
- * whatever state the run starts in:
+ * nv2a_gl_indices must leave the renderer's state as the same words one at a
+ * time through nv2a_gl_method leave it, from whatever state the run starts
+ * in: every byte of S but its two batch buffers, and of those, the part in
+ * use (idx up to idx_count, inline_buf up to inline_count), as nothing reads
+ * past it. So it is the same at any batch limits: run.py builds it at the
+ * renderer's own and at the 16384 they were before upstream's 9d21bd8.
  * - ARRAY_ELEMENT16 and 32, inside Begin/End and outside it;
  * - runs of 1 to 2047 words, with the list empty, part full, at an odd
- *   count, and full, so the words past its end are dropped alike;
+ *   count, and full, so the words past its end are dropped alike (filled
+ *   word by word to the limit, past 16384 at the renderer's own);
  * - after a constant or a vertex array moved, where the run's first word
  *   draws what the list holds first (split_batch_if_state_moved);
  * - with the renderer off, or failed;
@@ -22,7 +26,21 @@
 #define TIMED_WORDS 120         /* about 99th Street's index words a draw */
 #define PRIM_LIST   8           /* a primitive split_batch_if_state_moved splits */
 
-static uint8_t s_before[sizeof S], s_one_by_one[sizeof S];
+/* S kept as the test compares it: every byte but the batch buffers, and the
+ * buffers up to their counts. */
+#define IDX_AT  offsetof(__typeof__(S), idx)
+#define IDX_END (IDX_AT + sizeof S.idx)
+#define INL_AT  offsetof(__typeof__(S), inline_buf)
+#define INL_END (INL_AT + sizeof S.inline_buf)
+_Static_assert(IDX_END <= INL_AT, "S: idx before inline_buf, apart");
+
+typedef struct {
+    uint8_t rest[sizeof S - sizeof S.idx - sizeof S.inline_buf];
+    uint32_t idx_count, inline_count;
+    uint32_t idx[MAX_INDICES], inline_buf[MAX_INLINE];
+} Kept;
+
+static Kept s_before, s_one_by_one;
 static uint32_t s_words[RUN_MAX];
 static unsigned long s_runs, s_fails, s_split_runs, s_full_runs;
 static uint32_t s_seed = 12345u;
@@ -31,6 +49,45 @@ static uint32_t rnd(void)
 {
     s_seed = s_seed * 1103515245u + 12345u;
     return s_seed >> 8;
+}
+
+static void keep(Kept *k)
+{
+    const uint8_t *s = (const uint8_t *)&S;
+    memcpy(k->rest, s, IDX_AT);
+    memcpy(k->rest + IDX_AT, s + IDX_END, INL_AT - IDX_END);
+    memcpy(k->rest + IDX_AT + (INL_AT - IDX_END), s + INL_END, sizeof S - INL_END);
+    k->idx_count = S.idx_count;
+    k->inline_count = S.inline_count;
+    memcpy(k->idx, S.idx, k->idx_count * sizeof S.idx[0]);
+    memcpy(k->inline_buf, S.inline_buf, k->inline_count * sizeof S.inline_buf[0]);
+}
+
+/* S as kept in k. Past the kept counts, the buffers hold what was written
+ * since; up to `after`'s counts, that is spoilt, so that a word the next run
+ * leaves out can't be found there by chance. */
+static void put_back(const Kept *k, const Kept *after)
+{
+    uint8_t *s = (uint8_t *)&S;
+    uint32_t i;
+    memcpy(s, k->rest, IDX_AT);
+    memcpy(s + IDX_END, k->rest + IDX_AT, INL_AT - IDX_END);
+    memcpy(s + INL_END, k->rest + IDX_AT + (INL_AT - IDX_END), sizeof S - INL_END);
+    memcpy(S.idx, k->idx, k->idx_count * sizeof S.idx[0]);
+    memcpy(S.inline_buf, k->inline_buf, k->inline_count * sizeof S.inline_buf[0]);
+    for (i = k->idx_count; i < after->idx_count; i++) S.idx[i] = ~after->idx[i];
+    for (i = k->inline_count; i < after->inline_count; i++) S.inline_buf[i] = ~after->inline_buf[i];
+}
+
+/* Is S as kept in k? */
+static int same(const Kept *k)
+{
+    const uint8_t *s = (const uint8_t *)&S;
+    return !memcmp(k->rest, s, IDX_AT)
+        && !memcmp(k->rest + IDX_AT, s + IDX_END, INL_AT - IDX_END)
+        && !memcmp(k->rest + IDX_AT + (INL_AT - IDX_END), s + INL_END, sizeof S - INL_END)
+        && !memcmp(k->idx, S.idx, k->idx_count * sizeof S.idx[0])
+        && !memcmp(k->inline_buf, S.inline_buf, k->inline_count * sizeof S.inline_buf[0]);
 }
 
 /* The run both ways from the same state: what the words one at a time
@@ -42,22 +99,22 @@ static void run(uint32_t method, uint32_t n, const char *what)
     uint32_t i, had = S.idx_count, after;
     int failed = g_failed, failed_after;
 
-    memcpy(s_before, &S, sizeof S);
+    keep(&s_before);
     for (i = 0; i < n; i++)
         nv2a_gl_method(method, s_words[i]);
-    memcpy(s_one_by_one, &S, sizeof S);
+    keep(&s_one_by_one);
     after = S.idx_count;
     failed_after = g_failed;
     counted = g_prof.pbk_words[PBK_INDEX] - words;
     if (S.midbatch_splits != splits) s_split_runs++;
     if (S.idx_count + (method == M_ARRAY_ELEMENT16 ? 2 : 1) > MAX_INDICES) s_full_runs++;
 
-    memcpy(&S, s_before, sizeof S);
+    put_back(&s_before, &s_one_by_one);
     g_failed = failed;
     g_prof.pbk_words[PBK_INDEX] = words;
     nv2a_gl_indices(method, s_words, n);
     s_runs++;
-    if (memcmp(&S, s_one_by_one, sizeof S) || g_failed != failed_after
+    if (!same(&s_one_by_one) || g_failed != failed_after
         || g_prof.pbk_words[PBK_INDEX] - words != counted) {
         if (s_fails++ < 10)
             printf("FAIL %s: %04X x%u from %u indices: one at a time %u, whole %u%s%s\n",
@@ -97,11 +154,16 @@ int main(void)
     run(M_ARRAY_ELEMENT32, 100, "renderer failed");
     g_failed = 0;
 
-    /* Full: an odd count, then 16-bit runs past the end, then 32-bit ones. */
+    /* Full: an odd count, then 16-bit runs to the end and two past it, then
+     * 32-bit ones. */
     nv2a_gl_method(M_SET_BEGIN_END, PRIM_LIST);
     fill(1);
     run(M_ARRAY_ELEMENT32, 1, "one 32-bit index");
-    for (i = 0; i < 6; i++) { fill(RUN_MAX); run(M_ARRAY_ELEMENT16, RUN_MAX, "16-bit, filling"); }
+    while (S.idx_count + 2 <= MAX_INDICES) {
+        fill(RUN_MAX);
+        run(M_ARRAY_ELEMENT16, RUN_MAX, "16-bit, filling");
+    }
+    for (i = 0; i < 2; i++) { fill(RUN_MAX); run(M_ARRAY_ELEMENT16, RUN_MAX, "16-bit, past the end"); }
     fill(RUN_MAX);
     run(M_ARRAY_ELEMENT32, RUN_MAX, "32-bit, full");
     nv2a_gl_method(M_SET_BEGIN_END, 0);
@@ -151,8 +213,9 @@ int main(void)
         }
     }
     g_prof_on = 0;
-    printf("%lu runs the same both ways, %lu of them after something moved, %lu past a "
-           "full list\n", s_runs - s_fails, s_split_runs, s_full_runs);
+    printf("at the limits of %u indices and %u inline words: %lu runs the same both ways, "
+           "%lu of them after something moved, %lu past a full list\n", MAX_INDICES, MAX_INLINE,
+           s_runs - s_fails, s_split_runs, s_full_runs);
     if (s_fails) { printf("index_runs renderer: %lu run(s) FAIL\n", s_fails); return 1; }
     if (!s_split_runs || !s_full_runs) { printf("FAIL: a case was never reached\n"); return 1; }
 
