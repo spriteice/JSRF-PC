@@ -4,7 +4,8 @@ The x87 reduces FSIN/FCOS/FSINCOS/FPTAN operands with a 66-bit pi, so above
 pi/4 it returns f(x * pi / pi66), not libm's f(x). The lifts keep
 recomp_fp_trig_in_range as the gate (C2 and an untouched st0 for
 |x| >= 2^63) and call the recomp_x87_* value helpers inside it;
-tests/x87_trig checks the helpers' values against an mpmath model. Here:
+tests/x87_trig checks the helpers' values against its model.py, the x87's
+reduction in exact arithmetic, on any host. Here:
 the emitted calls, and a compiled run of the lifted CRT idiom
 `fsin; fnstsw ax; sahf; jp reduce` plus fsincos/fptan stack depth.
 """

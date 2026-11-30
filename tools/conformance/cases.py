@@ -77,8 +77,9 @@ _FP_TRIG = [
 # The oracle is the host CPU, and only Intel's x87 reduces with the P3's
 # 66-bit pi. AMD reduces more exactly, so for pi/4 < |x| < 2^63 an AMD host
 # disagrees with the (correct, P3) lift by up to ~1e-6. Those rows have no
-# oracle there and are dropped; the range edges, inf and NaN still run.
-# tests/x87_trig checks the reduction against model.py on any host.
+# oracle there and are dropped, and the run says how many (each case's
+# inputs carry the count, `dropped`); the range edges, inf and NaN still run.
+# tests/x87_trig checks the helpers' values against its model.py on any host.
 def _host_x87_is_amd():
     import platform
     s = platform.processor()
@@ -90,11 +91,21 @@ def _host_x87_is_amd():
     return "AuthenticAMD" in s or "HygonGenuine" in s
 
 
+class _Rows(list):
+    """A case's inputs, and how many this host dropped."""
+    dropped = 0
+
+
 def _trig(rows):
-    if not _host_x87_is_amd():
-        return rows
-    return [r for r in rows
-            if not (3.141592653589793 / 4 < abs(r[0]) < 2.0**63)]
+    kept = _Rows(rows if not _host_x87_is_amd() else
+                 [r for r in rows if not (3.141592653589793 / 4 < abs(r[0]) < 2.0**63)])
+    kept.dropped = len(rows) - len(kept)
+    return kept
+
+
+def trig_dropped(cases):
+    """How many vectors of these cases this host dropped (_trig)."""
+    return sum(getattr(c["inputs"], "dropped", 0) for c in cases)
 
 
 # Only for the cases that mask fnstsw down to the condition codes. The

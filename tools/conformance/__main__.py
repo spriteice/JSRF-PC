@@ -35,7 +35,7 @@ import subprocess
 import sys
 import tempfile
 
-from .cases import CASES
+from .cases import CASES, trig_dropped
 from .harness import (MARK, _MARK_BYTES, harness_source, native_source)
 from . import corpus_run, xbe_run
 from .corpus import CORPUS
@@ -430,6 +430,11 @@ def main_with_args(argv, allow_container=True):
 
         run = dk.run("./harness")
     print(run.stdout.strip())
+    dropped = trig_dropped(cases)
+    if dropped:
+        print(f"This host's x87 is AMD's: {dropped} fsin, fcos, fptan and fsincos vectors "
+              f"with pi/4 < |x| < 2^63 dropped, as it doesn't reduce as the Pentium III "
+              f"does (tests/x87_trig checks those values on any host)")
     if run.returncode < 0 or run.returncode > 1:
         # A snippet faulted on the native side (idiv overflow, a bad memory
         # operand). Say so -- otherwise the run looks like a silent pass.
