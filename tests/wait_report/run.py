@@ -14,7 +14,7 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-sources = ["tests/wait_report/test_main.c", "src/kernel/kernel_sync.c"]
+sources = ["tests/wait_report/test_main.c", "src/platform/recomp_log.c", "src/kernel/kernel_sync.c"]
 if os.name == "nt":
     flags = []
 else:

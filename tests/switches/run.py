@@ -123,7 +123,8 @@ print(f"switches: {len(table)} in the table, {reads} reads in the engine")
 with tempfile.TemporaryDirectory(prefix="switches-") as directory:
     exe = str(pathlib.Path(directory) / "switches.exe")
     subprocess.run(cc + ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread", "-Isrc",
-                         "tests/switches/test_main.c", "src/platform/switches.c", "-lm", "-o", exe],
+                         "tests/switches/test_main.c", "src/platform/switches.c",
+                         "src/platform/recomp_log.c", "-lm", "-o", exe],
                    cwd=root, check=True)
     env = {k: v for k, v in os.environ.items()
            if k not in ("RECOMP_ACK_SLEEP_US", "RECOMP_APU_XTLK_GAIN", "JSRF_BLEND_LOG")}

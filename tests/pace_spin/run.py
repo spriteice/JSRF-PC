@@ -46,7 +46,7 @@ static double mono_now(void)
 with tempfile.TemporaryDirectory(prefix="pace_spin-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
     command = cc + ["-std=c11", "-Wall", "-Wextra", "-pthread", "-Isrc", "-x", "c", "-",
-                    "src/platform/switches.c", "-o", exe]
+                    "src/platform/switches.c", "src/platform/recomp_log.c", "-o", exe]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)
     for fixed in (None, "1200"):
         env = dict(os.environ)

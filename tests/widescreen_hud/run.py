@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(prefix="widescreen_hud-") as directory:
     exe = str(pathlib.Path(directory) / "widescreen_hud.exe")
     subprocess.run(cc + ["-std=gnu11", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Werror",
                          "-Iport", "-Isrc", "-Isrc/nv2a_gl", "tests/widescreen_hud/test_main.c",
-                         "port/widescreen_hud.c", "src/nv2a_gl/nv2a_wide.c",
+                         "src/platform/recomp_log.c", "port/widescreen_hud.c", "src/nv2a_gl/nv2a_wide.c",
                          "src/nv2a_gl/nv2a_scale.c", "-lm", "-o", exe],
                    cwd=root, check=True)
     try:

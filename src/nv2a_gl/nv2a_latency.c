@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "platform/recomp_log.h"
 
 enum { LAT_WAITING, LAT_PASSED, LAT_HANDED, LAT_DONE };
 
@@ -21,8 +22,7 @@ static void say(Nv2aLat *L, const char *line)
     if (L->say) {
         L->say(line);
     } else {
-        fprintf(stderr, "%s\n", line);
-        fflush(stderr);
+        recomp_log("%s\n", line);
     }
 }
 

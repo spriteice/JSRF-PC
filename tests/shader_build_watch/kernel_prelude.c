@@ -5,6 +5,7 @@
  * too, so its stand-in is here. */
 #include <stdint.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 
 long long test_clock_ms(void);
 #define GetTickCount64() test_clock_ms()

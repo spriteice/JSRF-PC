@@ -36,6 +36,7 @@ source = ("""
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 static ptrdiff_t g_xbox_mem_offset;
@@ -55,7 +56,7 @@ static double jsrf_now(void) { return 1.0; }
 with tempfile.TemporaryDirectory(prefix="display_hold-") as directory:
     exe = str(pathlib.Path(directory) / "display_hold")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
-                         "-x", "c", "-", "-o", exe],
+                         f"-I{root / 'src'}", "-x", "c", "-", str(root / "src/platform/recomp_log.c"), "-o", exe],
                    cwd=root, input=source, text=True, check=True)
     run = subprocess.run([exe], capture_output=True, text=True, timeout=60)
     text = run.stdout + run.stderr

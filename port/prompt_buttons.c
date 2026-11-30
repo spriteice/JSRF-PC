@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "platform/recomp_log.h"
 
 #define GUEST_LOW   0x10000u   /* below it, no guest address the game uses */
 #define MATRIX_SIZE 64u        /* 4 x 4 floats */
@@ -300,7 +301,7 @@ static void tell(const PromptButtonsWalk *w, int placed, float x, float y, float
                                w->only >= 0 && i != (uint32_t)w->only ? " (the game's own)" : "",
                                (double)w->told[i][3], (double)w->told[i][0], (double)w->told[i][1],
                                (double)w->told[i][2], i + 1 < w->nodes ? "," : "");
-    fprintf(stderr, "%s\n", line);
+    recomp_log("%s\n", line);
 }
 
 /* A walk that took no node, of the Start's model: the node with the
@@ -313,7 +314,7 @@ static void learn(const PromptButtonsWalk *w)
         if (w->own[i] > 0.0f && (ball < 0 || w->own[i] < w->own[ball])) ball = (int)i;
     if (w->nodes == 1u && ball == 0) {
         s_start_node = PROMPT_BUTTONS_ALL;
-        fprintf(stderr, "[INPUT] button prompts: the save point's Start (model %X) is one node, sphere "
+        recomp_log("[INPUT] button prompts: the save point's Start (model %X) is one node, sphere "
                 "%.2f: all of it drawn flat from now on\n", (unsigned)w->id, (double)w->own[0]);
     } else if (ball >= 0 && w->nodes <= PROMPT_BUTTONS_TOLD) {
         char line[512];
@@ -321,11 +322,11 @@ static void learn(const PromptButtonsWalk *w)
         s_start_node = ball;
         for (i = 0; i < n && at < sizeof line; i++)
             at += (size_t)snprintf(line + at, sizeof line - at, "%s%.2f", i ? ", " : "", (double)w->own[i]);
-        fprintf(stderr, "[INPUT] button prompts: the save point's Start (model %X) has %u nodes, their "
+        recomp_log("[INPUT] button prompts: the save point's Start (model %X) has %u nodes, their "
                 "spheres' own radii %s: node %d, the smallest, is the ball, drawn flat from now on, the "
                 "rest as the game draws them\n", (unsigned)w->id, w->nodes, line, ball);
     } else if (++s_start_tries == PROMPT_BUTTONS_TRIES) {
-        fprintf(stderr, "[INPUT] button prompts: the save point's Start (model %X): no ball found in %d "
+        recomp_log("[INPUT] button prompts: the save point's Start (model %X): no ball found in %d "
                 "draws (%u nodes): left as the game draws it\n", (unsigned)w->id, PROMPT_BUTTONS_TRIES,
                 w->nodes);
     }

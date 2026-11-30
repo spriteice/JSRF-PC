@@ -32,6 +32,7 @@ settings = gl[gl.index("static void sdl_cfg_path(char *buf, size_t n)"):
               gl.index("/* The keyboard and the mouse as a gamepad")]
 source = """
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -63,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix="widescreen-settings-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
     command = cc + ["-std=c11", "-DNV2A_GL_USE_SDL=1", "-Isrc/nv2a_gl", "-Isrc", "-pthread",
-                    "-x", "c", "-", "src/platform/switches.c",
+                    "-x", "c", "-", "src/platform/recomp_log.c", "src/platform/switches.c",
                     "-x", "none", "src/nv2a_gl/nv2a_wide.c", "src/nv2a_gl/nv2a_scale.c",
                     "-lm", "-o", exe]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)

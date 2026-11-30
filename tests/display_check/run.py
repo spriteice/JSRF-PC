@@ -30,14 +30,14 @@ def cut(text, start, end):
     return text[text.index(start):text.index(end, text.index(start))]
 
 
-source = ("#include <stdio.h>\n"
+source = ("#include <stdio.h>\n#include \"platform/recomp_log.h\"\n"
           + cut(gl, "/* The display check (pres_calibrate)", "/* One of the check's swaps")
           + (here / "test_main.c").read_text(encoding="utf-8"))
 
 with tempfile.TemporaryDirectory(prefix="display_check-") as directory:
     exe = str(pathlib.Path(directory) / "display_check.exe")
     subprocess.run(cc + ["-std=gnu11", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Werror",
-                         "-x", "c", "-", "-lm", "-o", exe],
+                         f"-I{root / 'src'}", "-x", "c", "-", str(root / "src/platform/recomp_log.c"), "-lm", "-o", exe],
                    cwd=root, input=source, text=True, check=True)
     try:
         run = subprocess.run([exe], capture_output=True, text=True, timeout=60)

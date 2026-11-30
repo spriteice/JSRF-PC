@@ -26,6 +26,7 @@
 #include "apu.h"
 #include "apu_xaudio2.h"
 #include "fpconv.h"
+#include "platform/recomp_log.h"
 
 /* ============================================================
  * Globals
@@ -176,8 +177,8 @@ static int music_watchdog_peak(int *peak)
     return ran;
 }
 
-void mcpx_apu_debug_print(FILE *f, const char *prefix);
-void mcpx_apu_debug_print(FILE *f, const char *prefix)
+void mcpx_apu_debug_print(const char *prefix);
+void mcpx_apu_debug_print(const char *prefix)
 {
     extern MCPXAPUState *g_apu_state;
     extern unsigned long g_apu_notifies, g_apu_voice_offs;
@@ -187,10 +188,10 @@ void mcpx_apu_debug_print(FILE *f, const char *prefix)
     MCPXAPUState *d = g_apu_state;
     char watchdog[48];
     int peak = 0;
-    if (!d) { fprintf(f, "%sno APU\n", prefix); return; }
+    if (!d) { recomp_log("%sno APU\n", prefix); return; }
     if (music_watchdog_peak(&peak)) snprintf(watchdog, sizeof watchdog, "at most %d", peak);
     else snprintf(watchdog, sizeof watchdog, "not run");
-    fprintf(f,
+    recomp_log(
             "%sSECTL=0x%08X(xcnt=%u) FECTL=0x%08X%s%s -> pipeline %s; "
             "IEN=0x%08X ISTS=0x%08X -- %lu notifications raised, %lu voices "
             "turned off; the music's watchdog %s in the last 10 s; "
@@ -254,7 +255,7 @@ uint64_t mcpx_apu_read(void *opaque, hwaddr addr, unsigned int size)
     }
 
     /* Uncomment for register tracing:
-     * fprintf(stderr, "[APU] read  [0x%05llX] size=%u -> 0x%08llX\n",
+     * recomp_log("[APU] read  [0x%05llX] size=%u -> 0x%08llX\n",
      *         (unsigned long long)addr, size, (unsigned long long)r);
      */
     (void)size;
@@ -267,7 +268,7 @@ void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
     MCPXAPUState *d = (MCPXAPUState *)opaque;
 
     /* Uncomment for register tracing:
-     * fprintf(stderr, "[APU] write [0x%05llX] size=%u <- 0x%08llX\n",
+     * recomp_log("[APU] write [0x%05llX] size=%u <- 0x%08llX\n",
      *         (unsigned long long)addr, size, (unsigned long long)val);
      */
     (void)size;
@@ -303,7 +304,7 @@ void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
                     != NV_PAPU_FECTL_FEMETHMODE_HALTED);
             if (running && d->pause_requested) {
                 d->pause_requested = false;
-                fprintf(stderr, "[APU] started by the title"
+                recomp_log("[APU] started by the title"
                                 " (SECTL=%08X FECTL=%08X)\n", sectl, fectl);
             }
         }
@@ -370,10 +371,10 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
     /* The sound back end first (apu_xaudio2.h: SDL2's audio, apu_sdl.c),
      * named in the log as what it is, not as the toolkit's XAudio2 */
     if (xa2_init()) {
-        fprintf(stderr, "[APU] Sound back end open (apu_sdl.c)\n");
+        recomp_log("[APU] Sound back end open (apu_sdl.c)\n");
         return;
     }
-    fprintf(stderr, "[APU] Sound back end (apu_sdl.c) didn't open, falling back to waveOut\n");
+    recomp_log("[APU] Sound back end (apu_sdl.c) didn't open, falling back to waveOut\n");
 
     WAVEFORMATEX wfx = { 0 };
     wfx.wFormatTag      = WAVE_FORMAT_PCM;
@@ -386,7 +387,7 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
     MMRESULT mr = waveOutOpen(&g_waveout.hwo, WAVE_MAPPER, &wfx,
                                0, 0, CALLBACK_NULL);
     if (mr != MMSYSERR_NOERROR) {
-        fprintf(stderr, "[APU] waveOutOpen failed (error %u)\n", mr);
+        recomp_log("[APU] waveOutOpen failed (error %u)\n", mr);
         g_waveout.initialized = false;
         return;
     }
@@ -403,7 +404,7 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
     g_waveout.initialized = true;
     g_waveout.frames_written = 0;
 
-    fprintf(stderr, "[APU] waveOut audio output initialized (48kHz stereo 16-bit, %d buffers)\n",
+    recomp_log("[APU] waveOut audio output initialized (48kHz stereo 16-bit, %d buffers)\n",
             WAVEOUT_NUM_BUFS);
 }
 
@@ -422,7 +423,7 @@ void mcpx_apu_monitor_finalize(MCPXAPUState *d)
     }
     waveOutClose(g_waveout.hwo);
     g_waveout.initialized = false;
-    fprintf(stderr, "[APU] waveOut audio output shut down (%d frames written)\n",
+    recomp_log("[APU] waveOut audio output shut down (%d frames written)\n",
             g_waveout.frames_written);
 }
 
@@ -501,9 +502,8 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
               }
               if (!last_ms) last_ms = now;
               if (now - last_ms >= 1000) {
-                  fprintf(stderr, "[APU] output peak %d/32767 (%s)\n", peak,
+                  recomp_log("[APU] output peak %d/32767 (%s)\n", peak,
                           peak ? "audible" : "SILENT");
-                  fflush(stderr);
                   last_ms = now; peak = 0;
               }
           } }
@@ -714,7 +714,7 @@ static void se_frame(MCPXAPUState *d)
         if (sw_given(SW_RECOMP_APU_STATS)) {
             int na = 0, i;
             for (i = 0; i < 256; i++) na += g_dbg.vp.v[i].active ? 1 : 0;
-            fprintf(stderr, "[APU] %d frames/s, %d voices active\n",
+            recomp_log("[APU] %d frames/s, %d voices active\n",
                     g_dbg.frames_processed, na);
         }
         d->frame_count_time_ms = now_ms;
@@ -845,7 +845,7 @@ static void *mcpx_apu_frame_thread(void *arg)
             }
             if (!st_last) st_last = now;
             if (now - st_last >= 1000) {
-                fprintf(stderr, "[APU] loop: %d full (%d of them trapped), %d re-sent (off %d, "
+                recomp_log("[APU] loop: %d full (%d of them trapped), %d re-sent (off %d, "
                         "trapped %d, halted %d; longest %d frames); waited out traps %.1f ms, "
                         "halts %.1f ms (longest %.1f ms); %d throttle resets losing %.1f ms; "
                         "ring %d frames\n",
@@ -853,7 +853,7 @@ static void *mcpx_apu_frame_thread(void *arg)
                         st_halt, st_longest, st_trap_us / 1000.0, st_halt_us / 1000.0,
                         st_longest_us / 1000.0, g_apu_throttle_resets,
                         g_apu_throttle_lost_us / 1000.0, xa2_ring_level());
-                fprintf(stderr, "[APU] gaps between voice processor frames: the longest "
+                recomp_log("[APU] gaps between voice processor frames: the longest "
                         "%.1f ms, %d over 5 ms; %d across a halt, the counter off or a "
                         "pause (the longest %.1f ms)\n",
                         st_gap_longest_us / 1000.0, st_gap_over, st_gap_idle,
@@ -945,7 +945,7 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
 {
     MCPXAPUState *d = (MCPXAPUState *)calloc(1, sizeof(MCPXAPUState));
     if (!d) {
-        fprintf(stderr, "[APU] Failed to allocate MCPXAPUState\n");
+        recomp_log("[APU] Failed to allocate MCPXAPUState\n");
         return NULL;
     }
 
@@ -999,10 +999,10 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
         mcpx_apu_resume(d);
     qemu_mutex_unlock(&d->lock);
 
-    fprintf(stderr, "[APU] MCPX APU initialized (standalone)\n");
-    fprintf(stderr, "[APU]   RAM pointer: %p\n", (void *)ram_ptr);
-    fprintf(stderr, "[APU]   MMIO base: 0xFE800000 (512KB)\n");
-    fprintf(stderr, "[APU]   VP: %d max voices, %d samples/frame\n",
+    recomp_log("[APU] MCPX APU initialized (standalone)\n");
+    recomp_log("[APU]   RAM pointer: %p\n", (void *)ram_ptr);
+    recomp_log("[APU]   MMIO base: 0xFE800000 (512KB)\n");
+    recomp_log("[APU]   VP: %d max voices, %d samples/frame\n",
             MCPX_HW_MAX_VOICES, NUM_SAMPLES_PER_FRAME);
     return d;
 }
@@ -1011,7 +1011,7 @@ void mcpx_apu_shutdown(MCPXAPUState *d)
 {
     if (!d) return;
 
-    fprintf(stderr, "[APU] Shutting down MCPX APU...\n");
+    recomp_log("[APU] Shutting down MCPX APU...\n");
 
     qemu_mutex_lock(&d->lock);
     mcpx_apu_wait_for_idle(d);
@@ -1025,7 +1025,7 @@ void mcpx_apu_shutdown(MCPXAPUState *d)
 
     free(d);
     g_state = NULL;
-    fprintf(stderr, "[APU] Shutdown complete\n");
+    recomp_log("[APU] Shutdown complete\n");
 }
 
 /* ============================================================
@@ -1095,14 +1095,14 @@ void mcpx_apu_mmio_write(MCPXAPUState *d, uint64_t addr, uint64_t val, unsigned 
 void mcpx_apu_play_test_tone(MCPXAPUState *d)
 {
     if (!d) {
-        fprintf(stderr, "[APU-TEST] No APU state\n");
+        recomp_log("[APU-TEST] No APU state\n");
         return;
     }
 
     if (g_test_tone.active) {
         /* Toggle off */
         g_test_tone.active = false;
-        fprintf(stderr, "[APU-TEST] Test tone OFF\n");
+        recomp_log("[APU-TEST] Test tone OFF\n");
         return;
     }
 
@@ -1123,7 +1123,7 @@ void mcpx_apu_play_test_tone(MCPXAPUState *d)
     mcpx_apu_resume(d);
     qemu_mutex_unlock(&d->lock);
 
-    fprintf(stderr, "[APU-TEST] Test tone ON - 440Hz sine, amplitude=%d\n",
+    recomp_log("[APU-TEST] Test tone ON - 440Hz sine, amplitude=%d\n",
             g_test_tone.amplitude);
 }
 
@@ -1223,7 +1223,7 @@ void apu_mixer_play(int slot, int looping)
 
     static int play_log_count = 0;
     if (play_log_count < 20) {
-        fprintf(stderr, "[APU-MIX] Play voice %d: %u bytes, %u ch, %u Hz, vol=%.2f, loop=%d\n",
+        recomp_log("[APU-MIX] Play voice %d: %u bytes, %u ch, %u Hz, vol=%.2f, loop=%d\n",
                 slot, v->pcm_bytes, v->num_channels, v->sample_rate, v->volume, looping);
         play_log_count++;
     }

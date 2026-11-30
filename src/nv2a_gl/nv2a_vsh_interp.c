@@ -35,6 +35,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "platform/recomp_log.h"
 
 typedef struct {
     float r[12][4];
@@ -244,7 +245,7 @@ int nv2a_vsh_interp(const Nv2aVshProgram *p,
          * all. Trace one program end to end instead. */
         { if (trace && traced < 2) {
               static const char *ty[4] = { "-", "R", "v", "c" };
-              fprintf(stderr, "  [I] %2d mac=%d ilu=%d  out=%s%u mask=%X "
+              recomp_log("  [I] %2d mac=%d ilu=%d  out=%s%u mask=%X "
                       "macmask=%X->R%u ilumask=%X->R%u"
                       "  A=%s%u(%.3f %.3f %.3f %.3f)"
                       "  B=%s%u(%.3f %.3f %.3f %.3f)"
@@ -273,7 +274,7 @@ int nv2a_vsh_interp(const Nv2aVshProgram *p,
                       ins->out_from_ilu ? ilur[1] : macr[1],
                       ins->out_from_ilu ? ilur[2] : macr[2],
                       ins->out_from_ilu ? ilur[3] : macr[3]);
-              if (ins->final) { traced++; fprintf(stderr, "  [I] --- end of "
+              if (ins->final) { traced++; recomp_log("  [I] --- end of "
                       "program, oPos = (%.3f %.3f %.3f %.3f) ---\n",
                       m.out[NV2A_OREG_POS][0], m.out[NV2A_OREG_POS][1],
                       m.out[NV2A_OREG_POS][2], m.out[NV2A_OREG_POS][3]); }

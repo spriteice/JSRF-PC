@@ -91,6 +91,7 @@
 #include <stddef.h>
 
 #include "d3d8_swizzle.h"          /* swizzle + DXT helpers, header-only */
+#include "platform/recomp_log.h"
 
 #if defined(_WIN32)
 /* Windows' mkdir takes no mode. */
@@ -607,7 +608,7 @@ static void prof_report(void)
         d.whole_draw = g_prof.whole_draw - prev.whole_draw;
         d.present = g_prof.present - prev.present;
         d.pace    = g_prof.pace    - prev.pace;
-        fprintf(stderr,
+        recomp_log(
             "[GLPROF] %.0f draws/s | tex %4.1f%%  verts %4.1f%%  vbo %4.1f%%  "
             "uniforms %4.1f%%  glDraw %4.1f%%  state %4.1f%%  (rest %4.1f%%)\n",
             (g_prof.n_draws - prev.n_draws) / dt,
@@ -617,7 +618,7 @@ static void prof_report(void)
         /* Where the rest goes: the draws' own work outside the calls above
          * (finding the program, the uniforms by name, the bookkeeping), and
          * the flip -- showing the frame, and waiting for its moment. */
-        fprintf(stderr,
+        recomp_log(
             "[GLPROF]   draws in all %4.1f%% (%.1f us each, %.1f us outside the above) | "
             "present %4.1f%%  pacing %4.1f%%\n",
             100 * d.whole_draw / dt,
@@ -633,7 +634,7 @@ static void prof_report(void)
             int s;
             for (s = 0; s < DRAW_STEPS; s++)
                 us[s] = 1e6 * (g_prof.step[s] - prev.step[s]) / ns;
-            fprintf(stderr,
+            recomp_log(
                 "[GLPROF]   a draw by step, us (every %dth timed): setup %.2f  "
                 "vertices %.2f  uniforms %.2f  textures %.2f  state %.2f  "
                 "probes %.2f  glDraw %.2f  after %.2f\n", DRAW_STEP_EVERY,
@@ -655,14 +656,14 @@ static void prof_report(void)
          * and this title finishes three of those per frame. */
         { static uint32_t prev_frames, prev_flips;
           double fps = (S.frames - prev_frames) / dt;
-          fprintf(stderr,
+          recomp_log(
             "[GLPROF]   %.1f fps, %.0f passes/s, %.0f draws and %.0f "
             "triangles per frame\n",
             fps, (S.flips - prev_flips) / dt,
             fps > 0 ? (g_prof.n_draws - prev.n_draws) / dt / fps : 0.0,
             fps > 0 ? (double)(S.tris - prev_tris_p) / dt / fps : 0.0);
           prev_frames = S.frames; prev_flips = S.flips; prev_tris_p = S.tris; }
-        fprintf(stderr,
+        recomp_log(
             "[GLPROF]   per second: %lu KB of vertices, %lu constant vec4s, "
             "%u constant uploads, %u program switches, %u texture uploads, "
             "%u texture lookups; %u textures held (%llu MB); %llu KB compared, "
@@ -678,7 +679,7 @@ static void prof_report(void)
             g_prof.n_tex_rewritten - prev.n_tex_rewritten);
         {
             static double prev_pb; static unsigned long prev_words;
-            fprintf(stderr,
+            recomp_log(
                 "[GLPROF]   pushbuffer walk (decode + backend state machine): "
                 "%4.1f%% of wall time, %lu K words/s -- everything not "
                 "accounted for is the recompiled guest itself\n",
@@ -698,21 +699,20 @@ static void prof_report(void)
               double rest = (g_pb_time - prev_pb) - d.whole_draw - d.present - d.pace
                           - clock;
               int k;
-              fprintf(stderr, "[GLPROF]   the walk outside the draws by method, "
+              recomp_log("[GLPROF]   the walk outside the draws by method, "
                       "%% of wall time (K words/s, ns each):");
               for (k = 0; k < PB_KINDS; k++) {
                   double t = g_prof.pbk_t[k] - prev.pbk_t[k];
                   unsigned long n = g_prof.pbk_words[k] - prev.pbk_words[k];
                   rest -= t;
-                  if (n) fprintf(stderr, " %s %.1f%% (%lu, %.1f)", name[k],
+                  if (n) recomp_log(" %s %.1f%% (%lu, %.1f)", name[k],
                                  100 * t / dt, n / 1000, 1e9 * t / n);
               }
-              fprintf(stderr, "; the walk itself %.1f%%; timing them %.1f%%\n",
+              recomp_log("; the walk itself %.1f%%; timing them %.1f%%\n",
                       100 * rest / dt, 100 * clock / dt); }
             prev_pb = g_pb_time; prev_words = g_pb_words;
         }
         card_report();
-        fflush(stderr);
         last = now; prev = g_prof;
     }
 }
@@ -1010,7 +1010,7 @@ static void smaa_take(void)
 {
     if (g_smaa_want == g_smaa_now || !G->target_smaa) return;
     g_smaa_now = g_smaa_want;
-    fprintf(stderr, "  [GL] SMAA: %s from present %u\n", g_smaa_now ? "on" : "off", S.flips);
+    recomp_log("  [GL] SMAA: %s from present %u\n", g_smaa_now ? "on" : "off", S.flips);
 }
 
 static void msaa_take(void)
@@ -1018,7 +1018,7 @@ static void msaa_take(void)
     int want = g_msaa_want, was = g_msaa_now;
     if (want == was || !G->samples || !g_msaa_live) return;
     g_msaa_now = G->samples(want);
-    fprintf(stderr, "  [GL] MSAA: %dx from present %u (was %dx%s)\n",
+    recomp_log("  [GL] MSAA: %dx from present %u (was %dx%s)\n",
             g_msaa_now, S.flips, was, g_msaa_now != want ? "; fewer than asked" : "");
     g_msaa_want = g_msaa_now;
 }
@@ -1293,7 +1293,7 @@ void nv2a_hud_hold(int on);
 void nv2a_hud_hold(int on)
 {
     g_hud_held = on != 0;
-    fprintf(stderr, "  [HUD] HUD %s for photo mode\n", on ? "hidden" : "back");
+    recomp_log("  [HUD] HUD %s for photo mode\n", on ? "hidden" : "back");
 }
 
 /* ---- helpers ------------------------------------------------------------ */
@@ -1440,16 +1440,16 @@ static void revz_start(void)
         glGetIntegerv(GL_CLIP_DEPTH_MODE, &mode);
     }
     if (mode != GL_ZERO_TO_ONE) {
-        fprintf(stderr, "  [GL] reversed depth: not available on OpenGL %d.%d"
+        recomp_log("  [GL] reversed depth: not available on OpenGL %d.%d"
                 " (no clip control); depth as usual\n", (int)maj, (int)min);
         return;
     }
     g_revz = 1;
     nv2a_glsl_set_revz(1);
     nv2a_gfx_gl_set_revz(1);
-    fprintf(stderr, "  [GL] reversed depth: on, with clip control (0..w)\n");
+    recomp_log("  [GL] reversed depth: on, with clip control (0..w)\n");
     nv2a_glsl_set_precz(1);
-    fprintf(stderr, "  [GL] precise depth: on, fixed-function depth worked out in double\n");
+    recomp_log("  [GL] precise depth: on, fixed-function depth worked out in double\n");
 }
 #endif
 
@@ -1493,7 +1493,7 @@ static int gl_init(uint32_t w, uint32_t h)
      * is somewhere to show it and, on a machine with a GPU, a driver worth
      * rendering with. */
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
-        fprintf(stderr, "  [GL] SDL_Init failed: %s\n", SDL_GetError());
+        recomp_log("  [GL] SDL_Init failed: %s\n", SDL_GetError());
         return 0;
     }
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
@@ -1548,13 +1548,13 @@ static int gl_init(uint32_t w, uint32_t h)
         if (g_window && minimized) sdl_show_minimized();
     }
     if (!g_window) {
-        fprintf(stderr, "  [GL] SDL_CreateWindow failed: %s\n", SDL_GetError());
+        recomp_log("  [GL] SDL_CreateWindow failed: %s\n", SDL_GetError());
         return 0;
     }
     SDL_SetWindowMinimumSize(g_window, 320, 240);
     g_sdl_ctx = SDL_GL_CreateContext(g_window);
     if (!g_sdl_ctx) {
-        fprintf(stderr, "  [GL] no 3.3 core context: %s\n", SDL_GetError());
+        recomp_log("  [GL] no 3.3 core context: %s\n", SDL_GetError());
         return 0;
     }
     SDL_GL_MakeCurrent(g_window, g_sdl_ctx);
@@ -1583,11 +1583,11 @@ static int gl_init(uint32_t w, uint32_t h)
                    (double)nv2a_wide_aspect());
       else
           snprintf(shape, sizeof shape, "4:3");
-      fprintf(stderr, "  [WIN] SDL window (%s video), %s%s%s\n", SDL_GetCurrentVideoDriver(), shape,
+      recomp_log("  [WIN] SDL window (%s video), %s%s%s\n", SDL_GetCurrentVideoDriver(), shape,
               (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) ? ", full screen" : "",
               minimized ? ", minimized (RECOMP_MINIMIZED)" : ""); }
 
-    fprintf(stderr, "  [GL] %s | %s | GLSL %s\n",
+    recomp_log("  [GL] %s | %s | GLSL %s\n",
             (const char *)glGetString(GL_VERSION),
             (const char *)glGetString(GL_RENDERER),
             (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION));
@@ -1856,7 +1856,7 @@ void nv_window_settings_reset(void)
         sdl_cfg_beside(path, sizeof path, k_cfg_side[i]);
         if (path[0]) remove(path);
     }
-    fprintf(stderr, "[WIN] settings reset to their defaults: the settings file but its "
+    recomp_log("[WIN] settings reset to their defaults: the settings file but its "
             SDL_CFG_KEEP "=, %s and %s\n", k_cfg_side[0], k_cfg_side[1]);
 }
 
@@ -1953,7 +1953,7 @@ void nv_window_hotkey(const char *name, void (*run)(void))
 {
     SDL_Scancode k = SDL_GetScancodeFromName(name);
     if (k == SDL_SCANCODE_UNKNOWN || g_sdl_hotkeys == NV_WINDOW_HOTKEYS) {
-        fprintf(stderr, "  [GL] key %s not bound: %s\n", name,
+        recomp_log("  [GL] key %s not bound: %s\n", name,
                 k == SDL_SCANCODE_UNKNOWN ? "SDL has no key by that name" : "no place left");
         return;
     }
@@ -2012,7 +2012,7 @@ int nv_window_mouse_look(int (*want)(void))
         g_sdl_mouse_want[i] = want;
         return i;
     }
-    fprintf(stderr, "[WIN] more than %d ask for the mouse look; one left out\n", SDL_MOUSE_ASKERS);
+    recomp_log("[WIN] more than %d ask for the mouse look; one left out\n", SDL_MOUSE_ASKERS);
     return -1;
 }
 
@@ -2068,14 +2068,14 @@ static void sdl_mouse_hold(void)
     if (hold == g_sdl_mouse_held) return;
     if (SDL_SetRelativeMouseMode(hold ? SDL_TRUE : SDL_FALSE) != 0 && !told) {
         told = 1;
-        fprintf(stderr, "[WIN] the pointer can't be held for the mouse look: %s\n", SDL_GetError());
+        recomp_log("[WIN] the pointer can't be held for the mouse look: %s\n", SDL_GetError());
     }
     g_sdl_mouse_held = hold;
     for (i = 0; i < SDL_MOUSE_ASKERS; i++) {
         SDL_AtomicSet(&g_sdl_mouse_dx[i], 0);
         SDL_AtomicSet(&g_sdl_mouse_dy[i], 0);
     }
-    fprintf(stderr, "[WIN] pointer %s\n", hold ? "held for the mouse look"
+    recomp_log("[WIN] pointer %s\n", hold ? "held for the mouse look"
             : !want ? "let go: the mouse look is off" : menu ? "let go: the menu is open"
             : "let go: the window lost focus");
 }
@@ -2124,7 +2124,7 @@ static void sdl_toggle_fullscreen(void)
     int fs = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
     SDL_SetWindowFullscreen(g_window, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
     SDL_ShowCursor(fs ? SDL_ENABLE : SDL_DISABLE);
-    fprintf(stderr, "[WIN] full screen %s\n", fs ? "off" : "on");
+    recomp_log("[WIN] full screen %s\n", fs ? "off" : "on");
 }
 
 /* F11 and the in-game menu's Fullscreen: the player's choice, kept as
@@ -2155,7 +2155,7 @@ static void sdl_wide_window(void)
         SDL_GetWindowSize(g_window, &ww, &wh);
         SDL_SetWindowSize(g_window, (int)((float)wh * a + 0.5f), wh);
     }
-    fprintf(stderr, "[WIN] widescreen %s (%s, %.3f:1)\n", on ? "on" : "off",
+    recomp_log("[WIN] widescreen %s (%s, %.3f:1)\n", on ? "on" : "off",
             on ? nv2a_wide_shape_names[nv2a_wide_shape()] : "4:3", (double)a);
 }
 
@@ -2302,7 +2302,7 @@ void nv_window_restart(void);
 void nv_window_restart(void)
 {
     if (!recomp_restart_self) return;
-    fprintf(stderr, "[WIN] restart chosen; restarting\n");
+    recomp_log("[WIN] restart chosen; restarting\n");
     sdl_restart(sdl_is_fullscreen());
 }
 
@@ -2325,7 +2325,7 @@ void nv_window_reset(void);
 void nv_window_reset(void)
 {
     if (!recomp_restart_self) return;
-    fprintf(stderr, "[WIN] reset chosen; restarting at the defaults\n");
+    recomp_log("[WIN] reset chosen; restarting at the defaults\n");
     sdl_reset_env("1");
     sdl_restart(SDL_CFG_FULLSCREEN_DEFAULT);
     sdl_reset_env("");          /* it couldn't: no reset at a later restart */
@@ -2355,7 +2355,7 @@ static void sdl_hud_scale_set(double v)
     int t = nv2a_hud_parse(v);
     if (t < 0) return;
     g_hud_tenths = t;
-    fprintf(stderr, "  [HUD] HUD scale %.1fx (the menu)\n", t / 10.0);
+    recomp_log("  [HUD] HUD scale %.1fx (the menu)\n", t / 10.0);
     snprintf(key, sizeof key, "%g", t / 10.0);
     sdl_cfg_put("hudscale", key);
 }
@@ -2363,7 +2363,7 @@ static int  sdl_hud_off(void) { return g_hud_off; }
 static void sdl_hud_off_flip(void)
 {
     g_hud_off = !g_hud_off;
-    fprintf(stderr, "  [HUD] HUD %s (the menu)\n", g_hud_off ? "disabled" : "shown");
+    recomp_log("  [HUD] HUD %s (the menu)\n", g_hud_off ? "disabled" : "shown");
     sdl_cfg_set("hudoff", g_hud_off);
 }
 
@@ -2537,7 +2537,7 @@ static void sdl_menu_aniso(void)
 static void sdl_seethru_flip(void)
 {
     nv2a_seethru_set(!nv2a_seethru_on());
-    fprintf(stderr, "  [SEETHRU] see through fix %s (the menu)\n", nv2a_seethru_on() ? "on" : "off");
+    recomp_log("  [SEETHRU] see through fix %s (the menu)\n", nv2a_seethru_on() ? "on" : "off");
     sdl_cfg_set("seethru", nv2a_seethru_on());
 }
 static void sdl_menu_seethru(void)
@@ -2798,7 +2798,7 @@ static int sdl_present(GLuint src_fbo, int sw, int sh, float shape)
     { static int said;
       if (said < 3) {
           said++;
-          fprintf(stderr, "[WIN] presented #%d: %dx%d frame into %dx%d (%dx%d)\n",
+          recomp_log("[WIN] presented #%d: %dx%d frame into %dx%d (%dx%d)\n",
                   said, sw, sh, ww, wh, dw, dh);
       } }
     return 1;
@@ -2926,7 +2926,7 @@ static void sdl_show_minimized(void)
         g_min_start = 1;
         return;
     }
-    fprintf(stderr, "  [WIN] no handle for the window (%s): shown, then minimized\n", SDL_GetError());
+    recomp_log("  [WIN] no handle for the window (%s): shown, then minimized\n", SDL_GetError());
 #endif
     SDL_ShowWindow(g_window);
     SDL_MinimizeWindow(g_window);
@@ -2950,7 +2950,7 @@ static void sdl_min_shown(void)
     if (!g_min_start || IsIconic(g_min_hwnd) || !IsWindowVisible(g_min_hwnd))
         return;
     f = SDL_GetWindowFlags(g_window);
-    fprintf(stderr, "[WIN] the window shown, after starting minimized (SDL had it as %s, %s)\n",
+    recomp_log("[WIN] the window shown, after starting minimized (SDL had it as %s, %s)\n",
             (f & SDL_WINDOW_HIDDEN) ? "hidden" : "shown",
             (f & SDL_WINDOW_MINIMIZED) ? "minimized" : "not minimized");
     SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
@@ -2976,14 +2976,14 @@ static int ps_bucket(double dt)
 static void ps_line(const char *what, const uint64_t *on, uint64_t shown, uint64_t dropped)
 {
     if (g_vs_period > 0.0)
-        fprintf(stderr, "[PRESENT] %s: %llu frames shown, %llu replaced before they could be; "
+        recomp_log("[PRESENT] %s: %llu frames shown, %llu replaced before they could be; "
                 "on screen for 1 refresh %llu, 2 %llu, 3 %llu, 4 %llu, more %llu "
                 "(display %.2f Hz)\n", what,
                 (unsigned long long)shown, (unsigned long long)dropped,
                 (unsigned long long)on[0], (unsigned long long)on[1], (unsigned long long)on[2],
                 (unsigned long long)on[3], (unsigned long long)on[4], 1.0 / g_vs_period);
     else
-        fprintf(stderr, "[PRESENT] %s: %llu frames shown, %llu replaced before they could be; "
+        recomp_log("[PRESENT] %s: %llu frames shown, %llu replaced before they could be; "
                 "on screen under 14 ms %llu, a 60th of a second %llu, 19-30 ms %llu, "
                 "30-45 ms %llu, longer %llu (the display's refresh not measured)\n", what,
                 (unsigned long long)shown, (unsigned long long)dropped,
@@ -3054,7 +3054,7 @@ static int pres_check(double (*swap)(void), double *period, double *med,
         for (i = 0; i < PRES_SWAPS; i++) t[i] = swap();
         v = pres_measure(t, period, med, kept, gaps);
         if (v != PRES_UNEVEN || *tries == PRES_TRIES) return v;
-        fprintf(stderr, "[WIN] the swaps were uneven (%d of %d alike, around %.2f ms): "
+        recomp_log("[WIN] the swaps were uneven (%d of %d alike, around %.2f ms): "
                 "measuring again\n", *kept, *gaps, *med * 1000.0);
     }
 }
@@ -3079,17 +3079,17 @@ static void pres_calibrate(void)
     int v = pres_check(pres_swap, &period, &med, &kept, &gaps, &tries);
     g_vs_period = v == PRES_PACED ? period : 0.0;
     if (v == PRES_PACED)
-        fprintf(stderr, "[WIN] display: %.3f Hz, measured over %d swaps (%d Hz reported)\n",
+        recomp_log("[WIN] display: %.3f Hz, measured over %d swaps (%d Hz reported)\n",
                 1.0 / g_vs_period, kept, g_vs_hz);
     else if (v == PRES_UNEVEN)
-        fprintf(stderr, "[WIN] the swaps stayed too uneven to measure the display (%d of %d "
+        recomp_log("[WIN] the swaps stayed too uneven to measure the display (%d of %d "
                 "alike, around %.2f ms, %d tries; %d Hz reported): frames are paced by the "
                 "game's clock\n", kept, gaps, med * 1000.0, tries, g_vs_hz);
     else if (v == PRES_SLOW)
-        fprintf(stderr, "[WIN] a swap takes %.2f ms, longer than a display's refresh (%d Hz "
+        recomp_log("[WIN] a swap takes %.2f ms, longer than a display's refresh (%d Hz "
                 "reported): frames are paced by the game's clock\n", med * 1000.0, g_vs_hz);
     else
-        fprintf(stderr, "[WIN] the swap does not wait for the display (a swap takes %.2f ms; "
+        recomp_log("[WIN] the swap does not wait for the display (a swap takes %.2f ms; "
                 "%d Hz reported): frames are paced by the game's clock\n", med * 1000.0, g_vs_hz);
     g_vs_last = mono_now();
 }
@@ -3103,7 +3103,7 @@ static int SDLCALL pres_main(void *arg)
     int told = 0;
     (void)arg;
     if (SDL_GL_MakeCurrent(g_window, g_pres_ctx) != 0) {
-        fprintf(stderr, "[WIN] the presenter has no context (%s): frames are shown at the flip\n",
+        recomp_log("[WIN] the presenter has no context (%s): frames are shown at the flip\n",
                 SDL_GetError());
         g_presenter = -1;
         return 0;
@@ -3115,7 +3115,7 @@ static int SDLCALL pres_main(void *arg)
      * libepoxy has already fetched are good for both. */
     SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH);
     if (SDL_GL_SetSwapInterval(1) != 0)
-        fprintf(stderr, "[WIN] no synchronised swap: %s\n", SDL_GetError());
+        recomp_log("[WIN] no synchronised swap: %s\n", SDL_GetError());
     glGenFramebuffers(3, fbo);
     /* A window opened minimized has no swaps to time: the display is
      * measured once it is first shown (sdl_min_shown). Until then nothing is
@@ -3123,7 +3123,7 @@ static int SDLCALL pres_main(void *arg)
      * compositor's refresh where Windows gives it, else by the game's clock. */
     SDL_LockMutex(g_gs_mu);
     if (g_min_start) {
-        fprintf(stderr, "[WIN] the window is minimized: the display is measured when it is "
+        recomp_log("[WIN] the window is minimized: the display is measured when it is "
                 "first shown\n");
         while (g_min_start) SDL_CondWait(g_gs_cv, g_gs_mu);
     }
@@ -3132,7 +3132,7 @@ static int SDLCALL pres_main(void *arg)
 #if defined(_WIN32)
     { double l = 0.0, p = 0.0;
       if (dwm_vblank(&l, &p))
-          fprintf(stderr, "[WIN] the compositor refreshes at %.3f Hz: frames are lined up with it\n",
+          recomp_log("[WIN] the compositor refreshes at %.3f Hz: frames are lined up with it\n",
                   1.0 / p); }
 #endif
     /* What was handed over while that ran is not counted as replaced. */
@@ -3170,7 +3170,7 @@ static int SDLCALL pres_main(void *arg)
             nv2a_fit_blit(&fit, fbo[slot], w, h, 0, (ww - dw) / 2, (wh - dh) / 2, dw, dh);
             if (told < 3) {
                 told++;
-                fprintf(stderr, "[WIN] presented #%d: %dx%d frame into %dx%d (%dx%d), from the "
+                recomp_log("[WIN] presented #%d: %dx%d frame into %dx%d (%dx%d), from the "
                         "presenter\n", told, w, h, ww, wh, dw, dh);
             }
         }
@@ -3223,18 +3223,18 @@ static void pres_start(void)
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
     SDL_GL_MakeCurrent(g_window, g_sdl_ctx);
     if (!g_gs_mu || !g_gs_cv || !g_pres_ctx) {
-        fprintf(stderr, "[WIN] no presenter (%s): frames are shown at the flip\n", SDL_GetError());
+        recomp_log("[WIN] no presenter (%s): frames are shown at the flip\n", SDL_GetError());
         g_presenter = -1;
         return;
     }
     g_presenter = 1;
     if (!SDL_CreateThread(pres_main, "nv2a-present", NULL)) {
-        fprintf(stderr, "[WIN] no presenter thread (%s): frames are shown at the flip\n",
+        recomp_log("[WIN] no presenter thread (%s): frames are shown at the flip\n",
                 SDL_GetError());
         g_presenter = -1;
         return;
     }
-    fprintf(stderr, "[WIN] frames are put on screen by a presenter thread, in step with the display\n");
+    recomp_log("[WIN] frames are put on screen by a presenter thread, in step with the display\n");
 }
 
 /* The flip's half: copy the finished frame into a free slot and say so. */
@@ -3357,9 +3357,8 @@ static void sdl_pump(void)
 #endif
         switch (ev.type) {
         case SDL_QUIT:
-            fprintf(stderr, "  [GL] window closed; stopping\n");
+            recomp_log("  [GL] window closed; stopping\n");
             nv2a_gl_report();
-            fflush(stderr);
             exit(0);
         case SDL_KEYDOWN:
             if (!ev.key.repeat) {
@@ -3481,24 +3480,24 @@ static int gl_init(uint32_t w, uint32_t h)
     g_dpy = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA,
                                   EGL_DEFAULT_DISPLAY, NULL);
     if (g_dpy == EGL_NO_DISPLAY || !eglInitialize(g_dpy, &maj, &min)) {
-        fprintf(stderr, "  [GL] no EGL display; GL backend disabled\n");
+        recomp_log("  [GL] no EGL display; GL backend disabled\n");
         return 0;
     }
     eglBindAPI(EGL_OPENGL_API);
     if (!eglChooseConfig(g_dpy, cfga, &cfg, 1, &n) || n < 1) {
-        fprintf(stderr, "  [GL] no usable EGL config\n");
+        recomp_log("  [GL] no usable EGL config\n");
         return 0;
     }
     g_egl_surf = eglCreatePbufferSurface(g_dpy, cfg, pba);
     g_ctx  = eglCreateContext(g_dpy, cfg, EGL_NO_CONTEXT, ctxa);
     if (g_ctx == EGL_NO_CONTEXT) {
-        fprintf(stderr, "  [GL] cannot create a 3.3 core context (0x%x)\n",
+        recomp_log("  [GL] cannot create a 3.3 core context (0x%x)\n",
                 eglGetError());
         return 0;
     }
     eglMakeCurrent(g_dpy, g_egl_surf, g_egl_surf, g_ctx);
 
-    fprintf(stderr, "  [GL] %s | %s | GLSL %s\n",
+    recomp_log("  [GL] %s | %s | GLSL %s\n",
             (const char *)glGetString(GL_VERSION),
             (const char *)glGetString(GL_RENDERER),
             (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION));
@@ -3550,7 +3549,7 @@ static void surface_bind(uint32_t offset, uint32_t w, uint32_t h)
                 oldest = g_surf[i].last_use; slot = i;
             }
         if (slot < 0) slot = 0;
-        fprintf(stderr, "  [GL] surface cache full: %08X %ux%u evicted for %08X %ux%u\n",
+        recomp_log("  [GL] surface cache full: %08X %ux%u evicted for %08X %ux%u\n",
                 g_surf[slot].offset, g_surf[slot].w, g_surf[slot].h, offset, w, h);
     }
     g_surf[slot].last_use = ++g_surf_clock;
@@ -3575,7 +3574,7 @@ static void surface_bind(uint32_t offset, uint32_t w, uint32_t h)
         }
         rt = G->target_new(pw, ph);
         if (!rt) {
-            fprintf(stderr, "  [GL] no render target at %ux%u\n", w, h);
+            recomp_log("  [GL] no render target at %ux%u\n", w, h);
             g_surf_lost = 1;
             return;
         }
@@ -3587,10 +3586,10 @@ static void surface_bind(uint32_t offset, uint32_t w, uint32_t h)
         g_surf[slot].pw = pw; g_surf[slot].ph = ph;
         g_surf[slot].dtest = g_surf[slot].dother = 0;
         if (shape > 0.0f)
-            fprintf(stderr, "  [GL] surface %08X: new %ux%u render target, a %ux%u raster "
+            recomp_log("  [GL] surface %08X: new %ux%u render target, a %ux%u raster "
                     "for %.3f:1\n", offset, w, h, pw, ph, (double)shape);
         else
-            fprintf(stderr, "  [GL] surface %08X: new %ux%u render target\n",
+            recomp_log("  [GL] surface %08X: new %ux%u render target\n",
                     offset, w, h);
     }
 
@@ -3870,7 +3869,7 @@ static void texgen_describe(Nv2aVshFixed *f)
             default: {
                 static int said;
                 if (said++ < 4)
-                    fprintf(stderr, "[GL] texture coordinates generated by mode %04X (stage %d, %c) "
+                    recomp_log("[GL] texture coordinates generated by mode %04X (stage %d, %c) "
                             "are not made: the vertex's own are used\n", S.texgen[s][c], s, "STRQ"[c]);
                 break; }
             }
@@ -3995,7 +3994,7 @@ static int ff_program_for_current(void)
     if (sw_given(SW_RECOMP_GL_DUMP_FF)) {
         static int shown;
         if (shown++ < 2)
-            fprintf(stderr, "----- fixed-function GLSL (inputs %04X, "
+            recomp_log("----- fixed-function GLSL (inputs %04X, "
                     "texmat %X) -----\n%s\n",
                     f.inputs_read, f.tex_matrix, vsrc);
     }
@@ -4121,7 +4120,7 @@ static int program_for_current(void)
             snprintf(nm, sizeof nm, "vsh_%08X.bin", hash);
             f = fopen(nm, "wb");
             if (f) { fwrite(S.prog + start * 4, 1, (size_t)len * 16, f); fclose(f); }
-            fprintf(stderr, "  [GL] wrote %s (%d slots, start=%u load=%u)\n",
+            recomp_log("  [GL] wrote %s (%d slots, start=%u load=%u)\n",
                     nm, len, S.prog_start, S.prog_load);
             dumped++;
         }
@@ -4135,9 +4134,9 @@ static int program_for_current(void)
     if (sw_given(SW_RECOMP_GL_DUMP_VSH) || (dump_slot() >= 0 && slot == dump_slot())) {
         char dis[16384];
         if (nv2a_vsh_disasm(&vp, dis, sizeof dis))
-            fprintf(stderr, "----- NV2A program (%d slots, hash %08X) -----\n%s",
+            recomp_log("----- NV2A program (%d slots, hash %08X) -----\n%s",
                     len, hash, dis);
-        fprintf(stderr, "----- GLSL -----\n%s\n", vsrc);
+        recomp_log("----- GLSL -----\n%s\n", vsrc);
     }
 
     fsrc = (char *)malloc(96 * 1024);
@@ -4162,17 +4161,17 @@ static int program_for_current(void)
        || (at3d >= 0 && (long)S.draws_3d >= at3d && psh_shots < 4)) {
         int k;
         psh_shots++;
-        fprintf(stderr, "----- combiners: %u stage(s), control %08X, "
+        recomp_log("----- combiners: %u stage(s), control %08X, "
                         "final %08X/%08X c0 %08X c1 %08X -----\n",
                 (unsigned)(S.psh.control & 0xF), S.psh.control,
                 S.psh.final_abcd, S.psh.final_efg, S.psh.final_c0, S.psh.final_c1);
         for (k = 0; k < (int)(S.psh.control & 0xF) && k < NV2A_PSH_STAGES; k++)
-            fprintf(stderr, "  stage %d: rgb in %08X out %08X | "
+            recomp_log("  stage %d: rgb in %08X out %08X | "
                             "a in %08X out %08X | c0 %08X c1 %08X\n",
                     k, S.psh.rgb_icw[k], S.psh.rgb_ocw[k],
                     S.psh.alpha_icw[k], S.psh.alpha_ocw[k],
                     S.psh.c0[k], S.psh.c1[k]);
-        fprintf(stderr, "  tex bound %d%d%d%d, alpha-only %d%d%d%d, "
+        recomp_log("  tex bound %d%d%d%d, alpha-only %d%d%d%d, "
                         "alpha test %d func %04X ref %.3f\n%s\n",
                 S.psh.tex_bound[0], S.psh.tex_bound[1], S.psh.tex_bound[2],
                 S.psh.tex_bound[3], S.psh.tex_alpha_only[0],
@@ -4238,7 +4237,7 @@ static int program_for_current(void)
       } }
     S.prog_switches++;
     if (verbose())
-        fprintf(stderr, "  [GL] compiled vertex program %08X (%d slots, "
+        recomp_log("  [GL] compiled vertex program %08X (%d slots, "
                 "inputs %04X)\n", hash, len, vp.inputs_read);
     return slot;
 }
@@ -4364,16 +4363,15 @@ static void tex_alpha_census(const uint8_t *rgba, uint32_t w, uint32_t h,
 
     if (++uploads - last_report < 48u) return;
     last_report = uploads;
-    fprintf(stderr, "  [TEXA] transparent texels by source format, over %u "
+    recomp_log("  [TEXA] transparent texels by source format, over %u "
                     "uploads:\n", uploads);
     for (k = 0; k < nf; k++)
-        fprintf(stderr, "  [TEXA]   format 0x%02X%s  %llu texture(s), "
+        recomp_log("  [TEXA]   format 0x%02X%s  %llu texture(s), "
                         "%.1f%% of texels clear\n",
                 f[k].fmt, f[k].dxt ? " (DXT)" : "        ",
                 (unsigned long long)f[k].n,
                 f[k].texels ? 100.0 * (double)f[k].clear / (double)f[k].texels
                             : 0.0);
-    fflush(stderr);
 }
 
 /* One level of a texture -- w x h texels at `src`, `pitch` bytes a row for a
@@ -4545,7 +4543,7 @@ static uint32_t surface_texture_for(const TexStage *t, float *sx, float *sy, int
     *sy = linear ? 1.0f / (float)g_surf[i].h : 1.0f;
     if (i != g_cur_surf) return G->target_texture(g_surf[i].rt);
     if (g_fb_copies++ < 4)
-        fprintf(stderr, "  [GL] draw %u samples surface %08X while drawing into it:"
+        recomp_log("  [GL] draw %u samples surface %08X while drawing into it:"
                         " sampling a copy\n", S.draws, g_surf[i].offset);
     return G->target_snapshot(g_surf[i].rt);
 }
@@ -4673,7 +4671,7 @@ static void up3_say(int k, const Nv2aUp3Bind *b, int verdict)
     said.blue_alpha = up_blue_alpha();
     nv2a_up3_census_line(line, sizeof line, g_tcache[k].offset, g_tcache[k].format, &said,
                          S.xf_mode != NV2A_XF_MODE_FIXED, verdict);
-    fputs(line, stderr);
+    recomp_log("%s", line);
 }
 
 /*
@@ -4734,7 +4732,7 @@ static void up2_note(int k, int screen, int over, int mode, int alpha_only, int 
         g_tcache[k].up_said |= (uint8_t)said;
         nv2a_up_census_line(line, sizeof line, g_tcache[k].offset, g_tcache[k].format, &b,
                             S.xf_mode != NV2A_XF_MODE_FIXED, v);
-        fputs(line, stderr);
+        recomp_log("%s", line);
     }
 }
 
@@ -4822,7 +4820,7 @@ static void upg_note(int k, int screen, int over, int mode, int alpha_only, int 
         b.blue_alpha = up_blue_alpha();
         nv2a_upg_census_line(line, sizeof line, g_tcache[k].offset, g_tcache[k].format, &b,
                              S.xf_mode != NV2A_XF_MODE_FIXED, v);
-        fputs(line, stderr);
+        recomp_log("%s", line);
     }
     upg_capture((uint32_t)k);
 }
@@ -4856,7 +4854,7 @@ static void up_other_way(int k)
      && made.mag_linear == now->mag_linear)
         return;
     g_tcache[k].up_said |= UP_SAID_OTHER;
-    fprintf(stderr, "[UPSCALE] copy of %08X %ux%u drawn another way: made %s and %s, magnified %s; "
+    recomp_log("[UPSCALE] copy of %08X %ux%u drawn another way: made %s and %s, magnified %s; "
                     "drawn %s and %s, magnified %s, into %08X\n",
             g_tcache[k].offset, g_tcache[k].w, g_tcache[k].h,
             wrap[made.wrap_s % 3], wrap[made.wrap_t % 3], made.mag_linear ? "linearly" : "nearest",
@@ -5168,7 +5166,7 @@ static void aniso_take(void)
     int want = g_aniso_want, was = g_aniso_now;
     if (want == was) return;
     g_aniso_now = want;
-    fprintf(stderr, "  [GL] anisotropic filtering: %dx from present %u (was %dx), at every draw\n",
+    recomp_log("  [GL] anisotropic filtering: %dx from present %u (was %dx), at every draw\n",
             want, S.flips, was);
 }
 
@@ -5318,10 +5316,10 @@ static int prompts_copies_take(void)
         g_prompt_copies_gen++;
         SDL_UnlockMutex(g_prompt_copies_mu);
         if (was != f)
-            fprintf(stderr, "  [GL] button prompts: pictures at %dx from present %u (was %dx; 0 is off), "
+            recomp_log("  [GL] button prompts: pictures at %dx from present %u (was %dx; 0 is off), "
                     "made again\n", f, S.flips, was);
         else
-            fprintf(stderr, "  [GL] button prompts: pictures' copies made again from present %u, for "
+            recomp_log("  [GL] button prompts: pictures' copies made again from present %u, for "
                     "Sharpness or Edge strength\n", S.flips);
         changed = 1;
     }
@@ -5353,7 +5351,7 @@ static int prompts_copies_take(void)
         SDL_UnlockMutex(g_prompt_copies_mu);
     }
     if ((made || failed) && said++ < 64)
-        fprintf(stderr, "  [GL] button prompts: %d pictures' copies made at %dx from present %u%s\n",
+        recomp_log("  [GL] button prompts: %d pictures' copies made at %dx from present %u%s\n",
                 made, f, S.flips, failed ? ", and some couldn't be: drawn as they are" : "");
     return made > 0 || changed;
 }
@@ -5434,7 +5432,7 @@ static void prompts_take(void)
         static unsigned said;
         int art = input_prompts_art_now();
         if (said++ < 64)
-            fprintf(stderr, "  [GL] button prompts: %s art from present %u, %u textures made again\n",
+            recomp_log("  [GL] button prompts: %s art from present %u, %u textures made again\n",
                     art >= 0 && art < PROMPT_ARTS ? arts[art] : "?", S.flips, n);
     }
 #endif
@@ -5736,7 +5734,7 @@ static void upg_capture(uint32_t k)
     last_frame = S.frames;
     made = world_make(k, 1, &ft, &smp, r, &n, &held);
     if (up_log() > 0)
-        fprintf(stderr, "[UPSCALE] graffiti copy %s at the draw: %08X %ux%u at %dx, for a draw "
+        recomp_log("[UPSCALE] graffiti copy %s at the draw: %08X %ux%u at %dx, for a draw "
                         "into %08X, %ux%u\n", made ? "made" : "failed", g_tcache[k].offset,
                 g_tcache[k].w, g_tcache[k].h, ft, S.color_offset, (unsigned)S.clip_w,
                 (unsigned)S.clip_h);
@@ -5816,7 +5814,7 @@ static void up_seen_frame(void)
         }
         up_put(line, sizeof line, &o, "%s\n", g_up_seen_more ? "; and more" : "");
         if (strcmp(line, last) && mono_now() - t >= 1.0) {
-            fputs(line, stderr);
+            recomp_log("%s", line);
             memcpy(last, line, sizeof last);
             t = mono_now();
         }
@@ -5850,7 +5848,7 @@ static void up_waiting_line(int graffiti)
     }
     if (more) up_put(line, sizeof line, &o, "; and %d more", more);
     up_put(line, sizeof line, &o, "\n");
-    fputs(line, stderr);
+    recomp_log("%s", line);
 }
 
 /* Drops every texture with a copy of any row's, to be the game's own again
@@ -5906,10 +5904,10 @@ static void up_take(void)
             else if (g_tcache[k].up == UP_FAILED) g_tcache[k].up = UP_WANTED;
         }
         if (was != g_up_now)
-            fprintf(stderr, "  [GL] 2D upscaling: %dx from present %u (was %dx; 0 is off), "
+            recomp_log("  [GL] 2D upscaling: %dx from present %u (was %dx; 0 is off), "
                     "%u textures made again\n", g_up_now, S.flips, was, n);
         else if (g_up_now)
-            fprintf(stderr, "  [GL] 2D upscaling: %s from present %u, for the resolution; "
+            recomp_log("  [GL] 2D upscaling: %s from present %u, for the resolution; "
                     "%u textures made again\n", g_up_above ? "made again" : "none made at Default",
                     S.flips, n);
     }
@@ -5921,7 +5919,7 @@ static void up_take(void)
             if (g_tcache[k].tex && g_tcache[k].up3 == UP_MADE) { tcache_drop(k); n++; }
             else if (g_tcache[k].up3 == UP_FAILED) g_tcache[k].up3 = UP_WANTED;
         }
-        fprintf(stderr, "  [GL] 3D upscaling: %dx from present %u (was %dx; 0 is off), "
+        recomp_log("  [GL] 3D upscaling: %dx from present %u (was %dx; 0 is off), "
                 "%u textures made again\n", g_up3_now, S.flips, was, n);
     }
     if (g_upg_want != g_upg_now) {
@@ -5932,7 +5930,7 @@ static void up_take(void)
             if (g_tcache[k].tex && g_tcache[k].upg == UP_MADE) { tcache_drop(k); n++; }
             else if (g_tcache[k].upg == UP_FAILED) g_tcache[k].upg = UP_WANTED;
         }
-        fprintf(stderr, "  [GL] graffiti upscaling: %dx from present %u (was %dx; 0 is off), "
+        recomp_log("  [GL] graffiti upscaling: %dx from present %u (was %dx; 0 is off), "
                 "%u textures made again\n", g_upg_now, S.flips, was, n);
     }
     if (g_up_sharp_want != g_up_sharp_now) {
@@ -5940,7 +5938,7 @@ static void up_take(void)
         uint32_t n;
         g_up_sharp_now = nv2a_up_sharp(g_up_sharp_want);
         n = up_drop_copies();
-        fprintf(stderr, "  [GL] upscale sharpness: %s from present %u (was %s; weight %.1f), "
+        recomp_log("  [GL] upscale sharpness: %s from present %u (was %s; weight %.1f), "
                 "%u textures made again\n", nv2a_up_sharp_names[g_up_sharp_now], S.flips,
                 nv2a_up_sharp_names[was], (double)up_weight(), n);
     }
@@ -5949,7 +5947,7 @@ static void up_take(void)
         uint32_t n;
         g_up_edge_now = nv2a_up_edge(g_up_edge_want);
         n = up_drop_copies();
-        fprintf(stderr, "  [GL] upscale edge strength: %s from present %u (was %s; strength %.1f), "
+        recomp_log("  [GL] upscale edge strength: %s from present %u (was %s; strength %.1f), "
                 "%u textures made again\n", nv2a_up_edge_names[g_up_edge_now], S.flips,
                 nv2a_up_edge_names[was], (double)up_edge(), n);
     }
@@ -5958,7 +5956,7 @@ static void up_take(void)
         uint32_t n;
         g_up_clean_now = g_up_clean_want;
         n = up_drop_copies();
-        fprintf(stderr, "  [GL] upscale cleanup: %s from present %u (was %s), %u textures made again\n",
+        recomp_log("  [GL] upscale cleanup: %s from present %u (was %s), %u textures made again\n",
                 nv2a_up_clean_said(g_up_clean_now), S.flips, nv2a_up_clean_said(was), n);
     }
     f = up_factor();
@@ -6018,18 +6016,18 @@ static void up_take(void)
         }
         if (g_up_sec.taken || g_up_sec.made || g_up_sec.failed || g_up_sec.waiting) {
             nv2a_up_second_line(line, sizeof line, &g_up_sec);
-            fputs(line, stderr);
+            recomp_log("%s", line);
         }
         if (g_up3_sec.taken || g_up3_sec.made || g_up3_sec.failed || g_up3_sec.waiting
          || g_up3_sec.dropped) {
             nv2a_up3_second_line(line, sizeof line, &g_up3_sec);
-            fputs(line, stderr);
+            recomp_log("%s", line);
             if (g_up3_sec.waiting) up_waiting_line(0);
         }
         if (g_upg_sec.taken || g_upg_sec.made || g_upg_sec.failed || g_upg_sec.waiting
          || g_upg_sec.dropped) {
             nv2a_upg_second_line(line, sizeof line, &g_upg_sec);
-            fputs(line, stderr);
+            recomp_log("%s", line);
             if (g_upg_sec.waiting) up_waiting_line(1);
         }
         memset(&g_up_sec, 0, sizeof g_up_sec);
@@ -6063,7 +6061,7 @@ static int tex_dxt_direct(const Nv2aSampler *smp)
         else if (sw_given(SW_RECOMP_GL_TEXALPHA) || sw_text(SW_RECOMP_GL_DUMP_TEX))
             why = "the census or the dump reads their texels";
         g_dxt_direct = !why;
-        if (why) fprintf(stderr, "  [GL] DXT textures decoded (%s)\n", why);
+        if (why) recomp_log("  [GL] DXT textures decoded (%s)\n", why);
     }
     return g_dxt_direct && !g_upload_bias_bg && !(smp->mip && smp->levels < 2);
 }
@@ -6098,7 +6096,7 @@ static uint32_t upload_texture_inner(const TexStage *t)
           else                         cls = off < mark ? 2 : 3;
           n[cls]++;
           if (++said % 2000 == 0)
-              fprintf(stderr, "  [DMA] texture uploads by route: bit31 %llu, contiguous %llu, "
+              recomp_log("  [DMA] texture uploads by route: bit31 %llu, contiguous %llu, "
                               "HEAP-BELOW-MARK %llu, heap-above-mark %llu, low-above-mark %llu\n",
                       (unsigned long long)n[0], (unsigned long long)n[1],
                       (unsigned long long)n[2], (unsigned long long)n[3],
@@ -6163,7 +6161,7 @@ static uint32_t upload_texture_inner(const TexStage *t)
                     on = v ? 1 : 0; from = v ? atof(v) : 0; t0 = mono_now(); }
       if (on && n < 400 && mono_now() - t0 >= from) {
           n++;
-          fprintf(stderr, "[TEXUP] draw %u flip %u: %08X %ux%u fmt %02X pitch %u (draw uses prog %s)\n",
+          recomp_log("[TEXUP] draw %u flip %u: %08X %ux%u fmt %02X pitch %u (draw uses prog %s)\n",
                   S.draws, S.flips, t->offset, w, h, t->color, t->pitch,
                   S.xf_mode == NV2A_XF_MODE_FIXED ? "ff" : "vp");
       } }
@@ -6186,13 +6184,13 @@ static uint32_t upload_texture_inner(const TexStage *t)
                 hl = hl > 1 ? hl / 2 : 1;
             }
             if (!g_tmake.dxt)
-                fprintf(stderr, "  [GL] DXT textures handed to the device as they are\n");
+                recomp_log("  [GL] DXT textures handed to the device as they are\n");
             dec = 0.0;
             dxt = 1;
             goto made;
         }
         g_dxt_direct = 0;
-        fprintf(stderr, "  [GL] DXT textures decoded (the device doesn't take them)\n");
+        recomp_log("  [GL] DXT textures decoded (the device doesn't take them)\n");
     }
 
     /* Level 0, and the rest of the title's chain after it when it has one
@@ -6219,7 +6217,7 @@ static uint32_t upload_texture_inner(const TexStage *t)
                 for (q = 0; q < nseen; q++) if (seen[q] == k) { found = 1; break; }
                 if (!found && nseen < 32) {
                     seen[nseen++] = k;
-                    fprintf(stderr, "  [GL] TEXTURE FORMAT %02X NOT DECODED: %ux%u at %08X "
+                    recomp_log("  [GL] TEXTURE FORMAT %02X NOT DECODED: %ux%u at %08X "
                             "(pitch %u, draw %u; %lu such uploads so far)\n",
                             t->color, w, h, t->offset, t->pitch, S.draws, total);
                 }
@@ -6295,7 +6293,7 @@ static uint32_t upload_texture_inner(const TexStage *t)
                         fwrite(pad, 1, row - w*3, f);
                     }
                     fclose(f);
-                    fprintf(stderr, "  [GL] texture %s (%u non-black)\n", nm, nz);
+                    recomp_log("  [GL] texture %s (%u non-black)\n", nm, nz);
                 }
                 /* And its alpha, as grey: a texture that decodes with alpha
                  * one everywhere draws opaque where the title meant soft. */
@@ -6326,7 +6324,7 @@ made:
       n++;
       if (nlev > 1) { with++; lv += nlev; }
       if (n == 200 || n % 2000 == 0)
-          fprintf(stderr, "  [GL] mipmaps: %lu of %lu textures uploaded with the title's own "
+          recomp_log("  [GL] mipmaps: %lu of %lu textures uploaded with the title's own "
                           "chain (%.1f levels each)\n",
                   with, n, with ? (double)lv / with : 0.0); }
     /* Made: what it took, decoding and the rest apart (see g_tmake). */
@@ -6522,10 +6520,10 @@ static uint32_t g_ring_n;
 static void ring_dump(void)
 {
     uint32_t i, n = g_ring_n < DRAW_RING ? g_ring_n : DRAW_RING;
-    fprintf(stderr, "  [GL] last %u draws of the frame (oldest first):\n", n);
+    recomp_log("  [GL] last %u draws of the frame (oldest first):\n", n);
     for (i = 0; i < n; i++) {
         uint32_t k = (g_ring_n - n + i) % DRAW_RING;
-        fprintf(stderr, "    #%-8u %4u verts prim %u  tex %08X %ux%u  "
+        recomp_log("    #%-8u %4u verts prim %u  tex %08X %ux%u  "
                 "%u stage(s)  blend %d %04X/%04X  depth %d/%d  atest %d  "
                 "v0 x %.0f..%.0f y %.0f..%.0f\n",
                 g_ring[k].draw, g_ring[k].verts, g_ring[k].prim,
@@ -6633,7 +6631,7 @@ static void dump_fbo(uint32_t rt, const char *prefix, int *counter, int limit)
         if (buf[i*4] | buf[i*4+1] | buf[i*4+2]) nz++;
     snprintf(nm, sizeof nm, "%s%03d.bmp", prefix, (*counter)++);
     write_bmp(nm, buf, pw, ph);
-    fprintf(stderr, "  [GL] wrote %s (%u non-black)\n", nm, nz);
+    recomp_log("  [GL] wrote %s (%u non-black)\n", nm, nz);
 
     /* RECOMP_GL_DUMP_DEPTH=1 writes the depth buffer as well, from the same
      * frame, beside the colour.
@@ -6660,7 +6658,7 @@ static void dump_fbo(uint32_t rt, const char *prefix, int *counter, int limit)
               float lo = 1e30f, hi = -1e30f;
               unsigned h[10] = {0}, at1 = 0, j;
               if (!G->target_read_depth(rt, pw, ph, zb)) {
-                  fprintf(stderr, "  [GL] depth readback: not on the %s backend\n", G->name);
+                  recomp_log("  [GL] depth readback: not on the %s backend\n", G->name);
                   return;
               }
               for (i = 0; i < np; i++) {
@@ -6687,14 +6685,14 @@ static void dump_fbo(uint32_t rt, const char *prefix, int *counter, int limit)
               { static float smp[4096]; uint32_t ns = 0, step = np / 4096 + 1, a, b;
                 for (j = 0; j < np && ns < 4096; j += step) if (zb[j] < 1.0f) smp[ns++] = zb[j];
                 for (a = 1; a < ns; a++) { float v = smp[a]; for (b = a; b > 0 && smp[b-1] > v; b--) smp[b] = smp[b-1]; smp[b] = v; }
-                if (ns) fprintf(stderr, "  [GL] depth as w (x 2^24): 1%% %.2f, 10%% %.2f, median %.2f, "
+                if (ns) recomp_log("  [GL] depth as w (x 2^24): 1%% %.2f, 10%% %.2f, median %.2f, "
                                 "90%% %.2f, 99%% %.2f (%u samples)\n",
                                 smp[ns / 100] * 16777216.0, smp[ns / 10] * 16777216.0,
                                 smp[ns / 2] * 16777216.0, smp[ns * 9 / 10] * 16777216.0,
                                 smp[ns * 99 / 100] * 16777216.0, ns); }
               snprintf(nm, sizeof nm, "%s%03d_z.bmp", prefix, *counter - 1);
               write_bmp(nm, buf, pw, ph);
-              fprintf(stderr, "  [GL] wrote %s -- %u px at the far plane "
+              recomp_log("  [GL] wrote %s -- %u px at the far plane "
                       "(nothing drawn there); rest by tenth: "
                       "%u %u %u %u %u %u %u %u %u %u  (nearest %.8f)\n",
                       nm, at1, h[0],h[1],h[2],h[3],h[4],
@@ -6729,7 +6727,7 @@ static void surface_sync(void)
         S.surf_dirty = 0;
         surface_bind(S.color_offset, S.clip_w, S.clip_h);
         if (g_pass_trace_until && S.frames < g_pass_trace_until)
-            fprintf(stderr, "[PASS] f%u d%u bind surface %08X %ux%u pitch %u fmt %02X zeta %08X\n",
+            recomp_log("[PASS] f%u d%u bind surface %08X %ux%u pitch %u fmt %02X zeta %08X\n",
                     S.frames, S.draws, S.color_offset, S.clip_w, S.clip_h,
                     S.surf_pitch, S.surf_format & 0xFF, S.zeta_offset);
     }
@@ -6832,7 +6830,7 @@ static void res_start(void)
 #endif
     g_res_want = g_res_now = c;
     g_res_lines = res_lines(c);
-    fprintf(stderr, "  [GL] resolution: %s (%u lines) from %s\n", nv2a_scale_names[c],
+    recomp_log("  [GL] resolution: %s (%u lines) from %s\n", nv2a_scale_names[c],
             (unsigned)g_res_lines, from);
 }
 
@@ -6867,7 +6865,7 @@ static void res_take(void)
         if (!G->target_resize(g_surf[i].rt, pw[i], ph[i])) { bad = i; break; }
     }
     if (bad >= 0) {
-        fprintf(stderr, "  [GL] resolution: the device refused %s (%u lines) for surface %08X "
+        recomp_log("  [GL] resolution: the device refused %s (%u lines) for surface %08X "
                 "at %ux%u; %s stays\n", nv2a_scale_names[want], (unsigned)lines,
                 g_surf[bad].offset, (unsigned)pw[bad], (unsigned)ph[bad], nv2a_scale_names[was]);
         for (i = 0; i < bad; i++) {
@@ -6898,7 +6896,7 @@ static void res_take(void)
     refused = -1;
     nv2a_wide_raster(NV2A_SCALE_FRAME_W, NV2A_SCALE_FRAME_H, lines,
                      nv2a_wide_scene() ? nv2a_wide_aspect() : 0.0f, &fw, &fh, &shape);
-    fprintf(stderr, "  [GL] resolution: %s (%ux%u) from present %u (was %s, %u lines)%s\n",
+    recomp_log("  [GL] resolution: %s (%ux%u) from present %u (was %s, %u lines)%s\n",
             nv2a_scale_names[want], (unsigned)fw, (unsigned)fh, S.flips, nv2a_scale_names[was],
             (unsigned)was_lines, G->target_resize ? "" : "; targets made again as bound");
 }
@@ -6928,7 +6926,7 @@ void nv2a_set_wide_aspect(float a)
     if (a == g_wide_aspect) return;
     g_wide_s = nv2a_wide_squeeze_of(a);
     g_wide_aspect = a;
-    fprintf(stderr, "[WIN] widescreen shape %.3f:1 (the 4:3 frame squeezes it by %.3f)\n",
+    recomp_log("[WIN] widescreen shape %.3f:1 (the 4:3 frame squeezes it by %.3f)\n",
             (double)a, (double)g_wide_s);
 }
 float nv2a_wide_aspect(void)  { wide_shape_init(); return g_wide_aspect; }
@@ -6998,7 +6996,7 @@ static void wide_hud_frame_end(void)
     static int told;
     if (g_hud_side == NV2A_WIDE_HUD_NONE) return;
     if (!told++)
-        fprintf(stderr, "[WIDE] HUD piece %u's draws hadn't ended by the frame's end: "
+        recomp_log("[WIDE] HUD piece %u's draws hadn't ended by the frame's end: "
                 "ended there\n", g_hud_piece);
     g_hud_side = NV2A_WIDE_HUD_NONE;
     g_hud_flags = 0;
@@ -7095,11 +7093,11 @@ static uint32_t prompts_flat_picture(int art, int what, int px, int box)
     if (!(told[art] & (1ull << (what & 63))) && said++ < 96) {
         told[art] |= 1ull << (what & 63);
         if (what >= NV2A_PROMPT_MARK_GROUP)
-            fprintf(stderr, "  [GL] button prompts: the flat picture of a pad's D-pad or left stick (group "
+            recomp_log("  [GL] button prompts: the flat picture of a pad's D-pad or left stick (group "
                     "%d) in art %d, %d pixels across, from present %u\n", what - NV2A_PROMPT_MARK_GROUP,
                     art, px, S.flips);
         else
-            fprintf(stderr, "  [GL] button prompts: the flat picture of control %d in art %d, %d pixels "
+            recomp_log("  [GL] button prompts: the flat picture of control %d in art %d, %d pixels "
                     "across%s, from present %u\n", what, art, px, box ? ", in the message box" : "",
                     S.flips);
     }
@@ -7115,7 +7113,7 @@ static void prompts_flat(void)
     if (!nv2a_prompts_mark_read(g_prompt_mark[0], &what, &box, &art)) {
         static int told;
         if (!told++)
-            fprintf(stderr, "  [GL] method 0x%04X came with 0x%08X, not a flat button's mark: left "
+            recomp_log("  [GL] method 0x%04X came with 0x%08X, not a flat button's mark: left "
                     "alone\n", NV2A_PROMPT_MARK_METHOD, g_prompt_mark[0]);
         return;
     }
@@ -7168,7 +7166,7 @@ static void prompts_flat(void)
         static int told;
         const float z = nv2a_prompts_behind(g_prompt_line.z, g_revz);
         if (!told++)
-            fprintf(stderr, "  [GL] button prompts: a line's pictures drawn at its letters' depth (%.9f in "
+            recomp_log("  [GL] button prompts: a line's pictures drawn at its letters' depth (%.9f in "
                     "GL's depth%s), from present %u\n", (double)z, g_revz ? ", reversed" : "", S.flips);
         G->picture(tex, rect, part, opacity, &z);
         return;
@@ -7176,7 +7174,7 @@ static void prompts_flat(void)
     if (!box && g_prompt_line.open) {
         static int told;
         if (!told++)
-            fprintf(stderr, "  [GL] button prompts: a line's picture with no depth from its letters (no "
+            recomp_log("  [GL] button prompts: a line's picture with no depth from its letters (no "
                     "vertex program's draw in the line): drawn over the frame, from present %u\n", S.flips);
     }
     G->picture(tex, rect, part, opacity, NULL);
@@ -7204,7 +7202,7 @@ static void prompts_mark(void)
         g_prompt_window[0] = left;
         g_prompt_window[1] = right;
         if (right > left && !window_said++)
-            fprintf(stderr, "  [GL] button prompts: the flat pictures cut to a window from %.1f to %.1f of "
+            recomp_log("  [GL] button prompts: the flat pictures cut to a window from %.1f to %.1f of "
                     "the title's pixels across, from present %u, as the game side marks\n", (double)left,
                     (double)right, S.flips);
         return;
@@ -7218,7 +7216,7 @@ static void prompts_mark(void)
     for (i = 0; i < nsaid; i++) if (said[i] == grow) return;
     if (nsaid >= (int)(sizeof said / sizeof said[0])) return;
     said[nsaid++] = grow;
-    fprintf(stderr, "  [GL] button prompts: the menus' upright buttons at %.2f of their faces' size from "
+    recomp_log("  [GL] button prompts: the menus' upright buttons at %.2f of their faces' size from "
             "present %u, as the game side marks\n", (double)grow, S.flips);
 }
 
@@ -7237,12 +7235,12 @@ static void prompts_upright_frame_end(void)
     if (g_prompt_line.open) {
         static int said;
         if (!said++)
-            fprintf(stderr, "  [GL] button prompts: a line of text still open at the frame's end: shut\n");
+            recomp_log("  [GL] button prompts: a line of text still open at the frame's end: shut\n");
         g_prompt_line.open = g_prompt_line.have = 0;
     }
     if (g_upright_grow == NV2A_PROMPT_UPRIGHT_GROW) return;
     if (!told++)
-        fprintf(stderr, "  [GL] button prompts: the upright size %.2f still set at the frame's end: "
+        recomp_log("  [GL] button prompts: the upright size %.2f still set at the frame's end: "
                 "back to %.2f\n", (double)g_upright_grow, (double)NV2A_PROMPT_UPRIGHT_GROW);
     g_upright_grow = NV2A_PROMPT_UPRIGHT_GROW;
 }
@@ -7488,13 +7486,13 @@ static int vc_on(void)
         g_vc_free = 0;
     }
     if (g_vc_on)
-        fprintf(stderr, "  [GL] vertex cache: on, up to %u MB\n",
+        recomp_log("  [GL] vertex cache: on, up to %u MB\n",
                 (unsigned)(g_vc_budget >> 20));
     else if (why)
-        fprintf(stderr, "  [GL] vertex cache: off while %s is set (it reads "
+        recomp_log("  [GL] vertex cache: off while %s is set (it reads "
                 "converted vertices back)\n", why);
     else
-        fprintf(stderr, "  [GL] vertex cache: off\n");
+        recomp_log("  [GL] vertex cache: off\n");
     return g_vc_on;
 }
 
@@ -7559,14 +7557,14 @@ static void vc_verify(const VtxLive *live, int nlive, uint32_t stride_floats,
         vtx_convert(live, nlive, src_i, want);
         if (memcmp(want, verts + (size_t)at * stride_floats, (size_t)nlive * 16)) {
             if (bad++ < 20)
-                fprintf(stderr, "[VCVERIFY] %s: draw %u, vertex %u of %u (index %u) "
+                recomp_log("[VCVERIFY] %s: draw %u, vertex %u of %u (index %u) "
                         "is not what the title's memory holds now\n",
                         what, S.draws, k, out_n, src_i);
             break;
         }
     }
     if (checked % 50000 == 0)
-        fprintf(stderr, "[VCVERIFY] %lu draws checked, %lu differed\n", checked, bad);
+        recomp_log("[VCVERIFY] %lu draws checked, %lu differed\n", checked, bad);
 }
 
 /* GL keeps a deleted buffer's storage until the draws already queued from it
@@ -7782,7 +7780,7 @@ static uint32_t vc_prepare(const VtxLive *live, int nlive, uint32_t stride_float
 static void vc_report(const char *when)
 {
     if (!g_vc) return;
-    fprintf(stderr, "  [GL] vertex cache%s: %d kept (%llu KB); draws %lu found, "
+    recomp_log("  [GL] vertex cache%s: %d kept (%llu KB); draws %lu found, "
             "%lu found rewritten, %lu newly kept, %lu one-off, %lu the old way; "
             "%lu let go; %llu K vertices converted, %llu KB hashed, %llu KB sent\n",
             when, g_vc_n, (unsigned long long)(g_vc_held >> 10),
@@ -7806,20 +7804,20 @@ static void batch_size_note(int inl, uint32_t n)
     static uint32_t big_idx, big_inl;
     if (inl) {
         if (S.inline_count >= MAX_INLINE && full++ < CUT_BATCH_SAID)
-            fprintf(stderr, "  [GL] draw %u: an inline batch filled %u words and was cut\n", S.draws, MAX_INLINE);
+            recomp_log("  [GL] draw %u: an inline batch filled %u words and was cut\n", S.draws, MAX_INLINE);
         if (S.inline_count <= OLD_BATCH_MAX) return;
         over_inl++;
         if (S.inline_count > big_inl) big_inl = S.inline_count;
     } else {
         if (n >= MAX_INDICES && full++ < CUT_BATCH_SAID)
-            fprintf(stderr, "  [GL] draw %u: a batch filled %u indices and was cut\n", S.draws, MAX_INDICES);
+            recomp_log("  [GL] draw %u: a batch filled %u indices and was cut\n", S.draws, MAX_INDICES);
         if (n <= OLD_BATCH_MAX) return;
         over_idx++;
         if (n > big_idx) big_idx = n;
     }
     if (said < BIG_BATCH_SAID || (over_idx + over_inl) % BIG_BATCH_EVERY == 0) {
         said++;
-        fprintf(stderr, "  [GL] big batch: draw %u flip %u prim %u %s %u %s -- past the old %u "
+        recomp_log("  [GL] big batch: draw %u flip %u prim %u %s %u %s -- past the old %u "
                         "(%lu index batches so far, largest %u; %lu inline, largest %u words)\n",
                 S.draws, S.flips, S.prim, S.xf_mode == NV2A_XF_MODE_FIXED ? "ff" : "vp",
                 inl ? S.inline_count : n, inl ? "inline words" : "indices", OLD_BATCH_MAX,
@@ -7846,7 +7844,7 @@ static void points_note(int inl)
     draws[k]++; verts[k] += n;
     if (lines < 24) {
         lines++;
-        fprintf(stderr, "[POINTS] draw %u flip %u %s start %u, %u %s; size %u/8, params %s "
+        recomp_log("[POINTS] draw %u flip %u %s start %u, %u %s; size %u/8, params %s "
                 "(%g %g %g %g %g %g %g %g), smooth %s; tex0 %s %ux%u fmt %08X; blend %d, depth test %d mask %d\n",
                 S.draws, S.flips, k ? "prog" : "ff", S.prog_start, n, inl ? "inline words" : "indices",
                 S.point_size, S.point_params_enable ? "on" : "off",
@@ -7858,7 +7856,7 @@ static void points_note(int inl)
     }
     if (mono_now() >= next) {
         next = mono_now() + every;
-        fprintf(stderr, "[POINTS] so far: %lu fixed-function draws (%lu), %lu programmable (%lu)\n",
+        recomp_log("[POINTS] so far: %lu fixed-function draws (%lu), %lu programmable (%lu)\n",
                 draws[0], verts[0], draws[1], verts[1]);
     }
 }
@@ -7896,7 +7894,7 @@ static int texgen_note(uint32_t n)
         if (!found && nseen < 64 && lines < 40) {
             const float *m = &S.u.ff_texmat[0][0];
             seen[nseen++] = key; lines++;
-            fprintf(stderr, "[TEXGEN] draw %u flip %u n %u: stage0 %04X %04X %04X %04X stage1 %04X %04X %04X %04X; "
+            recomp_log("[TEXGEN] draw %u flip %u n %u: stage0 %04X %04X %04X %04X stage1 %04X %04X %04X %04X; "
                     "texmat %X; lit %d normal array %d normalize %u; tex0 %s %ux%u fmt %08X tex1 %s %ux%u fmt %08X; "
                     "texmat0 [%g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g]\n",
                     S.draws, S.flips, n,
@@ -7910,7 +7908,7 @@ static int texgen_note(uint32_t n)
         }
         if (mono_now() >= next) {
             next = mono_now() + every;
-            fprintf(stderr, "[TEXGEN] so far: %lu draws, %lu triangles\n", draws, tris);
+            recomp_log("[TEXGEN] so far: %lu draws, %lu triangles\n", draws, tris);
         }
     }
     /* =ab: every other displayed frame without them */
@@ -7940,12 +7938,12 @@ static void gl_error_check(int after_draw, uint32_t verts)
     e = glGetError();
     if (e == GL_NO_ERROR) return;
     if (after_draw)
-        fprintf(stderr, "  [GL] glGetError 0x%04X after draw %u "
+        recomp_log("  [GL] glGetError 0x%04X after draw %u "
                 "(prim=%u verts=%u fbo=%ux%u status=0x%04X)\n",
                 e, S.draws, S.prim, verts, g_fbo_w, g_fbo_h,
                 glCheckFramebufferStatus(GL_FRAMEBUFFER));
     else
-        fprintf(stderr, "  [GL] glGetError 0x%04X in frame %u, by draw %u "
+        recomp_log("  [GL] glGetError 0x%04X in frame %u, by draw %u "
                 "(fbo=%ux%u status=0x%04X); RECOMP_GL_ERRORS_PER_DRAW=1 "
                 "names the draw\n",
                 e, S.frames, S.draws, g_fbo_w, g_fbo_h,
@@ -8027,14 +8025,14 @@ static void card_report(void)
         snprintf(untimed, sizeof untimed, "; %u frames not timed, every query out", g_card_untimed);
     g_card_untimed = 0;
     if (n)
-        fprintf(stderr, "[GLPROF]   the card, by its own clock: %d frames finished %.1f ms after "
+        recomp_log("[GLPROF]   the card, by its own clock: %d frames finished %.1f ms after "
                 "hand-over on average, %.1f at worst; %.1f ms apart on average, %.1f at the "
                 "most; %d still out%s (reading them %.2f ms)\n",
                 n, 1e3 * lag_sum / n, 1e3 * lag_most,
                 gaps ? 1e3 * (g_card_last - (gaps == n ? from : first)) / gaps : 0.0,
                 1e3 * apart_most, waiting, untimed, 1e3 * (prof_now() - t0));
     else
-        fprintf(stderr, "[GLPROF]   the card, by its own clock: no frame finished since the "
+        recomp_log("[GLPROF]   the card, by its own clock: no frame finished since the "
                 "last report; %d still out%s\n", waiting, untimed);
 }
 
@@ -8068,7 +8066,7 @@ static void wide_fill_copies(int mode, uint32_t n, int indexed, int i32)
         else         G->draw(mode, n);
         if (!told) {
             told = 1;
-            fprintf(stderr, "[WIDE] piece %u: the side fill drawn draw by draw, on a raster %u "
+            recomp_log("[WIDE] piece %u: the side fill drawn draw by draw, on a raster %u "
                     "wide: column %u magnified %.0f times across %u..%u\n", g_wide_fill_piece,
                     g_fbo_pw, src, (double)k, x0, x1);
         }
@@ -8117,7 +8115,7 @@ static void wide_chain_anchor(void)
         g_wide_anchor_ok = 0;
         if (S.xf_mode != NV2A_XF_MODE_FIXED) {
             if (!told_vp++)
-                fprintf(stderr, "[WIDE] piece %u: a chain's carrier drawn through a vertex "
+                recomp_log("[WIDE] piece %u: a chain's carrier drawn through a vertex "
                         "program: its origin not read, the chain stretched about the screen's "
                         "centre\n", g_hud_piece);
         } else {
@@ -8129,7 +8127,7 @@ static void wide_chain_anchor(void)
                 for (k = 0; k < n_told && fabsf(told[k] - x) > 1e-3f; k++) {}
                 if (k == n_told && n_told < WIDE_ANCHORS_TOLD) {
                     told[n_told++] = x;
-                    fprintf(stderr, "[WIDE] piece %u: a chain of sliding parts stretched about "
+                    recomp_log("[WIDE] piece %u: a chain of sliding parts stretched about "
                             "its still carrier's origin, at x %.3f in NDC (%.1f title pixels "
                             "into the 4:3 picture), not the screen's centre: moved %.3f in "
                             "NDC\n", g_hud_piece, (double)x,
@@ -8143,7 +8141,7 @@ static void wide_chain_anchor(void)
         if (g_wide_anchor_ok)
             g_wide_off = nv2a_wide_anchor_off(g_wide_anchor, g_wide_across);
         else if (!told_none++)
-            fprintf(stderr, "[WIDE] piece %u: a part of a chain with no anchor in the frame: "
+            recomp_log("[WIDE] piece %u: a part of a chain with no anchor in the frame: "
                     "stretched about the screen's centre\n", g_hud_piece);
     }
 }
@@ -8234,7 +8232,7 @@ static void prompts_line_depth(const VtxLive *live, int nlive, const int *attr_a
     g_prompt_line.z = z;
     g_prompt_line.have = 1;
     if (!told++)
-        fprintf(stderr, "  [GL] button prompts: a line's letters%s at z %.1f (w %.4f), %.9f in GL's "
+        recomp_log("  [GL] button prompts: a line's letters%s at z %.1f (w %.4f), %.9f in GL's "
                 "depth%s, posMode %d, clip range %.1f to %.1f, from present %u\n",
                 draw_screen_space(slot) ? " in screen space" : ", not in screen space", (double)op[2],
                 (double)op[3], (double)z, g_revz ? ", reversed" : "", draw_pos_mode(),
@@ -8407,7 +8405,7 @@ static void upright_say(int prompt, int kind, int how, const Nv2aPromptFace *f, 
     for (i = 0; i < nseen; i++) if (seen[i] == key) return;
     if (nseen >= 64) return;
     seen[nseen++] = key;
-    fprintf(stderr, "  [GL] button prompts: %s's icon %d (control %d) on a face of %d triangles drawn %s, "
+    recomp_log("  [GL] button prompts: %s's icon %d (control %d) on a face of %d triangles drawn %s, "
             "texels %.1f..%.1f by %.1f..%.1f, its middle at %.1f, %.1f, its across at %.1f degrees and "
             "%.2f pixels a texel, its down at %.1f degrees and %.2f, upright %.2f a texel, from present %u: "
             "%s\n",
@@ -8447,7 +8445,7 @@ static int upright_draw_say(int prompt, int mode, int kind, uint32_t n, const ch
     for (i = 0; i < nseen; i++) if (seen[i][0] == key && seen[i][1] == n) return 0;
     if (nseen >= 48) return 0;
     seen[nseen][0] = key; seen[nseen][1] = n; nseen++;
-    fprintf(stderr, "  [GL] button prompts: a draw of %u vertices (%s, %s) from %s, into %ux%u at 0x%x, "
+    recomp_log("  [GL] button prompts: a draw of %u vertices (%s, %s) from %s, into %ux%u at 0x%x, "
             "from present %u: %s\n", n, mode >= 0 && mode < 3 ? modes[mode] : "?", kinds[kind],
             nv2a_prompt_textures[prompt].name, (unsigned)S.clip_w, (unsigned)S.clip_h,
             (unsigned)S.color_offset, S.flips, what);
@@ -8480,7 +8478,7 @@ static void upright_draw_detail(const UprightDraw *d, const Nv2aPromptTexture *p
                  texmat[7]);
     else
         snprintf(src, sizeof src, "from input %d as it is", uv_in);
-    fprintf(stderr, "  [GL] button prompts:   its texels %s, times %gx%g: %.1f..%.1f by %.1f..%.1f\n",
+    recomp_log("  [GL] button prompts:   its texels %s, times %gx%g: %.1f..%.1f by %.1f..%.1f\n",
             src, d->ts, d->tt, u0, u1, v0, v1);
     /* Those that touch an icon's rectangle, then any. */
     for (pass = 0; pass < 2 && npick < UPRIGHT_DETAIL; pass++)
@@ -8514,7 +8512,7 @@ static void upright_draw_detail(const UprightDraw *d, const Nv2aPromptTexture *p
             }
             q[j][0] = U[vi]; q[j][1] = V[vi]; q[j][2] = X[vi]; q[j][3] = Y[vi];
         }
-        fprintf(stderr, "  [GL] button prompts:   triangle %d: texels (%.2f, %.2f) (%.2f, %.2f) (%.2f, %.2f), "
+        recomp_log("  [GL] button prompts:   triangle %d: texels (%.2f, %.2f) (%.2f, %.2f) (%.2f, %.2f), "
                 "on the screen (%.1f, %.1f) (%.1f, %.1f) (%.1f, %.1f)\n", t, q[0][0], q[0][1], q[1][0],
                 q[1][1], q[2][0], q[2][1], q[0][2], q[0][3], q[1][2], q[1][3], q[2][2], q[2][3]);
     }
@@ -8724,7 +8722,7 @@ static void prompts_upright_draw(float *vbuf, uint32_t out_n, uint32_t stride, c
         if (nv2a_prompts_twin(g_upright_laid, g_upright_laid_n, pt, f->icon, &cx, &cy, &sc)) {
             static int said;
             if (said++ < 8)
-                fprintf(stderr, "  [GL] button prompts: %s's icon %d drawn again at the same place, as the larger "
+                recomp_log("  [GL] button prompts: %s's icon %d drawn again at the same place, as the larger "
                         "copy before it, %.2f a texel, from present %u\n", pt->name, f->icon, (double)sc,
                         S.flips);
         }
@@ -8925,7 +8923,7 @@ static void do_draw_body(void)
       if (sw_given(SW_RECOMP_GL_STICKYLOG) && nl < 120 && S.xf_mode == NV2A_XF_MODE_FIXED) {
           if (S.ff_lighting && !S.attr[2].size) {
               nl++;
-              fprintf(stderr, "[STICKY] draw %u flip %u lit, no normal array: "
+              recomp_log("[STICKY] draw %u flip %u lit, no normal array: "
                       "normal (%.3f %.3f %.3f %.3f) n=%u\n", S.draws, S.flips,
                       S.const_attr[2][0], S.const_attr[2][1],
                       S.const_attr[2][2], S.const_attr[2][3], n);
@@ -8933,7 +8931,7 @@ static void do_draw_body(void)
           if (!S.attr[3].size && (S.const_attr[3][0] != 1.0f || S.const_attr[3][1] != 1.0f
                                   || S.const_attr[3][2] != 1.0f || S.const_attr[3][3] != 1.0f)) {
               nl++;
-              fprintf(stderr, "[STICKY] draw %u flip %u %s, no diffuse array: "
+              recomp_log("[STICKY] draw %u flip %u %s, no diffuse array: "
                       "diffuse (%.3f %.3f %.3f %.3f)\n", S.draws, S.flips,
                       S.ff_lighting ? "lit" : "unlit",
                       S.const_attr[3][0], S.const_attr[3][1],
@@ -8950,7 +8948,7 @@ static void do_draw_body(void)
         static unsigned char told[256];
         if (!told[g_hud_piece & 0xFFu]) {
             told[g_hud_piece & 0xFFu] = 1;
-            fprintf(stderr, "[HUD] piece %u: not drawn (HUD %s)\n", g_hud_piece,
+            recomp_log("[HUD] piece %u: not drawn (HUD %s)\n", g_hud_piece,
                     g_hud_off ? "disabled" : "hidden for photo mode");
         }
         return;
@@ -9097,7 +9095,7 @@ static void do_draw_body(void)
                 for (q = 0; q < nseen; q++) if (seen_key[q] == key) { found = 1; break; }
                 if (!found && nseen < 64 && nl < 80) {
                     seen_key[nseen++] = key; nl++;
-                    fprintf(stderr, "[STICKY] draw %u flip %u %s slot %d start %u n %u attr %u inherited "
+                    recomp_log("[STICKY] draw %u flip %u %s slot %d start %u n %u attr %u inherited "
                             "(%.3f %.3f %.3f %.3f), set (%.3f %.3f %.3f %.3f); arrays",
                             S.draws, S.flips,
                             S.xf_mode == NV2A_XF_MODE_FIXED ? "ff" : "prog", slot,
@@ -9108,22 +9106,22 @@ static void do_draw_body(void)
                             S.const_set[i][2], S.const_set[i][3]);
                     for (q = 0; q < NUM_ATTRS; q++)
                         if (S.attr[q].size)
-                            fprintf(stderr, " v%d(t%u s%u)", q, S.attr[q].type, S.attr[q].size);
-                    fprintf(stderr, " inputs %04X\n", g_pcache[slot].inputs);
+                            recomp_log(" v%d(t%u s%u)", q, S.attr[q].type, S.attr[q].size);
+                    recomp_log(" inputs %04X\n", g_pcache[slot].inputs);
                     found = 0;
                     for (q = 0; q < nslots; q++) if (seen_slot[q] == slot) { found = 1; break; }
                     if (!found && nslots < 64) {
                         seen_slot[nslots++] = slot;
-                        if (g_pcache[slot].dis) fputs(g_pcache[slot].dis, stderr);
+                        if (g_pcache[slot].dis) recomp_log("%s", g_pcache[slot].dis);
                     }
                 } }
           }
       }
       if (sl && any && S.flips - since >= 120u) {
-          fprintf(stderr, "[STICKY] flips %u..%u, draws reading an inherited value:", since, S.flips);
+          recomp_log("[STICKY] flips %u..%u, draws reading an inherited value:", since, S.flips);
           for (i = 0; i < NUM_ATTRS; i++)
-              if (cnt[i]) fprintf(stderr, " attr%u=%u", i, cnt[i]);
-          fprintf(stderr, "\n");
+              if (cnt[i]) recomp_log(" attr%u=%u", i, cnt[i]);
+          recomp_log("\n");
           memset(cnt, 0, sizeof cnt); any = 0; since = S.flips;
       } }
 
@@ -9161,9 +9159,9 @@ static void do_draw_body(void)
       }
       if (dc && S.draws - dlast >= 200000u) {
           dlast = S.draws;
-          fprintf(stderr, "  [DMA] position arrays by route (arena mark %u bytes = 0x%08X, heap from 0x%08X):\n",
+          recomp_log("  [DMA] position arrays by route (arena mark %u bytes = 0x%08X, heap from 0x%08X):\n",
                   mark, mark, GL_HEAP_BASE);
-          fprintf(stderr, "  [DMA]   window VA (bit31)      : %8llu draws %10llu tris\n"
+          recomp_log("  [DMA]   window VA (bit31)      : %8llu draws %10llu tris\n"
                           "  [DMA]   contiguous offset      : %8llu draws %10llu tris\n"
                           "  [DMA]   HEAP VA BELOW MARK     : %8llu draws %10llu tris  (window bytes zero: %llu, heap bytes nonzero: %llu)\n"
                           "  [DMA]   heap VA above mark     : %8llu draws %10llu tris\n"
@@ -9174,7 +9172,6 @@ static void do_draw_body(void)
                   (unsigned long long)zwin, (unsigned long long)nzheap,
                   (unsigned long long)nd[3], (unsigned long long)tri[3],
                   (unsigned long long)nd[4], (unsigned long long)tri[4]);
-          fflush(stderr);
       } }
 
     /* An open line of text's letters (g_prompt_line): their depth, for its
@@ -9239,7 +9236,7 @@ static void do_draw_body(void)
         const long want_n = v ? atol(v) : 1, want_xf = x ? atol(x) : -1;
         if (done < want_n && (want_xf < 0 || (long)S.xf_mode == want_xf)) {
             done++;
-            fprintf(stderr, "===== slot %d, inputs %04X, prog_start %u, "
+            recomp_log("===== slot %d, inputs %04X, prog_start %u, "
                     "xf_mode %u, %u verts =====\n",
                     slot, g_pcache[slot].inputs, S.prog_start,
                     S.xf_mode, out_n);
@@ -9251,18 +9248,18 @@ static void do_draw_body(void)
              * matrix waiting for it or nothing at all. */
             { int k;
               for (k = 0; k < 4; k++)
-                  fprintf(stderr, "  CMAT row %d  c[%d] = %12.4f %12.4f %12.4f %12.4f\n",
+                  recomp_log("  CMAT row %d  c[%d] = %12.4f %12.4f %12.4f %12.4f\n",
                           k, k, S.u.c[k][0], S.u.c[k][1],
                           S.u.c[k][2], S.u.c[k][3]);
-              fprintf(stderr, "  VPSCL  c[58] = %12.4f %12.4f %12.4f %12.4f\n"
+              recomp_log("  VPSCL  c[58] = %12.4f %12.4f %12.4f %12.4f\n"
                               "  VPOFF  c[59] = %12.4f %12.4f %12.4f %12.4f\n"
                               "  T0MAT  c[68] = %12.4f %12.4f %12.4f %12.4f\n",
                       S.u.c[58][0], S.u.c[58][1], S.u.c[58][2], S.u.c[58][3],
                       S.u.c[59][0], S.u.c[59][1], S.u.c[59][2], S.u.c[59][3],
                       S.u.c[68][0], S.u.c[68][1], S.u.c[68][2], S.u.c[68][3]); }
-            if (g_pcache[slot].dis) fputs(g_pcache[slot].dis, stderr);
-            else fprintf(stderr, "  (no disassembly kept)\n");
-            fprintf(stderr, "----- constants this program names -----\n");
+            if (g_pcache[slot].dis) recomp_log("%s", g_pcache[slot].dis);
+            else recomp_log("  (no disassembly kept)\n");
+            recomp_log("----- constants this program names -----\n");
             if (g_pcache[slot].dis) {
                 const char *q = g_pcache[slot].dis;
                 int seen[NV2A_VSH_NUM_CONSTS];
@@ -9272,7 +9269,7 @@ static void do_draw_body(void)
                     q += 2;
                     if (n >= 0 && n < NV2A_VSH_NUM_CONSTS && !seen[n]) {
                         seen[n] = 1;
-                        fprintf(stderr, "  c[%3d] = %12.5f %12.5f %12.5f %12.5f\n",
+                        recomp_log("  c[%3d] = %12.5f %12.5f %12.5f %12.5f\n",
                                 n, S.u.c[n][0], S.u.c[n][1],
                                 S.u.c[n][2], S.u.c[n][3]);
                     }
@@ -9282,22 +9279,21 @@ static void do_draw_body(void)
              * constants no "c[" in its text names: print the user range. */
             if (g_pcache[slot].uses_a0) {
                 int n;
-                fprintf(stderr, "----- c[96..135] (the program indexes through A0) -----\n");
+                recomp_log("----- c[96..135] (the program indexes through A0) -----\n");
                 for (n = 96; n < 136 && n < NV2A_VSH_NUM_CONSTS; n++)
-                    fprintf(stderr, "  c[%3d] = %12.5f %12.5f %12.5f %12.5f\n",
+                    recomp_log("  c[%3d] = %12.5f %12.5f %12.5f %12.5f\n",
                             n, S.u.c[n][0], S.u.c[n][1], S.u.c[n][2], S.u.c[n][3]);
             }
-            fprintf(stderr, "----- vertex 0 as fetched -----\n");
+            recomp_log("----- vertex 0 as fetched -----\n");
             { uint32_t j;
               for (j = 0; j < NUM_ATTRS; j++)
                   if (g_pcache[slot].inputs & (1u << j))
-                      fprintf(stderr, "  v%-2u = %10.4f %10.4f %10.4f %10.4f"
+                      recomp_log("  v%-2u = %10.4f %10.4f %10.4f %10.4f"
                               "   (off=%08X type=%u size=%u stride=%u)\n", j,
                               vbuf[j * 4 + 0], vbuf[j * 4 + 1],
                               vbuf[j * 4 + 2], vbuf[j * 4 + 3],
                               S.attr[j].offset, S.attr[j].type,
                               S.attr[j].size, S.attr[j].stride); }
-            fflush(stderr);
         }
     }
 
@@ -9316,28 +9312,28 @@ static void do_draw_body(void)
                 glGetIntegerv(GL_VIEWPORT, vp4);
                 glGetIntegerv(GL_CURRENT_PROGRAM, &cp);
                 glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &va);
-                fprintf(stderr, "  [GL] context: fbo=%d (ours %u) viewport=%d,%d %dx%d "
+                recomp_log("  [GL] context: fbo=%d (ours %u) viewport=%d,%d %dx%d "
                         "program=%d vao=%d depth=%d blend=%d cull=%d scissor=%d\n",
                         fb, nv2a_gfx_gl_fbo(g_cur_rt), vp4[0], vp4[1], vp4[2], vp4[3], cp, va,
                         glIsEnabled(GL_DEPTH_TEST), glIsEnabled(GL_BLEND),
                         glIsEnabled(GL_CULL_FACE), glIsEnabled(GL_SCISSOR_TEST));
             }
-            fprintf(stderr, "  [GL] draw prim=%u verts=%u inputs=%04X inline=%d\n",
+            recomp_log("  [GL] draw prim=%u verts=%u inputs=%04X inline=%d\n",
                     S.prim, out_n, g_pcache[slot].inputs, inl);
             for (j = 0; j < NUM_ATTRS; j++)
                 if (S.attr[j].size)
-                    fprintf(stderr, "        v%u: off=%08X type=%u size=%u stride=%u\n",
+                    recomp_log("        v%u: off=%08X type=%u size=%u stride=%u\n",
                             j, S.attr[j].offset, S.attr[j].type,
                             S.attr[j].size, S.attr[j].stride);
             for (j = 0; j < 3 && j < out_n; j++)
-                fprintf(stderr, "        vert%u v0=(%.3f %.3f %.3f %.3f)\n", j,
+                recomp_log("        vert%u v0=(%.3f %.3f %.3f %.3f)\n", j,
                         vbuf[j * stride_floats + 0], vbuf[j * stride_floats + 1],
                         vbuf[j * stride_floats + 2], vbuf[j * stride_floats + 3]);
-            fprintf(stderr, "        c[0]=(%.3f %.3f %.3f %.3f) c[1]=(%.3f %.3f %.3f %.3f)\n",
+            recomp_log("        c[0]=(%.3f %.3f %.3f %.3f) c[1]=(%.3f %.3f %.3f %.3f)\n",
                     S.u.ff_mat[0][0], S.u.ff_mat[0][1], S.u.ff_mat[0][2], S.u.ff_mat[0][3],
                     S.u.c[1][0], S.u.c[1][1], S.u.c[1][2], S.u.c[1][3]);
-            fprintf(stderr, "        prog_start=%u\n", S.prog_start);
-            fprintf(stderr, "        c[96..99] rows: "
+            recomp_log("        prog_start=%u\n", S.prog_start);
+            recomp_log("        c[96..99] rows: "
                     "(%.3f %.3f %.3f %.3f) (%.3f %.3f %.3f %.3f)\n",
                     S.u.c[96][0], S.u.c[96][1], S.u.c[96][2], S.u.c[96][3],
                     S.u.c[97][0], S.u.c[97][1], S.u.c[97][2], S.u.c[97][3]);
@@ -9347,7 +9343,7 @@ static void do_draw_body(void)
                       if (first < 0) first = k;
                       nz++;
                   }
-              fprintf(stderr, "        %d non-zero constants, first at c[%d]; "
+              recomp_log("        %d non-zero constants, first at c[%d]; "
                       "const_load now %u, prog_load %u\n",
                       nz, first, S.const_load, S.prog_load); }
         }
@@ -9402,7 +9398,7 @@ static void do_draw_body(void)
               if (lines < 12 && !(told[kind] & (1u << (g_wide_fill ? 1 : 0)))) {
                   told[kind] |= 1u << (g_wide_fill ? 1 : 0);
                   lines++;
-                  fprintf(stderr, "[WIDE] piece %u: full-screen %s (x %.2f..%.2f, y %.2f..%.2f in "
+                  recomp_log("[WIDE] piece %u: full-screen %s (x %.2f..%.2f, y %.2f..%.2f in "
                           "NDC, texture %ux%u, stencil %s) %s, %s\n", g_wide_fill_piece,
                           copy ? "copy of the frame" : textured ? "art" : "layer, untextured",
                           (double)g_wide_ext[0], (double)g_wide_ext[1], (double)g_wide_ext[2],
@@ -9474,7 +9470,7 @@ static void do_draw_body(void)
             while (k < n_told && told[k] != centre) k++;
             if (k == n_told && n_told < 8) {
                 told[n_told++] = centre;
-                fprintf(stderr, "[WIDE] 2D in a viewport centred at %.1f, %.1f wide: squeezed "
+                recomp_log("[WIDE] 2D in a viewport centred at %.1f, %.1f wide: squeezed "
                         "about the frame's centre, moved %.1f title pixels\n",
                         (double)centre, 2.0 * (double)S.u.vp_scale[0], (double)g_wide_shift);
             }
@@ -9546,7 +9542,7 @@ static void do_draw_body(void)
             g_wide_shift = nv2a_wide_half_shift(NV2A_WIDE_HUD_LEFT_HALF, g_wide_s, 0);
             if (!slab_told[g_hud_piece & 0xFFu]) {
                 slab_told[g_hud_piece & 0xFFu] = 1;
-                fprintf(stderr, "[WIDE] piece %u: its grid (%u vertices) drawn as the backdrop's "
+                recomp_log("[WIDE] piece %u: its grid (%u vertices) drawn as the backdrop's "
                         "two copies, each moved %.1f title pixels out, not stretched\n",
                         g_hud_piece, out_n, (double)nv2a_wide_half_move(g_wide_s));
             }
@@ -9557,7 +9553,7 @@ static void do_draw_body(void)
         if (over && g_wide_fill && !g_wide_moved) g_wide_over = 1;
         if (!g_wide_slab && !told[g_hud_piece & 0xFFu]) {
             told[g_hud_piece & 0xFFu] = 1;
-            fprintf(stderr, "[WIDE] piece %u: drawn across the width%s, %s, %.3f times as wide\n",
+            recomp_log("[WIDE] piece %u: drawn across the width%s, %s, %.3f times as wide\n",
                     g_hud_piece, !over ? "" : g_wide_fill ? ", over the filled sides"
                                                            : ", over the sides (no fill this frame)",
                     screen ? "2D unsqueezed" : "3D stretched",
@@ -9573,7 +9569,7 @@ static void do_draw_body(void)
                 g_wide_shift = nv2a_wide_half_shift(g_hud_side, g_wide_s, g_wide_squeeze);
             if (!told[right][g_hud_piece & 0xFFu]) {
                 told[right][g_hud_piece & 0xFFu] = 1;
-                fprintf(stderr, "[WIDE] piece %u: a copy moved %.1f title pixels %s, %s, "
+                recomp_log("[WIDE] piece %u: a copy moved %.1f title pixels %s, %s, "
                         "shown on the screen's %s half\n", g_hud_piece, (double)fabsf(g_wide_shift),
                         right ? "right" : "left", !screen ? "3D" : g_wide_squeeze
                             ? "2D squeezed" : "2D unsqueezed, not moved", right ? "right" : "left");
@@ -9590,7 +9586,7 @@ static void do_draw_body(void)
             g_wide_whole = 1;
             if (!told[g_hud_piece & 0xFFu]) {
                 told[g_hud_piece & 0xFFu] = 1;
-                fprintf(stderr, "[WIDE] piece %u: text across the whole width, squeezed, "
+                recomp_log("[WIDE] piece %u: text across the whole width, squeezed, "
                         "not clipped to 4:3\n", g_hud_piece);
             }
         }
@@ -9604,7 +9600,7 @@ static void do_draw_body(void)
             g_wide_map = 1;
             if (!map_told[g_hud_piece & 0xFFu]) {
                 map_told[g_hud_piece & 0xFFu] = 1;
-                fprintf(stderr, "[WIDE] piece %u: a menu's map, shown from row %u down, in the "
+                recomp_log("[WIDE] piece %u: a menu's map, shown from row %u down, in the "
                         "light grid\n", g_hud_piece, NV2A_WIDE_LINES_TOP);
             }
         }
@@ -9629,7 +9625,7 @@ static void do_draw_body(void)
                 }
                 if (lines_told < 2) {
                     lines_told++;
-                    fprintf(stderr, "[WIDE] piece %u: the map's yellow lines (%u vertices, %.1f "
+                    recomp_log("[WIDE] piece %u: the map's yellow lines (%u vertices, %.1f "
                             "long as they come in): %.0f times as long, shown from row %u down\n",
                             g_hud_piece, out_n, (double)span, (double)NV2A_WIDE_LINES_LONGER,
                             NV2A_WIDE_LINES_TOP);
@@ -9660,14 +9656,14 @@ static void do_draw_body(void)
                 /* The first few bars, with their sizes. */
                 if (bars_told < 6) {
                     bars_told++;
-                    fprintf(stderr, "[WIDE] piece %u: a bar (%u vertices, %.3f wide, %.3f tall as "
+                    recomp_log("[WIDE] piece %u: a bar (%u vertices, %.3f wide, %.3f tall as "
                             "they come in), 3D stretched across, %.3f times as wide\n",
                             g_hud_piece, out_n, (double)bw, (double)bh,
                             (double)nv2a_wide_across_stretch(g_wide_s));
                 }
             } else if (!told[screen][g_hud_piece & 0xFFu]) {
                 told[screen][g_hud_piece & 0xFFu] = 1;
-                fprintf(stderr, "[WIDE] piece %u: %s, not clipped to the 4:3 screen\n",
+                recomp_log("[WIDE] piece %u: %s, not clipped to the 4:3 screen\n",
                         g_hud_piece, screen ? (g_wide_squeeze ? "2D squeezed" : "2D left full width")
                                             : "3D drawn as it is");
             }
@@ -9725,7 +9721,7 @@ static void do_draw_body(void)
                     snprintf(ext, sizeof ext, ", its 2D at x %.0f..%.0f, y %.0f..%.0f",
                              (double)lo, (double)hi, (double)ylo, (double)yhi);
                 }
-                fprintf(stderr, "[HUD] piece %u: drawn at %.1fx about (%.3f, %.3f) in NDC%s%s\n",
+                recomp_log("[HUD] piece %u: drawn at %.1fx about (%.3f, %.3f) in NDC%s%s\n",
                         g_hud_piece, (double)k, (double)g_hud_size[1],
                         (double)g_hud_size[2], moved ? ", at the wide screen's edge" : "", ext);
             }
@@ -9844,14 +9840,13 @@ static void do_draw_body(void)
       for (iz = 0; iz < nseenz; iz++) if (seenz[iz] == kz) { freshz = 0; break; }
       if (freshz && nseenz < 24) {
           seenz[nseenz++] = kz;
-          fprintf(stderr, "  [DEPTH] #%d: clip %.1f..%.1f, viewport z scale "
+          recomp_log("  [DEPTH] #%d: clip %.1f..%.1f, viewport z scale "
                   "%.1f offset %.1f -> %s  (test %d func 0x%X write %d)\n",
                   nseenz, S.u.z_clip[0], S.u.z_clip[1],
                   S.u.vp_scale[2], S.u.vp_off[2],
                   S.u.z_clip[1] > S.u.z_clip[0] ? "uses CLIP_MIN/MAX"
                                                 : "falls back to the viewport",
                   S.depth_test, S.depth_func, S.depth_mask);
-          fflush(stderr);
       } }
     { static uint32_t seen[16]; static int nseen;
       uint32_t k = fnv(&S.u.vp_scale[0], sizeof S.u.vp_scale)
@@ -9861,7 +9856,7 @@ static void do_draw_body(void)
       for (i = 0; i < nseen; i++) if (seen[i] == k) { fresh = 0; break; }
       if (fresh && nseen < 16) {
           seen[nseen++] = k;
-          fprintf(stderr,
+          recomp_log(
               "  [GL] viewport #%d: scale (%.1f %.1f %.1f) offset (%.1f %.1f %.1f)"
               "  %s  surface 0x%08X %ux%u  %s\n",
               nseen, S.u.vp_scale[0], S.u.vp_scale[1], S.u.vp_scale[2],
@@ -9870,7 +9865,6 @@ static void do_draw_body(void)
               S.color_offset, g_fbo_w, g_fbo_h,
               S.u.vp_scale[1] < 0.0f ? "y flips (normal)"
                                      : "Y DOES NOT FLIP <-- mirrored output");
-          fflush(stderr);
       } }
     /*
      * Which space the program left its position in.
@@ -10185,7 +10179,7 @@ static void do_draw_body(void)
         static int shown;
         if (shown < 6) {
             shown++;
-            fprintf(stderr, "  [GL] viewport scale (%.1f %.1f %.1f %.1f) "
+            recomp_log("  [GL] viewport scale (%.1f %.1f %.1f %.1f) "
                     "offset (%.1f %.1f %.1f %.1f)  xf_mode=%u\n",
                     S.u.vp_scale[0], S.u.vp_scale[1], S.u.vp_scale[2], S.u.vp_scale[3],
                     S.u.vp_off[0], S.u.vp_off[1], S.u.vp_off[2], S.u.vp_off[3],
@@ -10344,7 +10338,7 @@ static void do_draw_body(void)
                               t->bump_mat[2], t->bump_mat[3], t->bump_scale, t->bump_off);
                   if (len >= (int)sizeof line - 1) break;
               }
-              fprintf(stderr, "%s\n", line);
+              recomp_log("%s\n", line);
           } }
     }
     if (uses(slot, NV2A_U_FOGCOLOR))
@@ -10455,17 +10449,16 @@ static void do_draw_body(void)
               if (i < ndc) { dc[i].draws++; dc[i].tris += out_n / 3; }
               if (S.draws - last >= 150000u) {
                   last = S.draws;
-                  fprintf(stderr, "  [DCENSUS] depth state by draw class and "
+                  recomp_log("  [DCENSUS] depth state by draw class and "
                           "surface:\n");
                   for (i = 0; i < ndc; i++)
-                      fprintf(stderr, "  [DCENSUS]   surface %08X  %-3s %s test=%d "
+                      recomp_log("  [DCENSUS]   surface %08X  %-3s %s test=%d "
                               "func=0x%03X zwrite=%2d colour=%08X   %8llu draws %10llu tris\n",
                               dc[i].surf, dc[i].a0 ? "A0" : "  ",
                               dc[i].wb ? "W-BUF" : "z    ",
                               dc[i].t, dc[i].f, dc[i].m, dc[i].cm,
                               (unsigned long long)dc[i].draws,
                               (unsigned long long)dc[i].tris);
-                  fflush(stderr);
               }
           }
           if (force) { rs.depth_test = 1; rs.depth_write = 1;
@@ -10537,7 +10530,7 @@ static void do_draw_body(void)
               clip = 1;
               if (!told[g_hud_piece & 0xFFu]) {
                   told[g_hud_piece & 0xFFu] = 1;
-                  fprintf(stderr, "[WIDE] HUD piece %u: drawn at the %s edge, %s, moved %.1f "
+                  recomp_log("[WIDE] HUD piece %u: drawn at the %s edge, %s, moved %.1f "
                           "title pixels; clip x %u..%u -> %u..%u\n", g_hud_piece,
                           g_wide_hud < 0 ? "left" : "right",
                           !g_wide_squeeze ? "3D" : (g_hud_flags & NV2A_WIDE_HUD_OWN_VIEW)
@@ -10632,7 +10625,7 @@ static void do_draw_body(void)
                     if (v < lo[k]) lo[k] = v;
                     if (v > hi[k]) hi[k] = v;
                 }
-            fprintf(stderr, "  [GL] array batch: %u verts v0 x[%.1f..%.1f] "
+            recomp_log("  [GL] array batch: %u verts v0 x[%.1f..%.1f] "
                     "y[%.1f..%.1f] z[%.1f..%.1f] attr0(off=%08X type=%u size=%u "
                     "stride=%u) depth=%d func=%04X zclear=%08X\n",
                     out_n, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
@@ -10687,7 +10680,7 @@ static void do_draw_body(void)
                 if (aw > whi) whi = aw;
             }
             if (on)
-                fprintf(stderr, "  [Z] batch of %u: %d on screen, "
+                recomp_log("  [Z] batch of %u: %d on screen, "
                         "z/w %.0f..%.0f  -> depth %.6f..%.6f  "
                         "(%.4f%% of the range); w %.3f..%.3f (w-buffer %s)\n",
                         out_n, on, (double)zlo, (double)zhi,
@@ -10696,7 +10689,7 @@ static void do_draw_body(void)
                         (double)wlo, (double)whi, S.psh.w_buffer ? "on" : "off");
           }
           if (!shown)
-              fprintf(stderr, "  [Z] composite matrix rows:\n"
+              recomp_log("  [Z] composite matrix rows:\n"
                   "  [Z]   (%.4f %.4f %.4f %.4f)\n"
                   "  [Z]   (%.4f %.4f %.4f %.4f)\n"
                   "  [Z]   (%.4f %.4f %.4f %.4f)\n"
@@ -10706,14 +10699,13 @@ static void do_draw_body(void)
                   S.u.ff_mat[2][0],S.u.ff_mat[2][1],S.u.ff_mat[2][2],S.u.ff_mat[2][3],
                   S.u.ff_mat[3][0],S.u.ff_mat[3][1],S.u.ff_mat[3][2],S.u.ff_mat[3][3]);
           shown++;
-          fprintf(stderr, "  [Z] xf=%u v0=(%.2f %.2f %.2f %.2f) -> "
+          recomp_log("  [Z] xf=%u v0=(%.2f %.2f %.2f %.2f) -> "
                   "p=(%.2f %.2f %.4f %.4f)  p/w=(%.1f %.1f %.6f)  "
                   "ndc.z=%.6f\n", S.xf_mode, v[0], v[1], v[2], v[3],
                   px, py, pz, pw,
                   pw != 0 ? px/pw : 0.0f, pw != 0 ? py/pw : 0.0f,
                   pw != 0 ? pz/pw : 0.0f,
                   pw != 0 ? 2.0f * (pz/pw) / 16777215.0f - 1.0f : 0.0f);
-          fflush(stderr);
       } }
     /* The full-screen black curtain.
      *
@@ -10773,7 +10765,7 @@ static void do_draw_body(void)
                    * not being bound. Print every stage's offset even when the
                    * stage reads as disabled, because "disabled" is exactly
                    * what the broken case would look like. */
-                  fprintf(stderr, "  [CURTAIN] full-screen quad %ux%u: "
+                  recomp_log("  [CURTAIN] full-screen quad %ux%u: "
                           "alpha %.3f, %u this frame (worst %u), %u total | "
                           "tex0 en=%d off=%08X %ux%u fmt=%08X | tex1 en=%d "
                           "off=%08X | surf=%08X | stencil %u func %X ref %X op %X/%X/%X"
@@ -10788,7 +10780,6 @@ static void do_draw_body(void)
                           S.blend_src, S.blend_dst, S.depth_test, S.depth_mask,
                           (unsigned)S.depth_func, p0[2], p0[3], S.color_mask);
                   (void)first_alpha;
-                  fflush(stderr);
               }
           }
       } }
@@ -10829,9 +10820,8 @@ static void do_draw_body(void)
       if (now_cls - last_cls > 5.0) {
           last_cls = now_cls;
           for (ci = 0; ci < ncls; ci++)
-              fprintf(stderr, "  [SURFACE] %08X: %lu mover draws, %lu world "
+              recomp_log("  [SURFACE] %08X: %lu mover draws, %lu world "
                       "draws\n", cls[ci].surf, cls[ci].mover, cls[ci].world);
-          fflush(stderr);
       } }
 
     /* Where the movers are being PUT, once every few seconds, always on.
@@ -10889,7 +10879,7 @@ static void do_draw_body(void)
                         { float dif3[4] = {0,0,0,0};
                           if (attr_at[3] >= 0) memcpy(dif3, &v03[attr_at[3]], 16);
                           else memcpy(dif3, S.const_attr[3], 16);
-                        fprintf(stderr, "  [MOVERPOS] slot %4d verts %4u A0=%d "
+                        recomp_log("  [MOVERPOS] slot %4d verts %4u A0=%d "
                                 "c[%d] -> world (%.1f %.1f %.1f) | diffuse "
                                 "(%.2f %.2f %.2f a=%.2f) | blend=%d(%04X/%04X) "
                                 "alphatest=%d func=%04X ref=%.2f | depth=%d/%04X "
@@ -10905,7 +10895,6 @@ static void do_draw_body(void)
                                 S.tex[0].width, S.tex[0].height,
                                 S.color_offset, S.prim,
                                 S.cull_enable, S.cull_face); }
-                        fflush(stderr);
                     }
                 }
             }
@@ -10965,7 +10954,7 @@ static void do_draw_body(void)
       if (tab && !armed_st && sw_given(SW_RECOMP_WATCH_SINTAB)) {
           g_recomp_watch_lo = tab; g_recomp_watch_span = 0x8000;
           armed_st = 1;
-          fprintf(stderr, "  [SINTAB] table at %08X; store watch armed on it\n", tab);
+          recomp_log("  [SINTAB] table at %08X; store watch armed on it\n", tab);
       }
       if (tab && now_st - last_st > 5.0) {
           const float *t = (const float *)guest(tab);
@@ -10978,15 +10967,14 @@ static void do_draw_body(void)
                   bad++;
               }
           }
-          fprintf(stderr, "  [SINTAB] table at %08X: %d of 4096 entries wrong",
+          recomp_log("  [SINTAB] table at %08X: %d of 4096 entries wrong",
                   tab, bad);
           if (first >= 0)
-              fprintf(stderr, " (first at %d: sin %.4f cos %.4f, should be %.4f"
+              recomp_log(" (first at %d: sin %.4f cos %.4f, should be %.4f"
                       " %.4f)", first, t[2*first], t[2*first+1],
                       sin(2.0 * 3.14159265358979323846 * first / 4096.0),
                       cos(2.0 * 3.14159265358979323846 * first / 4096.0));
-          fprintf(stderr, "\n");
-          fflush(stderr);
+          recomp_log("\n");
       } }
 
     /* [PIPE] -- how much geometry each transform path draws, and how big.
@@ -11018,10 +11006,9 @@ static void do_draw_body(void)
       }
       if (now_pipe - last_pipe > 5.0) {
           last_pipe = now_pipe;
-          fprintf(stderr, "  [PIPE] fixed-function %lu draws (%lu of them 150+"
+          recomp_log("  [PIPE] fixed-function %lu draws (%lu of them 150+"
                   " verts) | programmable %lu draws (%lu of them 150+ verts)\n",
                   fixed_n, fixed_big, prog_n, prog_big);
-          fflush(stderr);
       } }
 
     { int is_mover = (slot >= 0 && g_pcache[slot].uses_a0
@@ -11126,17 +11113,17 @@ static void do_draw_body(void)
                         if (pv[a2] > p0hi[a2]) p0hi[a2] = pv[a2];
                     }
                 }
-                fprintf(stderr, "  [VERTIN]  %-5s slot %4d | v0 object space"
+                recomp_log("  [VERTIN]  %-5s slot %4d | v0 object space"
                         " x[%.2f %.2f] y[%.2f %.2f] z[%.2f %.2f] | attrs:",
                         is_mover ? "MOVER" : "world", slot,
                         p0lo[0], p0hi[0], p0lo[1], p0hi[1], p0lo[2], p0hi[2]);
                 for (a2 = 0; a2 < NUM_ATTRS; a2++) {
                     const Attr *ad = &S.attr[a2];
                     if (attr_at[a2] >= 0)
-                        fprintf(stderr, " v%d=type%u/size%u/stride%u",
+                        recomp_log(" v%d=type%u/size%u/stride%u",
                                 a2, ad->type, ad->size, ad->stride);
                     else if (g_pcache[slot].inputs & (1u << a2))
-                        fprintf(stderr, " v%d=const(%.2f %.2f %.2f %.2f)", a2,
+                        recomp_log(" v%d=const(%.2f %.2f %.2f %.2f)", a2,
                                 S.const_attr[a2][0], S.const_attr[a2][1],
                                 S.const_attr[a2][2], S.const_attr[a2][3]);
                 }
@@ -11161,10 +11148,10 @@ static void do_draw_body(void)
                   float dn = hi[1] - lo[1];
                   float wm = 0.5f * (wlo + whi);
                   if (du > 0.05f && dn > 0.0f && wm > 0.0f)
-                      fprintf(stderr, " | focal %.0f px",
+                      recomp_log(" | focal %.0f px",
                               dn * 0.5f * (float)g_fbo_h * wm / du);
                 }
-                fprintf(stderr, "\n"); }
+                recomp_log("\n"); }
 
               /* [BONES] -- every matrix this batch actually reads.
                *
@@ -11230,7 +11217,7 @@ static void do_draw_body(void)
                           }
                       }
                       if (any)
-                          fprintf(stderr, "  [POSE]    slot %4d %2d bones:"
+                          recomp_log("  [POSE]    slot %4d %2d bones:"
                                   " world size %.1f wide x %.1f tall x %.1f"
                                   " deep, centred (%.0f %.0f %.0f)\n",
                                   slot, na0,
@@ -11247,13 +11234,13 @@ static void do_draw_body(void)
                       if (vpb.insns[q4].rel_addr) {
                           base_c = vpb.insns[q4].const_index; break;
                       }
-                  fprintf(stderr, "  [BONES]   slot %4d base c[%d], %d bones\n",
+                  recomp_log("  [BONES]   slot %4d base c[%d], %d bones\n",
                           slot, base_c, na0);
                   for (bi = 0; bi < na0 && bi < 6 && base_c >= 0; bi++) {
                       int idx = base_c + a0seen[bi], r2;
                       float len[3], det;
                       if (idx < 0 || idx + 3 >= NV2A_VSH_NUM_CONSTS) {
-                          fprintf(stderr, "  [BONES]     A0=%d -> c[%d] OUT OF"
+                          recomp_log("  [BONES]     A0=%d -> c[%d] OUT OF"
                                   " RANGE\n", a0seen[bi], idx);
                           continue;
                       }
@@ -11266,7 +11253,7 @@ static void do_draw_body(void)
                         det = a[0]*(b2[1]*c2[2] - b2[2]*c2[1])
                             - a[1]*(b2[0]*c2[2] - b2[2]*c2[0])
                             + a[2]*(b2[0]*c2[1] - b2[1]*c2[0]); }
-                      fprintf(stderr, "  [BONES]     A0=%3d c[%3d..%3d] row"
+                      recomp_log("  [BONES]     A0=%3d c[%3d..%3d] row"
                               " lengths %.3f %.3f %.3f det %+.3f | translation"
                               " (%.2f %.2f %.2f) | row3 (%.2f %.2f %.2f %.2f)\n",
                               a0seen[bi], idx, idx + 3,
@@ -11298,7 +11285,7 @@ static void do_draw_body(void)
                     else memcpy(vin0[k0], S.const_attr[k0], 16);
                 }
                 if (nv2a_vsh_interp(&vpb, vin0, S.u.c, op0))
-                    fprintf(stderr, "  [VPCHK] %-5s slot %4d | raw oPos (%.2f %.2f"
+                    recomp_log("  [VPCHK] %-5s slot %4d | raw oPos (%.2f %.2f"
                             " %.1f w=%.3f) | c58 (%.2f %.2f %.1f %.2f) c59 (%.2f"
                             " %.2f %.1f %.2f) | regs scale (%.1f %.1f) off (%.1f"
                             " %.1f)\n", is_mover ? "MOVER" : "world", slot,
@@ -11332,11 +11319,11 @@ static void do_draw_body(void)
                     && ((wv > 0.0f && wv < 20.0f && shown_close < 2)
                      || (wv > 100.0f && shown_far < 1))) {
                     if (wv < 20.0f) shown_close++; else shown_far++;
-                    fprintf(stderr, "===== CAMDUMP slot %d %s (vertex 0 w=%.2f)"
+                    recomp_log("===== CAMDUMP slot %d %s (vertex 0 w=%.2f)"
                             " =====\n", slot, wv < 20.0f ? "DIALOGUE" : "TITLE",
                             wv);
-                    if (g_pcache[slot].dis) fputs(g_pcache[slot].dis, stderr);
-                    fprintf(stderr, "----- non-palette constants it names -----\n");
+                    if (g_pcache[slot].dis) recomp_log("%s", g_pcache[slot].dis);
+                    recomp_log("----- non-palette constants it names -----\n");
                     if (g_pcache[slot].dis) {
                         const char *q = g_pcache[slot].dis;
                         int seen2[NV2A_VSH_NUM_CONSTS];
@@ -11346,17 +11333,17 @@ static void do_draw_body(void)
                             q += 2;
                             if (n2 >= 0 && n2 < 107 && !seen2[n2]) {
                                 seen2[n2] = 1;
-                                fprintf(stderr, "  c[%3d] = %12.5f %12.5f %12.5f"
+                                recomp_log("  c[%3d] = %12.5f %12.5f %12.5f"
                                         " %12.5f\n", n2, S.u.c[n2][0],
                                         S.u.c[n2][1], S.u.c[n2][2], S.u.c[n2][3]);
                             }
                         }
                     }
-                    fprintf(stderr, "----- fixed-function composite (the world's"
+                    recomp_log("----- fixed-function composite (the world's"
                             " camera) -----\n");
                     { int r3;
                       for (r3 = 0; r3 < 4; r3++)
-                          fprintf(stderr, "  ff[%d] = %12.5f %12.5f %12.5f"
+                          recomp_log("  ff[%d] = %12.5f %12.5f %12.5f"
                                   " %12.5f\n", r3, S.u.ff_mat[r3][0],
                                   S.u.ff_mat[r3][1], S.u.ff_mat[r3][2],
                                   S.u.ff_mat[r3][3]); }
@@ -11371,7 +11358,7 @@ static void do_draw_body(void)
                       for (bi2 = 0; bi2 < na0 && bi2 < 4; bi2++) {
                           int ix = 107 + a0seen[bi2];
                           if (ix < 0 || ix + 2 >= NV2A_VSH_NUM_CONSTS) continue;
-                          fprintf(stderr, "  bone A0=%2d: model up -> view (%.3f"
+                          recomp_log("  bone A0=%2d: model up -> view (%.3f"
                                   " %.3f %.3f)  model fwd -> view (%.3f %.3f"
                                   " %.3f)  at (%.1f %.1f %.1f)\n", a0seen[bi2],
                                   S.u.c[ix][1], S.u.c[ix+1][1], S.u.c[ix+2][1],
@@ -11382,8 +11369,7 @@ static void do_draw_body(void)
                      * faulted on the first unmapped page, which crashed the
                      * game at the first dialogue close-up. It found what it
                      * was for -- the constant shadow at 0x19BD98. */
-                    fprintf(stderr, "===== end CAMDUMP =====\n");
-                    fflush(stderr);
+                    recomp_log("===== end CAMDUMP =====\n");
                 } }
 
               /* [DIST] -- how far everything in the frame is from the eye.
@@ -11436,7 +11422,7 @@ static void do_draw_body(void)
                   mdl[0] = mhi[0] - mlo[0];
                   mdl[1] = mhi[1] - mlo[1];
                   mdl[2] = mhi[2] - mlo[2];
-                  fprintf(stderr, "  [RIG]    slot %4d, model %.1f x %.1f x"
+                  recomp_log("  [RIG]    slot %4d, model %.1f x %.1f x"
                           " %.1f, %d bones:\n", slot, mdl[0], mdl[1], mdl[2],
                           na0);
                   for (b2 = 0; b2 < na0 && b2 < 6; b2++) {
@@ -11462,7 +11448,7 @@ static void do_draw_body(void)
                           }
                       }
                       if (n2 > 0)
-                          fprintf(stderr, "  [RIG]      bone A0=%3d drives %3d"
+                          recomp_log("  [RIG]      bone A0=%3d drives %3d"
                                   " verts spanning %.1f x %.1f x %.1f  (%.0f%%"
                                   " of the model's height)\n",
                                   a0seen[b2], n2, bhi[0]-blo[0], bhi[1]-blo[1],
@@ -11496,7 +11482,7 @@ static void do_draw_body(void)
                     d1[kc] = g_interp_out[NV2A_OREG_SPECULAR][kc];
                     fg[kc] = g_interp_out[NV2A_OREG_FOG][kc];
                 }
-                fprintf(stderr, "  [COLOUR] %-5s slot %4d: diffuse"
+                recomp_log("  [COLOUR] %-5s slot %4d: diffuse"
                         " (%.3f %.3f %.3f a=%.3f)%s specular"
                         " (%.3f %.3f %.3f) fog %.3f%s | combiner %05X"
                         " tex0 %d\n",
@@ -11514,20 +11500,20 @@ static void do_draw_body(void)
                     if ((vpb.insns[q7].mac_mask && vpb.insns[q7].mac_temp == NV2A_OREG_FOG)
                      || (vpb.insns[q7].out_mask && vpb.insns[q7].out_reg == NV2A_OREG_FOG))
                         { writes_fog = 1; break; }
-                fprintf(stderr, "  [DIST] %-5s slot %4d verts %5u: distance"
+                recomp_log("  [DIST] %-5s slot %4d verts %5u: distance"
                         " %.0f..%.0f | writes fog: %s | fog enable %d colour"
                         " %08X\n", is_mover ? "MOVER" : "world", slot,
                         out_n, wlo, whi, writes_fog ? "yes" : "NO",
                         S.fog_enable, S.fog_color); }
-              fprintf(stderr, "  [MOVERBOX] %-5s slot %4d verts %5u sampled %3d"
+              recomp_log("  [MOVERBOX] %-5s slot %4d verts %5u sampled %3d"
                       " | ndc x[%6.2f %6.2f] y[%6.2f %6.2f] z[%.6f %.6f]"
                       " w[%9.2f %9.2f] | behind %3d onscreen %3d | prog %3d"
                       " | A0 x%d (", is_mover ? "MOVER" : "world", slot,
                       out_n, nb, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
                       wlo, whi, behind, onscr, lenb, na0);
               for (f = 0; f < na0 && f < 8; f++)
-                  fprintf(stderr, "%s%d", f ? "," : "", a0seen[f]);
-              fprintf(stderr, ") | blend=%d(%04X/%04X) at=%d/%04X ref=%.2f"
+                  recomp_log("%s%d", f ? "," : "", a0seen[f]);
+              recomp_log(") | blend=%d(%04X/%04X) at=%d/%04X ref=%.2f"
                       " depth=%d/%04X w=%d tex0=%d cull=%d/%04X/%04X"
                       " surf=%08X prim=%u\n",
                       S.blend_enable, S.blend_src, S.blend_dst,
@@ -11535,7 +11521,6 @@ static void do_draw_body(void)
                       S.depth_test, S.depth_func, S.depth_mask,
                       S.tex[0].enabled, S.cull_enable, S.cull_face,
                       S.front_face, S.color_offset, S.prim);
-              fflush(stderr);
           }
       }
 
@@ -11630,12 +11615,11 @@ static void do_draw_body(void)
               }
               glDeleteQueries(1, &qo);
 
-              fprintf(stderr, "  [SAMPLES] %-5s slot %4d verts %5u |", 
+              recomp_log("  [SAMPLES] %-5s slot %4d verts %5u |", 
                       is_mover ? "MOVER" : "world", slot, out_n);
               for (pass = 0; pass < 5; pass++)
-                  fprintf(stderr, " %s %u |", names[pass], r[pass]);
-              fprintf(stderr, "\n");
-              fflush(stderr);
+                  recomp_log(" %s %u |", names[pass], r[pass]);
+              recomp_log("\n");
 
               /* Put back exactly what this draw asked for. The state cache
                * believes it already set all of this, so restoring it here is
@@ -11691,29 +11675,28 @@ static void do_draw_body(void)
         if (tl_arm && S.frames != tl_seen) {
             tl_arm = 0; last_tl = now_tl; tl_frame = S.frames;
             tl_surf = 0xFFFFFFFFu; tl_events = 0;
-            fprintf(stderr, "  [TIMELINE] ---- frame %u ----\n", S.frames);
+            recomp_log("  [TIMELINE] ---- frame %u ----\n", S.frames);
         }
         tl_seen = S.frames;
         if (tl_frame != 0xFFFFFFFFu) {
             if (S.frames != tl_frame || tl_events >= 200) {
                 if (tl_frame != 0xFFFFFFFFu && S.frames != tl_frame)
-                    fprintf(stderr, "  [TIMELINE] frame ends at draw %u\n",
+                    recomp_log("  [TIMELINE] frame ends at draw %u\n",
                             S.draws);
                 tl_frame = 0xFFFFFFFFu;
-                fflush(stderr);
             } else {
                 if (S.color_offset != tl_surf) {
                     tl_surf = S.color_offset;
-                    fprintf(stderr, "  [TIMELINE]   draw %6u: now drawing into"
+                    recomp_log("  [TIMELINE]   draw %6u: now drawing into"
                             " surface %08X\n", S.draws, S.color_offset);
                     tl_events++;
                 }
                 if (is_mover) {
-                    fprintf(stderr, "  [TIMELINE]   draw %6u: SKINNED slot %d,"
+                    recomp_log("  [TIMELINE]   draw %6u: SKINNED slot %d,"
                             " %u verts\n", S.draws, slot, out_n);
                     tl_events++;
                 } else if (out_n <= 6) {
-                    fprintf(stderr, "  [TIMELINE]   draw %6u: quad, slot %d,"
+                    recomp_log("  [TIMELINE]   draw %6u: quad, slot %d,"
                             " %u verts\n", S.draws, slot, out_n);
                     tl_events++;
                 }
@@ -11848,14 +11831,14 @@ static void do_draw_body(void)
         else if (hunt_tris > 0 && hunt_at < 0 && S.frame_tris >= (uint32_t)hunt_tris
                  && (after <= 0 || S.flips >= (uint32_t)after)) {
             hunt_at = (int)S.frames + 1;
-            fprintf(stderr, "  [DARK] present %u frame %u had %u triangles;"
+            recomp_log("  [DARK] present %u frame %u had %u triangles;"
                             " hunting frame %d\n",
                     S.flips, S.frames, S.frame_tris, hunt_at);
         }
       }
       if (0 && hunt_tris > 0 && hunt_at < 0 && S.frame_tris >= (uint32_t)hunt_tris) {
           hunt_at = (int)S.frames + 1;   /* the next whole frame, from its start */
-          fprintf(stderr, "  [DARK] frame %u had %u triangles; hunting frame %d\n",
+          recomp_log("  [DARK] frame %u had %u triangles; hunting frame %d\n",
                   S.frames, S.frame_tris, hunt_at);
       }
       if ((hunt >= 0 && (int)S.frames == hunt)
@@ -11881,7 +11864,7 @@ static void do_draw_body(void)
            * picture at 5 is still not black; whatever finishes the job is as
            * interesting as whatever started it. */
           if (hunt_frame > 30 && prev_mean > 0.4 && m < prev_mean * 0.80) {
-              fprintf(stderr, "  [DARK] draw %u of this frame: mean %.1f -> "
+              recomp_log("  [DARK] draw %u of this frame: mean %.1f -> "
                       "%.1f  xf=%u  verts=%u  blend=%d(%04X/%04X) "
                       "depth=%d/%04X alpha=%d prog=%d\n",
                       hunt_frame, prev_mean, m, S.xf_mode, out_n,
@@ -11901,20 +11884,20 @@ static void do_draw_body(void)
                 for (a = 0; a < NUM_ATTRS; a++) {
                     if (attr_at[a] >= 0) {
                         const float *v0 = &vbuf[(size_t)attr_at[a]];
-                        fprintf(stderr, "  [DARK]   attr %-2d per-vertex:", a);
+                        recomp_log("  [DARK]   attr %-2d per-vertex:", a);
                         for (q = 0; q < out_n && q < 4; q++) {
                             const float *vv = &vbuf[(size_t)q * stride_floats
                                                     + (size_t)attr_at[a]];
-                            fprintf(stderr, " (%.3f %.3f %.3f %.3f)",
+                            recomp_log(" (%.3f %.3f %.3f %.3f)",
                                     vv[0], vv[1], vv[2], vv[3]);
                         }
                         (void)v0;
-                        fprintf(stderr, "\n");
+                        recomp_log("\n");
                     } else if (S.const_attr[a][0] != 0.0f
                             || S.const_attr[a][1] != 0.0f
                             || S.const_attr[a][2] != 0.0f
                             || S.const_attr[a][3] != 0.0f) {
-                        fprintf(stderr, "  [DARK]   attr %-2d constant : "
+                        recomp_log("  [DARK]   attr %-2d constant : "
                                 "(%.3f %.3f %.3f %.3f)\n", a,
                                 S.const_attr[a][0], S.const_attr[a][1],
                                 S.const_attr[a][2], S.const_attr[a][3]);
@@ -11929,29 +11912,29 @@ static void do_draw_body(void)
                   for (st = 0; st < NUM_STAGES; st++) {
                       uint32_t surf;
                       if (!S.tex[st].enabled) {
-                          fprintf(stderr, "  [DARK]   tex %d: disabled\n", st);
+                          recomp_log("  [DARK]   tex %d: disabled\n", st);
                           continue;
                       }
                       surf = surface_texture(S.tex[st].offset, 0, 0);
-                      fprintf(stderr, "  [DARK]   tex %d: offset 0x%08X %ux%u "
+                      recomp_log("  [DARK]   tex %d: offset 0x%08X %ux%u "
                               "fmt 0x%08X -> %s\n", st,
                               S.tex[st].offset, S.tex[st].width,
                               S.tex[st].height, S.tex[st].format,
                               surf ? "a render-target surface"
                                    : "uploaded from guest memory");
                   } }
-                fprintf(stderr, "  [DARK]   positions:");
+                recomp_log("  [DARK]   positions:");
                 for (q = 0; q < out_n && q < 4; q++) {
                     const float *vv = &vbuf[(size_t)q * stride_floats];
-                    fprintf(stderr, " (%.1f %.1f %.1f %.1f)",
+                    recomp_log(" (%.1f %.1f %.1f %.1f)",
                             vv[0], vv[1], vv[2], vv[3]);
                 }
-                fprintf(stderr, "\n");
+                recomp_log("\n");
               }
           }
           prev_mean = m;
           if (hunt_frame % 50 == 0)
-              fprintf(stderr, "  [DARK]   after %u draws: mean %.1f\n",
+              recomp_log("  [DARK]   after %u draws: mean %.1f\n",
                       hunt_frame, m);
 #undef hunt_at
       } }
@@ -12020,7 +12003,7 @@ static void do_draw_body(void)
               if (npos == 4) {
                   int base = pos_c[0], k, ok = 1;
                   for (k = 1; k < 4; k++) if (pos_c[k] != base + k) ok = 0;
-                  fprintf(stderr,
+                  recomp_log(
                       "  [OBJMAT] program slot %d writes oPos from c[%d..%d]%s"
                       "%s\n", slot, pos_c[0], pos_c[3],
                       rel ? " (indexed by A0)" : "",
@@ -12028,7 +12011,7 @@ static void do_draw_body(void)
                   if (ok && base >= 0 && base + 3 < NV2A_VSH_NUM_CONSTS) {
                       const float *r3 = S.u.c[base + 3];
                       for (k = 0; k < 4; k++)
-                          fprintf(stderr, "           c[%3d] = %10.3f %10.3f "
+                          recomp_log("           c[%3d] = %10.3f %10.3f "
                                   "%10.3f %10.3f\n", base + k,
                                   S.u.c[base + k][0], S.u.c[base + k][1],
                                   S.u.c[base + k][2], S.u.c[base + k][3]);
@@ -12037,17 +12020,16 @@ static void do_draw_body(void)
                        * this title's programs multiply by a combined
                        * world-view-projection, so say what was found rather
                        * than pronouncing it wrong. */
-                      fprintf(stderr, "           last row %s\n",
+                      recomp_log("           last row %s\n",
                           (fabsf(r3[0]) < 1e-4f && fabsf(r3[1]) < 1e-4f
                            && fabsf(r3[2]) < 1e-4f && fabsf(r3[3] - 1.0f) < 1e-3f)
                               ? "is (0,0,0,1): an affine transform"
                               : "is not (0,0,0,1): a projection, or not a matrix");
                   }
               } else {
-                  fprintf(stderr, "  [OBJMAT] program slot %d: oPos not built "
+                  recomp_log("  [OBJMAT] program slot %d: oPos not built "
                           "from four constant DP4s (%d found)\n", slot, npos);
               }
-              fflush(stderr);
           }
       } }
     /* A rate, not four examples.
@@ -12196,30 +12178,30 @@ static void do_draw_body(void)
                 na2 = nv2a_vsh_interp_a0(&vp, vin2, S.u.c, a0s2, 8);
                 if (na2 > 0) {
                     int idx = rel_base + a0s2[0];
-                    fprintf(stderr, "  [MOVER]   A0=%d base=%d -> c[%d..%d]\n",
+                    recomp_log("  [MOVER]   A0=%d base=%d -> c[%d..%d]\n",
                             a0s2[0], rel_base, idx, idx + 3);
                     if (idx >= 0 && idx + 3 < NV2A_VSH_NUM_CONSTS) {
                         int r;
                         for (r = 0; r < 4; r++)
-                            fprintf(stderr, "  [MOVER]     c[%3d] = %9.3f %9.3f "
+                            recomp_log("  [MOVER]     c[%3d] = %9.3f %9.3f "
                                     "%9.3f %9.3f\n", idx + r,
                                     S.u.c[idx+r][0], S.u.c[idx+r][1],
                                     S.u.c[idx+r][2], S.u.c[idx+r][3]);
                     } else {
-                        fprintf(stderr, "  [MOVER]     index out of the "
+                        recomp_log("  [MOVER]     index out of the "
                                         "constant file\n");
                     }
                 } else {
-                    fprintf(stderr, "  [MOVER]   no ARL executed for this "
+                    recomp_log("  [MOVER]   no ARL executed for this "
                                     "draw (A0 stays 0, base=%d)\n", rel_base);
                 }
             } else {
-                fprintf(stderr, "  [MOVER]   no relative read found\n");
+                recomp_log("  [MOVER]   no relative read found\n");
             } }
           { float dif[4] = {0,0,0,0};
             if (attr_at[3] >= 0) memcpy(dif, &vbuf[(size_t)attr_at[3]], 16);
             else memcpy(dif, S.const_attr[3], 16);
-            fprintf(stderr, "  [MOVER] draw %u slot %d verts %u: v0 ndc "
+            recomp_log("  [MOVER] draw %u slot %d verts %u: v0 ndc "
                   "(%.2f %.2f) w %.1f | diffuse (%.3f %.3f %.3f a=%.3f)%s | "
                   "blend=%d(%04X/%04X) alphatest=%d func=%04X ref=%.3f "
                   "depth=%d/%04X write=%d tex0=%d(fmt 0x%08X)\n",
@@ -12231,7 +12213,6 @@ static void do_draw_body(void)
                   S.depth_test, S.depth_func, S.depth_mask,
                   S.tex[0].enabled, S.tex[0].format);
             (void)on; (void)behind; }
-          fflush(stderr);
       } }
 
     { const int wy = sw_given(SW_RECOMP_GL_WORLDY); static uint64_t hist[12]; static uint32_t wlast;
@@ -12272,12 +12253,12 @@ static void do_draw_body(void)
       }
       if (wy && S.draws - wlast >= 200000u) {
           int b; wlast = S.draws;
-          fprintf(stderr, "  [WORLDY] object world height, all dynamic objects:\n");
-          fprintf(stderr, "  [WORLDY]   <-100 <-20 <-5 <0 <5 <20 <50 <100 <200 "
+          recomp_log("  [WORLDY] object world height, all dynamic objects:\n");
+          recomp_log("  [WORLDY]   <-100 <-20 <-5 <0 <5 <20 <50 <100 <200 "
                           "<500 <1000 1000+\n  [WORLDY]  ");
-          for (b = 0; b < 12; b++) fprintf(stderr, " %8llu",
+          for (b = 0; b < 12; b++) recomp_log(" %8llu",
                                            (unsigned long long)hist[b]);
-          fprintf(stderr, "\n"); fflush(stderr);
+          recomp_log("\n");
       } }
 
     /*
@@ -12414,13 +12395,13 @@ static void do_draw_body(void)
               uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
               int have_vp = nv2a_vsh_decode(S.prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) > 0;
               seen[nseen++] = key;
-              fprintf(stderr, "[CHAR] #%d draw %u flip %u: prog start %u psh %08X n %u prim %u | blend %d %04X/%04X | alpha test %d func %X ref %.3f"
+              recomp_log("[CHAR] #%d draw %u flip %u: prog start %u psh %08X n %u prim %u | blend %d %04X/%04X | alpha test %d func %X ref %.3f"
                               " | depth %d func %X mask %d | cull %d face %X | stages 0x%05X\n",
                       nseen - 1, S.draws, S.flips, S.prog_start, ph, out_n, S.prim, S.blend_enable, S.blend_src, S.blend_dst,
                       S.alpha_test, S.alpha_func, S.alpha_ref, S.depth_test, S.depth_func, S.depth_mask,
                       S.cull_enable, S.cull_face, S.shader_stage_prog);
               for (i = 0; i < 4; i++) {
-                  fprintf(stderr, "[CHAR]   tex%u off %08X fmt %08X (colour %02X) %ux%u levels %u addr %08X ctl0 %08X filt %08X en %d bound %d mode %u\n",
+                  recomp_log("[CHAR]   tex%u off %08X fmt %08X (colour %02X) %ux%u levels %u addr %08X ctl0 %08X filt %08X en %d bound %d mode %u\n",
                           i, S.tex[i].offset, S.tex[i].format, S.tex[i].color, S.tex[i].width, S.tex[i].height, S.tex[i].levels,
                           S.tex[i].addr, S.tex[i].control0, S.tex[i].filter, S.tex[i].enabled, S.psh.tex_bound[i],
                           (unsigned)S.psh.tex_mode[i]);
@@ -12445,10 +12426,10 @@ static void do_draw_body(void)
                       free(rgba);
                   }
               }
-              fprintf(stderr, "[CHAR]   combiners control %08X final %08X %08X c0 %08X c1 %08X\n", S.psh.control,
+              recomp_log("[CHAR]   combiners control %08X final %08X %08X c0 %08X c1 %08X\n", S.psh.control,
                       S.psh.final_abcd, S.psh.final_efg, S.psh.final_c0, S.psh.final_c1);
               for (k = 0; k < (int)(S.psh.control & 0xF) && k < NV2A_PSH_STAGES; k++)
-                  fprintf(stderr, "[CHAR]   stage %d rgb icw %08X ocw %08X | alpha icw %08X ocw %08X | c0 %08X c1 %08X\n",
+                  recomp_log("[CHAR]   stage %d rgb icw %08X ocw %08X | alpha icw %08X ocw %08X | c0 %08X c1 %08X\n",
                           k, S.psh.rgb_icw[k], S.psh.rgb_ocw[k], S.psh.alpha_icw[k], S.psh.alpha_ocw[k], S.psh.c0[k], S.psh.c1[k]);
               if (have_vp) {
                   uint32_t v;
@@ -12460,7 +12441,7 @@ static void do_draw_body(void)
                           else memcpy(vin[a], S.const_attr[a], 16);
                       }
                       if (nv2a_vsh_interp(&vp, vin, S.u.c, op))
-                          fprintf(stderr, "[CHAR]   vertex %u: oD0 %.3f %.3f %.3f %.3f oD1 %.3f %.3f %.3f %.3f | oT0 %.4f %.4f %.4f %.4f"
+                          recomp_log("[CHAR]   vertex %u: oD0 %.3f %.3f %.3f %.3f oD1 %.3f %.3f %.3f %.3f | oT0 %.4f %.4f %.4f %.4f"
                                           " | oT1 %.4f %.4f %.4f %.4f | oT2 %.4f %.4f %.4f %.4f | oT3 %.4f %.4f %.4f %.4f\n", v,
                                   g_interp_out[3][0], g_interp_out[3][1], g_interp_out[3][2], g_interp_out[3][3],
                                   g_interp_out[4][0], g_interp_out[4][1], g_interp_out[4][2], g_interp_out[4][3],
@@ -12474,17 +12455,16 @@ static void do_draw_body(void)
               if (q == nprog && nprog < 64 && have_vp) {
                   static char dis[16384];
                   seen_prog[nprog++] = S.prog_start;
-                  if (nv2a_vsh_disasm(&vp, dis, sizeof dis)) fprintf(stderr, "[CHAR] ----- program at %u -----\n%s", S.prog_start, dis);
+                  if (nv2a_vsh_disasm(&vp, dis, sizeof dis)) recomp_log("[CHAR] ----- program at %u -----\n%s", S.prog_start, dis);
               }
               for (q = 0; q < npsh; q++) if (seen_psh[q] == ph) break;
               if (q == npsh && npsh < 64) {
                   char *fs = (char *)malloc(96 * 1024);
                   seen_psh[npsh++] = ph;
                   if (fs && nv2a_psh_emit_glsl(&S.psh, fs, 96 * 1024))
-                      fprintf(stderr, "[CHAR] ----- combiners %08X -----\n%s\n", ph, fs);
+                      recomp_log("[CHAR] ----- combiners %08X -----\n%s\n", ph, fs);
                   free(fs);
               }
-              fflush(stderr);
           }
       } }
     /* RECOMP_GL_SPY_TEX=<hex offset>: everything about the first draws that
@@ -12510,30 +12490,30 @@ static void do_draw_body(void)
             if (fabsf(op[0] - 320.0f) < 900.0f && fabsf(op[1] - 240.0f) < 700.0f) goto spy_done; }
           fs = (char *)malloc(96 * 1024);
           shown++;
-          fprintf(stderr, "  [SPY] draw %u flip %u surf %08X xf %u slot %d prim %u n %u | blend %d %04X/%04X | alpha test %d func %X ref %.3f"
+          recomp_log("  [SPY] draw %u flip %u surf %08X xf %u slot %d prim %u n %u | blend %d %04X/%04X | alpha test %d func %X ref %.3f"
                           " | depth %d func %X mask %d | cull %d face %X | colour mask %08X | stages prog 0x%05X | fog en %u mode %u col %08X\n",
                   S.draws, S.flips, S.color_offset, S.xf_mode, slot, S.prim, out_n, S.blend_enable, S.blend_src, S.blend_dst,
                   S.alpha_test, S.alpha_func, S.alpha_ref, S.depth_test, S.depth_func, S.depth_mask,
                   S.cull_enable, S.cull_face, S.color_mask, S.shader_stage_prog, S.fog_enable, S.fog_mode, S.fog_color);
           for (i = 0; i < 4; i++)
-              fprintf(stderr, "  [SPY]   tex%d off %08X fmt %08X addr %08X ctl0 %08X ctl1 %08X filt %08X rect %08X en %d %ux%u bound %d\n",
+              recomp_log("  [SPY]   tex%d off %08X fmt %08X addr %08X ctl0 %08X ctl1 %08X filt %08X rect %08X en %d %ux%u bound %d\n",
                       i, S.tex[i].offset, S.tex[i].format, S.tex[i].addr, S.tex[i].control0, S.tex[i].control1,
                       S.tex[i].filter, S.tex[i].image_rect, S.tex[i].enabled, S.tex[i].width, S.tex[i].height, S.psh.tex_bound[i]);
-          fprintf(stderr, "  [SPY]   combiner control %08X final %08X %08X\n", S.psh.control, S.psh.final_abcd, S.psh.final_efg);
+          recomp_log("  [SPY]   combiner control %08X final %08X %08X\n", S.psh.control, S.psh.final_abcd, S.psh.final_efg);
           for (i = 0; i < (int)(S.psh.control & 0xF) && i < NV2A_PSH_STAGES; i++)
-              fprintf(stderr, "  [SPY]   stage %d rgb icw %08X ocw %08X | alpha icw %08X ocw %08X | c0 %08X c1 %08X\n",
+              recomp_log("  [SPY]   stage %d rgb icw %08X ocw %08X | alpha icw %08X ocw %08X | c0 %08X c1 %08X\n",
                       i, S.psh.rgb_icw[i], S.psh.rgb_ocw[i], S.psh.alpha_icw[i], S.psh.alpha_ocw[i], S.psh.c0[i], S.psh.c1[i]);
           if (S.xf_mode != NV2A_XF_MODE_FIXED) {
               Nv2aVshProgram vp; static char dis[16384];
               uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
               if (nv2a_vsh_decode(S.prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) > 0
                && nv2a_vsh_disasm(&vp, dis, sizeof dis))
-                  fprintf(stderr, "%s", dis);
-              fprintf(stderr, "  [SPY]   c97 %.3g %.3g %.3g %.3g  c96 %.3g %.3g %.3g %.3g\n",
+                  recomp_log("%s", dis);
+              recomp_log("  [SPY]   c97 %.3g %.3g %.3g %.3g  c96 %.3g %.3g %.3g %.3g\n",
                       S.u.c[97][0], S.u.c[97][1], S.u.c[97][2], S.u.c[97][3], S.u.c[96][0], S.u.c[96][1], S.u.c[96][2], S.u.c[96][3]);
               { int r; for (r = 103; r <= 110; r++)
-                    fprintf(stderr, "  [SPY]   c%d %.6g %.6g %.6g %.6g\n", r, S.u.c[r][0], S.u.c[r][1], S.u.c[r][2], S.u.c[r][3]); }
-              fprintf(stderr, "  [SPY]   zclip %.1f..%.1f  zminmax ctl %08X  vpscale %.1f %.1f %.1f  vpoff %.2f %.2f %.2f\n",
+                    recomp_log("  [SPY]   c%d %.6g %.6g %.6g %.6g\n", r, S.u.c[r][0], S.u.c[r][1], S.u.c[r][2], S.u.c[r][3]); }
+              recomp_log("  [SPY]   zclip %.1f..%.1f  zminmax ctl %08X  vpscale %.1f %.1f %.1f  vpoff %.2f %.2f %.2f\n",
                       S.u.z_clip[0], S.u.z_clip[1], S.zminmax, S.u.vp_scale[0], S.u.vp_scale[1], S.u.vp_scale[2],
                       S.u.vp_off[0], S.u.vp_off[1], S.u.vp_off[2]);
               { uint32_t v; for (v = 0; v < out_n && v < 6; v++) {
@@ -12544,22 +12524,21 @@ static void do_draw_body(void)
                         else memcpy(vin[k], S.const_attr[k], 16);
                     }
                     if (nv2a_vsh_interp(&vp, vin, S.u.c, op))
-                        fprintf(stderr, "  [SPY]   oPos[%u] = %.4g %.4g %.6g %.4g  (z/2^24 = %.4g)\n", v, op[0], op[1], op[2], op[3], op[2] / 16777215.0f);
+                        recomp_log("  [SPY]   oPos[%u] = %.4g %.4g %.6g %.4g  (z/2^24 = %.4g)\n", v, op[0], op[1], op[2], op[3], op[2] / 16777215.0f);
               } }
           }
-          if (fs && nv2a_psh_emit_glsl(&S.psh, fs, 96 * 1024)) fprintf(stderr, "----- fragment shader -----\n%s\n", fs);
+          if (fs && nv2a_psh_emit_glsl(&S.psh, fs, 96 * 1024)) recomp_log("----- fragment shader -----\n%s\n", fs);
           free(fs);
           { uint32_t v; int k;
             for (v = 0; v < out_n && v < 6; v++) {
-                fprintf(stderr, "  [SPY]   vertex %u:", v);
+                recomp_log("  [SPY]   vertex %u:", v);
                 for (k = 0; k < NUM_ATTRS; k++)
                     if (attr_at[k] >= 0) {
                         const float *a = &vbuf[(size_t)v * stride_floats + attr_at[k]];
-                        fprintf(stderr, "  v%d(%.4g %.4g %.4g %.4g)", k, a[0], a[1], a[2], a[3]);
+                        recomp_log("  v%d(%.4g %.4g %.4g %.4g)", k, a[0], a[1], a[2], a[3]);
                     }
-                fprintf(stderr, "\n");
+                recomp_log("\n");
             } }
-          fflush(stderr);
           spy_done: ;
       } }
 
@@ -12591,7 +12570,7 @@ static void do_draw_body(void)
               if (ok && S.draws > 30000 && (hi[0] - lo[0] > 2700.0f || hi[1] - lo[1] > 2000.0f
                          || lo[0] < -2000.0f || hi[0] > 3000.0f || lo[1] < -2000.0f || hi[1] > 3000.0f)) {
                   shown++;
-                  fprintf(stderr, "  [HUGE] draw %u flip %u surf %08X slot %d prim %u n %u: x %.0f..%.0f y %.0f..%.0f w %.3g..%.3g"
+                  recomp_log("  [HUGE] draw %u flip %u surf %08X slot %d prim %u n %u: x %.0f..%.0f y %.0f..%.0f w %.3g..%.3g"
                                   " | v0 %.4g %.4g %.4g %.4g | tex0 %08X %ux%u en%d | vpoff %.1f %.1f c59 %.1f %.1f c58 %.1f %.1f"
                                   " | blend %d alpha %d ztest %d prog %d insns\n",
                           S.draws, S.flips, S.color_offset, slot, S.prim, out_n, lo[0], hi[0], lo[1], hi[1], wlo, whi,
@@ -12599,13 +12578,12 @@ static void do_draw_body(void)
                           S.tex[0].offset, S.tex[0].width, S.tex[0].height, S.tex[0].enabled,
                           S.u.vp_off[0], S.u.vp_off[1], S.u.c[59][0], S.u.c[59][1], S.u.c[58][0], S.u.c[58][1],
                           S.blend_enable, S.alpha_test, S.depth_test, len);
-                  fprintf(stderr, "  [HUGE]   c97 %.3g %.3g %.3g %.3g | blend %04X/%04X | alpha func %X ref %.2f | depth func %X mask %d | stages 0x%05X | cull %d | tex0 fmt %02X\n",
+                  recomp_log("  [HUGE]   c97 %.3g %.3g %.3g %.3g | blend %04X/%04X | alpha func %X ref %.2f | depth func %X mask %d | stages 0x%05X | cull %d | tex0 fmt %02X\n",
                           S.u.c[97][0], S.u.c[97][1], S.u.c[97][2], S.u.c[97][3],
                           S.blend_src, S.blend_dst, S.alpha_func, S.alpha_ref, S.depth_func, S.depth_mask,
                           S.shader_stage_prog, S.cull_enable, S.tex[0].format & 0xFF);
                   if (shown <= 3) { static char dis[16384];
-                      if (nv2a_vsh_disasm(&vp, dis, sizeof dis)) fprintf(stderr, "%s", dis); }
-                  fflush(stderr);
+                      if (nv2a_vsh_disasm(&vp, dis, sizeof dis)) recomp_log("%s", dis); }
               }
           }
       } }
@@ -12653,7 +12631,7 @@ static void do_draw_body(void)
                     }
                     if (S.draws - dlast >= 200000u - 4u) {
                         int j, shown = 0; char done[PS]; memset(done, 0, PS);
-                        fprintf(stderr, "  [DIST] by program, biggest first "
+                        recomp_log("  [DIST] by program, biggest first "
                                 "(tris <50/<100/<200/<400/<800/<1600/<3200/3200+"
                                 " | largest draw | farthest w):\n");
                         for (j = 0; j < nps && shown < 14; j++) {
@@ -12662,14 +12640,13 @@ static void do_draw_body(void)
                                 if (!done[i] && (best < 0 || ps[i].total > ps[best].total)) best = i;
                             if (best < 0) break;
                             done[best] = 1; shown++;
-                            fprintf(stderr, "  [DIST]   slot %4d %s:", ps[best].slot,
+                            recomp_log("  [DIST]   slot %4d %s:", ps[best].slot,
                                     g_pcache[ps[best].slot].uses_a0 ? "A0" : "  ");
                             for (i = 0; i < 8; i++)
-                                fprintf(stderr, " %7llu", (unsigned long long)ps[best].tri[i]);
-                            fprintf(stderr, " | %5u verts | w %.0f\n",
+                                recomp_log(" %7llu", (unsigned long long)ps[best].tri[i]);
+                            recomp_log(" | %5u verts | w %.0f\n",
                                     ps[best].maxn, ps[best].maxw);
                         }
-                        fflush(stderr);
                     } }
               }
           }
@@ -12677,19 +12654,18 @@ static void do_draw_body(void)
       if (dcen && S.draws - dlast >= 200000u) {
           int c, b;
           dlast = S.draws;
-          fprintf(stderr, "  [DIST] triangles by distance (w), sampled 1 in 4:\n");
-          fprintf(stderr, "  [DIST]   %-7s  <50      <100     <200     <400     "
+          recomp_log("  [DIST] triangles by distance (w), sampled 1 in 4:\n");
+          recomp_log("  [DIST]   %-7s  <50      <100     <200     <400     "
                           "<800     <1600    <3200    3200+\n", "");
           for (c = 0; c < 2; c++) {
-              fprintf(stderr, "  [DIST]   %-7s", c ? "entity" : "world");
+              recomp_log("  [DIST]   %-7s", c ? "entity" : "world");
               for (b = 0; b < 8; b++)
-                  fprintf(stderr, " %8llu", (unsigned long long)dw[c][b]);
-              fprintf(stderr, "   (draws:");
+                  recomp_log(" %8llu", (unsigned long long)dw[c][b]);
+              recomp_log("   (draws:");
               for (b = 0; b < 8; b++)
-                  fprintf(stderr, " %llu", (unsigned long long)dn[c][b]);
-              fprintf(stderr, ")\n");
+                  recomp_log(" %llu", (unsigned long long)dn[c][b]);
+              recomp_log(")\n");
           }
-          fflush(stderr);
       } }
 
     { const int on = sw_given(SW_RECOMP_GL_POSRANGE); static int shown_pr;
@@ -12746,14 +12722,13 @@ static void do_draw_body(void)
               }
               if (any) {
                   shown_pr++;
-                  fprintf(stderr, "  [POS] slot %d, %u verts: x %.2f..%.2f  "
+                  recomp_log("  [POS] slot %d, %u verts: x %.2f..%.2f  "
                           "y %.2f..%.2f  z %.4f..%.4f  w %.3f..%.3f"
                           "   (z/w %.5f..%.5f)\n", slot, out_n,
                           lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
                           lo[3], hi[3],
                           hi[3] != 0.0f ? lo[2] / hi[3] : 0.0f,
                           lo[3] != 0.0f ? hi[2] / lo[3] : 0.0f);
-                  fflush(stderr);
               }
           }
       } }
@@ -12765,7 +12740,7 @@ static void do_draw_body(void)
       if (on && S.draws - last_report >= 200000u) {
           int hb;
           last_report = S.draws;
-          fprintf(stderr, "  [SKIN] of %llu draws that index the constant "
+          recomp_log("  [SKIN] of %llu draws that index the constant "
                   "file, %llu picked a matrix that is not one (%.3f%%)\n",
                   (unsigned long long)a0_draws, (unsigned long long)a0_bad,
                   a0_draws ? 100.0 * (double)a0_bad / (double)a0_draws : 0.0);
@@ -12782,15 +12757,14 @@ static void do_draw_body(void)
            * of the matrix stride. A spread across hundreds means the value
            * feeding ARL is being scaled wrongly, and a spread that is dense
            * everywhere means it is not an index at all. */
-          fprintf(stderr, "  [SKIN] address register values seen, by range:");
+          recomp_log("  [SKIN] address register values seen, by range:");
           for (hb = 0; hb < 8; hb++)
               if (g_a0_hist[hb])
-                  fprintf(stderr, "  %d-%d x%llu", hb * 32,
+                  recomp_log("  %d-%d x%llu", hb * 32,
                           hb * 32 + 31, (unsigned long long)g_a0_hist[hb]);
           if (g_a0_hist[8])
-              fprintf(stderr, "  256+ x%llu", (unsigned long long)g_a0_hist[8]);
-          fprintf(stderr, "\n");
-          fflush(stderr);
+              recomp_log("  256+ x%llu", (unsigned long long)g_a0_hist[8]);
+          recomp_log("\n");
       }
       if (on && slot >= 0 && g_pcache[slot].uses_a0 && out_n >= 8
              && S.xf_mode != NV2A_XF_MODE_FIXED) {
@@ -12854,7 +12828,7 @@ static void do_draw_body(void)
                    * already failed. */
                   if (shown < 12) {
                       uint32_t vq; int nin = 0, nout = 0, first_bad = -1;
-                      fprintf(stderr, "         addresses across the batch:");
+                      recomp_log("         addresses across the batch:");
                       for (vq = 0; vq < out_n && vq < 24; vq++) {
                           float vin2[16][4]; int a2[8], na2, kq;
                           memset(vin2, 0, sizeof vin2);
@@ -12869,12 +12843,12 @@ static void do_draw_body(void)
                           if (na2 > 0) {
                               int ok2 = (rel_base + a2[0] >= 0)
                                      && (rel_base + a2[0] + 3 < NV2A_VSH_NUM_CONSTS);
-                              fprintf(stderr, " %d%s", a2[0], ok2 ? "" : "!");
+                              recomp_log(" %d%s", a2[0], ok2 ? "" : "!");
                               if (ok2) nin++; else { nout++;
                                   if (first_bad < 0) first_bad = (int)vq; }
                           }
                       }
-                      fprintf(stderr, "\n         %d in range, %d out%s\n",
+                      recomp_log("\n         %d in range, %d out%s\n",
                               nin, nout,
                               nout && nin ? " -- a few bad vertices among good ones,"
                                             " so the DATA is wrong at those elements"
@@ -12884,19 +12858,19 @@ static void do_draw_body(void)
                   }
                   if (shown >= 12) goto skin_done;
                   shown++;
-                  fprintf(stderr, "  [SKIN] draw %u, %u verts, slot %d, "
+                  recomp_log("  [SKIN] draw %u, %u verts, slot %d, "
                           "program reads c[A0%+d]; vertex %u set A0=%d, which "
                           "is c[%d] -- %s\n", S.draws, out_n, slot, rel_base,
                           vi - 1, bad_a0, bad_at,
                           (bad_at < 0 || bad_at + 3 > NV2A_VSH_NUM_CONSTS - 1)
                               ? "outside the constant file"
                               : "not a matrix");
-                  fprintf(stderr, "         attributes:");
+                  recomp_log("         attributes:");
                   for (c = 0; c < nlive; c++)
-                      fprintf(stderr, " v%u=type%u/size%u/stride%u",
+                      recomp_log(" v%u=type%u/size%u/stride%u",
                               live[c].idx, live[c].type, live[c].size,
                               live[c].stride);
-                  fprintf(stderr, "\n");
+                  recomp_log("\n");
                   /* The vertex that went wrong and its neighbours, as this
                    * decoder produced them.
                    *
@@ -12928,14 +12902,14 @@ static void do_draw_body(void)
                          * empty where it points, or it points at element
                          * zero. If the empty vertices all say zero here, the
                          * index list is what is wrong, not the data. */
-                        fprintf(stderr, "         vertex %-4d <- src %-5u", d, si);
+                        recomp_log("         vertex %-4d <- src %-5u", d, si);
                         for (k2 = 0; k2 < nlive; k2++) {
                             const float *vv = &vbuf[(size_t)d * stride_floats
                                                     + (size_t)k2 * 4];
-                            fprintf(stderr, "  v%u(%.4f %.4f %.4f %.4f)",
+                            recomp_log("  v%u(%.4f %.4f %.4f %.4f)",
                                     live[k2].idx, vv[0], vv[1], vv[2], vv[3]);
                         }
-                        fprintf(stderr, "\n");
+                        recomp_log("\n");
                     } }
                   /* Where those bytes came from, and what is at the same
                    * offset read the other way.
@@ -12969,7 +12943,7 @@ static void do_draw_body(void)
                       bad_si = (dd >= 0 && ii < S.idx_count) ? S.idx[ii] : 0u; }
                     for (q2 = 0; q2 < S.idx_count; q2++)
                         if (S.idx[q2] > max_si) max_si = S.idx[q2];
-                    fprintf(stderr, "         batch uses source indices up to "
+                    recomp_log("         batch uses source indices up to "
                             "%u across %u of them; the failing one is %u\n",
                             max_si, S.idx_count, bad_si);
                     /* The same element read at neighbouring strides.
@@ -12993,7 +12967,7 @@ static void do_draw_body(void)
                       for (k4 = 0; k4 < nlive; k4++) {
                           int dstride;
                           if (live[k4].type != 4) continue;   /* ubyte4 index */
-                          fprintf(stderr, "         v%u (the index) at "
+                          recomp_log("         v%u (the index) at "
                                   "neighbouring strides:", live[k4].idx);
                           for (dstride = -8; dstride <= 8; dstride += 4) {
                               uint32_t st = (uint32_t)((int)live[k4].stride + dstride);
@@ -13001,11 +12975,11 @@ static void do_draw_body(void)
                               if ((int)live[k4].stride + dstride <= 0) continue;
                               q = guest(resolve(S.attr[live[k4].idx].offset))
                                 + (size_t)bad_si * st;
-                              fprintf(stderr, "  %u:(%u %u %u %u)%s",
+                              recomp_log("  %u:(%u %u %u %u)%s",
                                       st, q[0], q[1], q[2], q[3],
                                       dstride == 0 ? "<-declared" : "");
                           }
-                          fprintf(stderr, "\n");
+                          recomp_log("\n");
                       } }
                     for (k3 = 0; k3 < nlive; k3++) {
                         uint32_t off = S.attr[live[k3].idx].offset;
@@ -13020,7 +12994,7 @@ static void do_draw_body(void)
                          * disagrees -- and zeros are what that looks like.
                          * If the two agree and both are junk, the index is
                          * simply past the end of the data. */
-                        fprintf(stderr, "         v%u array %08X -> %08X, "
+                        recomp_log("         v%u array %08X -> %08X, "
                                 "element %u at +%zu;"
                                 " window: %02X %02X %02X %02X %02X %02X %02X %02X"
                                 " | ram: %02X %02X %02X %02X %02X %02X %02X %02X%s\n",
@@ -13031,10 +13005,9 @@ static void do_draw_body(void)
                     } }
                   for (c = rel_base; c < rel_base + 8 && c < 192; c++)
                       if (c >= 0)
-                          fprintf(stderr, "         c[%d] = (%9.3f %9.3f "
+                          recomp_log("         c[%d] = (%9.3f %9.3f "
                                   "%9.3f %9.3f)\n", c, S.u.c[c][0],
                                   S.u.c[c][1], S.u.c[c][2], S.u.c[c][3]);
-                  fflush(stderr);
               }
               skin_done: ;
           }
@@ -13106,7 +13079,7 @@ static void do_draw_body(void)
               at = (long)S.draws; }
         if (at >= 0 && (long)S.draws >= at && shown < 6) {
             shown++;
-            fprintf(stderr,
+            recomp_log(
                 "  [GL] draw#%u prim=%u verts=%u prog=%d tex(off=%08X %ux%u "
                 "fmt=%02X en=%d ctl0=%08X) alpha(t=%d f=%04X ref=%.2f) "
                 "blend(%d %04X %04X) depth(t=%d f=%04X m=%d) surf=%08X "
@@ -13120,7 +13093,7 @@ static void do_draw_body(void)
             { uint32_t st;
               for (st = 0; st < 4; st++)
                   if (S.tex[st].enabled || S.tex[st].offset)
-                      fprintf(stderr, "        tex%u off=%08X %ux%u fmt=%02X "
+                      recomp_log("        tex%u off=%08X %ux%u fmt=%02X "
                               "en=%d pitch=%u ctl0=%08X ctl1=%08X filt=%08X "
                               "src=%s\n",
                               st, S.tex[st].offset, S.tex[st].width,
@@ -13140,35 +13113,35 @@ static void do_draw_body(void)
              * by the time the phase under investigation arrives there is no
              * compile left to hook. */
             { uint32_t k;
-              fprintf(stderr, "        combiners: %u stage(s) ctl %08X "
+              recomp_log("        combiners: %u stage(s) ctl %08X "
                       "final %08X/%08X\n",
                       (unsigned)(S.psh.control & 0xF), S.psh.control,
                       S.psh.final_abcd, S.psh.final_efg);
               for (k = 0; k < (S.psh.control & 0xF) && k < NV2A_PSH_STAGES; k++)
-                  fprintf(stderr, "          stage %u: rgb %08X -> %08X | "
+                  recomp_log("          stage %u: rgb %08X -> %08X | "
                           "a %08X -> %08X | c0 %08X c1 %08X\n",
                           k, S.psh.rgb_icw[k], S.psh.rgb_ocw[k],
                           S.psh.alpha_icw[k], S.psh.alpha_ocw[k],
                           S.psh.c0[k], S.psh.c1[k]); }
-            fprintf(stderr, "        viewport scale=(%.2f %.2f %.2f %.2f) "
+            recomp_log("        viewport scale=(%.2f %.2f %.2f %.2f) "
                     "offset=(%.2f %.2f %.2f %.2f)\n",
                     S.u.vp_scale[0], S.u.vp_scale[1], S.u.vp_scale[2], S.u.vp_scale[3],
                     S.u.vp_off[0], S.u.vp_off[1], S.u.vp_off[2], S.u.vp_off[3]);
             {
                 uint32_t j;
-                fprintf(stderr, "        program inputs=%04X, arrays:",
+                recomp_log("        program inputs=%04X, arrays:",
                         g_pcache[slot].inputs);
                 for (j = 0; j < NUM_ATTRS; j++)
                     if (S.attr[j].size)
-                        fprintf(stderr, " v%u(t%u s%u st%u)", j, S.attr[j].type,
+                        recomp_log(" v%u(t%u s%u st%u)", j, S.attr[j].type,
                                 S.attr[j].size, S.attr[j].stride);
-                fprintf(stderr, "\n");
+                recomp_log("\n");
                 /* Every attribute the program reads, as the title described
                  * it -- including the ones it described as absent. "Never
                  * mentioned" and "mentioned, size zero" are different bugs. */
                 for (j = 0; j < NUM_ATTRS; j++)
                     if (g_pcache[slot].inputs & (1u << j))
-                        fprintf(stderr, "        v%-2u fmt=%08X %s off=%08X\n",
+                        recomp_log("        v%-2u fmt=%08X %s off=%08X\n",
                                 j, S.attr[j].raw,
                                 S.attr[j].seen ? "set" : "NEVER SET",
                                 S.attr[j].offset);
@@ -13185,16 +13158,16 @@ static void do_draw_body(void)
                     if (!S.attr[j].size || !S.attr[j].stride) continue;
                     { const uint8_t *base = guest(resolve(S.attr[j].offset));
                       uint32_t v, k;
-                      if (!base) { fprintf(stderr, "        v%-2u -> unmapped\n", j);
+                      if (!base) { recomp_log("        v%-2u -> unmapped\n", j);
                                    continue; }
-                      fprintf(stderr, "        v%-2u bytes:", j);
+                      recomp_log("        v%-2u bytes:", j);
                       for (v = 0; v < 2; v++) {
                           const uint8_t *q = base + (size_t)v * S.attr[j].stride;
                           for (k = 0; k < 8 && k < S.attr[j].size * 4u; k++)
-                              fprintf(stderr, " %02X", q[k]);
-                          fprintf(stderr, " |");
+                              recomp_log(" %02X", q[k]);
+                          recomp_log(" |");
                       }
-                      fprintf(stderr, "\n"); }
+                      recomp_log("\n"); }
                 }
                 /* And the whole first vertex, so a coordinate sitting at an
                  * offset we did not expect is visible rather than inferred. */
@@ -13202,17 +13175,17 @@ static void do_draw_body(void)
                     const uint8_t *base = guest(resolve(S.attr[0].offset));
                     if (base) {
                         uint32_t k;
-                        fprintf(stderr, "        vertex 0 as floats:");
+                        recomp_log("        vertex 0 as floats:");
                         for (k = 0; k + 4 <= S.attr[0].stride && k < 64; k += 4) {
                             float f; memcpy(&f, base + k, 4);
-                            fprintf(stderr, " %+.3f", f);
+                            recomp_log(" %+.3f", f);
                         }
-                        fprintf(stderr, "\n");
+                        recomp_log("\n");
                     }
                 }
                 for (j = 0; j < NUM_ATTRS; j++)
                     if ((g_pcache[slot].inputs & (1u << j)) || S.attr[j].size)
-                        fprintf(stderr, "        v%-2u = (%.3f %.3f %.3f %.3f)\n",
+                        recomp_log("        v%-2u = (%.3f %.3f %.3f %.3f)\n",
                                 j, vbuf[j*4+0], vbuf[j*4+1],
                                 vbuf[j*4+2], vbuf[j*4+3]);
             }
@@ -13262,7 +13235,7 @@ static void do_draw_body(void)
                 fwrite(S.u.c, sizeof S.u.c, 1, f);
                 fwrite(vbuf, sizeof(float) * out_n * stride_floats, 1, f);
                 fclose(f);
-                fprintf(stderr, "  [GL] captured %s (%u verts, prim %u)\n",
+                recomp_log("  [GL] captured %s (%u verts, prim %u)\n",
                         nm, out_n, S.prim);
             }
         }
@@ -13325,7 +13298,7 @@ static void do_draw_body(void)
                 }
             for (c = 0; c < 3; c++) p0[c] = vbuf[(size_t)attr_at[0] + (size_t)c];
         }
-        fprintf(stderr, "[DRAW] f%ld %4u verts %5u prim %u prog %2d "
+        recomp_log("[DRAW] f%ld %4u verts %5u prim %u prog %2d "
                 "vp %s tex0 %08X %ux%u f%02X en%d tex1 en%d "
                 "blend %d %04X/%04X depth %d/%d ctl %08X final %08X/%08X "
                 "| xf%u a9 off=%08X t%u s%u st%u u[%.3f..%.3f] v[%.3f..%.3f] "
@@ -13359,12 +13332,12 @@ static void do_draw_body(void)
                 : g_wide_whole ? " | WHOLE" : g_wide_half == NV2A_WIDE_HUD_LEFT_HALF ? " | HALF-LEFT"
                 : g_wide_half == NV2A_WIDE_HUD_RIGHT_HALF ? " | HALF-RIGHT" : "");
         if (nv2a_wide_scene() && g_pcache[slot].inputs == NV2A_WIDE_SCREEN_SPACE_INPUTS)
-            fprintf(stderr, "[DRAW] f%ld %4u   2D ndc x[%.2f..%.2f] y[%.2f..%.2f]%s\n",
+            recomp_log("[DRAW] f%ld %4u   2D ndc x[%.2f..%.2f] y[%.2f..%.2f]%s\n",
                     (long)S.flips, S.since_present, g_wide_ext[0], g_wide_ext[1],
                     g_wide_ext[2], g_wide_ext[3], g_wide_squeeze ? " squeezed" : "");
         /* And, for a fixed-function batch, how it is lit. */
         if (S.xf_mode == NV2A_XF_MODE_FIXED)
-            fprintf(stderr, "[DRAW] f%ld %4u   lit %d mask %X colmat %02X ctl %X spec %u | sceneAmb %.3f %.3f %.3f matEm %.3f %.3f %.3f"
+            recomp_log("[DRAW] f%ld %4u   lit %d mask %X colmat %02X ctl %X spec %u | sceneAmb %.3f %.3f %.3f matEm %.3f %.3f %.3f"
                     " | l0 amb %.3f %.3f %.3f dif %.3f %.3f %.3f dir %.3f %.3f %.3f | normal %u(t%u) diffuse %u specular %u"
                     " | const normal %.3f %.3f %.3f %.3f | imv %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f\n",
                     (long)S.flips, S.since_present, S.ff_lighting, S.light_enable_mask, S.color_material,
@@ -13388,7 +13361,7 @@ static void do_draw_body(void)
               && attr_at[0] >= 0) {
               const float (*m)[4] = S.u.ff_mat;
               uint32_t q;
-              fprintf(stderr, "[VOLM] f%ld %u mat %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g | vpoff %g %g clip %g %g\n",
+              recomp_log("[VOLM] f%ld %u mat %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g | vpoff %g %g clip %g %g\n",
                       (long)S.flips, S.since_present,
                       m[0][0], m[0][1], m[0][2], m[0][3], m[1][0], m[1][1], m[1][2], m[1][3],
                       m[2][0], m[2][1], m[2][2], m[2][3], m[3][0], m[3][1], m[3][2], m[3][3],
@@ -13398,7 +13371,7 @@ static void do_draw_body(void)
                   float c4[4]; int r;
                   for (r = 0; r < 4; r++)
                       c4[r] = vv[0] * m[r][0] + vv[1] * m[r][1] + vv[2] * m[r][2] + vv[3] * m[r][3];
-                  fprintf(stderr, "[VOLV] f%ld %u %u %.3f %.3f %.3f %.3f | %.3f %.3f %.1f %.4f | %.2f %.2f %.1f\n",
+                  recomp_log("[VOLV] f%ld %u %u %.3f %.3f %.3f %.3f | %.3f %.3f %.1f %.4f | %.2f %.2f %.1f\n",
                           (long)S.flips, S.since_present, q, vv[0], vv[1], vv[2], vv[3],
                           c4[0], c4[1], c4[2], c4[3],
                           c4[3] != 0.0f ? c4[0] / c4[3] : 0.0f, c4[3] != 0.0f ? c4[1] / c4[3] : 0.0f,
@@ -13461,7 +13434,7 @@ static void do_draw_body(void)
           cur[k++] = (float)S.attr[2].size; cur[k++] = (float)S.attr[3].size;
           if (memcmp(cur, last, sizeof cur)) {
               memcpy(last, cur, sizeof cur); n++;
-              fprintf(stderr, "[LIT] draw %u flip %u verts %u: mask %08X colmat %08X ctl %08X spec %u norm %u | "
+              recomp_log("[LIT] draw %u flip %u verts %u: mask %08X colmat %08X ctl %08X spec %u norm %u | "
                       "sceneAmb %.3f %.3f %.3f matEm %.3f %.3f %.3f matA %.3f | normal %s diffuse %s tex0 %d\n",
                       S.draws, S.flips, out_n, S.light_enable_mask, S.color_material, S.light_control,
                       S.specular_enable, S.normalization,
@@ -13471,7 +13444,7 @@ static void do_draw_body(void)
               for (li = 0; li < 8; li++) {
                   uint32_t mode = (S.light_enable_mask >> (2 * li)) & 3;
                   if (!mode) continue;
-                  fprintf(stderr, "[LIT]   light%d mode %u amb %.3f %.3f %.3f dif %.3f %.3f %.3f spc %.3f %.3f %.3f"
+                  recomp_log("[LIT]   light%d mode %u amb %.3f %.3f %.3f dif %.3f %.3f %.3f spc %.3f %.3f %.3f"
                           " dir %.3f %.3f %.3f half %.3f %.3f %.3f pos %.1f %.1f %.1f att %.3f %.3f %.3f range %g\n",
                           li, mode, S.light_amb[li][0], S.light_amb[li][1], S.light_amb[li][2],
                           S.light_dif[li][0], S.light_dif[li][1], S.light_dif[li][2],
@@ -13481,7 +13454,7 @@ static void do_draw_body(void)
                           S.light_pos[li][0], S.light_pos[li][1], S.light_pos[li][2],
                           S.light_att[li][0], S.light_att[li][1], S.light_att[li][2], S.light_range[li]);
               }
-              fprintf(stderr, "[LIT]   mv0 %.3f %.3f %.3f %.3f | imv0 %.3f %.3f %.3f %.3f | specpar %.3f %.3f %.3f %.3f %.3f %.3f\n",
+              recomp_log("[LIT]   mv0 %.3f %.3f %.3f %.3f | imv0 %.3f %.3f %.3f %.3f | specpar %.3f %.3f %.3f %.3f %.3f %.3f\n",
                       S.ff_mv[0][0], S.ff_mv[0][1], S.ff_mv[0][2], S.ff_mv[0][3],
                       S.ff_imv[0][0], S.ff_imv[0][1], S.ff_imv[0][2], S.ff_imv[0][3],
                       S.specular_params[0], S.specular_params[1], S.specular_params[2],
@@ -13503,7 +13476,7 @@ static void do_draw_body(void)
           for (k = 0; k < n; k++) if (!memcmp(cur, seen[k], sizeof cur)) break;
           if (k == n) {
               memcpy(seen[n++], cur, sizeof cur);
-              fprintf(stderr, "[FOG] draw %u flip %u: enable %u mode %04X gen %u colour %08X params %g %g %g"
+              recomp_log("[FOG] draw %u flip %u: enable %u mode %04X gen %u colour %08X params %g %g %g"
                       " plane %g %g %g %g | %s\n",
                       S.draws, S.flips, S.fog_enable, S.fog_mode, S.fog_gen_mode, S.fog_color,
                       S.fog_params[0], S.fog_params[1], S.fog_params[2],
@@ -13562,21 +13535,20 @@ static void do_draw_body(void)
                       char dis[4096];
                       int nz = 0, q;
                       if (nv2a_vsh_disasm(&vp, dis, sizeof dis))
-                          fprintf(stderr, "  [INTERP] the program:\n%s", dis);
+                          recomp_log("  [INTERP] the program:\n%s", dis);
                       for (q = 0; q < NV2A_VSH_NUM_CONSTS; q++)
                           if (S.u.c[q][0] || S.u.c[q][1]
                            || S.u.c[q][2] || S.u.c[q][3]) nz++;
-                      fprintf(stderr, "  [INTERP] %d non-zero constants; "
+                      recomp_log("  [INTERP] %d non-zero constants; "
                               "c[0]=(%.3f %.3f %.3f %.3f)\n", nz,
                               S.u.c[0][0], S.u.c[0][1],
                               S.u.c[0][2], S.u.c[0][3]);
                   }
-                  fprintf(stderr, "  [INTERP] %d-instruction program, "
+                  recomp_log("  [INTERP] %d-instruction program, "
                           "v0=(%.1f %.1f %.1f %.1f) -> oPos=(%.1f %.1f %.1f "
                           "%.4f)  /w=(%.1f %.1f %.1f)  verts=%u\n",
                           len, vin[0][0], vin[0][1], vin[0][2], vin[0][3],
                           pos[0], pos[1], pos[2], pos[3], sx, sy, sz, out_n);
-                  fflush(stderr);
               }
           }
       } }
@@ -13602,13 +13574,12 @@ static void do_draw_body(void)
                   "?7" };
               int k, q;
               for (k = 0; k < 2; k++) {
-                  fprintf(stderr, "  [ATTR] position format, %s pipeline:",
+                  recomp_log("  [ATTR] position format, %s pipeline:",
                           k ? "programmable" : "fixed-function");
                   for (q = 0; q < 8; q++)
-                      if (seen[k][q]) fprintf(stderr, "  %s x%u", nm[q], seen[k][q]);
-                  fprintf(stderr, "\n");
+                      if (seen[k][q]) recomp_log("  %s x%u", nm[q], seen[k][q]);
+                  recomp_log("\n");
               }
-              fflush(stderr);
           }
       } }
     if (S.xf_mode == NV2A_XF_MODE_FIXED) { S.tris_ff += out_n / 3;
@@ -13757,10 +13728,9 @@ static void fliplog(const char *why)
       if ((long)S.flips < after) { prev_draws = S.draws; return; } }
     if (budget <= 0) { prev_draws = S.draws; return; }
     budget--;
-    fprintf(stderr, "  [FLIP] %-14s flip=%u surface=%08X %ux%u  draws=%u  fbo=%u\n",
+    recomp_log("  [FLIP] %-14s flip=%u surface=%08X %ux%u  draws=%u  fbo=%u\n",
             why, S.flips, S.color_offset, S.clip_w, S.clip_h, S.draws - prev_draws, (unsigned)g_cur_rt);
     prev_draws = S.draws;
-    fflush(stderr);
 }
 
 /*
@@ -14020,7 +13990,7 @@ static void frame_pace(void)
                               snprintf(pl + strlen(pl), sizeof pl - strlen(pl), ", %.1f ms building ahead",
                                        1000.0 * g_hf.idle_s);
                           g_ht.logged++;
-                          fprintf(stderr, "[HITCH] frame %u: %.1f ms flip to flip, %u draws | "
+                          recomp_log("[HITCH] frame %u: %.1f ms flip to flip, %u draws | "
                                   "%u programs built in %.1f ms (worst %.1f)%s | %u textures new, "
                                   "%.1f ms in textures | %.1f ms the rest | %u of the new textures "
                                   "DXT, as they are\n",
@@ -14074,7 +14044,7 @@ static void wide_fill_sides(uint32_t rt, uint32_t pw, float shape)
     G->fill_sides(rt, l, r);
     if (told_shape != shape) {
         told_shape = shape;
-        fprintf(stderr, "[WIDE] piece %u: the side fill, at %.3f:1 on a raster %u wide, the 4:3 "
+        recomp_log("[WIDE] piece %u: the side fill, at %.3f:1 on a raster %u wide, the 4:3 "
                 "screen %u..%u: column %u across 0..%u, column %u across %u..%u\n",
                 g_wide_fill_piece, (double)shape, pw, x0, x1, l, l, r, r + 1u, pw);
     }
@@ -14100,7 +14070,7 @@ static void wide_fill_strip(uint32_t rt, uint32_t pw, uint32_t ph, float shape, 
     if (k == n_told && n_told < 8) {
         told_shape[n_told] = shape;
         told_width[n_told++] = width;
-        fprintf(stderr, "[WIDE] piece %u: its strip at the top, %u title pixels into the 4:3 "
+        recomp_log("[WIDE] piece %u: its strip at the top, %u title pixels into the 4:3 "
                 "picture, hidden, at %.3f:1 on a raster %ux%u: rows %u..%u of columns 0..%u "
                 "take row %u's colour\n",
                 g_wide_fill_piece, width, (double)shape, pw, ph, r0, r1, x1, r1);
@@ -14139,7 +14109,7 @@ static void present(int is_frame)
     if (is_frame) {
         static int told_moved;
         if (g_wide_fill && g_wide_moved && !told_moved++)
-            fprintf(stderr, "[WIDE] piece %u: the side fill left out, on a frame with parts at "
+            recomp_log("[WIDE] piece %u: the side fill left out, on a frame with parts at "
                     "the screen's edges\n", g_wide_fill_piece);
         wide_hud_frame_end();
         prompts_upright_frame_end();
@@ -14184,7 +14154,7 @@ static void present(int is_frame)
             if (dt >= 1.0) {
                 since = (double)(now.tv_sec - t0.tv_sec)
                       + (double)(now.tv_nsec - t0.tv_nsec) * 1e-9;
-                fprintf(stderr, "[PACE] t=%6.1fs frames=%-7u (%5.1f/s) "
+                recomp_log("[PACE] t=%6.1fs frames=%-7u (%5.1f/s) "
                                 "draws=%-8u (%6.0f/s) vbl=%-7lu (%5.1f/s)\n",
                         since, S.frames, (double)(S.frames - fprev) / dt,
                         S.draws, (double)(S.draws - dprev) / dt,
@@ -14192,7 +14162,6 @@ static void present(int is_frame)
                         (&g_vblank_count
                          ? (double)(g_vblank_count - vprev) / dt : 0.0));
                 vprev = (&g_vblank_count ? g_vblank_count : 0UL);
-                fflush(stderr);
                 tprev = now; fprev = S.frames; dprev = S.draws;
             }
         }
@@ -14326,12 +14295,12 @@ static void present(int is_frame)
                   m += strip[q*4] + strip[q*4+1] + strip[q*4+2];
               m /= (64.0 * 48.0 * 3.0);
               if (prev_mean >= 0.0)
-                  fprintf(stderr, "  [DARK] present %u frame %u mean %.1f"
+                  recomp_log("  [DARK] present %u frame %u mean %.1f"
                                   " (was %.1f) tris %u\n",
                           S.flips, S.frames, m, prev_mean, S.frame_tris);
               if (prev_mean > 25.0 && m < prev_mean * 0.45) {
                   armed = 1;
-                  fprintf(stderr, "  [DARK] the picture fell from %.1f to %.1f"
+                  recomp_log("  [DARK] the picture fell from %.1f to %.1f"
                                   " at present %u -- hunting the next frame\n",
                           prev_mean, m, S.flips);
                   { extern int g_darkhunt_at; g_darkhunt_at = (int)S.frames + 1; }
@@ -14415,7 +14384,7 @@ static void present(int is_frame)
                     dump_fbo(g_shown_rt, pf, &aa_n, 72);
                 }
                 g_fbo_w = sw; g_fbo_h = sh; g_fbo_pw = spw; g_fbo_ph = sph;
-                fprintf(stderr, "  [GL] shown at this flip: slot %d = surface %08X %ux%u (frame %u, %d shown)\n",
+                recomp_log("  [GL] shown at this flip: slot %d = surface %08X %ux%u (frame %u, %d shown)\n",
                         k2, g_surf[k2].offset, g_surf[k2].w, g_surf[k2].h, S.frames, shown_n);
             }
             { char nm[256]; FILE *sf;
@@ -14575,14 +14544,13 @@ static void methval_note(uint32_t method, uint32_t param)
     cnt[i][j]++;
     if (mono_now() >= next) {
         next = mono_now() + every;
-        fprintf(stderr, "[METHVAL] draw %u:", S.draws);
+        recomp_log("[METHVAL] draw %u:", S.draws);
         for (i = 0; i < nm; i++) {
-            fprintf(stderr, " %04X{", meth[i]);
-            for (j = 0; j < nv[i]; j++) fprintf(stderr, "%s%X:%u", j ? "," : "", val[i][j], cnt[i][j]);
-            fprintf(stderr, "}");
+            recomp_log(" %04X{", meth[i]);
+            for (j = 0; j < nv[i]; j++) recomp_log("%s%X:%u", j ? "," : "", val[i][j], cnt[i][j]);
+            recomp_log("}");
         }
-        fprintf(stderr, "\n");
-        fflush(stderr);
+        recomp_log("\n");
     }
 }
 
@@ -14796,7 +14764,7 @@ static void imm_draw(void)
       for (k = 0; k < nk; k++) if (kinds[k].key == key) break;
       if (k == nk && nk < NK) {
           kinds[nk].key = key; kinds[nk].n = 0; nk++;
-          fprintf(stderr, "[IMM] kind %d, first at flip %u draw %u: %u vertices (prim %u), per-vertex "
+          recomp_log("[IMM] kind %d, first at flip %u draw %u: %u vertices (prim %u), per-vertex "
                   "attributes %04X, first (%.1f %.1f %.3f %.3f) diffuse (%.2f %.2f %.2f %.2f) | stencil %u "
                   "func %X ref %X ops %X/%X/%X | blend %d %04X/%04X depth %d/%d func %X | xf %u tex0 %d%s\n",
                   k, S.flips, S.since_present, g_imm_n, S.prim, live,
@@ -14807,14 +14775,13 @@ static void imm_draw(void)
                   S.blend_enable, S.blend_src, S.blend_dst, S.depth_test, S.depth_mask,
                   (unsigned)S.depth_func, S.xf_mode, S.tex[0].enabled,
                   g_imm_dropped ? " (vertices dropped: batch too long)" : "");
-          fflush(stderr);
       }
       if (k < nk) kinds[k].n++;
       if (mono_now() >= next) {
           if (next > 0.0) {
-              fprintf(stderr, "[IMM] so far:");
-              for (k = 0; k < nk; k++) fprintf(stderr, " kind %d %lu;", k, kinds[k].n);
-              fprintf(stderr, "\n");
+              recomp_log("[IMM] so far:");
+              for (k = 0; k < nk; k++) recomp_log(" kind %d %lu;", k, kinds[k].n);
+              recomp_log("\n");
           }
           next = mono_now() + 30.0;
       } }
@@ -14873,7 +14840,7 @@ static void methtrace_note(uint32_t method, uint32_t param)
     if ((method >= 0x0B00 && method < 0x0C00) || method == 0x1800 || method == 0x1808
         || method == 0x1818) return;
     memcpy(&f, &param, 4);
-    fprintf(stderr, "[MT] f%u d%u %04X = %08X (%g)\n", S.flips, S.since_present, method, param, f);
+    recomp_log("[MT] f%u d%u %04X = %08X (%g)\n", S.flips, S.since_present, method, param, f);
 }
 
 /* The sizes of the windows of methods pb_kind takes whole, as the M_ list
@@ -15062,7 +15029,7 @@ static void gl_method(uint32_t method, uint32_t param)
               static int n;
               float fv; memcpy(&fv, &param, 4);
               if (n++ < 40)
-                  fprintf(stderr, "  [GL] c[%d].%u <- %08X (%.4f)\n",
+                  recomp_log("  [GL] c[%d].%u <- %08X (%.4f)\n",
                           wc, S.const_sub, param, fv);
           } }
         /* RECOMP_GL_CONST_OWNER=1: who writes which constant slot.
@@ -15083,7 +15050,7 @@ static void gl_method(uint32_t method, uint32_t param)
                   int k, lo = -1, hi = -1, n = 0;
                   for (k = 0; k < NV2A_VSH_NUM_CONSTS; k++)
                       if (who[k] & 1) { if (lo < 0) lo = k; hi = k; n++; }
-                  fprintf(stderr, "  [CONST] the title writes %d slots, "
+                  recomp_log("  [CONST] the title writes %d slots, "
                           "c[%d]..c[%d]; the fixed-function mirror writes "
                           "c[0..3] (composite), c[8/16/24/32] (model-view), "
                           "c[58,59] (viewport), c[68..83] (texture)\n",
@@ -15092,11 +15059,10 @@ static void gl_method(uint32_t method, uint32_t param)
                     for (k = 0; k < 4; k++)  clash |= who[k] & 1;
                     for (k = 8; k <= 32; k += 8) clash |= who[k] & 1;
                     for (k = 68; k < 84; k++) clash |= who[k] & 1;
-                    fprintf(stderr, "  [CONST] collision with the mirror: %s\n",
+                    recomp_log("  [CONST] collision with the mirror: %s\n",
                             clash ? "YES -- the mirror is destroying the "
                                     "title's own constants"
                                   : "no"); }
-                  fflush(stderr);
               }
           } }
         if (S.const_load < NV2A_VSH_NUM_CONSTS
@@ -15227,7 +15193,7 @@ static void gl_method(uint32_t method, uint32_t param)
          * and every route to the normal's constant, attribute 2. */
         static int n;
         if (sw_given(SW_RECOMP_GL_INLINELOG) && n < 200) { float fv; memcpy(&fv, &param, 4); n++;
-            fprintf(stderr, "[INLINE] m %04X = %08X (%g) at draw %u flip %u\n", method, param, fv, S.draws, S.flips); }
+            recomp_log("[INLINE] m %04X = %08X (%g) at draw %u flip %u\n", method, param, fv, S.draws, S.flips); }
     }
     /* Every per-vertex attribute method: the attribute's current value, and
      * inside Begin/End the position's last component sends a vertex. */
@@ -15320,7 +15286,7 @@ static void gl_method(uint32_t method, uint32_t param)
         else if (off < 0x68) S.light_pos[li][(off - 0x5C) / 4] = fv;
         else if (off < 0x74) S.light_att[li][(off - 0x68) / 4] = fv;
         if (li == 0 && off == 0x3C) { static int said; if (said++ < 4)
-            fprintf(stderr, "  [LIGHT] light0 amb %.2f %.2f %.2f dif %.2f %.2f %.2f spc %.2f %.2f %.2f dir %.3f %.3f %.3f half %.3f %.3f %.3f at draw %u\n",
+            recomp_log("  [LIGHT] light0 amb %.2f %.2f %.2f dif %.2f %.2f %.2f spc %.2f %.2f %.2f dir %.3f %.3f %.3f half %.3f %.3f %.3f at draw %u\n",
                     S.light_amb[0][0], S.light_amb[0][1], S.light_amb[0][2], S.light_dif[0][0], S.light_dif[0][1], S.light_dif[0][2],
                     S.light_spc[0][0], S.light_spc[0][1], S.light_spc[0][2], S.light_dir[0][0], S.light_dir[0][1], S.light_dir[0][2],
                     S.light_half[0][0], S.light_half[0][1], S.light_half[0][2], S.draws); }
@@ -15340,7 +15306,7 @@ static void gl_method(uint32_t method, uint32_t param)
         last = method;
         if (vp_trace()) { float fv; memcpy(&fv, &param, 4);
             if (fv != S.u.vp_off[sub])
-                fprintf(stderr, "[VP] off m=%04X sub=%u %.5f (draw %u)\n",
+                recomp_log("[VP] off m=%04X sub=%u %.5f (draw %u)\n",
                         method, sub, fv, S.draws); }
         /* Interleaved with the per-frame draw log, so the order of viewport
          * writes and draws inside one frame is visible. A value that arrives
@@ -15348,7 +15314,7 @@ static void gl_method(uint32_t method, uint32_t param)
         if (g_draw_log_flip >= 0 && (long)S.flips >= g_draw_log_flip
          && (long)S.flips < g_draw_log_flip + 6) {
             float fv; memcpy(&fv, &param, 4);
-            fprintf(stderr, "[VPW] f%ld after draw %u  off sub=%u %.5f\n",
+            recomp_log("[VPW] f%ld after draw %u  off sub=%u %.5f\n",
                     (long)S.flips, S.since_present, sub, fv);
         }
         /* RECOMP_GL_VP_FORCE: ignore an offset that arrives without a scale
@@ -15387,12 +15353,12 @@ static void gl_method(uint32_t method, uint32_t param)
         last = method;
         if (vp_trace()) { float fv; memcpy(&fv, &param, 4);
             if (fv != S.u.vp_scale[sub])
-                fprintf(stderr, "[VP] scl m=%04X sub=%u %.5f (draw %u)\n",
+                recomp_log("[VP] scl m=%04X sub=%u %.5f (draw %u)\n",
                         method, sub, fv, S.draws); }
         if (g_draw_log_flip >= 0 && (long)S.flips >= g_draw_log_flip
          && (long)S.flips < g_draw_log_flip + 6) {
             float fv; memcpy(&fv, &param, 4);
-            fprintf(stderr, "[VPW] f%ld after draw %u  scl sub=%u %.5f\n",
+            recomp_log("[VPW] f%ld after draw %u  scl sub=%u %.5f\n",
                     (long)S.flips, S.since_present, sub, fv);
         }
         memcpy(&S.u.vp_scale[sub], &param, 4);
@@ -15437,7 +15403,7 @@ static void gl_method(uint32_t method, uint32_t param)
                 seen[nseen].off = param; seen[nseen].w = S.clip_w;
                 seen[nseen].h = S.clip_h; nseen++;
                 if (verbose())
-                    fprintf(stderr, "  [GL] surface %d: offset %08X  %ux%u\n",
+                    recomp_log("  [GL] surface %d: offset %08X  %ux%u\n",
                             i, param, S.clip_w, S.clip_h);
             }
             if (i < 16) seen[i].n++;
@@ -15465,15 +15431,15 @@ static void gl_method(uint32_t method, uint32_t param)
             static uint32_t seen[16]; static int nseen; int i, fresh = 1;
             for (i = 0; i < nseen; i++) if (seen[i] == param) { fresh = 0; break; }
             if (fresh && nseen < 16) { seen[nseen++] = param;
-                fprintf(stderr, "  [GL] shader stage program #%d: 0x%05X = stages %u/%u/%u/%u"
+                recomp_log("  [GL] shader stage program #%d: 0x%05X = stages %u/%u/%u/%u"
                                 " (0 none 1 2D 4 passthru 5 clipplane 6 bumpenv) at draw %u\n",
                         nseen, param, param & 31, (param >> 5) & 31, (param >> 10) & 31,
-                        (param >> 15) & 31, S.draws); fflush(stderr); }
+                        (param >> 15) & 31, S.draws); }
         }
         S.shader_stage_prog = param; break;
     case M_SET_SHADER_CLIP_PLANE_MODE:
         if (param != S.shader_clip_mode) {
-            static int said; if (said++ < 8) fprintf(stderr, "  [GL] shader clip plane mode 0x%08X at draw %u\n", param, S.draws); }
+            static int said; if (said++ < 8) recomp_log("  [GL] shader clip plane mode 0x%08X at draw %u\n", param, S.draws); }
         S.shader_clip_mode = param; break;
     case M_SET_SHADER_OTHER_STAGE_INPUT: S.shader_other_input = param; break;
     case M_SET_FOG_MODE:             S.fog_mode = param; break;
@@ -15484,13 +15450,12 @@ static void gl_method(uint32_t method, uint32_t param)
         S.control0 = param;
         if (param != said) {
             said = param;
-            fprintf(stderr, "  [GL] CONTROL0 = %08X at draw %u, flip %u: z_format=%s  "
+            recomp_log("  [GL] CONTROL0 = %08X at draw %u, flip %u: z_format=%s  "
                     "w-buffering(Z_PERSPECTIVE)=%s  stencil_write=%s\n", param,
                     S.draws, S.flips,
                     (param & (1u << 12)) ? "float" : "fixed",
                     (param & (1u << 16)) ? "ON" : "off",
                     (param & 1u) ? "on" : "off");
-            fflush(stderr);
         }
         break; }
     case M_SET_ZMIN_MAX_CONTROL: {
@@ -15498,11 +15463,10 @@ static void gl_method(uint32_t method, uint32_t param)
         S.zminmax = param;
         if (param != said) {
             said = param;
-            fprintf(stderr, "  [GL] ZMIN_MAX_CONTROL = %08X at draw %u: past the near/far "
+            recomp_log("  [GL] ZMIN_MAX_CONTROL = %08X at draw %u: past the near/far "
                     "plane a fragment is %s\n", param, S.draws,
                     (param & 0xF0u) ? "CLAMPED to it (GL_DEPTH_CLAMP)"
                                     : "culled");
-            fflush(stderr);
         }
         break; }
     case M_SET_COLOR_CLEAR_VALUE:    S.clear_color = param; break;
@@ -15543,7 +15507,7 @@ static void gl_method(uint32_t method, uint32_t param)
           if (param) n_on++; else n_off++;
           if (param != was && said < 6) {
               said++; was = param;
-              fprintf(stderr, "  [GL] transform context writes %s "
+              recomp_log("  [GL] transform context writes %s "
                       "(enabled %u times, disabled %u so far)\n",
                       param ? "ENABLED" : "DISABLED", n_on, n_off);
           } }
@@ -15554,23 +15518,23 @@ static void gl_method(uint32_t method, uint32_t param)
         { static int said; static float lo = -1, hi = -1;
           if (said < 6 && (S.u.z_clip[0] != lo || S.u.z_clip[1] != hi)) {
               said++; lo = S.u.z_clip[0]; hi = S.u.z_clip[1];
-              fprintf(stderr, "  [GL] depth clip range %.1f .. %.1f "
+              recomp_log("  [GL] depth clip range %.1f .. %.1f "
                       "(the backend assumed 0 .. 16777215)\n",
                       (double)S.u.z_clip[0], (double)S.u.z_clip[1]);
           } }
         break;
     case 0x03BC: /* NV097_SET_LIGHT_ENABLE_MASK */
         if (param != S.light_enable_mask) { static int said;
-            if (said++ < 6) fprintf(stderr, "  [LIGHT] enable mask %08X (light0 %u light1 %u light2 %u light3 %u) at draw %u\n",
+            if (said++ < 6) recomp_log("  [LIGHT] enable mask %08X (light0 %u light1 %u light2 %u light3 %u) at draw %u\n",
                                     param, param & 3, (param >> 2) & 3, (param >> 4) & 3, (param >> 6) & 3, S.draws); }
         S.light_enable_mask = param; break;
     case 0x0298: /* NV097_SET_COLOR_MATERIAL */
         if (param != S.color_material) { static int said;
-            if (said++ < 6) fprintf(stderr, "  [LIGHT] color material %08X at draw %u\n", param, S.draws); }
+            if (said++ < 6) recomp_log("  [LIGHT] color material %08X at draw %u\n", param, S.draws); }
         S.color_material = param; break;
     case 0x0294: /* NV097_SET_LIGHT_CONTROL */
         if (param != S.light_control) { static int said;
-            if (said++ < 6) fprintf(stderr, "  [LIGHT] light control %08X at draw %u\n", param, S.draws); }
+            if (said++ < 6) recomp_log("  [LIGHT] light control %08X at draw %u\n", param, S.draws); }
         S.light_control = param; break;
     case 0x03A4: S.normalization = param; break;   /* NV097_SET_NORMALIZATION_ENABLE */
     case 0x03B8: S.specular_enable = param; break; /* NV097_SET_SPECULAR_ENABLE */
@@ -15578,12 +15542,12 @@ static void gl_method(uint32_t method, uint32_t param)
     case 0x0A10: case 0x0A14: case 0x0A18:
         memcpy(&S.scene_ambient[(method - 0x0A10) / 4], &param, 4);
         if (method == 0x0A18) { static int said; if (said++ < 4)
-            fprintf(stderr, "  [LIGHT] scene ambient %.3f %.3f %.3f at draw %u\n", S.scene_ambient[0], S.scene_ambient[1], S.scene_ambient[2], S.draws); }
+            recomp_log("  [LIGHT] scene ambient %.3f %.3f %.3f at draw %u\n", S.scene_ambient[0], S.scene_ambient[1], S.scene_ambient[2], S.draws); }
         break;
     case 0x03A8: case 0x03AC: case 0x03B0:
         memcpy(&S.material_emission[(method - 0x03A8) / 4], &param, 4);
         if (method == 0x03B0) { static int said; if (said++ < 4)
-            fprintf(stderr, "  [LIGHT] material emission %.3f %.3f %.3f at draw %u\n", S.material_emission[0], S.material_emission[1], S.material_emission[2], S.draws); }
+            recomp_log("  [LIGHT] material emission %.3f %.3f %.3f at draw %u\n", S.material_emission[0], S.material_emission[1], S.material_emission[2], S.draws); }
         break;
     case M_SET_LIGHTING_ENABLE:
         /* Whether the hardware T&L unit is lighting these vertices.
@@ -15596,7 +15560,7 @@ static void gl_method(uint32_t method, uint32_t param)
         { static int said, was = -1;
           if (S.ff_lighting != (int)param || was < 0) {
               if (said++ < 4)
-                  fprintf(stderr, "  [GL] fixed-function lighting %s\n",
+                  recomp_log("  [GL] fixed-function lighting %s\n",
                           param ? "ENABLED by the title" : "off");
               was = (int)param;
           } }
@@ -15619,10 +15583,10 @@ static void gl_method(uint32_t method, uint32_t param)
               { static uint64_t n;
                 if (++n % 20000 == 0) {
                     int k;
-                    fprintf(stderr, "  [GL] constant loads seen:\n");
+                    recomp_log("  [GL] constant loads seen:\n");
                     for (k = 0; k < 192; k++)
                         if (hist[k])
-                            fprintf(stderr, "        load %3d: %u times, %u at a time\n",
+                            recomp_log("        load %3d: %u times, %u at a time\n",
                                     k, hist[k], counts[k]);
                 } }
           } }
@@ -15703,7 +15667,7 @@ static void gl_method(uint32_t method, uint32_t param)
     case 0x032C: S.stencil_en = param;              /* SET_STENCIL_TEST_ENABLE */
         if (g_draw_log_flip >= 0 && (long)S.flips >= g_draw_log_flip
          && (long)S.flips < g_draw_log_flip + 6)
-            fprintf(stderr, "[STW] f%ld after draw %u: stencil test %u (func %X ref %X ops %X/%X/%X)\n",
+            recomp_log("[STW] f%ld after draw %u: stencil test %u (func %X ref %X ops %X/%X/%X)\n",
                     (long)S.flips, S.since_present, param, S.stencil_func, S.stencil_ref,
                     S.stencil_op[0], S.stencil_op[1], S.stencil_op[2]);
         break;
@@ -15711,7 +15675,7 @@ static void gl_method(uint32_t method, uint32_t param)
     case 0x0364: S.stencil_func = param;            /* SET_STENCIL_FUNC */
         if (g_draw_log_flip >= 0 && (long)S.flips >= g_draw_log_flip
          && (long)S.flips < g_draw_log_flip + 6)
-            fprintf(stderr, "[STW] f%ld after draw %u: stencil func %X (test %u)\n",
+            recomp_log("[STW] f%ld after draw %u: stencil func %X (test %u)\n",
                     (long)S.flips, S.since_present, param, S.stencil_en);
         break;
     case 0x0368: S.stencil_ref = param; break;      /* SET_STENCIL_FUNC_REF */
@@ -15769,7 +15733,7 @@ static void gl_method(uint32_t method, uint32_t param)
           } else {
               static int told;
               if (!told++)
-                  fprintf(stderr, "[WIDE] method 0x%04X came with 0x%08X, not a HUD mark: "
+                  recomp_log("[WIDE] method 0x%04X came with 0x%08X, not a HUD mark: "
                           "left alone\n", method, param);
           } }
         break;
@@ -15833,7 +15797,7 @@ static void gl_method(uint32_t method, uint32_t param)
                 load_surf = g_surf[g_present_slot].offset;
                 load_clear = S.clear_color;
             } else if (load_run) {
-                fprintf(stderr, "  [GL] %u frame(s) in a row drew no scene after their "
+                recomp_log("  [GL] %u frame(s) in a row drew no scene after their "
                         "pass ended (a load): shown, surface %08X, last clear %08X\n",
                         load_run, load_surf, load_clear);
                 load_run = 0;
@@ -15875,7 +15839,7 @@ static void gl_method(uint32_t method, uint32_t param)
               seen[k] = 1; count[k]++;
               if (++reported % 400000 == 0) {
                   int q, shown;
-                  fprintf(stderr, "  [UNHANDLED] methods this backend "
+                  recomp_log("  [UNHANDLED] methods this backend "
                                   "ignores, most frequent first:\n");
                   for (shown = 0; shown < 14; shown++) {
                       int best = -1;
@@ -15883,12 +15847,11 @@ static void gl_method(uint32_t method, uint32_t param)
                           if (seen[q] == 1
                            && (best < 0 || count[q] > count[best])) best = q;
                       if (best < 0 || !count[best]) break;
-                      fprintf(stderr, "  [UNHANDLED]   0x%04X  x%u\n",
+                      recomp_log("  [UNHANDLED]   0x%04X  x%u\n",
                               (unsigned)(best << 2), count[best]);
                       seen[best] = 2;
                   }
                   for (q = 0; q < 0x800; q++) if (seen[q] == 2) seen[q] = 1;
-                  fflush(stderr);
               }
           } }
         break;
@@ -15930,7 +15893,7 @@ void nv2a_gl_report(void)
     if (g_pace_st.frames) {
         uint64_t n = g_pace_st.iv[0] + g_pace_st.iv[1] + g_pace_st.iv[2]
                    + g_pace_st.iv[3] + g_pace_st.iv[4];
-        fprintf(stderr, "  [PACE] %llu frames paced at the flip: %llu reached it late "
+        recomp_log("  [PACE] %llu frames paced at the flip: %llu reached it late "
                 "(worst %.1f ms), %llu let go late by the wait (worst %.1f ms), %llu restarts; "
                 "flip to flip: under 14 ms %llu, "
                 "a 60th of a second %llu, 19-30 ms %llu, 30-45 ms %llu, longer %llu (%llu)",
@@ -15942,12 +15905,12 @@ void nv2a_gl_report(void)
                 (unsigned long long)g_pace_st.iv[4], (unsigned long long)n);
 #if defined(PACE_ABSOLUTE)
         if (g_pace_margin >= 0.0)
-            fprintf(stderr, "; spinning the last %.2f ms (at most %.2f, widened %llu times; "
+            recomp_log("; spinning the last %.2f ms (at most %.2f, widened %llu times; "
                     "a sleep ran up to %.2f ms past the spin's start)",
                     1000.0 * g_pace_margin, 1000.0 * g_pace_st.margin_max,
                     (unsigned long long)g_pace_st.widened, 1000.0 * g_pace_st.ran_over_max);
 #endif
-        fputc('\n', stderr);
+        recomp_log("%c", '\n');
     }
     /* The vblanks the game has been given (nv2a_intr.c), in all and a second
      * since the last report: the rate as the game sees it, on both systems,
@@ -15959,10 +15922,10 @@ void nv2a_gl_report(void)
         unsigned long v = g_vblank_count;
         double now = mono_now();
         if (tprev > 0.0 && now > tprev)
-            fprintf(stderr, "  [PACE] %lu vblanks, %.2f a second in the last %.1f s\n",
+            recomp_log("  [PACE] %lu vblanks, %.2f a second in the last %.1f s\n",
                     v, (double)(v - vprev) / (now - tprev), now - tprev);
         else
-            fprintf(stderr, "  [PACE] %lu vblanks\n", v);
+            recomp_log("  [PACE] %lu vblanks\n", v);
         vprev = v;
         tprev = now;
     }
@@ -15970,11 +15933,11 @@ void nv2a_gl_report(void)
     if (g_pace_st.frames) nv2a_dclock_report();
 #endif
     if (g_ht.compiles)
-        fprintf(stderr, "  [HITCH] %llu frames half again the period or longer; %llu programs "
+        recomp_log("  [HITCH] %llu frames half again the period or longer; %llu programs "
                 "built in %.0f ms in all (%.1f ms each, worst %.1f)\n",
                 g_ht.hitches, g_ht.compiles, 1000.0 * g_ht.compile_s,
                 1000.0 * g_ht.compile_s / (double)g_ht.compiles, 1000.0 * g_ht.compile_worst);
-    fprintf(stderr,
+    recomp_log(
         "  [GL] %u draws, %llu triangles, %u clears, %u presents, "
         "%u programs compiled\n"
         "  [GL] %u batches split mid-block (%u of them because the vertex "
@@ -16004,7 +15967,7 @@ void nv2a_gl_report(void)
         g_tex_dead[0][0], g_tex_dead[0][1], g_tex_dead[0][2],
         g_tex_dead[1][0], g_tex_dead[1][1], g_tex_dead[1][2]);
     if (g_tmake.n)
-        fprintf(stderr, "  [GL] %u textures made in %.0f ms: %.0f ms decoding, %.0f ms handing "
+        recomp_log("  [GL] %u textures made in %.0f ms: %.0f ms decoding, %.0f ms handing "
                 "them to the device; %.2f ms each, the longest %.1f ms; DXT: %u as they are "
                 "(%.0f ms), %u decoded (%.0f ms)\n",
                 g_tmake.n, 1000.0 * (g_tmake.decode_s + g_tmake.upload_s),
@@ -16013,7 +15976,6 @@ void nv2a_gl_report(void)
                 1000.0 * g_tmake.worst, g_tmake.dxt, 1000.0 * g_tmake.dxt_s,
                 g_tmake.dxt_dec, 1000.0 * g_tmake.dxt_dec_s);
     if (G) G->report();
-    fflush(stderr);
 }
 
 
@@ -16064,10 +16026,10 @@ static void shader_cache_toggle(void)
 {
     shader_cache_keep(!shader_cache_on());
     if (recomp_restart_self) {
-        fprintf(stderr, "  [SHADERS] shader cache %s; restarting\n", g_shaders ? "on" : "off");
+        recomp_log("  [SHADERS] shader cache %s; restarting\n", g_shaders ? "on" : "off");
         sdl_restart(sdl_is_fullscreen());
     }
-    fprintf(stderr, "  [SHADERS] shader cache %s, from the next start\n", g_shaders ? "on" : "off");
+    recomp_log("  [SHADERS] shader cache %s, from the next start\n", g_shaders ? "on" : "off");
 }
 
 /* Developer > Purge shaders (Restart), once its box has had OK: asked for as
@@ -16079,10 +16041,10 @@ static void shader_cache_purge_ask(void)
 {
     sdl_cfg_set("purge_shaders", 1);
     if (recomp_restart_self) {
-        fprintf(stderr, "  [SHADERS] purge asked for; restarting\n");
+        recomp_log("  [SHADERS] purge asked for; restarting\n");
         sdl_restart(sdl_is_fullscreen());
     }
-    fprintf(stderr, "  [SHADERS] purge asked for: the shader cache and states.dat go at the next start\n");
+    recomp_log("  [SHADERS] purge asked for: the shader cache and states.dat go at the next start\n");
 }
 
 /* Graphics > Shader cache (Restart), and Developer > Purge shaders (Restart):
@@ -16149,7 +16111,7 @@ static void sdl_shader_cache(void)
     if (held && xbox_guest_lock_retake) xbox_guest_lock_retake(held);
     G->target_free(rt);
     G->state_invalidate();
-    fprintf(stderr, "  [SHADERS] rebuilt %d programs from the cache before the first frame, in %.0f ms\n",
+    recomp_log("  [SHADERS] rebuilt %d programs from the cache before the first frame, in %.0f ms\n",
             total, 1000.0 * (mono_now() - t0));
 }
 #endif
@@ -16184,7 +16146,7 @@ static void shader_cache_states(void)
         added = nv2a_sc_count() - added;
         gone = nv2a_sc_keep(keys, made);
         dropped = nv2a_sc_state_keep(SC_LAYOUT);
-        fprintf(stderr, "  [SHADERS] %d NV2A states of %d made into programs (%d added to the cache), "
+        recomp_log("  [SHADERS] %d NV2A states of %d made into programs (%d added to the cache), "
                 "%d programs without a state forgotten, %d states of another layout dropped, in %.1f ms\n",
                 made, n, added, gone, dropped, 1000.0 * (mono_now() - t0));
     }
@@ -16201,7 +16163,7 @@ static void shader_cache_purge(const char *dir)
 {
     if (!sdl_cfg_get("purge_shaders", 0)) return;
     sdl_cfg_set("purge_shaders", 0);
-    fprintf(stderr, "  [SHADERS] purged %d files of the shader cache, as asked\n", nv2a_sc_purge(dir));
+    recomp_log("  [SHADERS] purged %d files of the shader cache, as asked\n", nv2a_sc_purge(dir));
 }
 #endif
 
@@ -16251,11 +16213,11 @@ static void aa_start(void)
     g_msaa_max = G->samples_max ? G->samples_max() : 1;
     g_msaa_live = g_is_gl && G->samples != NULL;
     if (G->samples) g_msaa_now = G->samples(msaa > 1 ? msaa : 1);
-    else if (msaa > 1) fprintf(stderr, "  [GL] MSAA: not on the %s backend\n", G->name);
+    else if (msaa > 1) recomp_log("  [GL] MSAA: not on the %s backend\n", G->name);
     g_msaa_want = g_msaa_now;
     if (G->target_smaa) g_smaa_now = g_smaa_want = smaa;
-    else if (smaa) fprintf(stderr, "  [GL] SMAA: not on the %s backend\n", G->name);
-    fprintf(stderr, "  [GL] anti-aliasing: SMAA %s, MSAA %dx (from %s; up to %dx here%s)\n",
+    else if (smaa) recomp_log("  [GL] SMAA: not on the %s backend\n", G->name);
+    recomp_log("  [GL] anti-aliasing: SMAA %s, MSAA %dx (from %s; up to %dx here%s)\n",
             g_smaa_now ? "on" : "off", g_msaa_now,
             (vs && *vs) || (vm && *vm) ? "the environment" : "the settings", g_msaa_max,
             g_msaa_live ? ", changed while running" : ", changed at the next start");
@@ -16275,7 +16237,7 @@ static void aniso_start(void)
     if (G->aniso_max) max = G->aniso_max();
     while (a * 2 <= n && a * 2 <= max) a *= 2;
     g_aniso_now = g_aniso_want = a;
-    fprintf(stderr, "  [GL] anisotropic filtering: %dx from %s (1x is none; up to %dx here)\n",
+    recomp_log("  [GL] anisotropic filtering: %dx from %s (1x is none; up to %dx here)\n",
             a, (v && *v) ? "RECOMP_GL_ANISO" : "the settings", max);
 #if defined(XBOXRECOMP_MENU)
     if (G->aniso_max) sdl_menu_aniso();
@@ -16291,7 +16253,7 @@ static void seethru_start(void)
     on = sdl_cfg_get("seethru", NV2A_SEE_DEFAULT) != 0;
 #endif
     nv2a_seethru_set(on);
-    fprintf(stderr, "  [SEETHRU] see through fix %s (settings)\n", on ? "on" : "off");
+    recomp_log("  [SEETHRU] see through fix %s (settings)\n", on ? "on" : "off");
 #if defined(XBOXRECOMP_MENU)
     sdl_menu_seethru();
 #endif
@@ -16311,13 +16273,13 @@ static void hud_start(void)
     int t = got > 0 ? nv2a_hud_parse(v) : -1;
     if (t >= 0) tenths = t;
     else if (got)
-        fprintf(stderr, "  [HUD] hudscale= isn't from 0.5 to 1.5: 1.0x\n");
+        recomp_log("  [HUD] hudscale= isn't from 0.5 to 1.5: 1.0x\n");
     v = 0.0;
     off = nv_window_pref_num("hudoff", &v) > 0 && v != 0.0;
 #endif
     g_hud_tenths = tenths;
     g_hud_off = off;
-    fprintf(stderr, "  [HUD] HUD scale %.1fx, the HUD %s (settings)\n", tenths / 10.0,
+    recomp_log("  [HUD] HUD scale %.1fx, the HUD %s (settings)\n", tenths / 10.0,
             off ? "disabled" : "shown");
 }
 
@@ -16333,9 +16295,9 @@ static void up_start(void)
     g_up_now = g_up_want = nv2a_up_factor(n);
     g_up_above = up_res_above();
     if (g_up_now && !G->tex_upscale)
-        fprintf(stderr, "  [GL] 2D upscaling: not on the %s backend\n", G->name);
+        recomp_log("  [GL] 2D upscaling: not on the %s backend\n", G->name);
     else
-        fprintf(stderr, "  [GL] 2D upscaling: %dx from the settings (0 is off)%s\n", g_up_now,
+        recomp_log("  [GL] 2D upscaling: %dx from the settings (0 is off)%s\n", g_up_now,
                 g_up_now && !g_up_above ? ", nothing made at Default's resolution" : "");
 }
 
@@ -16350,9 +16312,9 @@ static void up3_start(void)
 #endif
     g_up3_now = g_up3_want = nv2a_up_factor(n);
     if (g_up3_now && !G->tex_upscale)
-        fprintf(stderr, "  [GL] 3D upscaling: not on the %s backend\n", G->name);
+        recomp_log("  [GL] 3D upscaling: not on the %s backend\n", G->name);
     else
-        fprintf(stderr, "  [GL] 3D upscaling: %dx from the settings (0 is off)\n", g_up3_now);
+        recomp_log("  [GL] 3D upscaling: %dx from the settings (0 is off)\n", g_up3_now);
 }
 
 /* Graffiti upscaling from the start: the window's setting, else off
@@ -16366,9 +16328,9 @@ static void upg_start(void)
 #endif
     g_upg_now = g_upg_want = nv2a_up_factor(n);
     if (g_upg_now && !G->tex_upscale)
-        fprintf(stderr, "  [GL] graffiti upscaling: not on the %s backend\n", G->name);
+        recomp_log("  [GL] graffiti upscaling: not on the %s backend\n", G->name);
     else
-        fprintf(stderr, "  [GL] graffiti upscaling: %dx from the settings (0 is off)\n", g_upg_now);
+        recomp_log("  [GL] graffiti upscaling: %dx from the settings (0 is off)\n", g_upg_now);
 }
 
 /* Buttons upscaling from the start: the window's setting, else Off
@@ -16383,17 +16345,17 @@ static void upb_start(void)
     g_upb_want = nv2a_up_factor(n);
     g_prompt_copies_mu = SDL_CreateMutex();
     if (g_upb_want && !G->tex_upscale) {
-        fprintf(stderr, "  [GL] button prompts: no upscaled pictures on the %s backend\n", G->name);
+        recomp_log("  [GL] button prompts: no upscaled pictures on the %s backend\n", G->name);
         return;
     }
     if (!g_prompt_copies_mu) {
-        fprintf(stderr, "  [GL] button prompts: no upscaled pictures (%s)\n", SDL_GetError());
+        recomp_log("  [GL] button prompts: no upscaled pictures (%s)\n", SDL_GetError());
         return;
     }
     g_prompt_copies_f = g_upb_want;
     g_prompt_copies_w = up_weight();
     g_prompt_copies_e = up_edge();
-    fprintf(stderr, "  [GL] button prompts: pictures at %dx from the settings (0 is off)\n", g_prompt_copies_f);
+    recomp_log("  [GL] button prompts: pictures at %dx from the settings (0 is off)\n", g_prompt_copies_f);
 #endif
 }
 
@@ -16406,7 +16368,7 @@ static void up_sharp_start(void)
     n = sdl_cfg_get("upscale_sharpness", NV2A_UP_SHARP_DEFAULT);
 #endif
     g_up_sharp_now = g_up_sharp_want = nv2a_up_sharp(n);
-    fprintf(stderr, "  [GL] upscale sharpness: %s from the settings (weight %.1f)\n",
+    recomp_log("  [GL] upscale sharpness: %s from the settings (weight %.1f)\n",
             nv2a_up_sharp_names[g_up_sharp_now], (double)up_weight());
 }
 
@@ -16419,7 +16381,7 @@ static void up_edge_start(void)
     n = sdl_cfg_get("upscale_edge_strength", NV2A_UP_EDGE_DEFAULT);
 #endif
     g_up_edge_now = g_up_edge_want = nv2a_up_edge(n);
-    fprintf(stderr, "  [GL] upscale edge strength: %s from the settings (strength %.1f)\n",
+    recomp_log("  [GL] upscale edge strength: %s from the settings (strength %.1f)\n",
             nv2a_up_edge_names[g_up_edge_now], (double)up_edge());
 }
 
@@ -16434,13 +16396,13 @@ static void up_clean_start(void)
                       sdl_cfg_get("upscale_dedither", (NV2A_UP_CLEAN_DEFAULT & NV2A_UP_DEDITHER) != 0));
 #endif
     g_up_clean_now = g_up_clean_want = c;
-    fprintf(stderr, "  [GL] upscale cleanup: %s from the settings\n", nv2a_up_clean_said(c));
+    recomp_log("  [GL] upscale cleanup: %s from the settings\n", nv2a_up_clean_said(c));
 }
 
 static int gfx_init(uint32_t w, uint32_t h)
 {
     if (!gl_init(w, h)) return 0;     /* the context, then the device */
-    fprintf(stderr, "  [GL] backend: %s\n", G->name);
+    recomp_log("  [GL] backend: %s\n", G->name);
     aa_start();
     shader_cache_start();
     aniso_start();
@@ -16482,11 +16444,11 @@ void nv2a_gl_dump_burst(int shots, int every)
 {
     g_dump_burst_every = every > 0 ? every : 1;
     g_dump_burst_left = shots;
-    fprintf(stderr, "  [GL] dump burst: %d shots every %d frames from frame %u\n",
+    recomp_log("  [GL] dump burst: %d shots every %d frames from frame %u\n",
             shots, g_dump_burst_every, S.frames);
 }
 void nv2a_gl_trace_frames(int n)
 {
     g_pass_trace_until = S.frames + (uint32_t)n;
-    fprintf(stderr, "  [GL] pass trace for frames %u..%u\n", S.frames, g_pass_trace_until);
+    recomp_log("  [GL] pass trace for frames %u..%u\n", S.frames, g_pass_trace_until);
 }

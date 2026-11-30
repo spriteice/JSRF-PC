@@ -21,6 +21,7 @@
 #include <string.h>
 #include "xbox_memory_layout.h"
 #include "kernel_bridge.h"
+#include "platform/recomp_log.h"
 
 /* The interrupt registers, as the console has them.
  *
@@ -252,10 +253,9 @@ void kernel_vblank_tick(void)
             g_vblank_declined_since_claim++;
         }
         if (n++ < 3) {
-            fprintf(stderr, "  [NV2A] vblank -> ISR %s\n",
+            recomp_log("  [NV2A] vblank -> ISR %s\n",
                     claimed < 0 ? "not callable" :
                     claimed ? "claimed it" : "declined it");
-            fflush(stderr);
         }
     }
 }
@@ -389,10 +389,9 @@ void kernel_pgraph_tick(void)
     if (g_swm_raised <= 3 || claimed <= 0) {
         static unsigned said;
         if (said++ < 8)
-            fprintf(stderr, "  [NV2A] software method %u (#%lu) -> ISR %s\n",
+            recomp_log("  [NV2A] software method %u (#%lu) -> ISR %s\n",
                     g_swm_q[t % SWM_QUEUE].param, g_swm_raised,
                     claimed < 0 ? "not callable" : claimed ? "claimed it" : "declined it");
-        fflush(stderr);
     }
 }
 

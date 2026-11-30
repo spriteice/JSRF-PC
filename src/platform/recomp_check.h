@@ -28,6 +28,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include "recomp_log.h"
 
 #define RECOMP_CHECK(cond, ...) __extension__ ({                                        \
     static int recomp_check_said_;                                                      \
@@ -59,8 +60,7 @@ static inline void recomp_check_failed(const char *file, int line, const char *f
         vsnprintf(text + n, sizeof text - (size_t)n, fmt, ap);
         va_end(ap);
     }
-    fprintf(stderr, "%s\n", text);
-    fflush(stderr);
+    recomp_log("%s\n", text);
 }
 
 #endif /* RECOMP_CHECK_H */

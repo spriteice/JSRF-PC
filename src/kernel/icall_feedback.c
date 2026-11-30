@@ -26,6 +26,7 @@
  */
 
 #include <stdint.h>
+#include "platform/recomp_log.h"
 
 #ifdef RECOMP_ICALL_FEEDBACK
 
@@ -129,7 +130,7 @@ static void dump_sites(const char *targets_path)
         fputc('\n', f);
     }
     fclose(f);
-    fprintf(stderr, "[icall-feedback] %s: %lu sites, %lu saturated;"
+    recomp_log("[icall-feedback] %s: %lu sites, %lu saturated;"
             " guarded arms hit=%llu missed=%llu\n",
             path, s_site_records, s_site_saturated,
             (unsigned long long)g_icall_guard_hits,
@@ -140,7 +141,7 @@ void recomp_icall_feedback_dump(const char *path)
 {
     FILE *f = fopen(path, "w");
     if (!f) {
-        fprintf(stderr, "[icall-feedback] cannot write %s\n", path);
+        recomp_log("[icall-feedback] cannot write %s\n", path);
         return;
     }
 
@@ -161,7 +162,7 @@ void recomp_icall_feedback_dump(const char *path)
     }
     fclose(f);
 
-    fprintf(stderr, "[icall-feedback] %s: %lu resolved, %lu unresolved targets\n",
+    recomp_log("[icall-feedback] %s: %lu resolved, %lu unresolved targets\n",
             path, resolved, unresolved);
     dump_sites(path);
 }

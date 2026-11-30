@@ -14,6 +14,7 @@
 #include "kernel.h"
 #include "xbox_memory_layout.h"   /* XBOX_WORKER_STACK_* + worker-stack decls */
 #include <stdio.h>
+#include "platform/recomp_log.h"
 
 /* ============================================================================
  * KeDelayExecutionThread
@@ -328,7 +329,7 @@ static int suspend_count_up(HANDLE h, DWORD *prev)
     if (i < 0) {
         static int said;
         if (!said++)
-            fprintf(stderr, "  [THREAD] %d threads suspended by others at once:"
+            recomp_log("  [THREAD] %d threads suspended by others at once:"
                             " this one is stopped where it is\n", SUSPEND_SLOTS);
     }
     return i >= 0;
@@ -394,7 +395,7 @@ void xbox_thread_suspend_checkpoint(void)
     if (i >= 0 && g_suspended[i].count > 0) {
         static int said;
         if (!said++)
-            fprintf(stderr, "  [THREAD] thread %lu, suspended by another thread, "
+            recomp_log("  [THREAD] thread %lu, suspended by another thread, "
                             "has stopped at a checkpoint (said once)\n",
                     (unsigned long)tid);
         g_suspended[i].parked = 1;

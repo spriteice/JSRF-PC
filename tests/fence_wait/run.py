@@ -42,6 +42,7 @@ wait_source = ("""
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -76,6 +77,7 @@ wrapper_source = ("""
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 static ptrdiff_t g_xbox_mem_offset;
@@ -100,10 +102,11 @@ with tempfile.TemporaryDirectory(prefix="fence_wait-") as directory:
                     "src/platform/win32_compat.c", "-o", compat], cwd=root, check=True)
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-pthread",
                     "-I", "src", "-I", "src/platform", "-x", "c", "-", "-x", "none", compat,
-                    "src/platform/host_info.c", "src/platform/switches.c", "-lm", "-o", wait_exe],
+                    "src/platform/host_info.c", "src/platform/switches.c",
+                    "src/platform/recomp_log.c", "-lm", "-o", wait_exe],
                    cwd=root, input=wait_source, text=True, check=True)
-    subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-x", "c", "-",
-                    "-o", wrapper_exe], cwd=root, input=wrapper_source, text=True, check=True)
+    subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", "src", "-x", "c", "-",
+                    "src/platform/recomp_log.c", "-o", wrapper_exe], cwd=root, input=wrapper_source, text=True, check=True)
     runs = [("on", [wait_exe], "fence_wait: all cases pass"),
             ("off", [wait_exe, "off"], "fence_wait off: all cases pass"),
             ("wrapper", [wrapper_exe], "fence_wait wrapper: all cases pass")]

@@ -6,6 +6,7 @@
 #include "nv2a_prompts.h"
 #include "prompt_art.h"
 #include "../../third_party/miniz/miniz.h"
+#include "platform/recomp_log.h"
 
 /* ---- the table ------------------------------------------------------------ */
 
@@ -87,19 +88,19 @@ int nv2a_prompts_find(const Nv2aPromptTexture *table, int n, uint32_t format, ui
         if (said[q][0] == head && said[q][1] == key) return found;
     if (nsaid == SAID_MAX) {
         nsaid++;
-        fprintf(stderr, "  [GL] button prompts: more textures of the table's sizes, not said\n");
+        recomp_log("  [GL] button prompts: more textures of the table's sizes, not said\n");
         return found;
     }
     said[nsaid][0] = head;
     said[nsaid++][1] = key;
     if (found >= 0)
-        fprintf(stderr, "  [GL] button prompts: %ux%u format %02X head %08X key %08X: %s, "
+        recomp_log("  [GL] button prompts: %ux%u format %02X head %08X key %08X: %s, "
                         "its icons drawn\n", w, h, format, head, key, table[found].name);
     else if (keyed)
-        fprintf(stderr, "  [GL] button prompts: %ux%u format %02X head %08X key %08X: "
+        recomp_log("  [GL] button prompts: %ux%u format %02X head %08X key %08X: "
                         "not in the table\n", w, h, format, head, key);
     else
-        fprintf(stderr, "  [GL] button prompts: %ux%u format %02X head %08X: not in the table\n",
+        recomp_log("  [GL] button prompts: %ux%u format %02X head %08X: not in the table\n",
                 w, h, format, head);
     return found;
 }

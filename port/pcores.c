@@ -37,6 +37,7 @@
 #include <string.h>
 #endif
 #include "platform/switches.h"
+#include "platform/recomp_log.h"
 
 void pcores_start(void);
 void pcores_stop(void);
@@ -153,14 +154,14 @@ void pcores_thread(const char *who)
     if (!s_on) return;
     CPU_AND(&set, &s_p, &s_start_mask);
     if (!CPU_COUNT(&set)) {
-        fprintf(stderr, "[PCORES] %s's thread left as it was: none of the P cores is the game's to use\n", who);
+        recomp_log("[PCORES] %s's thread left as it was: none of the P cores is the game's to use\n", who);
         return;
     }
     if (sched_setaffinity(0, sizeof set, &set)) {
-        fprintf(stderr, "[PCORES] %s's thread left as it was: %s\n", who, strerror(errno));
+        recomp_log("[PCORES] %s's thread left as it was: %s\n", who, strerror(errno));
         return;
     }
-    fprintf(stderr, "[PCORES] %s's thread (%d) on the P cores from now on\n", who, (int)syscall(SYS_gettid));
+    recomp_log("[PCORES] %s's thread (%d) on the P cores from now on\n", who, (int)syscall(SYS_gettid));
 }
 
 /* The calling thread back on every CPU the process had: for a thread the game
@@ -180,15 +181,15 @@ void pcores_start(void)
     if (v && (!*v || !strcmp(v, "0"))) return;     /* on unless it is 0 or empty */
     kinds = pcores_kinds(cpus, sizeof cpus);
     if (kinds == 1)
-        fprintf(stderr, "[PCORES] RECOMP_P_CORES: one kind of core here, up to %.1f GHz; nothing changed\n",
+        recomp_log("[PCORES] RECOMP_P_CORES: one kind of core here, up to %.1f GHz; nothing changed\n",
                 s_p_khz / 1e6);
     else if (!kinds)
-        fprintf(stderr, "[PCORES] RECOMP_P_CORES: no clocks listed (cpufreq); nothing changed\n");
+        recomp_log("[PCORES] RECOMP_P_CORES: no clocks listed (cpufreq); nothing changed\n");
     else if (sched_getaffinity(0, sizeof s_start_mask, &s_start_mask))
-        fprintf(stderr, "[PCORES] RECOMP_P_CORES: nothing changed: %s\n", strerror(errno));
+        recomp_log("[PCORES] RECOMP_P_CORES: nothing changed: %s\n", strerror(errno));
     else {
         s_on = 1;
-        fprintf(stderr, "[PCORES] RECOMP_P_CORES: the P cores are CPUs %s, up to %.1f GHz, the rest up to "
+        recomp_log("[PCORES] RECOMP_P_CORES: the P cores are CPUs %s, up to %.1f GHz, the rest up to "
                         "%.1f GHz: the game's thread and the renderer's run on the P cores\n",
                 cpus, s_p_khz / 1e6, s_compact_khz / 1e6);
     }
@@ -207,7 +208,7 @@ void pcores_start(void)
 {
     const char *v = sw_text(SW_RECOMP_P_CORES);
     if (v && *v && strcmp(v, "0"))
-        fprintf(stderr, "[PCORES] RECOMP_P_CORES: Linux only for now; nothing changed\n");
+        recomp_log("[PCORES] RECOMP_P_CORES: Linux only for now; nothing changed\n");
 }
 void pcores_stop(void) {}
 void pcores_thread(const char *who) { (void)who; }

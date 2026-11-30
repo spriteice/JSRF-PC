@@ -97,7 +97,8 @@ def test_stub_logs_once_only_when_asked(value, lines):
         exe = os.path.join(out, "stub_log")
         subprocess.run([_cc(), "-pthread", "-I", os.path.join(_ROOT, "src"), "-o", exe,
                         os.path.join(out, "main.c"),
-                        os.path.join(_ROOT, "src", "platform", "switches.c")],
+                        os.path.join(_ROOT, "src", "platform", "switches.c"),
+                        os.path.join(_ROOT, "src", "platform", "recomp_log.c")],
                        check=True, cwd=out)
         env = dict(os.environ)
         env.pop("RECOMP_STUB_LOG", None)

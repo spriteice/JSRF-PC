@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix="prompt_text-") as directory:
     exe = str(pathlib.Path(directory) / "prompt_text.exe")
     subprocess.run(cc + ["-std=gnu11", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Werror", "-Iport", "-Isrc",
                          "-Isrc/nv2a_gl", "-Isrc/input", "tests/prompt_text/test_main.c",
-                         "port/prompt_text.c", "-lm", "-o", exe],
+                         "src/platform/recomp_log.c", "port/prompt_text.c", "-lm", "-o", exe],
                    cwd=root, check=True)
     try:
         run = subprocess.run([exe], capture_output=True, text=True, timeout=60)

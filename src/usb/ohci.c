@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
+#include "platform/recomp_log.h"
 
 /* The runtime maps guest memory at a fixed host offset. */
 extern ptrdiff_t xbox_GetMemoryOffset(void);
@@ -163,7 +164,7 @@ static uint64_t ohci_read(void *dev, uint32_t off, int size)
     if (s_trace) {
         static unsigned n;
         if (n++ < 600)
-            fprintf(stderr, "  [OHCI%d] read  +0x%02X = %08X\n",
+            recomp_log("  [OHCI%d] read  +0x%02X = %08X\n",
                     hc->index, off, (uint32_t)v);
     }
     return v;
@@ -183,7 +184,7 @@ static void ohci_write(void *dev, uint32_t off, uint64_t val, int size)
     if (s_trace) {
         static unsigned n;
         if (n++ < 600)
-            fprintf(stderr, "  [OHCI%d] write +0x%02X = %08X\n",
+            recomp_log("  [OHCI%d] write +0x%02X = %08X\n",
                     hc->index, off, v);
     }
 
@@ -401,11 +402,10 @@ static uint32_t ohci_do_td(OhciController *hc, uint32_t ed0, uint32_t td)
             g_setup_pending = 1;
             g_setup_sent = 0;
             if (s_trace) {
-                fprintf(stderr, "  [OHCI%d] SETUP %02X %02X value %04X "
+                recomp_log("  [OHCI%d] SETUP %02X %02X value %04X "
                                 "index %04X len %u\n",
                         hc->index, g_setup.bmRequestType, g_setup.bRequest,
                         g_setup.wValue, g_setup.wIndex, g_setup.wLength);
-                fflush(stderr);
             }
             moved = 8;
         }
@@ -446,9 +446,8 @@ static uint32_t ohci_do_td(OhciController *hc, uint32_t ed0, uint32_t td)
             g_setup_sent += (uint32_t)part;
             moved = part;
             if (s_trace) {
-                fprintf(stderr, "  [OHCI%d] IN ep0 %d bytes (%u of %d)\n",
+                recomp_log("  [OHCI%d] IN ep0 %d bytes (%u of %d)\n",
                         hc->index, part, g_setup_sent, n);
-                fflush(stderr);
             }
         } else {
             /* The pad's report, on its interrupt endpoint. */
@@ -617,8 +616,7 @@ static int ohci_call_isr(OhciController *hc)
      * is not starved by a controller that interrupts. */
     slot = xbox_worker_stack_alloc();
     if (slot < 0) {
-        fprintf(stderr, "  [OHCI%d] no worker stack for the ISR\n", hc->index);
-        fflush(stderr);
+        recomp_log("  [OHCI%d] no worker stack for the ISR\n", hc->index);
         return -1;
     }
 
@@ -651,11 +649,10 @@ static void ohci_raise(OhciController *hc, uint32_t source)
     if (s_trace || claimed >= 0) {
         static unsigned n;
         if (n++ < 20) {
-            fprintf(stderr, "  [OHCI%d] raised %08X -> ISR %s\n",
+            recomp_log("  [OHCI%d] raised %08X -> ISR %s\n",
                     hc->index, source,
                     claimed < 0 ? "not callable" :
                     claimed ? "claimed it" : "declined it");
-            fflush(stderr);
         }
     }
 }
@@ -733,9 +730,8 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
     {
         uint32_t tib = xbox_AllocThreadTib();
         if (!tib) {
-            fprintf(stderr, "  [OHCI0] no TIB for the controller thread; "
+            recomp_log("  [OHCI0] no TIB for the controller thread; "
                             "not delivering interrupts\n");
-            fflush(stderr);
             return 0;
         }
         g_fs_base = tib;
@@ -768,9 +764,8 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
             hc->reg[HcRhPortStatus1 / 4] |= PORT_CCS | PORT_CSC;
             hc->reg[HcInterruptStatus / 4] |= INTR_RHSC;
             plugged = 1;
-            fprintf(stderr, "  [OHCI0] operational after %u ms; device "
+            recomp_log("  [OHCI0] operational after %u ms; device "
                             "arriving on port 1\n", waited * 20);
-            fflush(stderr);
         }
 
         /* Be the bus master. ControlListEnable in HcControl says the driver
@@ -793,16 +788,15 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
                 for (k = 0; k < 32; k++)
                     if ((it = rd32(hcca + (uint32_t)k * 4) & ED_PTR_MASK) != 0)
                         live++;
-                fprintf(stderr, "  [OHCI%d] control=%08X headED=%08X (%s) "
+                recomp_log("  [OHCI%d] control=%08X headED=%08X (%s) "
                         "hcca=%08X %d/32 interrupt entries\n",
                         hc->index, control, ch,
                         guest_ok(ch, 16) ? "reachable" : "unreachable",
                         hcca, live);
                 if (guest_ok(ch, 16))
-                    fprintf(stderr, "  [OHCI%d]   ED: %08X %08X %08X %08X\n",
+                    recomp_log("  [OHCI%d]   ED: %08X %08X %08X %08X\n",
                             hc->index, rd32(ch), rd32(ch + 4), rd32(ch + 8),
                             rd32(ch + 12));
-                fflush(stderr);
             }
         }
 
@@ -855,9 +849,8 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
          * would trip on a device that is simply busy. */
         if (status == last_status) {
             if (++repeats > 200) {
-                fprintf(stderr, "  [OHCI0] status %08X delivered 200 times "
+                recomp_log("  [OHCI0] status %08X delivered 200 times "
                                 "without being cleared; stopping\n", status);
-                fflush(stderr);
                 break;
             }
         } else {
@@ -887,10 +880,9 @@ void xbox_OhciInit(void)
     ohci_reset(&s_hc[0], XBOX_OHCI0_BASE, 0);
     ohci_reset(&s_hc[1], XBOX_OHCI1_BASE, 1);
 
-    fprintf(stderr, "  OHCI: two controllers at 0x%08X and 0x%08X, "
+    recomp_log("  OHCI: two controllers at 0x%08X and 0x%08X, "
                     "%d ports each, one device on HC0 port 1\n",
             XBOX_OHCI0_BASE, XBOX_OHCI1_BASE, OHCI_PORTS);
-    fflush(stderr);
 
     /* The bus master. Nothing else walks the descriptor lists, so without it
      * a driver can find the controller, reset the port, and then wait for a
@@ -957,11 +949,10 @@ void xbox_OhciReport(void)
     if (!s_enabled)
         return;
     for (i = 0; i < 2; i++)
-        fprintf(stderr, "  [OHCI%d] %u reads, %u writes, %u undecoded; "
+        recomp_log("  [OHCI%d] %u reads, %u writes, %u undecoded; "
                         "HcControl=%08X HcIntStatus=%08X port1=%08X\n",
                 i, s_hc[i].reads, s_hc[i].writes, s_hc[i].decode_fail,
                 s_hc[i].reg[HcControl / 4],
                 s_hc[i].reg[HcInterruptStatus / 4],
                 s_hc[i].reg[HcRhPortStatus1 / 4]);
-    fflush(stderr);
 }

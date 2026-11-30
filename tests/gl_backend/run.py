@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory(prefix="gl-backend-") as tmp:
                              str(gl / "nv2a_vsh.c"), str(gl / "nv2a_psh.c"),
                              str(gl / "nv2a_fit.c"), str(gl / "nv2a_scale.c"),
                              str(gl / "nv2a_wide.c"), str(gl / "nv2a_upscale_glsl.c"),
+                             str(root / "src/platform/recomp_log.c"),
                              str(root / "src/platform/switches.c"),
                              "-lEGL", "-lGL", "-lm"],
                        check=True)

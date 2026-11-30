@@ -14,6 +14,7 @@
 #include "platform/switches.h"
 #include "apu_gpfx.h"
 #include "apu_xaudio2.h"
+#include "platform/recomp_log.h"
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
 #endif
@@ -57,7 +58,7 @@ static void menu_mute_flip(void)
     s_mute = !s_mute;
     xa2_set_mute(s_mute);
     nv_window_pref_set_num(AUDIO_MUTE_KEY, s_mute);
-    fprintf(stderr, "[AUDIO] %s (the menu)\n", s_mute ? "muted" : "unmuted");
+    recomp_log("[AUDIO] %s (the menu)\n", s_mute ? "muted" : "unmuted");
 }
 
 static int  menu_effects(void) { return s_effects; }
@@ -66,7 +67,7 @@ static void menu_effects_keep(int on)
 {
     s_effects = on;
     nv_window_pref_set_num(AUDIO_EFFECTS_KEY, s_effects);
-    fprintf(stderr, "[AUDIO] effects %s from the next start (the menu)\n",
+    recomp_log("[AUDIO] effects %s from the next start (the menu)\n",
             s_effects ? "on" : "off");
 }
 static void menu_effects_flip(void)
@@ -84,13 +85,13 @@ void audio_start(void)
     s_effects = nv_window_pref_num(AUDIO_EFFECTS_KEY, &v) > 0 ? v != 0 : AUDIO_EFFECTS_DEFAULT;
     apu_gpfx_choose(s_effects);
     if (env)
-        fprintf(stderr, "[AUDIO] effects %s (" AUDIO_EFFECTS_ENV "=%s in the environment, over "
+        recomp_log("[AUDIO] effects %s (" AUDIO_EFFECTS_ENV "=%s in the environment, over "
                 AUDIO_EFFECTS_KEY "=%d)\n", atoi(env) ? "on" : "off", env, s_effects);
     else
-        fprintf(stderr, "[AUDIO] effects %s (settings)\n", s_effects ? "on" : "off");
+        recomp_log("[AUDIO] effects %s (settings)\n", s_effects ? "on" : "off");
     s_mute = nv_window_pref_num(AUDIO_MUTE_KEY, &v) > 0 ? v != 0 : AUDIO_MUTE_DEFAULT;
     xa2_set_mute(s_mute);
-    if (s_mute) fprintf(stderr, "[AUDIO] muted (settings)\n");
+    if (s_mute) recomp_log("[AUDIO] muted (settings)\n");
 #if defined(XBOXRECOMP_MENU)
     {
         const XBOX_MENU_ITEM rows[] = {

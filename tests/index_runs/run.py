@@ -45,7 +45,8 @@ with tempfile.TemporaryDirectory(prefix="index-runs-") as directory:
     subprocess.run(cc + ["-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread",
                     "-I", str(root / "src"), str(here / "test_walk.c"),
                     str(root / "src/kernel/nv2a_pb_scan.c"),
-                    str(root / "src/platform/switches.c"), "-o", walk], check=True)
+                    str(root / "src/platform/switches.c"),
+                    str(root / "src/platform/recomp_log.c"), "-o", walk], check=True)
     logs = {}
     for name in ("scan", "whole"):
         env = {k: v for k, v in os.environ.items() if k not in ("RECOMP_PB_SCAN", "RECOMP_PB_NOCALL")}
@@ -78,7 +79,7 @@ with tempfile.TemporaryDirectory(prefix="index-runs-") as directory:
     gl = str(tmp / "gl")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-w", "-no-pie", "-I", str(tmp), "-I", str(root / "src"), "-I", str(root / "src/input"),
                     "-I", str(root / "src/nv2a_gl"),
-                    "-I", str(root / "src/d3d"), str(here / "test_gl.c"), "-o", gl,
+                    "-I", str(root / "src/d3d"), str(here / "test_gl.c"), str(root / "src/platform/recomp_log.c"), "-o", gl,
                     str(root / "src/platform/switches.c"), "-pthread",
                     "-Wl,--unresolved-symbols=ignore-all", "-lm"], check=True)
     run = subprocess.run([gl], capture_output=True, text=True, timeout=120)

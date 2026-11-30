@@ -18,7 +18,7 @@ if os.name == "nt":
     sys.exit(77)   # skipped (tests/run_all.py)
 
 root = pathlib.Path(__file__).resolve().parents[2]
-sources = ["tests/gl_aa/test_main.c", "src/nv2a_gl/nv2a_gfx_gl.c", "src/nv2a_gl/nv2a_smaa.c",
+sources = ["tests/gl_aa/test_main.c", "src/platform/recomp_log.c", "src/nv2a_gl/nv2a_gfx_gl.c", "src/nv2a_gl/nv2a_smaa.c",
            "src/nv2a_gl/nv2a_shader_cache.c", "src/nv2a_gl/nv2a_uniforms.c",
            "src/nv2a_gl/nv2a_upscale_glsl.c", "src/platform/switches.c"]
 cc = shlex.split(os.environ.get("CC", "cc"))

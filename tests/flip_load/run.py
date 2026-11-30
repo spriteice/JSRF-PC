@@ -30,6 +30,7 @@ case = gl[gl.index("    case M_FLIP_STALL:\n"):
 define = re.search(r"^#define M_FLIP_STALL\b.*\n", gl, re.M).group(0)
 head = """#include <stdint.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 """ + define + """
@@ -59,7 +60,7 @@ main = (root / "tests/flip_load/test_main.c").read_text(encoding="utf-8")
 with tempfile.TemporaryDirectory(prefix="flip-load-") as tmp:
     exe = str(pathlib.Path(tmp) / "test")
     subprocess.run(cc + ["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Wno-unused-variable",
-                         "-x", "c", "-", "-o", exe],
+                         f"-I{root / 'src'}", "-x", "c", "-", str(root / "src/platform/recomp_log.c"), "-o", exe],
                    input=head + main, text=True, check=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("RECOMP_")}
     run = subprocess.run([exe], env=env, capture_output=True, text=True, timeout=60)

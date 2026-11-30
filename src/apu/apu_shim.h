@@ -21,6 +21,7 @@
 #include "qemu_shim.h"
 
 #include <math.h>
+#include "platform/recomp_log.h"
 
 /* ============================================================
  * Additional atomic ops needed by APU code
@@ -370,7 +371,7 @@ static inline void *qemu_add_vm_change_state_handler(VMChangeStateHandler fn,
 #ifndef warn_reportf_err
 static inline void warn_reportf_err(Error *err, const char *fmt, ...) {
     if (err) {
-        fprintf(stderr, "[APU-WARN] %s%s\n", fmt ? fmt : "", err->msg);
+        recomp_log("[APU-WARN] %s%s\n", fmt ? fmt : "", err->msg);
         error_free(err);
     }
 }

@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix="seethru-") as directory:
     exe = str(pathlib.Path(directory) / "seethru.exe")
     subprocess.run(cc + ["-std=gnu11", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Werror",
                          "-Isrc/nv2a_gl", "-Isrc", "-pthread", "tests/seethru/test_main.c",
-                         "src/nv2a_gl/nv2a_seethru.c", "src/platform/switches.c",
+                         "src/platform/recomp_log.c", "src/nv2a_gl/nv2a_seethru.c", "src/platform/switches.c",
                          "src/nv2a_gl/nv2a_uniforms.c",
                          "-o", exe],
                    cwd=root, check=True)

@@ -11,6 +11,7 @@
 #include <math.h>
 #include <stdio.h>
 #include "camera_walls.h"
+#include "platform/recomp_log.h"
 
 #if defined(NV2A_GL_USE_SDL)
 /* nv2a_gl.c: a number from the settings file the engine already keeps, and a
@@ -38,13 +39,13 @@ static volatile int s_whole = CAMWALL_WHOLE_DEFAULT;
 void camwall_flip(void)
 {
     s_on = !s_on;
-    fprintf(stderr, "[CAMWALL] default cam fix %s (the menu)\n", s_on ? "on" : "off");
+    recomp_log("[CAMWALL] default cam fix %s (the menu)\n", s_on ? "on" : "off");
     nv_window_pref_set_num("dcamfix", s_on);
 }
 void camwall_whole_flip(void)
 {
     s_whole = !s_whole;
-    fprintf(stderr, "[CAMWALL] no skater fade %s (the menu)\n", s_whole ? "on" : "off");
+    recomp_log("[CAMWALL] no skater fade %s (the menu)\n", s_whole ? "on" : "off");
     nv_window_pref_set_num("noskaterfade", s_whole);
 }
 #endif
@@ -54,8 +55,8 @@ void camwall_start(void)
     double v;
     s_on = nv_window_pref_num("dcamfix", &v) > 0 ? v != 0 : CAMWALL_DEFAULT;
     s_whole = nv_window_pref_num("noskaterfade", &v) > 0 ? v != 0 : CAMWALL_WHOLE_DEFAULT;
-    fprintf(stderr, "[CAMWALL] default cam fix %s (settings)\n", s_on ? "on" : "off");
-    fprintf(stderr, "[CAMWALL] no skater fade %s (settings)\n", s_whole ? "on" : "off");
+    recomp_log("[CAMWALL] default cam fix %s (settings)\n", s_on ? "on" : "off");
+    recomp_log("[CAMWALL] no skater fade %s (settings)\n", s_whole ? "on" : "off");
 }
 
 int camwall_on(void)

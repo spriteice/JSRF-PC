@@ -18,6 +18,7 @@
 #include <string.h>
 #include "voice_follow.h"
 #include "apu_gpfx.h"
+#include "platform/recomp_log.h"
 
 #define VF_CHR_VOICE_BANK 0xC74u     /* a character's voice bank, set at 0x00084613 */
 #define VF_CHR_POS        0xCA4u     /* where it is, three floats: where its lines are played */
@@ -86,9 +87,8 @@ void voice_follow_played(const uint8_t *mem, uint32_t ram, uint32_t handle, uint
     l->frames = 0;
     if (!s_said && apu_gpfx_timed()) {
         s_said = 1;
-        fprintf(stderr, "[APU] effects: the characters' voice lines kept on them as they move,"
+        recomp_log("[APU] effects: the characters' voice lines kept on them as they move,"
                 " as the game keeps its looped one (RECOMP_APU_GPFX)\n");
-        fflush(stderr);
     }
 }
 
@@ -98,11 +98,10 @@ static void let_go(unsigned i, int gone)
     VfLine *l = &s_kept[i];
 
     if (apu_gpfx_timed()) {
-        fprintf(stderr, "[APU] effects: a voice line kept on its speaker for %.1f s,"
+        recomp_log("[APU] effects: a voice line kept on its speaker for %.1f s,"
                 " who went up to %.0f from where it began%s\n",
                 (double)l->frames / VF_FRAMES_PER_S, (double)l->farthest,
                 gone ? "; its speaker gone" : "");
-        fflush(stderr);
     }
     *l = s_kept[--s_n];
 }

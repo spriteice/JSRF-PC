@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix="handle_set-") as directory:
     exe = str(pathlib.Path(directory) / "handle_set")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-pthread",
                     "-I", "src", "-I", "src/platform", "tests/handle_set/test_main.c",
-                    "src/platform/win32_compat.c", "src/platform/switches.c", "-lm", "-o", exe],
+                    "src/platform/recomp_log.c", "src/platform/win32_compat.c", "src/platform/switches.c", "-lm", "-o", exe],
                     cwd=root, check=True)
     try:
         run = subprocess.run([exe], capture_output=True, text=True, timeout=60)

@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix="camera_scenes-") as directory:
     exe = str(pathlib.Path(directory) / "camera_scenes")
     subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-DNV2A_GL_USE_SDL=1",
                          "-DXBOXRECOMP_MENU=1", "-Iport", "-Isrc/menu",
-                         "port/camera_scenes.c", "tests/camera_scenes/test_main.c", "-o", exe, "-lm"],
+                         "-Isrc", "src/platform/recomp_log.c", "port/camera_scenes.c", "tests/camera_scenes/test_main.c", "-o", exe, "-lm"],
                    cwd=root, check=True)
     for name, keys, lines in runs:
         args = [exe, name] + ([keys] if keys else [])

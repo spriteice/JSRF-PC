@@ -75,6 +75,7 @@
 #include <stdlib.h>
 #endif
 #include "platform/switches.h"
+#include "platform/recomp_log.h"
 
 void cpuprof_start(void);
 void cpuprof_stop(void);
@@ -213,7 +214,7 @@ static void report(void)
         nc = snprintf(cores, sizeof cores, "[CPUPROF]   on the P cores (CPUs %s), "
                                            "share of each thread's samples:", cpus);
     if (secs <= 0.0) return;
-    fprintf(stderr, "[CPUPROF] the last %.1f s, by thread (share of a core) and function "
+    recomp_log("[CPUPROF] the last %.1f s, by thread (share of a core) and function "
                     "(share of the thread's samples)%s\n", secs,
             s_lost ? "; some samples lost" : "");
     s_lost = 0;
@@ -252,7 +253,7 @@ static void report(void)
             len += snprintf(line + len, sizeof line - (size_t)len, "%s %s %.1f%%", k ? "," : "",
                             top[k].name, 100.0 * (double)top[k].count / (double)t->weight);
         /* One write for the line, so another thread's output can't split it. */
-        fprintf(stderr, "%s\n", line);
+        recomp_log("%s\n", line);
         if (nc > 0 && (size_t)nc < sizeof cores && t->weight)
             nc += snprintf(cores + nc, sizeof cores - (size_t)nc, "%s thread %d %.0f%%",
                            shown++ ? "," : "", (int)t->tid,
@@ -265,7 +266,7 @@ static void report(void)
         t->samples = 0;
         i++;
     }
-    if (shown) fprintf(stderr, "%s\n", cores);
+    if (shown) recomp_log("%s\n", cores);
     snapshot();
 }
 
@@ -506,7 +507,7 @@ void cpuprof_start(void)
     pthread_detach(th);
     atexit(at_exit);
     timer_set(CPUPROF_SAMPLE_US);
-    fprintf(stderr, "[CPUPROF] on: a sample each %d us of CPU time, %zu functions known, "
+    recomp_log("[CPUPROF] on: a sample each %d us of CPU time, %zu functions known, "
                     "a report every %d s\n", CPUPROF_SAMPLE_US, s_nsym, s_window_s);
 }
 
@@ -842,7 +843,7 @@ void cpuprof_start(void)
     s_window_start = clock_now();
     atexit(cpuprof_stop);
     ResumeThread(s_sampler);
-    fprintf(stderr, "[CPUPROF] on: each thread that ran, looked at each %d us and weighed by the cycles "
+    recomp_log("[CPUPROF] on: each thread that ran, looked at each %d us and weighed by the cycles "
                     "it used, %zu functions known, a report every %d s\n",
             CPUPROF_SAMPLE_US, s_nsym, s_window_s);
 }
@@ -866,7 +867,7 @@ void cpuprof_start(void)
 {
     const char *e = sw_text(SW_RECOMP_CPU_PROFILE);
     if (e && atoi(e))
-        fprintf(stderr, "[CPUPROF] not on this system: the CPU profile is Linux and Windows only for now\n");
+        recomp_log("[CPUPROF] not on this system: the CPU profile is Linux and Windows only for now\n");
 }
 
 void cpuprof_stop(void) {}

@@ -18,7 +18,7 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-sources = ["tests/kernel_clock/test_main.c", "src/kernel/kernel_timer.c",
+sources = ["tests/kernel_clock/test_main.c", "src/platform/recomp_log.c", "src/kernel/kernel_timer.c",
            "src/platform/host_info.c", "src/platform/switches.c"]
 if os.name == "nt":
     flags = ["-pthread"]   # switches.c's pthread_once

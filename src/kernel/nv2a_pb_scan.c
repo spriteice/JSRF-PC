@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "platform/switches.h"
+#include "platform/recomp_log.h"
 
 extern ptrdiff_t xbox_GetMemoryOffset(void);
 
@@ -117,7 +118,7 @@ static void note(uint32_t subch, uint32_t method)
         static int warned;
         if (!warned) {
             warned = 1;
-            fprintf(stderr, "[PB] method table full at %d -- inventory is"
+            recomp_log("[PB] method table full at %d -- inventory is"
                             " truncated\n", PB_MAX_METHODS);
         }
     }
@@ -191,15 +192,14 @@ void nv2a_pb_scan_report(void)
         nv2a_pb_exec_report();
     if (!s_seen_count || !scan_on())
         return;
-    fprintf(stderr, "[PB] %u segments, %u words, %u jumps, %u unrecognised"
+    recomp_log("[PB] %u segments, %u words, %u jumps, %u unrecognised"
                     " -- %d distinct (subchannel, method) pairs\n",
             s_tot_segments, s_tot_words, s_tot_jumps, s_tot_unknown,
             s_seen_count);
     for (i = 0; i < s_seen_count; i++)
-        fprintf(stderr, "  [PB]   subch %u  method 0x%04X  x%-6u %s\n",
+        recomp_log("  [PB]   subch %u  method 0x%04X  x%-6u %s\n",
                 s_seen[i].subch, s_seen[i].method, s_seen[i].count,
                 nv097_name(s_seen[i].method));
-    fflush(stderr);
 }
 
 /*
@@ -273,7 +273,7 @@ uint32_t nv2a_pb_scan(uint32_t start_va, uint32_t end_va)
             if (nocall < 0) nocall = sw_given(SW_RECOMP_PB_NOCALL);
             s_tot_calls++;
             if (s_tot_calls <= 12 || (s_tot_calls & (s_tot_calls - 1)) == 0)
-                fprintf(stderr, "[PB] call #%u at %08X -> %08X%s\n", s_tot_calls,
+                recomp_log("[PB] call #%u at %08X -> %08X%s\n", s_tot_calls,
                         va - 4, tgt, s_in_sub ? " (inside a call: ignored)"
                                                : nocall ? " (RECOMP_PB_NOCALL: skipped)" : "");
             if (!s_in_sub && !nocall && exec) {

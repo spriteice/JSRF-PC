@@ -38,6 +38,7 @@
 #include "platform/switches.h"
 #include "pad.h"
 #include "photo_mode.h"
+#include "platform/recomp_log.h"
 
 /* nv2a_gl.c: Display > HUD > Disable HUD's hiding, for photo mode's hold,
  * leaving that row's own setting as it is. */
@@ -114,8 +115,8 @@ void photo_mode_start(void)
     const char *e = sw_text(SW_JSRF_START_PHOTO);   /* PHOTO_START_VAR */
     s_ticked = e && !strcmp(e, "1");
     if (e && *e && !s_ticked)
-        fprintf(stderr, "[PHOTO] %s=%s isn't 1; photo mode off\n", PHOTO_START_VAR, e);
-    fprintf(stderr, "[PHOTO] photo mode %s at start%s\n", s_ticked ? "ticked" : "off",
+        recomp_log("[PHOTO] %s=%s isn't 1; photo mode off\n", PHOTO_START_VAR, e);
+    recomp_log("[PHOTO] photo mode %s at start%s\n", s_ticked ? "ticked" : "off",
             s_ticked ? ", carried over a pick in Developer > Missions" : "");
     if (e) take_env(PHOTO_START_VAR);
 #if defined(NV2A_GL_USE_SDL)
@@ -131,7 +132,7 @@ int photo_mode_ticked(void)
 void photo_mode_flip(void)
 {
     s_ticked = !s_ticked;
-    fprintf(stderr, "[PHOTO] Developer > Missions > Photo mode %s\n", s_ticked ? "ticked" : "unticked");
+    recomp_log("[PHOTO] Developer > Missions > Photo mode %s\n", s_ticked ? "ticked" : "unticked");
 }
 
 void photo_mode_followed(uint32_t cam)
@@ -148,7 +149,7 @@ int photo_mode_holding(void)
 static void set_state(int state, const char *why)
 {
     if (state == s_state) return;
-    fprintf(stderr, "[PHOTO] frame %lu: %s (%s)\n", s_frames, k_state_names[state], why);
+    recomp_log("[PHOTO] frame %lu: %s (%s)\n", s_frames, k_state_names[state], why);
     s_state = state;
 }
 
@@ -254,7 +255,7 @@ static void through_portals(const PHOTO_GAME *g, const double from[3])
         if (!crosses(p->tri[0], from, s_eye) && !crosses(p->tri[1], from, s_eye)) continue;
         if (!p->by[0] && !p->by[1] && !p->by[2]) return;
         for (k = 0; k < 3; k++) s_eye[k] += p->by[k];
-        fprintf(stderr, "[PHOTO] frame %lu: through portal %d of %d, the camera moved by (%.1f %.1f %.1f)\n",
+        recomp_log("[PHOTO] frame %lu: through portal %d of %d, the camera moved by (%.1f %.1f %.1f)\n",
                 s_frames, i + 1, g->nportals, p->by[0], p->by[1], p->by[2]);
         return;
     }
@@ -282,7 +283,7 @@ static void fly(const PHOTO_GAME *g)
         memcpy(s_eye, s_start_eye, sizeof s_eye);
         s_yaw = s_start_yaw;
         s_pitch = s_start_pitch;
-        fprintf(stderr, "[PHOTO] frame %lu: Y, back to where photo mode started\n", s_frames);
+        recomp_log("[PHOTO] frame %lu: Y, back to where photo mode started\n", s_frames);
     }
     s_y_held = r.back;
     freecam_turn(&c, r.rx, r.ry, dx, dy, &right, &up);
@@ -320,7 +321,7 @@ int photo_mode_frame(const PHOTO_GAME *g)
         if (!(g->holds & PHOTO_HOLD_OURS)) {
             if (s_frames >= s_said_retake) {
                 s_said_retake = s_frames + PHOTO_LOG_EVERY;
-                fprintf(stderr, "[PHOTO] frame %lu: the game let go of the hold; taking it again\n", s_frames);
+                recomp_log("[PHOTO] frame %lu: the game let go of the hold; taking it again\n", s_frames);
             }
             return PHOTO_ASK_HOLD;
         }
@@ -341,8 +342,8 @@ int photo_mode_frame(const PHOTO_GAME *g)
     s_settled = 0;
     nv_window_mouse_take(s_mouse_asker, &dx, &dy);  /* a move from before is dropped */
     nv2a_hud_hold(1);
-    fprintf(stderr, "[PHOTO] frame %lu: camera %08X flies, the HUD hidden\n", s_frames, s_cam);
-    fprintf(stderr, "[PHOTO] frame %lu: the map has %d portal%s\n", s_frames, g->nportals,
+    recomp_log("[PHOTO] frame %lu: camera %08X flies, the HUD hidden\n", s_frames, s_cam);
+    recomp_log("[PHOTO] frame %lu: the map has %d portal%s\n", s_frames, g->nportals,
             g->nportals == 1 ? "" : "s");
     set_state(PHOTO_HOLDS, "the player has control");
     return PHOTO_ASK_HOLD;
@@ -364,7 +365,7 @@ int photo_mode_place(uint32_t cam, float eye[3], float look[3])
         s_start_yaw = s_yaw;
         s_start_pitch = s_pitch;
         s_started = 1;
-        fprintf(stderr, "[PHOTO] frame %lu: from the game's view at (%.1f %.1f %.1f), heading %.0f, pitch %.0f\n",
+        recomp_log("[PHOTO] frame %lu: from the game's view at (%.1f %.1f %.1f), heading %.0f, pitch %.0f\n",
                 s_frames, s_eye[0], s_eye[1], s_eye[2], s_yaw / k_rad, s_pitch / k_rad);
     }
     facing(f);
@@ -400,7 +401,7 @@ int photo_mode_area(int empty, const float eye[3], float from[3])
     memcpy(from, s_area_point, sizeof s_area_point);
     if (s_frames >= said) {
         said = s_frames + PHOTO_LOG_EVERY;
-        fprintf(stderr, "[PHOTO] frame %lu: the eye at (%.1f %.1f %.1f) is in no area; the areas drawn are "
+        recomp_log("[PHOTO] frame %lu: the eye at (%.1f %.1f %.1f) is in no area; the areas drawn are "
                 "those from (%.1f %.1f %.1f), where it last was in one\n",
                 s_frames, eye[0], eye[1], eye[2], from[0], from[1], from[2]);
     }

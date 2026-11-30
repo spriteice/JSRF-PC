@@ -9,6 +9,7 @@
 #include <string.h>
 #include "music_info.h"
 #include "platform/recomp_check.h"
+#include "platform/recomp_log.h"
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
 #endif
@@ -38,7 +39,7 @@ static int  menu_on(void) { return s_on; }
 static void menu_flip(void)
 {
     s_on = !s_on;
-    fprintf(stderr, "[MUSIC] info in pause %s (the menu)\n", s_on ? "on" : "off");
+    recomp_log("[MUSIC] info in pause %s (the menu)\n", s_on ? "on" : "off");
     nv_window_pref_set_num("musicinpause", s_on);
 }
 #endif
@@ -47,7 +48,7 @@ void music_info_start(void)
 {
     double v;
     s_on = nv_window_pref_num("musicinpause", &v) > 0 ? v != 0 : MUSIC_INFO_DEFAULT;
-    fprintf(stderr, "[MUSIC] info in pause %s (settings)\n", s_on ? "on" : "off");
+    recomp_log("[MUSIC] info in pause %s (settings)\n", s_on ? "on" : "off");
 #if defined(XBOXRECOMP_MENU)
     {
         /* In Display's Enhancements, which the window adds once it is up. */
@@ -318,9 +319,9 @@ int music_info_now(const uint8_t *mem, uint32_t top, MusicNow *now)
     if (now->id != told) {
         told = now->id;
         if (song == MUSIC_NONE)
-            fprintf(stderr, "[MUSIC] music id %X plays no song's file: showing nothing\n", now->id);
+            recomp_log("[MUSIC] music id %X plays no song's file: showing nothing\n", now->id);
         else
-            fprintf(stderr, "[MUSIC] music id %X plays song id %X's file: showing No. %d\n", now->id,
+            recomp_log("[MUSIC] music id %X plays song id %X's file: showing No. %d\n", now->id,
                     song, song - MUSIC_FIRST_SONG + 1);
     }
     if (song == MUSIC_NONE) return 0;
@@ -368,22 +369,22 @@ int music_info_pick(int menu, int id, int64_t ncount, int64_t tscale, double now
     if (menu >= 0 && menu < MUSIC_MENUS && !told[menu]) {
         told[menu] = 1;
         if (mix)
-            fprintf(stderr, "[MUSIC] t=%.1f %s shows the music: mix %X at %s (%lld / %lld)\n",
+            recomp_log("[MUSIC] t=%.1f %s shows the music: mix %X at %s (%lld / %lld)\n",
                     now, names[menu], id, at, (long long)ncount, (long long)tscale);
         else
-            fprintf(stderr, "[MUSIC] t=%.1f %s shows the music: song id %X\n", now, names[menu], id);
+            recomp_log("[MUSIC] t=%.1f %s shows the music: song id %X\n", now, names[menu], id);
     }
     if (song != shown || id != shown_id) {
         shown = song;
         shown_id = id;
         if (song < 0)
-            fprintf(stderr, "[MUSIC] t=%.1f showing nothing: mix %X at %s (%lld / %lld), before "
+            recomp_log("[MUSIC] t=%.1f showing nothing: mix %X at %s (%lld / %lld), before "
                     "its first song\n", now, id, at, (long long)ncount, (long long)tscale);
         else if (mix)
-            fprintf(stderr, "[MUSIC] t=%.1f showing No. %d: mix %X at %s (%lld / %lld)\n", now,
+            recomp_log("[MUSIC] t=%.1f showing No. %d: mix %X at %s (%lld / %lld)\n", now,
                     song + 1, id, at, (long long)ncount, (long long)tscale);
         else
-            fprintf(stderr, "[MUSIC] t=%.1f showing No. %d: song id %X\n", now, song + 1, id);
+            recomp_log("[MUSIC] t=%.1f showing No. %d: song id %X\n", now, song + 1, id);
     }
     return song;
 }

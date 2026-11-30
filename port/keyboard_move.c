@@ -22,6 +22,7 @@
 #include <time.h>
 #include "keyboard_move.h"
 #include "xinput_xbox.h"
+#include "platform/recomp_log.h"
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
 #endif
@@ -179,7 +180,7 @@ void kbmove_pad(unsigned port, short *lx, short *ly)
         s_port[port].steering = steer;
         if (said < 4) {
             said++;
-            fprintf(stderr, "[KEYS] the keys %s the skater on port %u%s\n",
+            recomp_log("[KEYS] the keys %s the skater on port %u%s\n",
                     steer ? "steer" : "no longer steer", port, said == 4 ? " (no more of these)" : "");
         }
     }
@@ -212,7 +213,7 @@ int kbmove_angle(unsigned port, uint32_t turn, uint32_t heading, int holds, uint
         static int said;
         if (!said) {
             said = 1;
-            fprintf(stderr, "[KEYS] the skater's update takes the keys' way on port %u\n", port);
+            recomp_log("[KEYS] the skater's update takes the keys' way on port %u\n", port);
         }
     }
     return 1;
@@ -233,8 +234,8 @@ void kbmove_start(void)
     if (r > 0 && (v == KBMOVE_SKATER || v == KBMOVE_CAMERA))
         s_mode = (int)v;
     else if (r != 0)
-        fprintf(stderr, "[KEYS] settings: keyboard_moves is not 0 or 1; using %d\n", KBMOVE_DEFAULT);
-    fprintf(stderr, "[KEYS] keyboard moves: %s\n", k_names[s_mode]);
+        recomp_log("[KEYS] settings: keyboard_moves is not 0 or 1; using %d\n", KBMOVE_DEFAULT);
+    recomp_log("[KEYS] keyboard moves: %s\n", k_names[s_mode]);
 #if defined(XBOXRECOMP_MENU)
     {
         /* A row of Input > Behaviour, after the Camera ticks

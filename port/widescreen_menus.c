@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "platform/recomp_log.h"
 
 #define L NV2A_WIDE_HUD_LEFT
 #define R NV2A_WIDE_HUD_RIGHT
@@ -169,7 +170,7 @@ int widescreen_menus_begin(uint8_t *mem, int menu, uint32_t self, int on, double
     if (guest32(mem, self) != m->vtable) {
         if (!told_class[menu]) {
             told_class[menu] = 1;
-            fprintf(stderr, "[WIDE] %s (sub_%08X) drew an object of class %08X, not %08X: "
+            recomp_log("[WIDE] %s (sub_%08X) drew an object of class %08X, not %08X: "
                     "left as it is\n", m->name, m->va, guest32(mem, self), m->vtable);
         }
         return 0;
@@ -185,7 +186,7 @@ int widescreen_menus_begin(uint8_t *mem, int menu, uint32_t self, int on, double
     if (!on) return 0;
     if (!told[menu]) {
         told[menu] = 1;
-        fprintf(stderr, "[WIDE] %s (sub_%08X): laid out for the wide screen\n", m->name, m->va);
+        recomp_log("[WIDE] %s (sub_%08X): laid out for the wide screen\n", m->name, m->va);
     }
     s_menu = menu;
     s_self = self;
@@ -211,7 +212,7 @@ int widescreen_menus_part(uint8_t *mem, uint32_t model, unsigned *piece)
         *piece = WIDE_MENU_PIECE_TITLE;
         if (!told_press) {
             told_press = 1;
-            fprintf(stderr, "[WIDE] menu part %u, the title's top-left \"please press start\" "
+            recomp_log("[WIDE] menu part %u, the title's top-left \"please press start\" "
                     "(its pack's model 1): marked for the left edge\n", *piece);
         }
         return NV2A_WIDE_HUD_LEFT;
@@ -220,7 +221,7 @@ int widescreen_menus_part(uint8_t *mem, uint32_t model, unsigned *piece)
         *piece = WIDE_MENU_PIECE_LOGO;
         if (!told_logo) {
             told_logo = 1;
-            fprintf(stderr, "[WIDE] menu part %u, the title's logo at the bottom right (its "
+            recomp_log("[WIDE] menu part %u, the title's logo at the bottom right (its "
                     "pack's model 0): marked for the right edge\n", *piece);
         }
         return NV2A_WIDE_HUD_RIGHT;
@@ -232,7 +233,7 @@ int widescreen_menus_part(uint8_t *mem, uint32_t model, unsigned *piece)
         *piece = WIDE_MENU_PIECE(s_menu, i);
         if (!told[s_menu][i]) {
             told[s_menu][i] = 1;
-            fprintf(stderr, "[WIDE] menu part %u in %s, %s (+0x%02X): marked for %s\n",
+            recomp_log("[WIDE] menu part %u in %s, %s (+0x%02X): marked for %s\n",
                     *piece, m->name, m->parts[i].name, m->parts[i].field,
                     side_name(m->parts[i].side));
         }
@@ -255,7 +256,7 @@ int widescreen_menus_text_side(float x, float y, unsigned *piece)
     *piece = left ? WIDE_MENU_PIECE_TEXT_L : WIDE_MENU_PIECE_TEXT_R;
     if (!told[left]) {
         told[left] = 1;
-        fprintf(stderr, "[WIDE] menu part %u in %s, the text on the %s: drawn at once, at %s\n",
+        recomp_log("[WIDE] menu part %u in %s, the text on the %s: drawn at once, at %s\n",
                 *piece, widescreen_menus[s_menu].name, left ? "left" : "right",
                 side_name(left ? NV2A_WIDE_HUD_LEFT : NV2A_WIDE_HUD_RIGHT));
     }
@@ -274,13 +275,13 @@ static int result_sign(const uint8_t *mem, uint32_t sign, uint32_t flags, unsign
     unsigned k;
     if (!told) {
         told = 1;
-        fprintf(stderr, "[WIDE] menu part %u, a result screen's banner (a sign, flags %08X): "
+        recomp_log("[WIDE] menu part %u, a result screen's banner (a sign, flags %08X): "
                 "moved to the right edge\n", WIDE_MENU_PIECE_RESULT, flags);
     }
     for (k = 0; k < n_types && types[k] != type; k++) {}
     if (k == n_types && n_types < WIDE_MENU_SIGNS_TOLD) {
         types[n_types++] = type;
-        fprintf(stderr, "[WIDE] a result screen's banner, type %u (+0x%02X), flags %08X\n",
+        recomp_log("[WIDE] a result screen's banner, type %u (+0x%02X), flags %08X\n",
                 type, WIDE_MENU_SIGN_TYPE, flags);
     }
     *piece = WIDE_MENU_PIECE_RESULT;
@@ -337,7 +338,7 @@ int widescreen_menus_sign(uint8_t *mem, uint32_t top, uint32_t sign, double now,
             if (told_flags[k] == flags) break;
         if (k == n_told && n_told < WIDE_MENU_SIGNS_TOLD) {
             told_flags[n_told++] = flags;
-            fprintf(stderr, "[WIDE] a sign with flags %08X (class %08X): left where it is\n",
+            recomp_log("[WIDE] a sign with flags %08X (class %08X): left where it is\n",
                     flags, guest32(mem, sign));
         }
         return NV2A_WIDE_HUD_NONE;
@@ -349,7 +350,7 @@ int widescreen_menus_sign(uint8_t *mem, uint32_t top, uint32_t sign, double now,
         char parent[40] = "";
         told[which] = 1;
         if (which == TO_FLAG)
-            fprintf(stderr, "[WIDE] menu part %u %s, the word FLAG (a sign, flags %08X, its "
+            recomp_log("[WIDE] menu part %u %s, the word FLAG (a sign, flags %08X, its "
                     "parent of class %08X, kind %u): marked for the left edge, %.1f to the "
                     "left\n", WIDE_MENU_PIECE_FLAG, where[which], flags, WIDE_MENU_BANNER_CLASS,
                     WIDE_MENU_ARROW_TO_FLAG,
@@ -358,7 +359,7 @@ int widescreen_menus_sign(uint8_t *mem, uint32_t top, uint32_t sign, double now,
             if (banner)
                 snprintf(parent, sizeof parent, ", its parent of class %08X",
                          WIDE_MENU_BANNER_CLASS);
-            fprintf(stderr, "[WIDE] menu part %u %s, the area name (a sign, flags %08X%s): "
+            recomp_log("[WIDE] menu part %u %s, the area name (a sign, flags %08X%s): "
                     "marked for the left edge\n", WIDE_MENU_PIECE_SIGN, where[which], flags,
                     parent);
         }
@@ -379,7 +380,7 @@ float widescreen_menus_sign_x(const uint8_t *mem, uint32_t top, uint32_t sign)
         || top - 4u - objects < WIDE_MENU_GAME_VARS + 4u * WIDE_MENU_PLAYERS_VAR) {
         if (!told_unread) {
             told_unread = 1;
-            fprintf(stderr, "[WIDE] menu part %u, the word FLAG: the players' count unread (the "
+            recomp_log("[WIDE] menu part %u, the word FLAG: the players' count unread (the "
                     "object manager %08X): not moved further\n", WIDE_MENU_PIECE_FLAG, objects);
         }
         return 0.0f;
@@ -388,7 +389,7 @@ float widescreen_menus_sign_x(const uint8_t *mem, uint32_t top, uint32_t sign)
     if (players > 1u) {
         if (!told_split) {
             told_split = 1;
-            fprintf(stderr, "[WIDE] menu part %u, the word FLAG: %u players, a split screen: not "
+            recomp_log("[WIDE] menu part %u, the word FLAG: %u players, a split screen: not "
                     "moved further\n", WIDE_MENU_PIECE_FLAG, players);
         }
         return 0.0f;
@@ -412,7 +413,7 @@ int widescreen_menus_child(uint8_t *mem, uint32_t self, double now)
         return 0;
     if (!told[preview]) {
         told[preview] = 1;
-        fprintf(stderr, "[WIDE] menu part %u in %s, the header (%s, class %08X): marked for the "
+        recomp_log("[WIDE] menu part %u in %s, the header (%s, class %08X): marked for the "
                 "left edge\n", WIDE_MENU_PIECE_CHILD,
                 preview ? "the race preview" : "the other pause menu",
                 preview ? "the race's name" : "its child", guest32(mem, self));
@@ -431,7 +432,7 @@ int widescreen_menus_ticker_begin(uint8_t *mem, uint32_t self, int on, double no
     preview = cls == WIDE_MENU_PREVIEW_TICKER_CLASS;
     if (!told[preview]) {
         told[preview] = 1;
-        fprintf(stderr, "[WIDE] menu part %u, the %s ticker (class %08X): across the whole "
+        recomp_log("[WIDE] menu part %u, the %s ticker (class %08X): across the whole "
                 "width\n", WIDE_MENU_PIECE_TICKER,
                 preview ? "race preview's" : "pause menus'", cls);
     }
@@ -487,7 +488,7 @@ int widescreen_menus_editor_bar(int part)
     if (part != WIDE_EDITOR_BAR_PART) return 0;
     if (!told) {
         told = 1;
-        fprintf(stderr, "[WIDE] the graffiti editor's part %d, its bar of static: drawn across the width "
+        recomp_log("[WIDE] the graffiti editor's part %d, its bar of static: drawn across the width "
                 "(piece %u)\n", part, WIDE_MENU_PIECE_EDITOR_BAR);
     }
     return 1;
@@ -541,11 +542,11 @@ int widescreen_menus_map(int mode, int on)
     if (!told[mode]) {
         told[mode] = 1;
         if (mode == 2)
-            fprintf(stderr, "[WIDE] menu part %u, the race preview's course map (sub_%08X): "
+            recomp_log("[WIDE] menu part %u, the race preview's course map (sub_%08X): "
                     "shown in the light grid, not over the dark grid at the top\n",
                     WIDE_MENU_PIECE_COURSE, 0x00112470u);
         else
-            fprintf(stderr, "[WIDE] menu part %u, the pause map (mode %d, sub_%08X): shown in "
+            recomp_log("[WIDE] menu part %u, the pause map (mode %d, sub_%08X): shown in "
                     "the light grid, not over the dark grid at the top, its yellow lines "
                     "carried to the screen's edges\n",
                     WIDE_MENU_PIECE_MAP, mode, mode ? 0x001137B0u : 0x00114A80u);
@@ -637,7 +638,7 @@ int widescreen_menus_fill(uint8_t *mem, uint32_t device, int plain, uint32_t sel
     if (guest32(mem, self) != m->vtable) {
         if (!told_class[plain]) {
             told_class[plain] = 1;
-            fprintf(stderr, "[WIDE] %s (sub_%08X) drew an object of class %08X, not %08X: "
+            recomp_log("[WIDE] %s (sub_%08X) drew an object of class %08X, not %08X: "
                     "left as it is\n", m->name, m->va, guest32(mem, self), m->vtable);
         }
         return 0;
@@ -654,7 +655,7 @@ int widescreen_menus_fill(uint8_t *mem, uint32_t device, int plain, uint32_t sel
         return 0;
     if (!told[plain]) {
         told[plain] = 1;
-        fprintf(stderr, "[WIDE] %s (sub_%08X): its frames' sides filled, piece %u%s\n", m->name,
+        recomp_log("[WIDE] %s (sub_%08X): its frames' sides filled, piece %u%s\n", m->name,
                 m->va, WIDE_MENU_PIECE_FILL(plain),
                 m->strip ? ", its tan strip hidden" : "");
     }
@@ -834,11 +835,11 @@ static int find_sliders(const uint8_t *mem, uint32_t top, uint32_t model, uint32
                                  : listed(s_sliders, s_n_sliders, node)
                                  ? ": stretched across, with the band" : "";
                 if (move == MOVE_NONE)
-                    fprintf(stderr, "[WIDE]   node %u, depth %u: %s, track %02X, its translation "
+                    recomp_log("[WIDE]   node %u, depth %u: %s, track %02X, its translation "
                             "not keyed%s\n", visits, d, mesh ? "a mesh" : "no mesh", mem[track],
                             what);
                 else
-                    fprintf(stderr, "[WIDE]   node %u, depth %u: %s, track %02X, x %.2f..%.2f "
+                    recomp_log("[WIDE]   node %u, depth %u: %s, track %02X, x %.2f..%.2f "
                             "y %.2f..%.2f z %.2f..%.2f%s\n", visits, d, mesh ? "a mesh" : "no mesh",
                             mem[track], r[0], r[1], r[2], r[3], r[4], r[5], what);
             }
@@ -973,7 +974,7 @@ int widescreen_menus_sliders_begin(const uint8_t *mem, uint32_t top, uint32_t mo
     if (!widescreen_menus_plain[s_fill].slides) {
         if (!told_still[s_fill]) {
             told_still[s_fill] = 1;
-            fprintf(stderr, "[WIDE] %s: its moving rectangles left as drawn, not stretched\n",
+            recomp_log("[WIDE] %s: its moving rectangles left as drawn, not stretched\n",
                     widescreen_menus_plain[s_fill].name);
         }
         return 0;
@@ -1004,23 +1005,23 @@ int widescreen_menus_sliders_begin(const uint8_t *mem, uint32_t top, uint32_t mo
                                                                      : "",
                          s_n_anchors ? " about its origin" : "");
             if (!ok)
-                fprintf(stderr, "[WIDE] %s: its model %08X (animation %08X) doesn't read as a "
+                recomp_log("[WIDE] %s: its model %08X (animation %08X) doesn't read as a "
                         "model with an animation: no moving rectangles\n",
                         widescreen_menus_plain[s_fill].name, model, anim);
             else if (few)
-                fprintf(stderr, "[WIDE] %s: %u moving %s in its model %08X (animation %08X)%s, "
+                recomp_log("[WIDE] %s: %u moving %s in its model %08X (animation %08X)%s, "
                         "too few for a band of rectangles (a knob or a cursor): left as "
                         "drawn; its nodes:\n",
                         widescreen_menus_plain[s_fill].name, few, few == 1 ? "part" : "parts",
                         model, anim, wide ? " by the wider rule" : "");
             else if (s_n_sliders)
-                fprintf(stderr, "[WIDE] %s: %u moving rectangles in its model %08X (animation "
+                recomp_log("[WIDE] %s: %u moving rectangles in its model %08X (animation "
                         "%08X)%s, piece %u, stretched across over the filled sides%s; its "
                         "nodes:\n",
                         widescreen_menus_plain[s_fill].name, s_n_sliders, model, anim,
                         wide ? " by the wider rule" : "", WIDE_MENU_PIECE_SLIDERS, others);
             else
-                fprintf(stderr, "[WIDE] %s: no moving rectangles in its model %08X (animation "
+                recomp_log("[WIDE] %s: no moving rectangles in its model %08X (animation "
                         "%08X), by either rule; its nodes:\n",
                         widescreen_menus_plain[s_fill].name, model, anim);
             if (ok) find_sliders(mem, top, model, anim, wide, 1);
@@ -1053,7 +1054,7 @@ int widescreen_menus_slider(uint32_t model, uint32_t node, uint32_t via, unsigne
             for (k = 0; k < n_told && told[k] != via; k++) {}
             if (k == n_told && n_told < sizeof told / sizeof told[0]) {
                 told[n_told++] = via;
-                fprintf(stderr, "[WIDE] a moving rectangle in %s drawn through sub_%08X\n",
+                recomp_log("[WIDE] a moving rectangle in %s drawn through sub_%08X\n",
                         s_fill >= 0 ? widescreen_menus_plain[s_fill].name : "a plain menu", via);
             }
             return NV2A_WIDE_HUD_OVER;
@@ -1074,7 +1075,7 @@ void widescreen_menus_title(uint8_t *mem, uint32_t self, double now)
     state = guest32(mem, self + WIDE_TITLE_STATE);
     if ((!s_title_seen || state != s_title_state) && told < WIDE_TITLE_STATES_TOLD) {
         told++;
-        fprintf(stderr, "[WIDE] t=%.1f the title's state %u\n", now, state);
+        recomp_log("[WIDE] t=%.1f the title's state %u\n", now, state);
     }
     s_title_state = state;
     s_title_at = now;
@@ -1090,7 +1091,7 @@ int widescreen_menus_title_bars(uint8_t *mem, uint32_t self, int on)
     if (state == WIDE_TITLE_CITY) return 0;
     if (!told) {
         told = 1;
-        fprintf(stderr, "[WIDE] menu part %u, the title's own draws in its state %u: its bars "
+        recomp_log("[WIDE] menu part %u, the title's own draws in its state %u: its bars "
                 "across (in every state but the city's)\n", WIDE_MENU_PIECE_BARS, state);
     }
     return 1;
@@ -1104,7 +1105,7 @@ int widescreen_menus_title_wide(double now)
         return 0;
     if (!told) {
         told = 1;
-        fprintf(stderr, "[WIDE] the title (class %08X) in its state %u: widened from its first "
+        recomp_log("[WIDE] the title (class %08X) in its state %u: widened from its first "
                 "\"please press start\" on\n", WIDE_TITLE_CLASS, s_title_state);
     }
     return 1;
@@ -1151,7 +1152,7 @@ int widescreen_menus_result(const uint8_t *mem, int which, uint32_t self, uint32
     if (guest32(mem, self) != r->vtable) {
         if (!told_class[which]) {
             told_class[which] = 1;
-            fprintf(stderr, "[WIDE] %s (sub_%08X) drew an object of class %08X, not %08X: "
+            recomp_log("[WIDE] %s (sub_%08X) drew an object of class %08X, not %08X: "
                     "left as it is\n", r->name, r->va, guest32(mem, self), r->vtable);
         }
         return 0;
@@ -1161,7 +1162,7 @@ int widescreen_menus_result(const uint8_t *mem, int which, uint32_t self, uint32
         if (mode >= 32u || !(r->modes >> mode & 1u)) {
             if (!told_mode[which]) {
                 told_mode[which] = 1;
-                fprintf(stderr, "[WIDE] %s (sub_%08X) drew in mode %u (+0x%03X), not the result "
+                recomp_log("[WIDE] %s (sub_%08X) drew in mode %u (+0x%03X), not the result "
                         "screen's: left as it is\n", r->name, r->va, mode, WIDE_RESULT_MODE);
             }
             return 0;
@@ -1169,7 +1170,7 @@ int widescreen_menus_result(const uint8_t *mem, int which, uint32_t self, uint32
     }
     if (!told[which]) {
         told[which] = 1;
-        fprintf(stderr, "[WIDE] menu part %u, %s (sub_%08X): moved to the right edge\n",
+        recomp_log("[WIDE] menu part %u, %s (sub_%08X): moved to the right edge\n",
                 r->piece, r->name, r->va);
     }
     s_result = which;
@@ -1201,7 +1202,7 @@ float widescreen_menus_result_time_move(const uint8_t *mem, uint32_t self)
     if ((flags & WIDE_RESULT_TIME_SPLIT) || y != 0.0f) {
         if (!told_split) {
             told_split = 1;
-            fprintf(stderr, "[WIDE] menu part %u, %s, mode %u: placed for a split screen "
+            recomp_log("[WIDE] menu part %u, %s, mode %u: placed for a split screen "
                     "(flags %08X at +0x%02X, y %.1f at +0x%03X): not moved further\n",
                     WIDE_MENU_PIECE_TIME, name, mode, flags, WIDE_RESULT_TIME_FLAGS, (double)y,
                     WIDE_RESULT_TIME_Y);
@@ -1214,14 +1215,14 @@ float widescreen_menus_result_time_move(const uint8_t *mem, uint32_t self)
     if (!isfinite(move) || move < 0.0f || move > WIDE_RESULT_MOVE_MAX) {
         if (!told_odd) {
             told_odd = 1;
-            fprintf(stderr, "[WIDE] menu part %u, %s, mode %u: its last digit's place %.1f: "
+            recomp_log("[WIDE] menu part %u, %s, mode %u: its last digit's place %.1f: "
                     "not moved further\n", WIDE_MENU_PIECE_TIME, name, mode, (double)x);
         }
         return 0.0f;
     }
     if (!(told_modes >> mode & 1u)) {
         told_modes |= 1u << mode;
-        fprintf(stderr, "[WIDE] menu part %u, %s, mode %u: its right end at %.1f, moved %.1f "
+        recomp_log("[WIDE] menu part %u, %s, mode %u: its right end at %.1f, moved %.1f "
                 "further, under the banner's end (%.0f)\n", WIDE_MENU_PIECE_TIME, name, mode,
                 (double)end, (double)move, (double)WIDE_RESULT_BANNER_RIGHT);
     }
@@ -1267,7 +1268,7 @@ int widescreen_menus_result_text(void)
     if (s_result != WIDE_RESULT_CHOICE) return 0;
     if (!told) {
         told = 1;
-        fprintf(stderr, "[WIDE] menu part %u, %s: its label drawn at once, at the right edge\n",
+        recomp_log("[WIDE] menu part %u, %s: its label drawn at once, at the right edge\n",
                 WIDE_MENU_PIECE_CHOICE, widescreen_menus_results[WIDE_RESULT_CHOICE].name);
     }
     return 1;

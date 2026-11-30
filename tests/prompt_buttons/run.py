@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix="prompt_buttons-") as directory:
     exe = str(pathlib.Path(directory) / "prompt_buttons.exe")
     subprocess.run(cc + ["-std=gnu11", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Werror", "-Iport", "-Isrc",
                          "-Isrc/nv2a_gl", "-Isrc/input", "tests/prompt_buttons/test_main.c",
-                         "port/prompt_buttons.c", "-lm", "-o", exe],
+                         "src/platform/recomp_log.c", "port/prompt_buttons.c", "-lm", "-o", exe],
                    cwd=root, check=True)
     try:
         run = subprocess.run([exe], capture_output=True, text=True, timeout=60)

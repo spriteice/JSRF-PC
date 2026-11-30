@@ -24,6 +24,7 @@ settings = gl[gl.index("static void sdl_cfg_path(char *buf, size_t n)"):
               gl.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 source = """
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -181,7 +182,7 @@ with tempfile.TemporaryDirectory(prefix="developer-") as directory:
     # -Wno-unused-function: the settings code has helpers only the rest of
     # nv2a_gl.c calls.
     command = cc + ["-std=c11", "-Wall", "-Wextra", "-Wno-unused-function", "-DNV2A_GL_USE_SDL=1",
-               "-pthread", "-Isrc", "-x", "c", "-", "port/developer.c", "-x", "none",
+               "-pthread", "-Isrc", "-x", "c", "-", "src/platform/recomp_log.c", "port/developer.c", "-x", "none",
                "port/cpuprof.c", "port/pcores.c", "src/platform/switches.c"]
     subprocess.run([*command, "-o", exe], cwd=root, input=source, text=True, check=True)
     subprocess.run([*command, "-DXBOXRECOMP_MENU=1", "-Isrc/menu", "-o", menu_exe],

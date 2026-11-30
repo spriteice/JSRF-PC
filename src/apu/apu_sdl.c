@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <pthread.h>
+#include "platform/recomp_log.h"
 
 #define SA_RATE        48000
 #define SA_CHANNELS    2
@@ -125,17 +126,17 @@ int xa2_init(void)
 
     if (sw_given(SW_RECOMP_APU_FAKE_SINK)) {
         if (pthread_create(&g_fake_thread, NULL, sa_fake_sink, NULL) != 0) {
-            fprintf(stderr, "[APU] fake sink: no thread\n");
+            recomp_log("[APU] fake sink: no thread\n");
             return 0;
         }
         g_active = 1;
-        fprintf(stderr, "[APU] RECOMP_APU_FAKE_SINK: a thread pulls %d frames every %.2f ms, "
+        recomp_log("[APU] RECOMP_APU_FAKE_SINK: a thread pulls %d frames every %.2f ms, "
                 "no device\n", SA_BUF_FRAMES, SA_BUF_FRAMES * 1000.0 / SA_RATE);
         return 1;
     }
 
     if (!SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
-        fprintf(stderr, "[APU] SDL audio unavailable: %s\n", SDL_GetError());
+        recomp_log("[APU] SDL audio unavailable: %s\n", SDL_GetError());
         return 0;
     }
     memset(&want, 0, sizeof want);
@@ -148,12 +149,12 @@ int xa2_init(void)
      * APU's pacing stay in 48 kHz stereo frames. */
     g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (!g_dev) {
-        fprintf(stderr, "[APU] SDL_OpenAudioDevice failed: %s\n", SDL_GetError());
+        recomp_log("[APU] SDL_OpenAudioDevice failed: %s\n", SDL_GetError());
         return 0;
     }
     SDL_PauseAudioDevice(g_dev, 0);
     g_active = 1;
-    fprintf(stderr, "[APU] SDL audio output (%s): %d Hz stereo, %d-frame pulls\n",
+    recomp_log("[APU] SDL audio output (%s): %d Hz stereo, %d-frame pulls\n",
             SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?",
             SA_RATE, (int)have.samples);
     /* What the device itself mixes at, beside what SDL hands the ring
@@ -170,7 +171,7 @@ int xa2_init(void)
         apu_device_line(line, sizeof line, SDL_GetCurrentAudioDriver(), have.freq,
                         have.channels, have.format, have.samples, have.size, known,
                         dev.freq, dev.channels, dev.format, dev.samples);
-        fprintf(stderr, "%s\n", line); }
+        recomp_log("%s\n", line); }
     return 1;
 }
 
@@ -182,7 +183,7 @@ void xa2_shutdown(void)
         g_dev = 0;
     }
     g_active = 0;
-    fprintf(stderr, "[APU] SDL audio output stopped (%u underruns)\n",
+    recomp_log("[APU] SDL audio output stopped (%u underruns)\n",
             (unsigned)atomic_load(&g_underruns));
 }
 
@@ -233,19 +234,18 @@ int xa2_submit_samples(const int16_t *samples, int num_samples)
           if (!last_ms) last_ms = now;
           if (now - last_ms >= 1000) {
               uint32_t u = atomic_load(&g_underruns), dr = atomic_load(&g_drops);
-              fprintf(stderr, "  [APU] ring %u/%u frames (%.0f ms), "
+              recomp_log("  [APU] ring %u/%u frames (%.0f ms), "
                       "%u underruns/s, %u frames dropped/s\n",
                       wr - rd, (unsigned)SA_RING_FRAMES,
                       (double)(wr - rd) * 1000.0 / SA_RATE, u - lu, dr - ld);
               /* The device's own cadence (row 12b's G8 and G10): its pulls
                * in the last second and the longest wait between two. */
-              fprintf(stderr, "  [APU] the device pulled %u times in %.2f s, the longest "
+              recomp_log("  [APU] the device pulled %u times in %.2f s, the longest "
                       "%.1f ms between two\n",
                       (unsigned)atomic_exchange_explicit(&g_pulls, 0, memory_order_relaxed),
                       (double)(now - last_ms) / 1000.0,
                       (double)atomic_exchange_explicit(&g_pull_gap_us, 0,
                                                        memory_order_relaxed) / 1000.0);
-              fflush(stderr);
               lu = u; ld = dr; last_ms = now;
           }
       } }

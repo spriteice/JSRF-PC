@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(prefix="input_prompts-") as directory:
     exe = str(pathlib.Path(directory) / "input_prompts")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-DXBOXRECOMP_MENU",
                     "-I", "src", "-I", "src/input", "-I", "src/menu",
-                    "src/input/input_layout.c", "src/input/input_prompts.c",
+                    "src/platform/recomp_log.c", "src/input/input_layout.c", "src/input/input_prompts.c",
                     "tests/input_prompts/test_main.c", "-o", exe], cwd=root, check=True)
     # Each case, its arguments, and the lines it must say in the log, in their order.
     cases = [

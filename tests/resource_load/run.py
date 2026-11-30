@@ -48,7 +48,7 @@ failed = 0
 with tempfile.TemporaryDirectory(prefix="resource_load-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
     subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Iport",
-                    "port/resource_load.c", "tests/resource_load/test_main.c", "-o", exe],
+                    "-Isrc", "src/platform/recomp_log.c", "port/resource_load.c", "tests/resource_load/test_main.c", "-o", exe],
                    cwd=root, check=True)
     for case, log in cases.items():
         run = subprocess.run([exe, case], capture_output=True, text=True, timeout=60)

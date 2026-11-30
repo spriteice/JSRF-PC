@@ -25,6 +25,7 @@ probe = gl[gl.index("      /* [TIMELINE] -- the order things happen inside one f
 switch = gl[gl.index("#if defined(_WIN32)\n#  define VC_ENVIRON"):gl.index("static int vc_on(void)")]
 head = """#include <stdint.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #include "platform/switches.h"
@@ -40,7 +41,7 @@ main = (root / "tests/timeline/test_main.c").read_text(encoding="utf-8")
 with tempfile.TemporaryDirectory(prefix="timeline-") as tmp:
     exe = str(pathlib.Path(tmp) / "test")
     subprocess.run(cc + ["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
-                         "-pthread", "-I", str(root / "src"), "-x", "c", "-",
+                         "-pthread", "-I", str(root / "src"), f"-I{root / 'src'}", "-x", "c", "-", str(root / "src/platform/recomp_log.c"),
                          str(root / "src/platform/switches.c"), "-o", exe],
                    input=head + main, text=True, check=True)
     base = {k: v for k, v in os.environ.items() if not k.startswith("RECOMP_")}

@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix="keyboard_move-") as directory:
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-DXBOXRECOMP_MENU", "-DNV2A_GL_USE_SDL",
                     "-I", "port", "-I", "src", "-I", "src/input", "-I", "src/menu",
-                    "port/keyboard_move.c", "tests/keyboard_move/test_main.c",
+                    "src/platform/recomp_log.c", "port/keyboard_move.c", "tests/keyboard_move/test_main.c",
                     "-lm", "-pthread", "-o", exe], cwd=root, check=True)
     for case in ("default", "skater", "unknown", "steer", "port", "soft", "angle"):
         run = subprocess.run([exe, case], capture_output=True, text=True, timeout=60)

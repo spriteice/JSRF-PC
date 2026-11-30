@@ -47,6 +47,7 @@ start = (cut(gl, "#define SDL_RESET_ENV", "void nv_window_reset(void);")
          + cut(gl, "void nv_window_reset_at_start(void);", "\n}\n") + "\n}\n")
 source = """
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -121,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix="settings_reset-") as directory:
     # nv2a_gl.c calls. setenv is POSIX's.
     command = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                     "-DNV2A_GL_USE_SDL=1", "-pthread", "-Isrc", "-x", "c", "-",
-                    "src/platform/switches.c", "-o", exe]
+                    "src/platform/recomp_log.c", "src/platform/switches.c", "-o", exe]
     if sys.platform != "win32":
         command.insert(1, "-D_POSIX_C_SOURCE=200809L")
     subprocess.run(command, cwd=root, input=source, text=True, check=True)

@@ -94,6 +94,11 @@ with tempfile.TemporaryDirectory(prefix="menu-") as tmp:
     for source in shared:
         objects.append(str(tmp / (source.stem + ".o")))
         subprocess.run(cxx + flags + ["-c", str(source), "-o", objects[-1]], check=True)
+    # The log, which menu.cpp writes to: C, as the engine builds it, by the
+    # compiler the rest is built and linked with.
+    objects.append(str(tmp / "recomp_log.o"))
+    subprocess.run(cxx + ["-x", "c", "-std=gnu11", "-O1", "-c", str(root / "src/platform/recomp_log.c"), "-o", objects[-1]],
+                   check=True)
 
     menu = tmp / "menu_test"
     subprocess.run(cxx + flags + ["-o", str(menu), str(here / "test_main.cpp")] + objects + threads,

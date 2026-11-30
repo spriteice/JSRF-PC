@@ -4,6 +4,7 @@
  * test_main.c, after the cut code. */
 #include <stdint.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #include "nv2a_backend.h"

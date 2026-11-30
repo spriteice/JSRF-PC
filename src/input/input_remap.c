@@ -3,6 +3,7 @@
 #include <string.h>
 #include "input_remap.h"
 #include "input_prompts.h"
+#include "platform/recomp_log.h"
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
 #endif
@@ -143,7 +144,7 @@ static void say(const Page *p, const InputLayout *was, const InputLayout *now, c
     for (c = 0; c < INPUT_CTLS; c++)
         if (has(p, c) && memcmp(was->bind[c], now->bind[c], sizeof now->bind[c])) {
             names(p, now, c, buf, sizeof buf);
-            fprintf(stderr, "[INPUT] %s: %s is %s%s\n", p->title, k_ctl[c].label, buf, from);
+            recomp_log("[INPUT] %s: %s is %s%s\n", p->title, k_ctl[c].label, buf, from);
         }
 }
 
@@ -173,7 +174,7 @@ static void read_page(Page *p)
                 if (strcmp(val, "none")) {
                     in = input_remap_from_name(p->layout, val);
                     if (in == INPUT_NONE || !usable(p, in)) {
-                        fprintf(stderr, "[INPUT] " INPUT_REMAP_FILE ": %s=%s is %s; %s keeps its default\n",
+                        recomp_log("[INPUT] " INPUT_REMAP_FILE ": %s=%s is %s; %s keeps its default\n",
                                 key, val, in == INPUT_NONE ? "no input known" : "not one a layout can have",
                                 k_ctl[c].label);
                         continue;
@@ -274,7 +275,7 @@ static void reset(Page *p)
     p->defaults(&now);
     put(p, &now);
     keep(p, &was, &now);
-    fprintf(stderr, "[INPUT] %s: reset to default\n", p->title);
+    recomp_log("[INPUT] %s: reset to default\n", p->title);
 }
 
 /* Each row's text() and bind(), which the menu calls with no word of which

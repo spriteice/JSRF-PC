@@ -36,6 +36,7 @@ source = ("""
 #define _GNU_SOURCE
 #include "context.h"
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <time.h>
 static int g_is_gl = 1;
 #define PROF_ON() 1
@@ -50,7 +51,7 @@ line = re.compile(r"the card, by its own clock: (\d+) frames finished (-?[0-9.]+
 with tempfile.TemporaryDirectory(prefix="gl-card-") as directory:
     exe = str(pathlib.Path(directory) / "test")
     subprocess.run(cc + ["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", str(root / "tests/gl_backend"),
-                         "-x", "c", "-", "-o", exe, "-lEGL", "-lGL"],
+                         f"-I{root / 'src'}", "-x", "c", "-", str(root / "src/platform/recomp_log.c"), "-o", exe, "-lEGL", "-lGL"],
                    input=source, text=True, check=True)
     run = subprocess.run([exe], capture_output=True, text=True, timeout=60)
 log = run.stderr

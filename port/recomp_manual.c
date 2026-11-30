@@ -27,6 +27,7 @@
 #include <math.h>
 #include "platform/recomp_check.h"
 #include "platform/switches.h"
+#include "platform/recomp_log.h"
 static double jsrf_now(void);   /* defined further down */
 
 #if defined(_WIN32)
@@ -92,9 +93,9 @@ extern ptrdiff_t g_xbox_mem_offset;
  *   // Trace wrapper: log entry/exit around the generated function
  *   extern void sub_00012345(void);
  *   static void traced_sub_00012345(void) {
- *       fprintf(stderr, "[TRACE] sub_00012345 entered, eax=0x%08X\n", g_eax);
+ *       recomp_log("[TRACE] sub_00012345 entered, eax=0x%08X\n", g_eax);
  *       sub_00012345();
- *       fprintf(stderr, "[TRACE] sub_00012345 returned, eax=0x%08X\n", g_eax);
+ *       recomp_log("[TRACE] sub_00012345 returned, eax=0x%08X\n", g_eax);
  *   }
  *
  *   // Stub: skip a function entirely (return 0 in eax)
@@ -126,10 +127,10 @@ void recomp_icallv_record(uint32_t va, uint32_t esp0, uint32_t esp1, uint32_t ea
 void recomp_icallv_dump(void)
 {
     unsigned n = g_icallv_n < ICALLV_RING ? g_icallv_n : ICALLV_RING;
-    fprintf(stderr, "[ICALLV] last %u indirect calls (oldest first):\n", n);
+    recomp_log("[ICALLV] last %u indirect calls (oldest first):\n", n);
     for (unsigned k = 0; k < n; k++) {
         unsigned i = (g_icallv_n - n + k) & (ICALLV_RING - 1);
-        fprintf(stderr, "   %08X from %08X esp %08X->%08X (%+d) eax=%08X\n",
+        recomp_log("   %08X from %08X esp %08X->%08X (%+d) eax=%08X\n",
                 g_icallv[i].va, g_icallv[i].ra, g_icallv[i].esp0, g_icallv[i].esp1,
                 (int)(g_icallv[i].esp1 - g_icallv[i].esp0), g_icallv[i].eax);
     }
@@ -171,22 +172,20 @@ void recomp_icall_fail_log(uint32_t va)
     if (k < nseen) n = ++hits[k];
     if (n > 4 && n % 1000) return;
 
-    fprintf(stderr, "[ICALL] Failed to resolve VA 0x%08X (total calls: %llu)\n",
+    recomp_log("[ICALL] Failed to resolve VA 0x%08X (total calls: %llu)\n",
             va, (unsigned long long)g_icall_count);
     if (n > 4) {
-        fprintf(stderr, "  (%llu times for this address)\n", (unsigned long long)n);
-        fflush(stderr);
+        recomp_log("  (%llu times for this address)\n", (unsigned long long)n);
         return;
     }
 
     /* Dump last 16 call targets from the ring buffer */
-    fprintf(stderr, "  Recent ICALL targets:\n");
+    recomp_log("  Recent ICALL targets:\n");
     for (int i = 0; i < 16; i++) {
         int idx = (g_icall_trace_idx - 16 + i) & 15;
         if (g_icall_trace[idx])
-            fprintf(stderr, "    [%2d] 0x%08X\n", i, g_icall_trace[idx]);
+            recomp_log("    [%2d] 0x%08X\n", i, g_icall_trace[idx]);
     }
-    fflush(stderr);
 }
 
 /* An indirect call whose target is not code: a null or wild function pointer.
@@ -224,7 +223,7 @@ void recomp_icall_not_code_log(uint32_t va)
         int k; for (k = 0; k < nsites; k++) if (sites[k] == ra) break;
         if (k == nsites && nsites < 64) {
             sites[nsites++] = ra;
-            fprintf(stderr, "[ICALL] not-code target 0x%08X called from site 0x%08X\n", va, ra);
+            recomp_log("[ICALL] not-code target 0x%08X called from site 0x%08X\n", va, ra);
         }
     }
     /* Report at 1, 10, 100, 1000 ... rather than once. A single line says a
@@ -238,7 +237,7 @@ void recomp_icall_not_code_log(uint32_t va)
         if (n != 1)
             return;
     }
-    fprintf(stderr, "[ICALL] target 0x%08X is not code -- skipped %llu time(s) "
+    recomp_log("[ICALL] target 0x%08X is not code -- skipped %llu time(s) "
                     "(null or wild function pointer, at call #%llu)\n",
             va, (unsigned long long)hits[i],
             (unsigned long long)g_icall_count);
@@ -259,33 +258,32 @@ void recomp_icall_not_code_log(uint32_t va)
      */
     if (hits[i] == 1) {
         uint32_t obj = g_ecx, vtbl = g_eax;
-        fprintf(stderr, "  [ICALL] this=0x%08X vtable=0x%08X "
+        recomp_log("  [ICALL] this=0x%08X vtable=0x%08X "
                 "esi=0x%08X edi=0x%08X esp=0x%08X\n",
                 obj, vtbl, g_esi, g_edi, g_esp);
         if (g_xbox_mem_offset && obj >= 0x10000u && obj < (64u << 20)) {
             const uint32_t *o = (const uint32_t *)
                                 ((uintptr_t)g_xbox_mem_offset + obj);
             int k;
-            fprintf(stderr, "  [ICALL] the object it was called on:\n");
+            recomp_log("  [ICALL] the object it was called on:\n");
             for (k = 0; k < 16; k += 4)
-                fprintf(stderr, "    +%02X: %08X %08X %08X %08X\n",
+                recomp_log("    +%02X: %08X %08X %08X %08X\n",
                         k * 4, o[k], o[k+1], o[k+2], o[k+3]);
         }
         if (g_xbox_mem_offset && g_esp) {
             const uint32_t *sp = (const uint32_t *)
                                  ((uintptr_t)g_xbox_mem_offset + g_esp);
             int shown = 0, k;
-            fprintf(stderr, "  [ICALL] guest stack (return addresses):\n");
+            recomp_log("  [ICALL] guest stack (return addresses):\n");
             for (k = 0; k < 256 && shown < 16; k++) {
                 uint32_t v = sp[k];
                 if (v > g_xbox_code_lo && v < g_xbox_code_hi) {
-                    fprintf(stderr, "    [esp+%-4d] 0x%08X\n", k * 4, v);
+                    recomp_log("    [esp+%-4d] 0x%08X\n", k * 4, v);
                     shown++;
                 }
             }
         }
     }
-    fflush(stderr);
 }
 
 /* ── RCPSS and RSQRTSS ───────────────────────────────────────────────────
@@ -300,13 +298,13 @@ void recomp_sse_approx_log(void)
 #if defined(_M_IX86) || defined(_M_X64) || defined(__i386__) || defined(__x86_64__)
     unsigned checked, differ = recomp_sse_approx_host_differs(&checked);
     if (differ)
-        fprintf(stderr, "[SSE] rcpss and rsqrtss: the Xbox's answers, worked out; this "
+        recomp_log("[SSE] rcpss and rsqrtss: the Xbox's answers, worked out; this "
                 "processor's own differ at %u of %u inputs checked\n", differ, checked);
     else
-        fprintf(stderr, "[SSE] rcpss and rsqrtss: the Xbox's answers, worked out; this "
+        recomp_log("[SSE] rcpss and rsqrtss: the Xbox's answers, worked out; this "
                 "processor's own give the same at all %u inputs checked\n", checked);
 #else
-    fprintf(stderr, "[SSE] rcpss and rsqrtss: the Xbox's answers, worked out\n");
+    recomp_log("[SSE] rcpss and rsqrtss: the Xbox's answers, worked out\n");
 #endif
 }
 
@@ -325,11 +323,10 @@ void recomp_unimpl(const char *text, uint32_t va)
 
     if (printed < 50 || stop) {
         printed++;
-        fprintf(stderr,
+        recomp_log(
                 "[UNIMPL] untranslated instruction REACHED: `%s` at 0x%08X"
                 " (a no-op; set RECOMP_UNIMPL_TRAP=1 to stop here)\n",
                 text, va);
-        fflush(stderr);
     }
     if (stop) abort();
 }
@@ -346,14 +343,14 @@ extern void sub_0014A12E_gen(void);
 void sub_00149407(void) { /* RtlCreateHeap */
     uint32_t f=GARG(1), base=GARG(2), res=GARG(3), com=GARG(4);
     sub_00149407_gen();
-    if (heap_trace_on()) fprintf(stderr, "[HEAPX] RtlCreateHeap(flags=%X base=%08X reserve=%X commit=%X) = %08X\n", f, base, res, com, g_eax);
+    if (heap_trace_on()) recomp_log("[HEAPX] RtlCreateHeap(flags=%X base=%08X reserve=%X commit=%X) = %08X\n", f, base, res, com, g_eax);
 }
 void sub_001497DC(void) { /* RtlAllocateHeap(heap, flags, size) */
     uint32_t h=GARG(1), f=GARG(2), sz=GARG(3), ra=GARG(0);
     sub_001497DC_gen();
     if (g_eax == g_last_freed) g_last_freed = 0;
-    if (heap_trace_on()) fprintf(stderr, "[HEAPX]   (alloc from %08X)\n", ra);
-    if (heap_trace_on()) fprintf(stderr, "[HEAPX] alloc(h=%08X f=%X size=%X) = %08X\n", h, f, sz, g_eax);
+    if (heap_trace_on()) recomp_log("[HEAPX]   (alloc from %08X)\n", ra);
+    if (heap_trace_on()) recomp_log("[HEAPX] alloc(h=%08X f=%X size=%X) = %08X\n", h, f, sz, g_eax);
 }
 /* The block freed last, freed again with nothing handed out between, is a
  * double free: said once, with the caller, and the game's own RtlFreeHeap
@@ -361,7 +358,7 @@ void sub_001497DC(void) { /* RtlAllocateHeap(heap, flags, size) */
  * on (src/platform/recomp_check.h). */
 void sub_00149F5E(void) { /* RtlFreeHeap(heap, flags, ptr) */
     uint32_t h=GARG(1), f=GARG(2), p=GARG(3);
-    if (heap_trace_on()) fprintf(stderr, "[HEAPX] free(h=%08X f=%X ptr=%08X) from %08X\n", h, f, p, GARG(0));
+    if (heap_trace_on()) recomp_log("[HEAPX] free(h=%08X f=%X ptr=%08X) from %08X\n", h, f, p, GARG(0));
     RECOMP_CHECK(!p || p != g_last_freed, "the block at %08X freed again, from %08X", p, GARG(0));
     g_last_freed = p;
     sub_00149F5E_gen();
@@ -370,7 +367,7 @@ void sub_0014A12E(void) { /* RtlReAllocateHeap(heap, flags, ptr, size) */
     uint32_t h=GARG(1), f=GARG(2), p=GARG(3), sz=GARG(4);
     sub_0014A12E_gen();
     if (g_eax == g_last_freed) g_last_freed = 0;   /* handed out again */
-    if (heap_trace_on()) fprintf(stderr, "[HEAPX] realloc(h=%08X f=%X ptr=%08X size=%X) = %08X\n", h, f, p, sz, g_eax);
+    if (heap_trace_on()) recomp_log("[HEAPX] realloc(h=%08X f=%X ptr=%08X size=%X) = %08X\n", h, f, p, sz, g_eax);
 }
 
 /* ---- CRT memcpy (sub_0017CEC0) ------------------------------------------
@@ -386,11 +383,10 @@ void sub_0017CEC0(void)
     uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
     if (sw_given(SW_JSRF_MEMCPY_WATCH) && n >= 1024 &&
         ((dst < 0x27E074 && dst + n > 0x1EB760) || dst >= 0x04000000)) {
-        fprintf(stderr, "[MEMCPY] dst=%08X src=%08X n=%u from %08X -- guest stack:\n", dst, src, n, GARG(0));
+        recomp_log("[MEMCPY] dst=%08X src=%08X n=%u from %08X -- guest stack:\n", dst, src, n, GARG(0));
         const uint32_t *sp = (const uint32_t *)(mem + g_esp);
         for (int i = 0; i < 120; i++)
-            if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) fprintf(stderr, "    [esp+%03X] %08X\n", i*4, sp[i]);
-        fflush(stderr);
+            if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]);
     }
     if (n) memmove(mem + dst, mem + src, n);
     g_eax = dst;
@@ -428,10 +424,9 @@ extern void sub_00012770_gen(void);
 void sub_00012770(void)
 {
     const uint32_t *sp = (const uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp);
-    fprintf(stderr, "[FATALX] sub_00012770 reached, ecx=%08X -- guest stack code refs:\n", g_ecx);
+    recomp_log("[FATALX] sub_00012770 reached, ecx=%08X -- guest stack code refs:\n", g_ecx);
     for (int i = 0; i < 400; i++)
-        if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) fprintf(stderr, "    [esp+%03X] %08X\n", i*4, sp[i]);
-    fflush(stderr);
+        if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]);
     sub_00012770_gen();
 }
 
@@ -440,10 +435,9 @@ extern void sub_00143240_gen(void);
 void sub_00143240(void)
 {
     const char *fmt = (const char *)((uint8_t *)g_xbox_mem_offset + GARG(1));
-    fprintf(stderr, "[ADXERR] fmt=\"%s\"\n", fmt);
+    recomp_log("[ADXERR] fmt=\"%s\"\n", fmt);
     sub_00143240_gen();
-    fprintf(stderr, "[ADXERR] msg=\"%s\"\n", (const char *)((uint8_t *)g_xbox_mem_offset + 0x26a280));
-    fflush(stderr);
+    recomp_log("[ADXERR] msg=\"%s\"\n", (const char *)((uint8_t *)g_xbox_mem_offset + 0x26a280));
 }
 
 /* ---- sub_0006F730: raise the "disc error" screen; eax = ADXT error code */
@@ -451,10 +445,9 @@ void sub_00143240(void)
 extern void sub_0006F730_gen(void);
 void sub_0006F730(void)
 {
-    fprintf(stderr, "[ADXTRAP] sub_0006F730: ADXT error code %d (eax=%08X), raised from %08X (255AD: save writer, 664C3: sub_000257B0 state, 116EA8: ADX handle status)\n",
+    recomp_log("[ADXTRAP] sub_0006F730: ADXT error code %d (eax=%08X), raised from %08X (255AD: save writer, 664C3: sub_000257B0 state, 116EA8: ADX handle status)\n",
             (int)(int16_t)g_eax, g_eax, MEM32(g_esp));
     if (adx_err_on()) adx_err_raised(jsrf_now(), (int)(int16_t)g_eax);
-    fflush(stderr);
     sub_0006F730_gen();
 }
 
@@ -465,11 +458,11 @@ void sub_001403B0(void)
     uint32_t h = GARG(1), nsct = GARG(2), buf = GARG(3);
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     if (h)
-        fprintf(stderr, "[CVFS] ReqRd h=%08X state=%u nsct=%d buf=%08X sctsz=%u total=%u pos=%u\n",
+        recomp_log("[CVFS] ReqRd h=%08X state=%u nsct=%d buf=%08X sctsz=%u total=%u pos=%u\n",
                 h, m[h + 1], (int)nsct, buf, *(uint32_t *)(m + h + 0xc),
                 *(uint32_t *)(m + h + 0x14), *(uint32_t *)(m + h + 0x18));
     sub_001403B0_gen();
-    if (h) fprintf(stderr, "[CVFS]   -> %d (state now %u)\n", (int)g_eax, m[h + 1]);
+    if (h) recomp_log("[CVFS]   -> %d (state now %u)\n", (int)g_eax, m[h + 1]);
 }
 /* ---- the cvFs read pipeline, for the stalled tutorial music.
  * sub_001407E0(h): issues ReadFileEx for the pending request (+0x140 offset,
@@ -482,7 +475,7 @@ static void cvfs_line(const char *what, uint32_t h, int extra)
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     if (!h || h + 0x150 >= (64u << 20) || lines >= 3000) return;
     lines++;
-    fprintf(stderr, "[CVFS2] t=%.2f tid %lu %s h=%08X state=%u pend148=%u inflight14c=%u off=%u bytes=%u pos=%u total=%u %d\n",
+    recomp_log("[CVFS2] t=%.2f tid %lu %s h=%08X state=%u pend148=%u inflight14c=%u off=%u bytes=%u pos=%u total=%u %d\n",
             jsrf_now(), (unsigned long)GetCurrentThreadId(), what, h, m[h + 1],
             *(uint32_t *)(m + h + 0x148), *(uint32_t *)(m + h + 0x14c),
             *(uint32_t *)(m + h + 0x140), *(uint32_t *)(m + h + 0x144),
@@ -525,7 +518,7 @@ extern void sub_001402F0_gen(void);
 void sub_001402F0(void)
 {
     uint32_t h = GARG(1), pos = GARG(2);
-    fprintf(stderr, "[CVFS] Seek h=%08X pos=%d\n", h, (int)pos);
+    recomp_log("[CVFS] Seek h=%08X pos=%d\n", h, (int)pos);
     sub_001402F0_gen();
 }
 
@@ -561,13 +554,13 @@ void sub_0013D300(void)
                 changed = memcmp(seen[slot].sig, sig, sizeof sig) != 0;
                 if (changed || now - seen[slot].t >= 5.0) {
                     lines++;
-                    fprintf(stderr, "[ADXT] t=%.1f h=%08X state=%d thresh[0x38]=%d err[0x60]=%d cnt68=%d cnt6a=%d mode6d=%d stm=%08X%s\n",
+                    recomp_log("[ADXT] t=%.1f h=%08X state=%d thresh[0x38]=%d err[0x60]=%d cnt68=%d cnt6a=%d mode6d=%d stm=%08X%s\n",
                             now, h, (int8_t)m[h + 1], *(int32_t *)(m + h + 0x38), *(int16_t *)(m + h + 0x60),
                             *(int16_t *)(m + h + 0x68), *(int16_t *)(m + h + 0x6a), m[h + 0x6d], sig[5],
                             changed ? "  <- changed" : "");
                     if (sig[5] && sig[5] != seen[slot].stm && sig[5] + 0x40 < (64u << 20)) {
                         const uint32_t *w = (const uint32_t *)(m + sig[5]);
-                        fprintf(stderr, "[ADXT]   stm %08X: %08X %08X %08X %08X %08X %08X %08X %08X  %08X %08X %08X %08X %08X %08X %08X %08X\n",
+                        recomp_log("[ADXT]   stm %08X: %08X %08X %08X %08X %08X %08X %08X %08X  %08X %08X %08X %08X %08X %08X %08X %08X\n",
                                 sig[5], w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7],
                                 w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15]);
                         seen[slot].stm = sig[5];
@@ -597,9 +590,9 @@ void sub_0013D300(void)
           runs++;
           if (!last_ms) last_ms = now;
           if (now - last_ms >= 1000) {
-              fprintf(stderr, "[ADXSERV] watchdog ran %d times/s on tid %lu\n",
+              recomp_log("[ADXSERV] watchdog ran %d times/s on tid %lu\n",
                       runs, (unsigned long)GetCurrentThreadId());
-              fflush(stderr); runs = 0; last_ms = now;
+              runs = 0; last_ms = now;
           }
       } }
     /* JSRF_ADX_STALL=1: while an ADXT handle sits in state 1 (preparing)
@@ -616,11 +609,11 @@ void sub_0013D300(void)
               const uint32_t *hw = (const uint32_t *)(mm + h);
               int i;
               dumps++;
-              fprintf(stderr, "[ADXSTALL] t=%.1f h=%08X cnt6a=%d\n[ADXSTALL]  adxt:", jsrf_now(), h, c6a);
-              for (i = 0; i < 32; i++) fprintf(stderr, " %08X", hw[i]);
-              fprintf(stderr, "\n[ADXSTALL]  sj %08X:", stm);
-              for (i = 0; i < 16; i++) fprintf(stderr, " %08X", w[i]);
-              fprintf(stderr, "\n");
+              recomp_log("[ADXSTALL] t=%.1f h=%08X cnt6a=%d\n[ADXSTALL]  adxt:", jsrf_now(), h, c6a);
+              for (i = 0; i < 32; i++) recomp_log(" %08X", hw[i]);
+              recomp_log("\n[ADXSTALL]  sj %08X:", stm);
+              for (i = 0; i < 16; i++) recomp_log(" %08X", w[i]);
+              recomp_log("\n");
               /* +8 is the ADXSTM (the stream), +4 the decoder, +0xC the
                * sound output (CRI ADX_TALK layout); dump each object. */
               { int f; static const int offs[3] = { 8, 4, 0xC };
@@ -628,18 +621,17 @@ void sub_0013D300(void)
                     uint32_t o = hw[offs[f] / 4];
                     if (o && o + 0x80 < (64u << 20)) {
                         const uint32_t *ow = (const uint32_t *)(mm + o);
-                        fprintf(stderr, "[ADXSTALL]  +%02X -> %08X:", offs[f], o);
-                        for (i = 0; i < 32; i++) fprintf(stderr, " %08X", ow[i]);
-                        fprintf(stderr, "\n");
+                        recomp_log("[ADXSTALL]  +%02X -> %08X:", offs[f], o);
+                        for (i = 0; i < 32; i++) recomp_log(" %08X", ow[i]);
+                        recomp_log("\n");
                     }
                 } }
               { uint32_t fs = 0x00273780u; const uint8_t *f = mm + fs;
-                fprintf(stderr, "[ADXSTALL]  cvfs %08X: inuse %u state %u off %u bytes %u pend %u inflight %u\n",
+                recomp_log("[ADXSTALL]  cvfs %08X: inuse %u state %u off %u bytes %u pend %u inflight %u\n",
                         fs, f[0], f[1], *(const uint32_t *)(f + 0x140), *(const uint32_t *)(f + 0x144),
                         *(const uint32_t *)(f + 0x148), *(const uint32_t *)(f + 0x14c)); }
               /* CRI's Xbox file layer formats its last error here (wxCi*). */
-              fprintf(stderr, "[ADXSTALL]  wxci last error: '%.160s'\n", (const char *)(mm + 0x00273640u));
-              fflush(stderr);
+              recomp_log("[ADXSTALL]  wxci last error: '%.160s'\n", (const char *)(mm + 0x00273640u));
           }
       } }
     sub_0013D300_gen();
@@ -721,11 +713,10 @@ static void jsrf_check_tree(uint32_t node, int depth, uint32_t holder, const cha
     int guard = 0;
     while (node) {
         if (!jsrf_node_ok(node)) {
-            fprintf(stderr, "[TREE] bad node %08X held at %08X (%s) depth %d -- guest stack:\n", node, holder, field, depth);
+            recomp_log("[TREE] bad node %08X held at %08X (%s) depth %d -- guest stack:\n", node, holder, field, depth);
             { const uint32_t *sp = (const uint32_t *)(m + g_esp);
               for (int i = 0; i < 200; i++)
-                  if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) fprintf(stderr, "    [esp+%03X] %08X\n", i*4, sp[i]); }
-            fflush(stderr);
+                  if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]); }
             abort();
         }
         if (depth < 64 && *(uint32_t *)(m + node + 0x28))
@@ -749,7 +740,7 @@ static void jsrf_dump_tree(uint32_t node, int depth)
         const uint32_t *w = (const uint32_t *)(m + node);
         uint32_t vt = w[0], upd = 0, drw = 0;
         if (jsrf_node_ok(vt)) { upd = *(uint32_t *)(m + vt + 4); drw = *(uint32_t *)(m + vt + 0xC); }
-        fprintf(stderr, "[TASK] %*s%08X vt %08X upd %08X drw %08X f4 %08X f8 %08X fC %08X f10 %08X f14 %08X f18 %08X f1C %08X f20 %08X f24 %08X\n",
+        recomp_log("[TASK] %*s%08X vt %08X upd %08X drw %08X f4 %08X f8 %08X fC %08X f10 %08X f14 %08X f18 %08X f1C %08X f20 %08X f24 %08X\n",
                 depth * 2, "", node, vt, upd, drw, w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9]);
         if (depth < 32 && w[0x28 / 4]) jsrf_dump_tree(w[0x28 / 4], depth + 1);
         node = w[0x30 / 4];
@@ -773,9 +764,8 @@ void sub_00011070(void)
     if (check && g_ecx) jsrf_check_tree(g_ecx, 0, 0, "root");
     if (depth == 0 && idump < ndump && g_ecx && pad_now() >= dump_t[idump]) {
         idump++;
-        fprintf(stderr, "[TASK] ---- t=%.1f root %08X ----\n", pad_now(), g_ecx);
+        recomp_log("[TASK] ---- t=%.1f root %08X ----\n", pad_now(), g_ecx);
         jsrf_dump_tree(g_ecx, 0);
-        fflush(stderr);
     }
     depth++;
     sub_00011070_gen();
@@ -790,12 +780,11 @@ void sub_000128C0(void)
     sub_000128C0_gen();
     if (g_eax && !jsrf_node_ok(g_eax) && sw_given(SW_JSRF_TREE_CHECK)) {
         uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-        fprintf(stderr, "[OBJTAB] slot %d at %08X holds garbage %08X (gm=%08X) -- guest stack:\n",
+        recomp_log("[OBJTAB] slot %d at %08X holds garbage %08X (gm=%08X) -- guest stack:\n",
                 (int)idx, gm + 0x98 + idx * 4, g_eax, gm);
         const uint32_t *sp = (const uint32_t *)(m + g_esp);
         for (int i = 0; i < 200; i++)
-            if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) fprintf(stderr, "    [esp+%03X] %08X\n", i*4, sp[i]);
-        fflush(stderr);
+            if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]);
         abort();
     }
 }
@@ -833,13 +822,12 @@ static void cri_census(uint32_t va)
     if (i == ntab && ntab < 768) { tab[i].va = va; tab[i].ra = ra; tab[i].n = 1; tab[i].shown = 0; ntab++; }
     if (pad_now() >= next) {
         next = pad_now() + 10.0;
-        fprintf(stderr, "[CRI] t=%.1f calls since the last report:\n", pad_now());
+        recomp_log("[CRI] t=%.1f calls since the last report:\n", pad_now());
         for (i = 0; i < ntab; i++)
             if (tab[i].n != tab[i].shown) {
-                fprintf(stderr, "[CRI]   sub_%08X <- %08X x%u\n", tab[i].va, tab[i].ra, tab[i].n - tab[i].shown);
+                recomp_log("[CRI]   sub_%08X <- %08X x%u\n", tab[i].va, tab[i].ra, tab[i].n - tab[i].shown);
                 tab[i].shown = tab[i].n;
             }
-        fflush(stderr);
     }
 }
 
@@ -908,10 +896,9 @@ static void jsrf_robo_log(uint32_t va)
     now = pad_now();
     if (va == 0x000C0B30u) {
         uint32_t desc = GARG(2);
-        fprintf(stderr, "[ROBO] t=%.1f enemy created: type %d (args %08X %08X)\n", now,
+        recomp_log("[ROBO] t=%.1f enemy created: type %d (args %08X %08X)\n", now,
                 desc >= 0x10000u && desc < (64u << 20) ? (int)*(const uint32_t *)(m + desc) : -1,
                 GARG(1), desc);
-        fflush(stderr);
         return;
     }
     obj = g_ecx;
@@ -942,24 +929,24 @@ static void jsrf_robo_log(uint32_t va)
                 else
                     for (k = 1; k < (int)n; k++)
                         if (rp == -2 ? P[k * 6 + 1] > P[lo * 6 + 1] : P[k * 6 + 1] < P[lo * 6 + 1]) lo = (uint32_t)k;
-                fprintf(stderr, "[ROBO] t=%.1f ride: player (%.1f %.1f %.1f) -> 40 above point %u of rail %d"
+                recomp_log("[ROBO] t=%.1f ride: player (%.1f %.1f %.1f) -> 40 above point %u of rail %d"
                         " (%.1f %.1f %.1f) of the type-%d robot\n", now, pl[0], pl[1], pl[2], lo, rr,
                         P[lo * 6], P[lo * 6 + 1], P[lo * 6 + 2], t27 ? 27 : 12);
                 pl[0] = P[lo * 6]; pl[1] = P[lo * 6 + 1] + 40.0f; pl[2] = P[lo * 6 + 2];
                 ride_until = now + 5.0; ride_next = now;
             }
         } else
-            fprintf(stderr, "[ROBO] t=%.1f ride: the robot has no rail %d\n", now, rr);
+            recomp_log("[ROBO] t=%.1f ride: the robot has no rail %d\n", now, rr);
     }
     if (now < ride_until && now >= ride_next) {
-        fprintf(stderr, "[ROBO] t=%.2f riding? player at (%.1f %.1f %.1f)\n", now,
+        recomp_log("[ROBO] t=%.2f riding? player at (%.1f %.1f %.1f)\n", now,
                 s_player_pos[0], s_player_pos[1], s_player_pos[2]);
         ride_next = now + 0.2;
     }
     fine = t27 && (st == 2 || st == 3) && r[i].calls % 6 == 0;
     if (st == r[i].state && now < r[i].next && !fine) return;
     if (t27)
-        fprintf(stderr, "[ROBO] t=%.2f type27 %08X state %u%s count %u idx %u shot %u flags %08X"
+        recomp_log("[ROBO] t=%.2f type27 %08X state %u%s count %u idx %u shot %u flags %08X"
                 " motion %08X@%.2f %08X@%.2f at (%.1f %.1f %.1f) ground %.1f dist %.1f player (%.1f %.1f %.1f)\n",
                 now, obj, st, st != r[i].state ? " (new)" : "", w[0x12C / 4], w[0x134 / 4],
                 w[0x138 / 4], w[0x90 / 4], w[0x148 / 4], f[0x154 / 4], w[0x14C / 4], f[0x158 / 4],
@@ -968,7 +955,7 @@ static void jsrf_robo_log(uint32_t va)
     else {
         uint32_t ent = w[4 / 4];
         const float *ef = ent >= 0x10000u && ent < (64u << 20) ? (const float *)(m + ent + 0x44) : 0;
-        fprintf(stderr, "[ROBO] t=%.1f type12 %08X state %u%s +10 %08X +144 %08X at (%.1f %.1f %.1f) ground %.1f"
+        recomp_log("[ROBO] t=%.1f type12 %08X state %u%s +10 %08X +144 %08X at (%.1f %.1f %.1f) ground %.1f"
                 " entity %08X at (%.1f %.1f %.1f) flags %08X player (%.1f %.1f %.1f)\n", now, obj, st,
                 st != r[i].state ? " (new)" : "", w[0x10 / 4], w[0x144 / 4], f[0x14 / 4], f[0x18 / 4],
                 f[0x1C / 4], f[0x2C / 4], ent, ef ? ef[0] : 0.0f, ef ? ef[1] : 0.0f, ef ? ef[2] : 0.0f,
@@ -977,19 +964,18 @@ static void jsrf_robo_log(uint32_t va)
     if (now >= r[i].next) {
         for (k = 0; k < nrails; k++) {
             uint32_t h = cw[1 + k], rl = robo_rail(m, h);
-            if (!rl) { fprintf(stderr, "[ROBO]   rail %d: handle %08X, none\n", k, h); continue; }
+            if (!rl) { recomp_log("[ROBO]   rail %d: handle %08X, none\n", k, h); continue; }
             {
                 const float *R = (const float *)(m + rl);
-                fprintf(stderr, "[ROBO]   rail %d: handle %08X, %u points, (%.1f %.1f %.1f) .. (%.1f %.1f %.1f)\n",
+                recomp_log("[ROBO]   rail %d: handle %08X, %u points, (%.1f %.1f %.1f) .. (%.1f %.1f %.1f)\n",
                         k, h, *(const uint32_t *)(m + rl + 0x28), R[0x10 / 4], R[0x14 / 4], R[0x18 / 4],
                         R[0x1C / 4], R[0x20 / 4], R[0x24 / 4]);
             }
         }
-        fprintf(stderr, "[ROBO]   graffiti: handles %08X %08X %08X %08X progress %.2f %.2f %.2f %.2f\n",
+        recomp_log("[ROBO]   graffiti: handles %08X %08X %08X %08X progress %.2f %.2f %.2f %.2f\n",
                 cw[0x3C / 4], cw[0x40 / 4], cw[0x44 / 4], cw[0x48 / 4], cf[0x4C / 4], cf[0x50 / 4],
                 cf[0x54 / 4], cf[0x58 / 4]);
     }
-    fflush(stderr);
     if (st != r[i].state || now >= r[i].next) r[i].next = now + period;
     r[i].state = st;
 }
@@ -1008,12 +994,12 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
             for (uint32_t i = 0; i < n; i++) {
                 uint32_t p = *(uint32_t *)(m + mgr + 0x3f1c + i * 4);
                 if (p && !jsrf_node_ok(p)) {
-                    fprintf(stderr, "[SNDWATCH] entry %u = %08X (n=%u) seen entering %s; previous entry was %s (0x%08X)\n",
+                    recomp_log("[SNDWATCH] entry %u = %08X (n=%u) seen entering %s; previous entry was %s (0x%08X)\n",
                             i, p, n, name, last_name ? last_name : "?", last_va);
                     { const uint32_t *sp = (const uint32_t *)(m + g_esp);
                       for (int k = 0; k < 120; k++)
-                          if (sp[k] > 0x11000 && sp[k] < 0x1C3F60) fprintf(stderr, "    [esp+%03X] %08X\n", k*4, sp[k]); }
-                    fflush(stderr); abort();
+                          if (sp[k] > 0x11000 && sp[k] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", k*4, sp[k]); }
+                    abort();
                 }
             }
         }
@@ -1029,12 +1015,11 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
         if (limit && !done && g_esp < limit && xbox_current_thread_stack_top() == 0) {
             uint8_t *m = (uint8_t *)g_xbox_mem_offset;
             done = 1;
-            fprintf(stderr, "[DEEP] esp=%08X entering %s -- guest stack code refs (sparse):\n", g_esp, name);
+            recomp_log("[DEEP] esp=%08X entering %s -- guest stack code refs (sparse):\n", g_esp, name);
             const uint32_t *sp = (const uint32_t *)(m + g_esp);
             int shown = 0;
             for (uint32_t i = 0; i < (0x00F80000 - g_esp) / 4 && shown < 400; i++)
-                if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) { fprintf(stderr, "    [esp+%06X] %08X\n", i*4, sp[i]); shown++; }
-            fflush(stderr);
+                if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) { recomp_log("    [esp+%06X] %08X\n", i*4, sp[i]); shown++; }
         }
     }
     /* JSRF_BONE_CHECK: the node hierarchy sub_00048190 is about to measure.
@@ -1052,7 +1037,7 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
             uint32_t root = GARG(3), stack[512]; int sp = 0; long n = 0; int bad = 0;
             uint32_t node = root;
             if (shown < 8) {
-                fprintf(stderr, "[BONE] sub_00048190 this=%08X a1=%08X a2=%08X a3=%08X from=%08X\n"
+                recomp_log("[BONE] sub_00048190 this=%08X a1=%08X a2=%08X a3=%08X from=%08X\n"
                         "       D3D globals: 251d64=%08X 251d68=%08X 251d6c=%08X 251d70=%08X 251d74=%08X 251d78=%08X\n",
                         g_ecx, GARG(1), GARG(2), GARG(3), GARG(0),
                         *(uint32_t *)(m + 0x251d64), *(uint32_t *)(m + 0x251d68),
@@ -1060,7 +1045,7 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
                         *(uint32_t *)(m + 0x251d74), *(uint32_t *)(m + 0x251d78));
                 { uint32_t dev = *(uint32_t *)(m + 0x251d6c);
                   uint32_t vt = dev ? *(uint32_t *)(m + dev) : 0;
-                  fprintf(stderr, "       device %08X vtable=%08X  [0x00]=%08X [0xf4]=%08X [0x148]=%08X\n",
+                  recomp_log("       device %08X vtable=%08X  [0x00]=%08X [0xf4]=%08X [0x148]=%08X\n",
                           dev, vt,
                           vt ? *(uint32_t *)(m + vt) : 0,
                           vt ? *(uint32_t *)(m + vt + 0xf4) : 0,
@@ -1075,16 +1060,15 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
                 node = *(uint32_t *)(m + node + 0x64);
             }
             if (bad) {
-                fprintf(stderr, "[BONE] tree at %08X is corrupt after %ld nodes"
+                recomp_log("[BONE] tree at %08X is corrupt after %ld nodes"
                         " (stopped at %08X, depth %d)\n", root, n, node, sp);
                 for (uint32_t p = root; p && p < root + 0x300; p += 0x80) {
-                    fprintf(stderr, "  node %08X:", p);
+                    recomp_log("  node %08X:", p);
                     for (int k = 0; k < 8; k++)
-                        fprintf(stderr, " %08X", *(uint32_t *)(m + p + 0x60 - 0x20 + k * 4));
-                    fprintf(stderr, "  (that is +40..+5C, then +60 child=%08X sib=%08X)\n",
+                        recomp_log(" %08X", *(uint32_t *)(m + p + 0x60 - 0x20 + k * 4));
+                    recomp_log("  (that is +40..+5C, then +60 child=%08X sib=%08X)\n",
                             *(uint32_t *)(m + p + 0x60), *(uint32_t *)(m + p + 0x64));
                 }
-                fflush(stderr);
             }
         }
     }
@@ -1104,19 +1088,18 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
               if (va == 0x00080BD0) {
                   uint32_t r = ring[(rn - 1) & 63].ret;
                   if (last_e && last_e - g_esp == 64 && nn++ < 6)
-                      fprintf(stderr, "[SH64] sub_00080BD0 esp=%08X ret=%08X (prev esp=%08X ret=%08X) prev-entry=%s ecx=%08X\n", g_esp, r, last_e, last_r, ring[(rn - 2) & 63].name, g_ecx);
+                      recomp_log("[SH64] sub_00080BD0 esp=%08X ret=%08X (prev esp=%08X ret=%08X) prev-entry=%s ecx=%08X\n", g_esp, r, last_e, last_r, ring[(rn - 2) & 63].name, g_ecx);
                   last_e = g_esp; last_r = r;
               } }
             while (top > 0 && sh[top - 1].esp <= g_esp) top--;
             if (top < 8192) { sh[top].name = name; sh[top].va = va; sh[top].esp = g_esp; top++; }
             if (g_esp < limit) {
                 done = 1;
-                fprintf(stderr, "[SHADOW] esp=%08X depth=%d entering %s\n", g_esp, top, name);
-                for (unsigned i = 0; i < 64 && i < rn; i++) { unsigned k = (rn - 64 + i) & 63; fprintf(stderr, "    ring %s esp=%08X ret=%08X\n", ring[k].name, ring[k].esp, ring[k].ret); }
+                recomp_log("[SHADOW] esp=%08X depth=%d entering %s\n", g_esp, top, name);
+                for (unsigned i = 0; i < 64 && i < rn; i++) { unsigned k = (rn - 64 + i) & 63; recomp_log("    ring %s esp=%08X ret=%08X\n", ring[k].name, ring[k].esp, ring[k].ret); }
                 for (int i = top - 1; i >= 0 && i >= top - 400; i--)
-                    fprintf(stderr, "    #%-4d %s (0x%08X) esp=%08X frame=%u\n", top - 1 - i, sh[i].name, sh[i].va, sh[i].esp,
+                    recomp_log("    #%-4d %s (0x%08X) esp=%08X frame=%u\n", top - 1 - i, sh[i].name, sh[i].va, sh[i].esp,
                             i > 0 ? sh[i - 1].esp - sh[i].esp : 0);
-                fflush(stderr);
             }
         }
     }
@@ -1128,7 +1111,7 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
         const char *e = sw_text(SW_JSRF_ESP_WATCH);
         const uint32_t wva = e ? (uint32_t)strtoul(e, 0, 0) : 0;
         if (wva && va == wva && xbox_current_thread_stack_top() == 0) {
-            if (g_esp != last_esp && n++ < 400) { fprintf(stderr, "[ESPW] %s esp=%08X (%+d)\n", name, g_esp, (int)(g_esp - last_esp)); fflush(stderr); }
+            if (g_esp != last_esp && n++ < 400) { recomp_log("[ESPW] %s esp=%08X (%+d)\n", name, g_esp, (int)(g_esp - last_esp)); }
             last_esp = g_esp;
         }
     }
@@ -1141,11 +1124,10 @@ static void jsrf_adx_dec_report(const char *who)
     uint32_t h = GARG(1);
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     if (!h || n++ >= 12) return;
-    fprintf(stderr, "[ADXDEC] %s h=%08X state=%u outbuf[0x64]=%08X [0x68]=%d [0x6c]=%d [0x54]=%d [0x50]=%08X [0x88]=%08X [0x8c]=%08X\n",
+    recomp_log("[ADXDEC] %s h=%08X state=%u outbuf[0x64]=%08X [0x68]=%d [0x6c]=%d [0x54]=%d [0x50]=%08X [0x88]=%08X [0x8c]=%08X\n",
             who, h, *(uint32_t *)(m + h + 4), *(uint32_t *)(m + h + 0x64), *(int32_t *)(m + h + 0x68),
             *(int32_t *)(m + h + 0x6c), *(int32_t *)(m + h + 0x54), *(uint32_t *)(m + h + 0x50),
             *(uint32_t *)(m + h + 0x88), *(uint32_t *)(m + h + 0x8c));
-    fflush(stderr);
 }
 extern void sub_00143EB0_gen(void);
 void sub_00143EB0(void) { jsrf_adx_dec_report("stereo"); sub_00143EB0_gen(); }
@@ -1168,7 +1150,7 @@ void sub_00144F60(void)
     int in_data = (a3 >= JSRF_DATA_START && a3 < JSRF_DATA_END) ||
                   (a5 >= JSRF_DATA_START && a5 < JSRF_DATA_END);
     if (n++ < 6)
-        fprintf(stderr, "[ADXCORE] src=%08X a2=%08X outL=%08X a4=%08X outR=%08X a6=%08X a7=%08X a8=%08X esp=%08X\n",
+        recomp_log("[ADXCORE] src=%08X a2=%08X outL=%08X a4=%08X outR=%08X a6=%08X a7=%08X a8=%08X esp=%08X\n",
                 GARG(1), GARG(2), a3, GARG(4), a5, GARG(6), GARG(7), GARG(8), g_esp);
     RECOMP_CHECK(!in_data, "an output in .data, outL=%08X outR=%08X, from %08X", a3, a5, GARG(0));
     /*
@@ -1214,11 +1196,10 @@ void sub_00144F60(void)
           calls++; blocks += cnt; samples += (long long)(cnt / 2u) * 32;
           if (!last_ms) last_ms = now;
           if (now - last_ms >= 1000) {
-              fprintf(stderr, "[ADXRATE] %d decode calls/s, %lld blocks "
+              recomp_log("[ADXRATE] %d decode calls/s, %lld blocks "
                       "(%.1f per call) = %lld samples/s (44100 wanted)\n",
                       calls, blocks, calls ? (double)blocks / calls : 0.0,
                       samples);
-              fflush(stderr);
               calls = 0; blocks = 0; samples = 0; last_ms = now;
           }
       } }
@@ -1240,10 +1221,9 @@ void sub_00144F60(void)
           snprintf(nm, sizeof nm, "%s_%d_outR.bin", pfx, n);
           f = fopen(nm, "wb");
           if (f) { fwrite(m + outR, 2, out_samples, f); fclose(f); }
-          fprintf(stderr, "[ADXDUMP] call %d: %u blocks from %08X -> %u samples "
+          recomp_log("[ADXDUMP] call %d: %u blocks from %08X -> %u samples "
                   "at %08X/%08X (coefs %d %d)\n", n, cnt, src, out_samples,
                   outL, outR, (int)(int16_t)GARG(7), (int)(int16_t)GARG(8));
-          fflush(stderr);
           n++;
           return;
       } }
@@ -1261,7 +1241,7 @@ void xbox_file_open_hook(const char *path)
      * frame count: a cutscene timed in frames drifts from its voice track
      * whenever the game runs below 60 fps, and this is how that shows. */
     if (strstr(path, "Z_ADX") && strstr(path, ".adx"))
-        fprintf(stderr, "[ADXOPEN] t=%.2f frame %u %s\n", pad_now(), s_game_frames, path);
+        recomp_log("[ADXOPEN] t=%.2f frame %u %s\n", pad_now(), s_game_frames, path);
 }
 
 /* ---- sub_0017CAB0: _chkstk -- report absurd frame sizes */
@@ -1271,11 +1251,10 @@ void sub_0017CAB0(void)
     static int n;
     if (g_eax > 0x10000 && n++ < 10) {
         uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-        fprintf(stderr, "[CHKSTK] size=0x%X esp=%08X ret=%08X\n", g_eax, g_esp, *(uint32_t *)(m + g_esp));
+        recomp_log("[CHKSTK] size=0x%X esp=%08X ret=%08X\n", g_eax, g_esp, *(uint32_t *)(m + g_esp));
         const uint32_t *sp = (const uint32_t *)(m + g_esp);
         for (int i = 0; i < 60; i++)
-            if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) fprintf(stderr, "    [esp+%03X] %08X\n", i*4, sp[i]);
-        fflush(stderr);
+            if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]);
     }
     sub_0017CAB0_gen();
 }
@@ -1367,7 +1346,7 @@ static void pad_script_load(void)
         else if (!strcmp(name, "RT")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_RTRIGGER] = 255;
         s_pad_script_n++;
     }
-    fprintf(stderr, "[PAD] script: %d scheduled presses\n", s_pad_script_n);
+    recomp_log("[PAD] script: %d scheduled presses\n", s_pad_script_n);
 }
 /* ---- autopilot for headless runs: JSRF_AUTOPILOT="t:x,z;t:x,z;...".
  * Waypoints are taken in order. Once a waypoint's time t has come (same
@@ -1406,7 +1385,7 @@ static void auto_load(void)
         }
         s_auto_n++;
     }
-    fprintf(stderr, "[AUTO] %d waypoints\n", s_auto_n);
+    recomp_log("[AUTO] %d waypoints\n", s_auto_n);
 }
 /* JSRF_TELEPORT="t:x,y,z" -- once, at time t, put the player at (x, y, z).
  * Test-only shortcut to a spot the autopilot cannot path to. */
@@ -1419,7 +1398,7 @@ static void teleport_step(float *chw)
     }
     if (state != 1 || pad_now() < t) return;
     state = 2;
-    fprintf(stderr, "[TELEPORT] t=%.1f (%.1f %.1f %.1f) -> (%.1f %.1f %.1f)\n", pad_now(),
+    recomp_log("[TELEPORT] t=%.1f (%.1f %.1f %.1f) -> (%.1f %.1f %.1f)\n", pad_now(),
             chw[0xCA4 / 4], chw[0xCA8 / 4], chw[0xCAC / 4], x, y, z);
     chw[0xCA4 / 4] = x; chw[0xCA8 / 4] = y; chw[0xCAC / 4] = z;
 }
@@ -1448,13 +1427,13 @@ static void test_hooks_step(uint8_t *ch)
     }
     if (cans_state == 1 && pad_now() >= cans_t) {
         cans_state = 2;
-        fprintf(stderr, "[CANS] t=%.1f cans %d -> %d\n", pad_now(), (int)cw[0xFA0 / 4], cans_n);
+        recomp_log("[CANS] t=%.1f cans %d -> %d\n", pad_now(), (int)cw[0xFA0 / 4], cans_n);
         cw[0xFA0 / 4] = (uint32_t)cans_n;
     }
     timer = cw[0xE60 / 4];
     if (timer != last_timer && (timer == 0 || last_timer == 0)) {
         if (timer) boosts++;
-        fprintf(stderr, "[BOOST] t=%.2f flip %u boost %s: timer %u cans %d\n",
+        recomp_log("[BOOST] t=%.2f flip %u boost %s: timer %u cans %d\n",
                 pad_now(), nv2a_gl_flips(), timer ? "starts" : "ends", timer,
                 (int)cw[0xFA0 / 4]);
         if (timer && dump_state == 1) {
@@ -1533,16 +1512,16 @@ static void mission_hook(const char *what)
         const uint32_t *sp = (const uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp);
         int k, shown = 0;
         said[nsaid++] = id ^ (what[0] << 24);
-        fprintf(stderr, "[MISSION] t=%.1f %s request mssn%02u%02u (id %08X) mgr %08X from",
+        recomp_log("[MISSION] t=%.1f %s request mssn%02u%02u (id %08X) mgr %08X from",
                 pad_now(), what, id >> 16, id & 0xFFFF, id, g_ecx);
         for (k = 0; k < 64 && shown < 8; k++)
-            if (sp[k] > 0x11000u && sp[k] < 0x138000u) { fprintf(stderr, " %08X", sp[k]); shown++; }
-        fprintf(stderr, "\n");
+            if (sp[k] > 0x11000u && sp[k] < 0x138000u) { recomp_log(" %08X", sp[k]); shown++; }
+        recomp_log("\n");
     }
     if (what[0] == '.' && what[1] == 'b') s_mission_mgr = g_ecx;
     for (i = 0; i < npairs; i++)
         if (id == from[i] && pad_now() >= after) {
-            fprintf(stderr, "[MISSION] t=%.1f %s: redirecting mssn%02u%02u -> mssn%02u%02u\n",
+            recomp_log("[MISSION] t=%.1f %s: redirecting mssn%02u%02u -> mssn%02u%02u\n",
                     pad_now(), what, from[i] >> 16, from[i] & 0xFFFF, to[i] >> 16, to[i] & 0xFFFF);
             *arg = to[i];
             break;
@@ -1561,7 +1540,7 @@ void sub_00046FD0(void)
     if (slot == 8 && rec) {
         static int n;
         if (n++ < 24)
-            fprintf(stderr, "[SAVE] t=%.1f hard disk record %08X: present %u, %u, room %u, save %d, %04X\n",
+            recomp_log("[SAVE] t=%.1f hard disk record %08X: present %u, %u, room %u, save %d, %04X\n",
                     pad_now(), rec, *(uint32_t *)(m + rec), *(uint32_t *)(m + rec + 4),
                     *(uint32_t *)(m + rec + 8), (int)*(uint32_t *)(m + rec + 0xC),
                     *(uint16_t *)(m + rec + 0x10));
@@ -1607,12 +1586,12 @@ static void mission_at_step(void)
     }
     if (state != 1 || pad_now() < t || !s_mission_mgr) return;
     state = 2;
-    fprintf(stderr, "[MISSION] t=%.1f asking mgr %08X for mission %08X\n", pad_now(), s_mission_mgr, id);
+    recomp_log("[MISSION] t=%.1f asking mgr %08X for mission %08X\n", pad_now(), s_mission_mgr, id);
     { uint32_t sv_ecx = g_ecx; uint32_t a[1]; a[0] = id;
       g_ecx = s_mission_mgr;
       { uint32_t r = guest_call_cdecl(sub_00030490, 0x00030490u, 1, a);
         g_ecx = sv_ecx;
-        fprintf(stderr, "[MISSION] request returned %u\n", r); } }
+        recomp_log("[MISSION] request returned %u\n", r); } }
 }
 /* JSRF_OPEN_SAVE="t[:mode]" (test only): open the save menu at t seconds;
  * mode 1 opens it to LOAD, which is how a test gets a player's saved
@@ -1643,7 +1622,7 @@ static void wide_reapply_step(void)
           extern void nv2a_set_widescreen(int on);
           st = 2;
           nv2a_set_widescreen(!nv2a_widescreen());
-          fprintf(stderr, "[WIDE] t=%.1f JSRF_WIDE_AT: widescreen %s\n", pad_now(),
+          recomp_log("[WIDE] t=%.1f JSRF_WIDE_AT: widescreen %s\n", pad_now(),
                   nv2a_widescreen() ? "on" : "off");
       } }
     if (!s_cam_dev || s_wide_applied < 0) return;
@@ -1662,10 +1641,10 @@ static void wide_reapply_step(void)
     sub_00153EC0();
     g_eax = sv_eax; g_ecx = sv_ecx; g_edx = sv_edx;
     if (nv2a_wide_scene())
-        fprintf(stderr, "[WIDE] t=%.1f camera re-set for widescreen (squeeze %.3f)\n",
+        recomp_log("[WIDE] t=%.1f camera re-set for widescreen (squeeze %.3f)\n",
                 pad_now(), (double)nv2a_wide_squeeze());
     else
-        fprintf(stderr, "[WIDE] t=%.1f camera re-set for 4:3\n", pad_now());
+        recomp_log("[WIDE] t=%.1f camera re-set for 4:3\n", pad_now());
 }
 
 /* JSRF_FIND_PROJ=<t> (test only): at time t, scan guest RAM for projection
@@ -1692,13 +1671,13 @@ static void find_proj_step(void)
         if (y > 0.0f && fabsf(y / x - 4.0f / 3.0f) < 2e-3f
             && f[1] == 0 && f[2] == 0 && f[3] == 0 && f[4] == 0 && f[6] == 0 && f[7] == 0
             && f[8] == 0 && f[9] == 0 && f[12] == 0 && f[13] == 0) {
-            fprintf(stderr, "[PROJ] t=%.1f %08X: %.5f %.5f %.5f %.5f | %.5f %.5f %.5f %.5f | %.5f %.5f %.5f %.5f | %.5f %.5f %.5f %.5f\n",
+            recomp_log("[PROJ] t=%.1f %08X: %.5f %.5f %.5f %.5f | %.5f %.5f %.5f %.5f | %.5f %.5f %.5f %.5f | %.5f %.5f %.5f %.5f\n",
                     pad_now(), a, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7],
                     f[8], f[9], f[10], f[11], f[12], f[13], f[14], f[15]);
             n++;
         }
     }
-    fprintf(stderr, "[PROJ] t=%.1f scan done, %u found\n", pad_now(), n);
+    recomp_log("[PROJ] t=%.1f scan done, %u found\n", pad_now(), n);
 }
 
 static void save_menu_open_step(void)
@@ -1712,7 +1691,7 @@ static void save_menu_open_step(void)
     if (state != 1 || pad_now() < t) return;
     state = 2;
     { uint32_t a[2]; a[0] = (uint32_t)mode; a[1] = 0;
-      fprintf(stderr, "[SAVEMENU] t=%.1f opening the save menu (mode %d)\n", pad_now(), mode);
+      recomp_log("[SAVEMENU] t=%.1f opening the save menu (mode %d)\n", pad_now(), mode);
       guest_call_cdecl(sub_000681C0, 0x0007D25Au, 2, a); }
 }
 extern void sub_00067E90_gen(void);
@@ -1737,7 +1716,7 @@ void sub_00067E90(void)
         v[14] = *(uint32_t *)(m + o + 0x334);
         if (memcmp(v, last, sizeof v)) {
             memcpy(last, v, sizeof v); n++;
-            fprintf(stderr, "[SAVEMENU] t=%.1f obj %08X state %u mode %u col %u sel %d/%d/%d hdd-item-on %u "
+            recomp_log("[SAVEMENU] t=%.1f obj %08X state %u mode %u col %u sel %d/%d/%d hdd-item-on %u "
                     "room %u save %d buf %08X new %u | pressed %08X port %u portflag %08X ready %u\n",
                     pad_now(), o, v[0], v[1], v[2], (int)v[3], (int)v[4], (int)v[5], v[6], v[7], (int)v[8],
                     v[9], v[10], v[11], v[12], v[13], v[14]);
@@ -1898,23 +1877,23 @@ static void mscript_list(const char *what, uint32_t base, uint32_t n)
     for (i = 0; i < n; i++) {
         const uint32_t *c = (const uint32_t *)(m + base + i * 0x54u);
         int all = 1;
-        fprintf(stderr, "[MSCRIPT] %s #%u op %3u |", what, i, c[4]);
-        for (k = 5; k < 21; k++) fprintf(stderr, " %X", c[k]);
-        fprintf(stderr, " | if");
+        recomp_log("[MSCRIPT] %s #%u op %3u |", what, i, c[4]);
+        for (k = 5; k < 21; k++) recomp_log(" %X", c[k]);
+        recomp_log(" | if");
         if (c[1] <= 16 && c[0] >= 0x10000u && c[0] < (64u << 20))
             for (k = 0; k < c[1]; k++) {
                 uint32_t cv = *(uint32_t *)(m + c[0] + 4 * k);
                 int r = mscript_cond(cv);
                 if (r != 1) all = 0;
-                fprintf(stderr, " %u:%03X=%u(%s)", cv & 7, (cv >> 3) & 0xFFFF, (cv >> 19) & 1, r == 1 ? "y" : r == 0 ? "n" : "?");
+                recomp_log(" %u:%03X=%u(%s)", cv & 7, (cv >> 3) & 0xFFFF, (cv >> 19) & 1, r == 1 ? "y" : r == 0 ? "n" : "?");
             }
-        fprintf(stderr, " -> %s | set", all ? "TRUE" : "false");
+        recomp_log(" -> %s | set", all ? "TRUE" : "false");
         if (c[3] <= 16 && c[2] >= 0x10000u && c[2] < (64u << 20))
             for (k = 0; k < c[3]; k++) {
                 uint32_t cv = *(uint32_t *)(m + c[2] + 4 * k);
-                fprintf(stderr, " %u:%03X=%u", cv & 7, (cv >> 3) & 0xFFFF, (cv >> 19) & 1);
+                recomp_log(" %u:%03X=%u", cv & 7, (cv >> 3) & 0xFFFF, (cv >> 19) & 1);
             }
-        fprintf(stderr, "\n");
+        recomp_log("\n");
     }
 }
 static void mscript_dump(uint32_t flow, uint32_t state)
@@ -1922,20 +1901,19 @@ static void mscript_dump(uint32_t flow, uint32_t state)
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t ms = *(uint32_t *)(m + flow + 0x1040), b;
     if (ms < 0x10000u || ms + 0x200u >= (64u << 20)) return;
-    fprintf(stderr, "[MSCRIPT] ---- t=%.1f mission %08X state %u: %u setup commands (pc %u), %u triggers ----\n",
+    recomp_log("[MSCRIPT] ---- t=%.1f mission %08X state %u: %u setup commands (pc %u), %u triggers ----\n",
             pad_now(), *(uint32_t *)(m + flow + 0x58), state, *(uint32_t *)(m + ms + 0x178),
             *(uint32_t *)(m + flow + 0x2B0), *(uint32_t *)(m + ms + 0x180));
     for (b = 0; b < 4; b++) {
         static const uint32_t bank_off[4] = { 0x6A14, 0x18, 0x58, 0x98 };
         const uint32_t *w = (const uint32_t *)(m + 0x001EFFB0u + bank_off[b]);
         int k;
-        fprintf(stderr, "[MSCRIPT] flags bank %u:", b);
-        for (k = 0; k < 16; k++) fprintf(stderr, " %08X", w[k]);
-        fprintf(stderr, "\n");
+        recomp_log("[MSCRIPT] flags bank %u:", b);
+        for (k = 0; k < 16; k++) recomp_log(" %08X", w[k]);
+        recomp_log("\n");
     }
     mscript_list("setup", *(uint32_t *)(m + ms + 0x174), *(uint32_t *)(m + ms + 0x178));
     mscript_list("trig", *(uint32_t *)(m + ms + 0x17C), *(uint32_t *)(m + ms + 0x180));
-    fflush(stderr);
 }
 /* What the flow last said about widescreen (-1 nothing yet: the boot logos,
  * widened, see jsrf_wide_boot). */
@@ -1998,7 +1976,7 @@ void sub_00051FC0(void)
                   if (*end != '=') break;
                   val = (uint32_t)strtoul(end + 1, &end, 0);
                   if (idx < 0x800) {
-                      fprintf(stderr, "[GMVAR] t=%.1f var %03X: %08X -> %08X\n", pad_now(), idx,
+                      recomp_log("[GMVAR] t=%.1f var %03X: %08X -> %08X\n", pad_now(), idx,
                               *(uint32_t *)(m + gm + 0x7868u + 4u * idx), val);
                       *(uint32_t *)(m + gm + 0x7868u + 4u * idx) = val;
                   }
@@ -2010,7 +1988,7 @@ void sub_00051FC0(void)
              * number, state 93 creates the next flow (task 0xA, 0x4E9B0)
              * and hands over to it once it has loaded. */
             init = 2;
-            fprintf(stderr, "[FLOW] t=%.1f flow %08X: state %u mission %08X -> next %u/%u via state 93\n",
+            recomp_log("[FLOW] t=%.1f flow %08X: state %u mission %08X -> next %u/%u via state 93\n",
                     pad_now(), flow, *(uint32_t *)(m + flow + 0x5C), *(uint32_t *)(m + flow + 0x58),
                     id >> 16, id & 0xFFFF);
             *(uint32_t *)(m + flow + 0x4C) = id >> 16;
@@ -2051,13 +2029,13 @@ void sub_00051FC0(void)
                   s_wide_scene_said = want;
                   nv2a_set_wide_scene(want);
                   if (wide_log_on())
-                      fprintf(stderr, "[WIDE] t=%.1f mission %08X: %s\n", pad_now(), mi,
+                      recomp_log("[WIDE] t=%.1f mission %08X: %s\n", pad_now(), mi,
                               want ? "widened" : "kept 4:3 (pillarboxed)");
               }
           } }
         if (log_on && *(uint32_t *)(m + flow + 0x5C) != last_state) {
             last_state = *(uint32_t *)(m + flow + 0x5C);
-            fprintf(stderr, "[FLOW] t=%.1f state %u mission %08X\n", pad_now(), last_state,
+            recomp_log("[FLOW] t=%.1f state %u mission %08X\n", pad_now(), last_state,
                     *(uint32_t *)(m + flow + 0x58));
         }
         /* Gameplay > Graffiti souls > Visual indicator: the mission's soul
@@ -2105,16 +2083,16 @@ void sub_0007E360(void)
         const uint32_t black = INTRO_FADE_BLACK;
         t[INTRO_STATE / 4] = INTRO_DONE;
         guest_call_cdecl(sub_00024600, INTRO_FADE_SET_RA, 1, &black);
-        fprintf(stderr, "[INTRO] t=%.2f frame %u: skipped (%s)\n", pad_now(), s_game_frames,
+        recomp_log("[INTRO] t=%.2f frame %u: skipped (%s)\n", pad_now(), s_game_frames,
                 missions_starting() ? "a start at a mission" : "Gameplay > Skips > Skip intro");
     }
     sub_0007E360_gen();
     now = t[INTRO_STATE / 4];
     if (now != said && now <= INTRO_DONE) {
         if (now == INTRO_DONE)
-            fprintf(stderr, "[INTRO] t=%.2f frame %u: done\n", pad_now(), s_game_frames);
+            recomp_log("[INTRO] t=%.2f frame %u: done\n", pad_now(), s_game_frames);
         else
-            fprintf(stderr, "[INTRO] t=%.2f frame %u: card %u of %u %s\n", pad_now(), s_game_frames,
+            recomp_log("[INTRO] t=%.2f frame %u: card %u of %u %s\n", pad_now(), s_game_frames,
                     now / INTRO_PER_CARD + 1, INTRO_DONE / INTRO_PER_CARD, step[now % INTRO_PER_CARD]);
     }
     said = now;
@@ -2180,14 +2158,13 @@ void sub_0018E584(void)
             const uint8_t *r = m + p;
             int i, c, ident = 1;
             for (c = 0; c < 3; c++) for (i = 0; i < 256; i++) if (r[c * 256 + i] != i) ident = 0;
-            fprintf(stderr, "[GAMMA] t=%.2f ramp at %08X from %08X: %s |", pad_now(), p, GARG(0), ident ? "identity" : "NOT identity");
+            recomp_log("[GAMMA] t=%.2f ramp at %08X from %08X: %s |", pad_now(), p, GARG(0), ident ? "identity" : "NOT identity");
             for (c = 0; c < 3; c++) {
                 static const int at[] = { 0, 16, 32, 64, 96, 128, 160, 192, 224, 255 };
-                fprintf(stderr, " %c:", "RGB"[c]);
-                for (i = 0; i < 10; i++) fprintf(stderr, " %u", r[c * 256 + at[i]]);
+                recomp_log(" %c:", "RGB"[c]);
+                for (i = 0; i < 10; i++) recomp_log(" %u", r[c * 256 + at[i]]);
             }
-            fprintf(stderr, "\n");
-            fflush(stderr);
+            recomp_log("\n");
         }
     }
     sub_0018E584_gen();
@@ -2220,10 +2197,10 @@ void sub_000127C0(void)
             uint8_t *m = (uint8_t *)g_xbox_mem_offset;
             const uint32_t *sp = (const uint32_t *)(m + g_esp);
             int i, n = 0;
-            fprintf(stderr, "[PLAYER] t=%.2f set var %03X = %08X from %08X; stack:", pad_now(), idx, GARG(2), GARG(0));
+            recomp_log("[PLAYER] t=%.2f set var %03X = %08X from %08X; stack:", pad_now(), idx, GARG(2), GARG(0));
             for (i = 3; i < 160 && n < 10; i++)
-                if (sp[i] > 0x11000 && sp[i] < 0x18CB40) { fprintf(stderr, " %08X", sp[i]); n++; }
-            fprintf(stderr, "\n");
+                if (sp[i] > 0x11000 && sp[i] < 0x18CB40) { recomp_log(" %08X", sp[i]); n++; }
+            recomp_log("\n");
         }
     }
     sub_000127C0_gen();
@@ -2243,7 +2220,7 @@ void sub_000A8370(void)
                 for (k = 0; k < 6; k++) now[k] = *(uint32_t *)(m + gm + 0x7868u + 4u * (var[k] + (k < 5 ? i : 0)));
                 now[6] = *(uint32_t *)(m + gm + 0x98u + 4u * (0x0Cu + i));
                 if (memcmp(now, last[i], sizeof now)) {
-                    fprintf(stderr, "[PLAYER] t=%.2f slot %u: req(6D) %08X 2D %08X char(0D) %08X AD %08X 14D %08X | obj(0C) %08X | var0B %08X\n",
+                    recomp_log("[PLAYER] t=%.2f slot %u: req(6D) %08X 2D %08X char(0D) %08X AD %08X 14D %08X | obj(0C) %08X | var0B %08X\n",
                             pad_now(), i, now[0], now[1], now[2], now[3], now[4], now[6], now[5]);
                     memcpy(last[i], now, sizeof now);
                 }
@@ -2255,7 +2232,7 @@ extern void sub_000A6980_gen(void);
 void sub_000A6980(void)
 {
     if (player_log_on())
-        fprintf(stderr, "[PLAYER] t=%.2f create manager %08X (args %08X %08X %08X %08X) from %08X\n",
+        recomp_log("[PLAYER] t=%.2f create manager %08X (args %08X %08X %08X %08X) from %08X\n",
                 pad_now(), g_ecx, GARG(1), GARG(2), GARG(3), GARG(4), GARG(0));
     sub_000A6980_gen();
 }
@@ -2263,7 +2240,7 @@ extern void sub_000A6110_gen(void);
 void sub_000A6110(void)
 {
     if (player_log_on())
-        fprintf(stderr, "[PLAYER] t=%.2f destroy manager %08X from %08X\n", pad_now(), g_ecx, GARG(0));
+        recomp_log("[PLAYER] t=%.2f destroy manager %08X from %08X\n", pad_now(), g_ecx, GARG(0));
     sub_000A6110_gen();
 }
 
@@ -2360,7 +2337,7 @@ void sub_00116E30(void)
         pz = m[h + 0x72];
         f70 = m[h + 0x70] | (m[h + 0x6C] << 8);
         if (vs != last[k][0] || st != last[k][1] || pz != last[k][2] || f70 != last[k][3]) {
-            fprintf(stderr, "[VOICE] t=%.3f frame %u flip %u slot %X: state %u adxt %08X status %d pause %u flags %04X\n",
+            recomp_log("[VOICE] t=%.3f frame %u flip %u slot %X: state %u adxt %08X status %d pause %u flags %04X\n",
                     pad_now(), s_game_frames, nv2a_gl_flips(), hoff[k], vs, h, (int)st, pz, f70);
             last[k][0] = vs; last[k][1] = st; last[k][2] = pz; last[k][3] = f70;
         }
@@ -2369,7 +2346,7 @@ void sub_00116E30(void)
         if ((int)st >= 1 && (int)st <= 4 && pad_now() >= next_level[k]) {
             uint32_t a[2]; a[0] = h; a[1] = 0;
             next_level[k] = pad_now() + 0.5;
-            fprintf(stderr, "[VOICE] t=%.3f slot %X obuf %u samples\n", pad_now(), hoff[k],
+            recomp_log("[VOICE] t=%.3f slot %X obuf %u samples\n", pad_now(), hoff[k],
                     guest_call_cdecl(sub_0013A9A0_gen, 0x00116C5Cu, 2, a));
         }
     }
@@ -2427,7 +2404,7 @@ extern void sub_00117140_gen(void);
 void sub_00117140(void)
 {
     if (voice_log_on())
-        fprintf(stderr, "[VOICE] t=%.3f frame %u flip %u play id %u from %08X\n",
+        recomp_log("[VOICE] t=%.3f frame %u flip %u play id %u from %08X\n",
                 pad_now(), s_game_frames, nv2a_gl_flips(), GARG(1), GARG(0));
     sub_00117140_gen();
 }
@@ -2435,7 +2412,7 @@ extern void sub_00117280_gen(void);
 void sub_00117280(void)
 {
     if (voice_log_on())
-        fprintf(stderr, "[VOICE] t=%.3f frame %u flip %u event play slot %u line %u from %08X\n",
+        recomp_log("[VOICE] t=%.3f frame %u flip %u event play slot %u line %u from %08X\n",
                 pad_now(), s_game_frames, nv2a_gl_flips(), GARG(1), GARG(2), GARG(0));
     sub_00117280_gen();
 }
@@ -2443,7 +2420,7 @@ extern void sub_00116810_gen(void);
 void sub_00116810(void)
 {
     if (voice_log_on())
-        fprintf(stderr, "[VOICE] t=%.3f frame %u flip %u stop from %08X\n",
+        recomp_log("[VOICE] t=%.3f frame %u flip %u stop from %08X\n",
                 pad_now(), s_game_frames, nv2a_gl_flips(), GARG(0));
     sub_00116810_gen();
 }
@@ -2454,7 +2431,7 @@ void sub_0013AA80(void)
         uint8_t *m = (uint8_t *)g_xbox_mem_offset;
         uint32_t h = GARG(1);
         if (h == *(uint32_t *)(m + s_sndmgr + 0x6C) || h == *(uint32_t *)(m + s_sndmgr + 0x70))
-            fprintf(stderr, "[VOICE] t=%.3f frame %u pause %08X %u from %08X\n",
+            recomp_log("[VOICE] t=%.3f frame %u pause %08X %u from %08X\n",
                     pad_now(), s_game_frames, h, GARG(2), GARG(0));
     }
     sub_0013AA80_gen();
@@ -2504,7 +2481,7 @@ void sub_001910E0(void)
     if (force && from == 0x001914C6u && g_eax < 0x8000u) {
         static unsigned long n;
         if (n++ < 3)
-            fprintf(stderr, "  [TEST] make-space: sleeping branch forced (#%lu)\n", n);
+            recomp_log("  [TEST] make-space: sleeping branch forced (#%lu)\n", n);
         g_eax = 0x8000u;
     }
 }
@@ -2602,7 +2579,7 @@ void sub_00013A80(void)
     if (w94) waitv++;
     if (pad_now() >= next) {
         uint32_t v = *(uint32_t *)(m + 0x265174);
-        fprintf(stderr, "[FRAMES] t=%.1f passes %u, no-present %u, vblank-wait %u, vblanks %u, sound updates %u\n",
+        recomp_log("[FRAMES] t=%.1f passes %u, no-present %u, vblank-wait %u, vblanks %u, sound updates %u\n",
                 pad_now(), n, nopres, waitv, v - v0, s_game_frames);
         n = nopres = waitv = 0; v0 = v; next = pad_now() + 1.0;
     }
@@ -2715,7 +2692,7 @@ static void trace_at_step(void)
         }
     }
     if (cur >= n || pad_now() < t[cur]) return;
-    fprintf(stderr, "[TRACE] t=%.1f tracing %d frames, %d shots every %d\n", pad_now(),
+    recomp_log("[TRACE] t=%.1f tracing %d frames, %d shots every %d\n", pad_now(),
             frames[cur], shots[cur], every[cur]);
     nv2a_gl_trace_frames(frames[cur]);
     if (shots[cur] > 0) nv2a_gl_dump_burst(shots[cur], every[cur]);
@@ -2737,12 +2714,12 @@ static void auto_step(const float *camf, const float *chf)
     dist = sqrt(dx * dx + dz * dz);
     if (s_auto[cur].state == 0) {
         s_auto[cur].state = 1; s_auto[cur].t_on = now;
-        fprintf(stderr, "[AUTO] t=%.1f waypoint %d: heading for (%.0f, %.0f) from (%.1f, %.1f), %.0f units\n",
+        recomp_log("[AUTO] t=%.1f waypoint %d: heading for (%.0f, %.0f) from (%.1f, %.1f), %.0f units\n",
                 now, cur, s_auto[cur].x, s_auto[cur].z, chf[0xCA4 / 4], chf[0xCAC / 4], dist);
     }
     if (dist < 12.0 || now - s_auto[cur].t_on > 40.0) {
         s_auto[cur].state = 2; s_auto_live = 0; s_auto[cur].t_done = now;
-        fprintf(stderr, "[AUTO] t=%.1f waypoint %d %s at (%.1f %.1f %.1f)\n", now, cur,
+        recomp_log("[AUTO] t=%.1f waypoint %d %s at (%.1f %.1f %.1f)\n", now, cur,
                 dist < 12.0 ? "reached" : "GAVE UP", chf[0xCA4 / 4], chf[0xCA8 / 4], chf[0xCAC / 4]);
         return;
     }
@@ -2763,7 +2740,7 @@ static void auto_step(const float *camf, const float *chf)
     s_auto_live = 1;
     if (now >= next_say) {
         next_say = now + 1.0;
-        fprintf(stderr, "[AUTO] t=%.1f at (%.1f %.1f %.1f) -> (%.0f, %.0f) %.0f units, stick (%d, %d)\n",
+        recomp_log("[AUTO] t=%.1f at (%.1f %.1f %.1f) -> (%.0f, %.0f) %.0f units, stick (%d, %d)\n",
                 now, chf[0xCA4 / 4], chf[0xCA8 / 4], chf[0xCAC / 4], s_auto[cur].x, s_auto[cur].z,
                 dist, s_auto_lx, s_auto_ly);
     }
@@ -2798,7 +2775,7 @@ int pad_test_inputs(uint32_t port, XBOX_INPUT_STATE *st)
                  * different fixes. Say which one happened, once per entry. */
                 if (!s_pad_script[i].said) {
                     s_pad_script[i].said = 1;
-                    fprintf(stderr, "[PAD] %s delivered at %.1fs\n",
+                    recomp_log("[PAD] %s delivered at %.1fs\n",
                             s_pad_script[i].name, now);
                 }
             }
@@ -2827,7 +2804,7 @@ int pad_test_inputs(uint32_t port, XBOX_INPUT_STATE *st)
             else if (!strcmp(b, "START")) st->Gamepad.wButtons |= XBOX_GAMEPAD_START;
             { static int said[16]; int n = dt < 0.3 ? 0 : dt < 1.8 ? 1 : 2;
               if (!(said[i] & (1 << n))) { said[i] |= 1 << n;
-                fprintf(stderr, "[AUTO] t=%.1f arrival press %s (%d of 3) for waypoint %d\n", now, b, n + 1, i); } }
+                recomp_log("[AUTO] t=%.1f arrival press %s (%d of 3) for waypoint %d\n", now, b, n + 1, i); } }
         }
         st->dwPacketNumber = ++packet;
         return 1;
@@ -3013,7 +2990,7 @@ static void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
     int i;
     snprintf(path, sizeof path, "%s/%s", dir, name);
     f = fopen(path, "wb");
-    if (!f) { fprintf(stderr, "[SNAP] cannot write %s\n", path); return; }
+    if (!f) { recomp_log("[SNAP] cannot write %s\n", path); return; }
     memset(hdr, 0, sizeof hdr);
     memcpy(hdr, "JSRFSNAP", 8);
     w[0] = 1; w[1] = va; w[2] = phase; w[3] = (uint32_t)ram;
@@ -3047,7 +3024,7 @@ static void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
             }
         }
         (void)pwrite(fd, bitmap, npages / 8, (off_t)sizeof hdr + (off_t)ram);
-        if (bad) fprintf(stderr, "[SNAP] %s: %zu unreadable page(s) written as zeros\n", name, bad);
+        if (bad) recomp_log("[SNAP] %s: %zu unreadable page(s) written as zeros\n", name, bad);
     }
     fclose(f);
 }
@@ -3066,13 +3043,13 @@ static void jsrf_pose_census(uint32_t flip, uint32_t idx, uint32_t obj,
     if (obj < 0x10000u || obj >= lim) return;
     nb = *(const uint32_t *)(m + obj + 0x1c);
     mats = *(const uint32_t *)(m + obj + 0x20);
-    fprintf(stderr, "[POSE] flip %u #%u obj=%08X model=%08X motion=%08X frame=%.3f"
+    recomp_log("[POSE] flip %u #%u obj=%08X model=%08X motion=%08X frame=%.3f"
             " bones=%u mats=%08X from=%08X", flip, idx, obj, model, motion, fr,
             nb, mats, from);
     if (motion >= 0x10000u && motion < lim)
-        fprintf(stderr, " mhdr=%08X %08X %08X", *(const uint32_t *)(m + motion),
+        recomp_log(" mhdr=%08X %08X %08X", *(const uint32_t *)(m + motion),
                 *(const uint32_t *)(m + motion + 4), *(const uint32_t *)(m + motion + 8));
-    fprintf(stderr, "\n");
+    recomp_log("\n");
     if (nb == 0 || nb > 128 || mats < 0x10000u || mats + nb * 64u > lim) return;
     {
         const float *b0 = (const float *)(m + mats);
@@ -3088,13 +3065,12 @@ static void jsrf_pose_census(uint32_t flip, uint32_t idx, uint32_t obj,
             if (c < -1) c = -1;
             n += snprintf(line + n, sizeof line - n, " %d", (int)lrintf(acosf(c) * 57.29578f));
         }
-        fprintf(stderr, "%s\n", line);
-        fprintf(stderr, "[POSE]   bone0 at (%.2f %.2f %.2f) up (%.3f %.3f %.3f)"
+        recomp_log("%s\n", line);
+        recomp_log("[POSE]   bone0 at (%.2f %.2f %.2f) up (%.3f %.3f %.3f)"
                 " bone1 at (%.2f %.2f %.2f)\n", b0[12], b0[13], b0[14], ux, uy, uz,
                 nb > 1 ? b0[16 + 12] : 0.f, nb > 1 ? b0[16 + 13] : 0.f,
                 nb > 1 ? b0[16 + 14] : 0.f);
     }
-    fflush(stderr);
 }
 
 static double jsrf_t0;
@@ -3156,13 +3132,13 @@ static int jsrf_snap_begin(uint32_t va)
         double now = jsrf_now();
         if (now < SN.sec) return 0;
         SN.flip = fl; SN.sec = -1;
-        fprintf(stderr, "[SNAP] armed at flip %u (%.1f s after launch) for sub_%08X call #%u\n",
+        recomp_log("[SNAP] armed at flip %u (%.1f s after launch) for sub_%08X call #%u\n",
                 fl, now, va, SN.k);
     }
     if (fl < SN.flip) return 0;
     if (SN.have_arg && GARG(SN.argi) != SN.argv) return 0;
     if (++SN.seen != SN.k) return 0;
-    fprintf(stderr, "[SNAP] capturing sub_%08X call #%u at flip %u: esp=%08X from=%08X"
+    recomp_log("[SNAP] capturing sub_%08X call #%u at flip %u: esp=%08X from=%08X"
             " args %08X %08X %08X %08X %08X\n", va, SN.seen, fl, g_esp, GARG(0),
             GARG(1), GARG(2), GARG(3), GARG(4), GARG(5));
     jsrf_snap_write(SN.dir, "snap_in.bin", va, 0, fl, SN.seen);
@@ -3173,8 +3149,7 @@ static void jsrf_snap_end(uint32_t va)
 {
     jsrf_snap_write(SN.dir, "snap_out.bin", va, 1, nv2a_gl_flips(), SN.seen);
     SN.done = 1;
-    fprintf(stderr, "[SNAP] written: %s/snap_in.bin, snap_out.bin\n", SN.dir);
-    fflush(stderr);
+    recomp_log("[SNAP] written: %s/snap_in.bin, snap_out.bin\n", SN.dir);
 }
 
 static void jsrf_cam_counts(void);
@@ -3205,7 +3180,7 @@ static void jsrf_where(uint32_t fl, uint32_t obj)
     if (nb != 20 || mats < 0x10000u || mats + 64u * 20u > (64u << 20)) return;
     b0 = (const float *)(m + mats);
     if (fabsf(b0[5] - 1.0f) > 1e-3f || fabsf(b0[6]) > 1e-3f) return;
-    fprintf(stderr, "[WHERE] t=%.1f flip %u obj=%08X at (%.1f %.1f %.1f)\n",
+    recomp_log("[WHERE] t=%.1f flip %u obj=%08X at (%.1f %.1f %.1f)\n",
             jsrf_now(), fl, obj, b0[12], b0[13], b0[14]);
 }
 
@@ -3260,12 +3235,12 @@ static void jsrf_evt_pose(uint32_t caller, uint32_t obj, uint32_t motion)
         seen[slot].next = now + evt_period();
         nb = *(const uint32_t *)(m + obj + 0x1c);
         mats = *(const uint32_t *)(m + obj + 0x20);
-        fprintf(stderr, "[EVT] t=%.2f flip %u obj %08X from %08X %s", now, nv2a_gl_flips(), obj, caller,
+        recomp_log("[EVT] t=%.2f flip %u obj %08X from %08X %s", now, nv2a_gl_flips(), obj, caller,
                 kind ? "world" : "other");
-        if (mt) fprintf(stderr, " | matrix at (%.2f %.2f %.2f) up (%.3f %.3f %.3f)",
+        if (mt) recomp_log(" | matrix at (%.2f %.2f %.2f) up (%.3f %.3f %.3f)",
                         mt[12], mt[13], mt[14], mt[4], mt[5], mt[6]);
         if (motion >= 0x10000u && motion + 0x10u <= lim)
-            fprintf(stderr, " | motion %08X root flags %08X", *(const uint32_t *)(m + motion),
+            recomp_log(" | motion %08X root flags %08X", *(const uint32_t *)(m + motion),
                     *(const uint32_t *)(m + motion + 8));
         if (nb == 20 && mats >= 0x10000u && mats + 64u * 20u <= lim) {
             for (i = 0; i < 20; i++) {
@@ -3274,11 +3249,10 @@ static void jsrf_evt_pose(uint32_t caller, uint32_t obj, uint32_t motion)
                 if (b[13] > yhi) { yhi = b[13]; hi = i; }
             }
             b = (const float *)(m + mats);
-            fprintf(stderr, " | bone0 (%.2f %.2f %.2f) bone1 (%.2f %.2f %.2f) lowest %u y %.2f highest %u y %.2f",
+            recomp_log(" | bone0 (%.2f %.2f %.2f) bone1 (%.2f %.2f %.2f) lowest %u y %.2f highest %u y %.2f",
                     b[12], b[13], b[14], b[16 + 12], b[16 + 13], b[16 + 14], lo, ylo, hi, yhi);
         }
-        fprintf(stderr, "\n");
-        fflush(stderr);
+        recomp_log("\n");
     }
 }
 static void jsrf_evt_char(uint32_t self)
@@ -3297,9 +3271,8 @@ static void jsrf_evt_char(uint32_t self)
     if (now < seen[slot].next) return;
     seen[slot].next = now + evt_period();
     p = (const float *)(m + self + 0xCA4u);
-    fprintf(stderr, "[EVTCHAR] t=%.2f flip %u char %08X at (%.2f %.2f %.2f)\n", now, nv2a_gl_flips(),
+    recomp_log("[EVTCHAR] t=%.2f flip %u char %08X at (%.2f %.2f %.2f)\n", now, nv2a_gl_flips(),
             self, p[0], p[1], p[2]);
-    fflush(stderr);
 }
 
 /* ---- the poser: census + snapshot ---------------------------------------- */
@@ -3337,7 +3310,7 @@ void sub_0005F0F0(void)
     fl = nv2a_gl_flips();
     if (census_sec >= 0 && jsrf_now() >= census_sec) {
         census_flip = fl + 1; census_sec = -1;
-        fprintf(stderr, "[POSE] census armed for flip %u\n", census_flip);
+        recomp_log("[POSE] census armed for flip %u\n", census_flip);
     }
     if (fl != cur_flip) { cur_flip = fl; idx = 0; }
     idx++;
@@ -3359,17 +3332,17 @@ static void jsrf_motion_brief(const char *tag, uint32_t mo)
 {
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t ch, n, i;
-    if (mo < 0x10000u || mo >= (64u << 20)) { fprintf(stderr, " %s=%08X", tag, mo); return; }
+    if (mo < 0x10000u || mo >= (64u << 20)) { recomp_log(" %s=%08X", tag, mo); return; }
     ch = *(const uint32_t *)(m + mo + 4);
     n = (*(const uint32_t *)(m + mo) >> 8) & 0xFF;
-    fprintf(stderr, " %s=%08X[type %02X nodes %u frames %d]", tag, mo, m[mo],
+    recomp_log(" %s=%08X[type %02X nodes %u frames %d]", tag, mo, m[mo],
             n, *(const int16_t *)(m + mo + 2));
     if (ch < 0x10000u || ch >= (64u << 20)) return;
     for (i = 1; i < n && i < 5; i++) {
         uint32_t c = ch + 16u * i, fl = *(const uint32_t *)(m + c);
         uint32_t ap = *(const uint32_t *)(m + c + 8);
         if ((fl & 0x10) && ap >= 0x10000u && ap < (64u << 20))
-            fprintf(stderr, " n%u(%d %d %d)", i, *(const int16_t *)(m + ap),
+            recomp_log(" n%u(%d %d %d)", i, *(const int16_t *)(m + ap),
                     *(const int16_t *)(m + ap + 2), *(const int16_t *)(m + ap + 4));
     }
 }
@@ -3414,10 +3387,10 @@ static void jsrf_fold_report(const char *who, uint32_t dst, const uint32_t *a, i
     int i;
     if (shown >= 60) return;
     shown++;
-    fprintf(stderr, "[FOLD] %s made dst %08X folded (was %s) at flip %u t=%.2f from=%08X:",
+    recomp_log("[FOLD] %s made dst %08X folded (was %s) at flip %u t=%.2f from=%08X:",
             who, dst, was ? "folded" : "normal", nv2a_gl_flips(), jsrf_now(), a[0]);
-    for (i = 1; i < na; i++) fprintf(stderr, " %08X", a[i]);
-    fprintf(stderr, "\n");
+    for (i = 1; i < na; i++) recomp_log(" %08X", a[i]);
+    recomp_log("\n");
     for (i = 1; i < na; i++) {
         uint32_t mo = a[i];
         int16_t q[3];
@@ -3425,14 +3398,13 @@ static void jsrf_fold_report(const char *who, uint32_t dst, const uint32_t *a, i
         if (mo < 0x10000u || mo >= (64u << 20)) continue;
         if ((*(const uint32_t *)((const uint8_t *)g_xbox_mem_offset + mo) & 0xFF) != 0x11
          && (*(const uint32_t *)((const uint8_t *)g_xbox_mem_offset + mo) & 0xFF) != 0x15) continue;
-        fprintf(stderr, "[FOLD]   arg%d", i);
+        recomp_log("[FOLD]   arg%d", i);
         jsrf_motion_brief("", mo);
-        fprintf(stderr, " folded=%d", jsrf_is_folded(mo));
+        recomp_log(" folded=%d", jsrf_is_folded(mo));
         for (n = 5; n < 8; n++)
-            if (jsrf_node_ang(mo, n, 0, q)) fprintf(stderr, " n%u(%d %d %d)", n, q[0], q[1], q[2]);
-        fprintf(stderr, "\n");
+            if (jsrf_node_ang(mo, n, 0, q)) recomp_log(" n%u(%d %d %d)", n, q[0], q[1], q[2]);
+        recomp_log("\n");
     }
-    fflush(stderr);
 }
 extern void sub_0005E7B0_gen(void);
 void sub_0005E7B0(void)
@@ -3461,13 +3433,12 @@ void sub_0005E7B0(void)
         && (from_sec <= 0 || jsrf_now() >= from_sec)) {
         shown++;
         memcpy(&fr, &a[5], 4);
-        fprintf(stderr, "[SAMPLE] flip %u t=%.1f from=%08X a1=%08X a3=%08X frame=%.4f"
+        recomp_log("[SAMPLE] flip %u t=%.1f from=%08X a1=%08X a3=%08X frame=%.4f"
                 " (floor %.0f ceil %.0f)", nv2a_gl_flips(), jsrf_now(), a[0], a[1],
                 a[3], fr, floor(fr), ceil(fr));
         jsrf_motion_brief("src", a[4]);
         jsrf_motion_brief("dst", a[2]);
-        fprintf(stderr, "\n");
-        fflush(stderr);
+        recomp_log("\n");
     }
 }
 
@@ -3503,14 +3474,13 @@ void sub_0005EC20(void)
         float fa, fb, w;
         shown++;
         memcpy(&fa, &a[5], 4); memcpy(&fb, &a[7], 4); memcpy(&w, &a[8], 4);
-        fprintf(stderr, "[BLEND] flip %u t=%.1f from=%08X tree=%08X a3=%08X frameA=%.4f"
+        recomp_log("[BLEND] flip %u t=%.1f from=%08X tree=%08X a3=%08X frameA=%.4f"
                 " frameB=%.4f w=%.4f", nv2a_gl_flips(), jsrf_now(), a[0], a[1], a[3],
                 fa, fb, w);
         jsrf_motion_brief("A", a[4]);
         jsrf_motion_brief("B", a[6]);
         jsrf_motion_brief("dst", a[2]);
-        fprintf(stderr, "\n");
-        fflush(stderr);
+        recomp_log("\n");
     }
 }
 
@@ -3551,10 +3521,9 @@ void sub_001A200D(void)
     if (owner < 0x10000u) {
         unsigned n = ++drops;
         if (n <= 8 || (n & (n - 1)) == 0) {
-            fprintf(stderr, "[DSOUND] voice-done notification for hardware voice %u,"
+            recomp_log("[DSOUND] voice-done notification for hardware voice %u,"
                     " which no DirectSound voice owns (entry %08X) -- dropped (%u so far)\n",
                     hw, owner, n);
-            fflush(stderr);
         }
         g_esp += 8;          /* ret 4: return address and the one argument */
         return;
@@ -3581,11 +3550,10 @@ void sub_00038460(void)
         const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
         uint32_t cur = (g_ecx >= 0x10000u && g_ecx < (64u << 20))
                      ? *(const uint32_t *)(m + g_ecx + 0x1578u) : 0xFFFFFFFFu;
-        fprintf(stderr, "[TALK] t=%.1f flip %u: start talk event %u (was %u) this=%08X"
+        recomp_log("[TALK] t=%.1f flip %u: start talk event %u (was %u) this=%08X"
                 " from %08X  stack %08X %08X %08X %08X %08X %08X\n",
                 jsrf_now(), nv2a_gl_flips(), GARG(1), cur, g_ecx, GARG(0),
                 GARG(2), GARG(3), GARG(4), GARG(5), GARG(6), GARG(8));
-        fflush(stderr);
     }
     sub_00038460_gen();
 }
@@ -3634,9 +3602,8 @@ void sub_000256A0(void)
     disp_let_go_held("before the game's command");
     sub_000256A0_gen();
     if (ev_log_on() && ev_changed(from, cmd | 0x80000000u, arg, g_eax)) {
-        fprintf(stderr, "[EVCMD] t=%.2f flip %u cmd %u arg %u (0x%X) -> %u from %08X\n",
+        recomp_log("[EVCMD] t=%.2f flip %u cmd %u arg %u (0x%X) -> %u from %08X\n",
                 jsrf_now(), nv2a_gl_flips(), cmd, arg, arg, g_eax, from);
-        fflush(stderr);
     }
 }
 extern void sub_000256C0_gen(void);
@@ -3646,9 +3613,8 @@ void sub_000256C0(void)
     disp_let_go_held("before the game's question");
     sub_000256C0_gen();
     if (ev_log_on() && ev_changed(from, cmd, arg, g_eax)) {
-        fprintf(stderr, "[EVQRY] t=%.2f flip %u query %u arg %u (0x%X) -> %u from %08X\n",
+        recomp_log("[EVQRY] t=%.2f flip %u query %u arg %u (0x%X) -> %u from %08X\n",
                 jsrf_now(), nv2a_gl_flips(), cmd, arg, arg, g_eax, from);
-        fflush(stderr);
     }
 }
 
@@ -3677,7 +3643,7 @@ void sub_0005B3F0(void)
             uint32_t ents = *(const uint32_t *)(m + hdr + 0x174u);
             uint32_t n = *(const uint32_t *)(m + hdr + 0x178u), i, k;
             dumped_hdr = hdr;
-            fprintf(stderr, "[SCRIPT] t=%.2f runner %08X header %08X: %u entries at %08X\n",
+            recomp_log("[SCRIPT] t=%.2f runner %08X header %08X: %u entries at %08X\n",
                     jsrf_now(), self, hdr, n, ents);
             for (i = 0; i < n && i < 512 && ents >= 0x10000u && ents + (i + 1) * 0x54u < lim; i++) {
                 const uint32_t *e = (const uint32_t *)(m + ents + i * 0x54u);
@@ -3691,9 +3657,8 @@ void sub_0005B3F0(void)
                         len += snprintf(line + len, sizeof line - len, " %08X",
                                         *(const uint32_t *)(m + e[0] + k * 4u));
                 }
-                fprintf(stderr, "%s\n", line);
+                recomp_log("%s\n", line);
             }
-            fflush(stderr);
         }
     }
     /* Developer > Missions: player 1's place in the first mission a start
@@ -3704,9 +3669,8 @@ void sub_0005B3F0(void)
     if (on) {
         after = *(const uint32_t *)(m + self + 0x2B0u);
         if (after != before) {
-            fprintf(stderr, "[SCRIPT] t=%.2f flip %u index %u -> %u, returned %d\n",
+            recomp_log("[SCRIPT] t=%.2f flip %u index %u -> %u, returned %d\n",
                     jsrf_now(), nv2a_gl_flips(), before, after, (int32_t)g_eax);
-            fflush(stderr);
         }
     }
 }
@@ -3741,9 +3705,8 @@ void sub_00039BE0(void)
     if (ok) {
         now = (*(const uint32_t *)(m + a) >> b) & 1u;
         if (now != was) {
-            fprintf(stderr, "[FLAG] t=%.2f flip %u bank %u flag %u := %u (cond %08X) from %08X\n",
+            recomp_log("[FLAG] t=%.2f flip %u bank %u flag %u := %u (cond %08X) from %08X\n",
                     jsrf_now(), nv2a_gl_flips(), cond & 7u, (cond >> 3) & 0xFFFFu, now, cond, from);
-            fflush(stderr);
         }
     }
 }
@@ -3790,8 +3753,7 @@ void sub_000585E0(void)
                 len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]",
                                 c & 7u, (c >> 3) & 0xFFFFu, (c >> 19) & 1u);
             }
-            fprintf(stderr, "%s\n", line);
-            fflush(stderr);
+            recomp_log("%s\n", line);
         }
         seen[h].held = (int)ok;
     }
@@ -3815,8 +3777,7 @@ void sub_000585E0(void)
             len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]",
                             c & 7u, (c >> 3) & 0xFFFFu, (c >> 19) & 1u);
         }
-        fprintf(stderr, "%s\n", line);
-        fflush(stderr);
+        recomp_log("%s\n", line);
     }
 }
 
@@ -3849,9 +3810,8 @@ void sub_00080BD0(void)
         }
         if (slot >= 0 && (seen[slot].f308 != f308 || seen[slot].f2f8 != f2f8
                           || seen[slot].f2dc != f2dc || seen[slot].f2e0 != f2e0)) {
-            fprintf(stderr, "[TALKPT] t=%.2f flip %u char %08X at (%.1f %.1f %.1f): +308=%08X +2F8=%08X +2DC=%08X +2E0=%08X\n",
+            recomp_log("[TALKPT] t=%.2f flip %u char %08X at (%.1f %.1f %.1f): +308=%08X +2F8=%08X +2DC=%08X +2E0=%08X\n",
                     jsrf_now(), nv2a_gl_flips(), self, pos[0], pos[1], pos[2], f308, f2f8, f2dc, f2e0);
-            fflush(stderr);
             seen[slot].f308 = f308; seen[slot].f2f8 = f2f8;
             seen[slot].f2dc = f2dc; seen[slot].f2e0 = f2e0;
         }
@@ -3867,10 +3827,9 @@ extern void sub_0006D9A0_gen(void);
 void sub_0006D9A0(void)
 {
     if (ev_log_on()) {
-        fprintf(stderr, "[TALKOPEN] t=%.2f flip %u display %08X from %08X args %08X %08X %08X talk=%d shot=%d %08X %08X\n",
+        recomp_log("[TALKOPEN] t=%.2f flip %u display %08X from %08X args %08X %08X %08X talk=%d shot=%d %08X %08X\n",
                 jsrf_now(), nv2a_gl_flips(), g_ecx, GARG(0), GARG(1), GARG(2), GARG(3),
                 (int32_t)GARG(4), (int32_t)GARG(5), GARG(6), GARG(7));
-        fflush(stderr);
     }
     sub_0006D9A0_gen();
 }
@@ -3878,9 +3837,8 @@ extern void sub_00052780_gen(void);
 void sub_00052780(void)
 {
     if (ev_log_on()) {
-        fprintf(stderr, "[TALKOP] t=%.2f flip %u script talk op, this=%08X from %08X\n",
+        recomp_log("[TALKOP] t=%.2f flip %u script talk op, this=%08X from %08X\n",
                 jsrf_now(), nv2a_gl_flips(), g_ecx, GARG(0));
-        fflush(stderr);
     }
     sub_00052780_gen();
 }
@@ -3900,7 +3858,7 @@ static void jsrf_dump_entries(const char *what, uint32_t ents, uint32_t n)
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     const uint32_t lim = 64u << 20;
     uint32_t i, k;
-    fprintf(stderr, "[LIST] %s: %u entries at %08X\n", what, n, ents);
+    recomp_log("[LIST] %s: %u entries at %08X\n", what, n, ents);
     for (i = 0; i < n && i < 256 && ents >= 0x10000u && ents + (i + 1) * 0x54u < lim; i++) {
         const uint32_t *e = (const uint32_t *)(m + ents + i * 0x54u);
         char line[768]; int len = 0;
@@ -3915,9 +3873,8 @@ static void jsrf_dump_entries(const char *what, uint32_t ents, uint32_t n)
             uint32_t c = *(const uint32_t *)(m + e[2] + k * 4u);
             len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]", c & 7u, (c >> 3) & 0xFFFFu, (c >> 19) & 1u);
         }
-        fprintf(stderr, "%s\n", line);
+        recomp_log("%s\n", line);
     }
-    fflush(stderr);
 }
 extern void sub_00057DE0_gen(void);
 static void preview_skip(uint32_t runner);  /* Skip cutscenes: a rival's preview */
@@ -3941,10 +3898,9 @@ void sub_00057DE0(void)
     if (on && (int32_t)g_eax >= 0) {
         uint32_t ents = *(const uint32_t *)(m + hdr + 0x18Cu);
         uint32_t cur = *(const uint32_t *)(m + self + 0xFB8u);
-        fprintf(stderr, "[BLOCK] t=%.2f flip %u returned op 0x%02X, entry #%d\n",
+        recomp_log("[BLOCK] t=%.2f flip %u returned op 0x%02X, entry #%d\n",
                 jsrf_now(), nv2a_gl_flips(), g_eax,
                 (cur >= ents && ents) ? (int)((cur - ents) / 0x54u) : -1);
-        fflush(stderr);
     }
 }
 
@@ -3991,8 +3947,7 @@ void sub_0004A6F0(void)
                             reg, r[0x178 / 4], r[0x17C / 4], r[0x184 / 4], r[8 / 4], (int32_t)r[0xC / 4],
                             (int32_t)pr[0xC / 4], pr[0x24 / 4], pr[0x28 / 4], pr[0x2C / 4], pr[0x30 / 4]);
         }
-        fprintf(stderr, "%s\n", line);
-        fflush(stderr);
+        recomp_log("%s\n", line);
     }
 }
 
@@ -4016,15 +3971,14 @@ void sub_0006C680(void)
         uint32_t reg = *(const uint32_t *)(m + self + 4u);
         int k = 0;
         if (!g_eax) n_false++;
-        fprintf(stderr, "[INZONE] t=%.2f flip %u (%u, %u) -> %u from %08X; regs:", jsrf_now(),
+        recomp_log("[INZONE] t=%.2f flip %u (%u, %u) -> %u from %08X; regs:", jsrf_now(),
                 nv2a_gl_flips(), a, b, g_eax, from);
         while (reg >= 0x10000u && reg + 0x190u < lim && k++ < 16) {
             const uint32_t *r = (const uint32_t *)(m + reg);
-            fprintf(stderr, " [%08X id=%u task=%u in=%u]", reg, r[0x178 / 4], r[0x17C / 4], r[0x180 / 4]);
+            recomp_log(" [%08X id=%u task=%u in=%u]", reg, r[0x178 / 4], r[0x17C / 4], r[0x180 / 4]);
             reg = r[0x18C / 4];
         }
-        fprintf(stderr, "\n");
-        fflush(stderr);
+        recomp_log("\n");
     }
 }
 
@@ -4066,30 +4020,30 @@ void sub_0003FEC0(void)
         if (k < 0 && nseen < 128) {
             k = nseen++; seen[k] = spot; st[k] = w[0x60 / 4];
             d4c[k] = w[0x4C / 4]; d50[k] = w[0x50 / 4];
-            fprintf(stderr, "[SPOT] t=%.1f new %08X id %08X state %u player (%.1f %.1f %.1f) |",
+            recomp_log("[SPOT] t=%.1f new %08X id %08X state %u player (%.1f %.1f %.1f) |",
                     pad_now(), spot, w[0x58 / 4], w[0x60 / 4],
                     s_player_pos[0], s_player_pos[1], s_player_pos[2]);
             for (i = 0; i < 0xC0 / 4; i++) {
                 float f; memcpy(&f, &w[i], 4);
                 if (w[i] && f == f && fabsf(f) > 1e-3f && fabsf(f) < 1e5f)
-                    fprintf(stderr, " %02X=%.2f", i * 4, f);
+                    recomp_log(" %02X=%.2f", i * 4, f);
                 else if (w[i])
-                    fprintf(stderr, " %02X:%08X", i * 4, w[i]);
+                    recomp_log(" %02X:%08X", i * 4, w[i]);
             }
-            fprintf(stderr, "\n");
+            recomp_log("\n");
             /* +0x54: its 0xB8-byte record (the stride the update walks). */
             { uint32_t rec = w[0x54 / 4];
               if (rec >= 0x10000u && rec + 0xB8u < (64u << 20)) {
                   const uint32_t *r = (const uint32_t *)(m + rec);
-                  fprintf(stderr, "[SPOT]   record %08X:", rec);
+                  recomp_log("[SPOT]   record %08X:", rec);
                   for (i = 0; i < 0xB8 / 4; i++) {
                       float f; memcpy(&f, &r[i], 4);
                       if (r[i] && f == f && fabsf(f) > 1e-3f && fabsf(f) < 1e5f)
-                          fprintf(stderr, " %02X=%.2f", i * 4, f);
+                          recomp_log(" %02X=%.2f", i * 4, f);
                       else if (r[i])
-                          fprintf(stderr, " %02X:%08X", i * 4, r[i]);
+                          recomp_log(" %02X:%08X", i * 4, r[i]);
                   }
-                  fprintf(stderr, "\n");
+                  recomp_log("\n");
               } }
         }
     }
@@ -4097,7 +4051,7 @@ void sub_0003FEC0(void)
     if (on && k >= 0) {
         const uint32_t *w = (const uint32_t *)(m + spot);
         if (w[0x60 / 4] != st[k] || w[0x4C / 4] != d4c[k] || w[0x50 / 4] != d50[k]) {
-            fprintf(stderr, "[SPOT] t=%.1f %08X id %08X state %u -> %u, +4C %08X -> %08X, "
+            recomp_log("[SPOT] t=%.1f %08X id %08X state %u -> %u, +4C %08X -> %08X, "
                     "+50 %08X -> %08X, player (%.1f %.1f %.1f)\n",
                     pad_now(), spot, w[0x58 / 4], st[k], w[0x60 / 4], d4c[k], w[0x4C / 4],
                     d50[k], w[0x50 / 4],
@@ -4110,16 +4064,16 @@ void sub_0003FEC0(void)
               if (q[0xA0 / 4] != da0[k] || q[0xA4 / 4] != da4[k] || q[0xA8 / 4] != da8[k] ||
                   q[0xE4 / 4] != de4[k]) {
                   uint32_t np = q[0x98 / 4], pa = q[0x94 / 4], i2;
-                  fprintf(stderr, "[SPOT] t=%.1f desc %08X id %08X parts %u: A0 %u A4 %08X A8 %08X "
+                  recomp_log("[SPOT] t=%.1f desc %08X id %08X parts %u: A0 %u A4 %08X A8 %08X "
                           "B8 %08X BC %08X E4 %u FC %08X | spot +8C %08X +90 %08X | timers",
                           pad_now(), de, w[0x58 / 4], np, q[0xA0 / 4], q[0xA4 / 4], q[0xA8 / 4],
                           q[0xB8 / 4], q[0xBC / 4], q[0xE4 / 4], q[0xFC / 4],
                           w[0x8C / 4], w[0x90 / 4]);
                   for (i2 = 0; i2 < np && i2 < 10 && pa >= 0x10000u && pa + i2 * 0xB8u + 0xB8u < (64u << 20); i2++) {
                       const float *pf = (const float *)(m + pa + i2 * 0xB8u);
-                      fprintf(stderr, " %.2f@(%.0f %.0f %.0f)", pf[0x90 / 4], pf[0xA0 / 4], pf[0xA4 / 4], pf[0xA8 / 4]);
+                      recomp_log(" %.2f@(%.0f %.0f %.0f)", pf[0x90 / 4], pf[0xA0 / 4], pf[0xA4 / 4], pf[0xA8 / 4]);
                   }
-                  fprintf(stderr, "\n");
+                  recomp_log("\n");
                   da0[k] = q[0xA0 / 4]; da4[k] = q[0xA4 / 4]; da8[k] = q[0xA8 / 4]; de4[k] = q[0xE4 / 4];
               }
               /* The player's spray state against this spot (sub_0008D280
@@ -4148,7 +4102,7 @@ void sub_0003FEC0(void)
                       double now = pad_now();
                       if (key != lastkey[k] || now - lastt[k] > 2.0) {
                           lastkey[k] = key; lastt[k] = now;
-                          fprintf(stderr, "[SPRAY] t=%.2f spot %08X: player at (%.1f %.1f %.1f) +2C0 %08X +438 %u +44C %u "
+                          recomp_log("[SPRAY] t=%.2f spot %08X: player at (%.1f %.1f %.1f) +2C0 %08X +438 %u +44C %u "
                                   "+C9C %u +CA0 %u +450 %08X +468 %08X | inside mask %X (nearest miss %.1f) A4 %08X B4 %08X C4 %u\n",
                                   now, w[0x58 / 4], P[0], P[1], P[2], pl[0x2C0 / 4], pl[0x438 / 4], pl[0x44C / 4],
                                   pl[0xC9C / 4], pl[0xCA0 / 4], pl[0x450 / 4], pl[0x468 / 4], mask, best,
@@ -4208,7 +4162,7 @@ void sub_00153EC0(void)
         static uint32_t said;
         if (g_ecx != said && g_ecx >= 0x10000u && g_ecx < (64u << 20)) {
             said = g_ecx;
-            fprintf(stderr, "[WIDE] t=%.1f camera device %08X, vtable %08X\n", pad_now(), g_ecx,
+            recomp_log("[WIDE] t=%.1f camera device %08X, vtable %08X\n", pad_now(), g_ecx,
                     *(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_ecx));
         }
     }
@@ -4220,7 +4174,7 @@ void sub_00153EC0(void)
     static float put = 0.75f;
     if ((*m00 == 1.0f || *m00 == put) && *m00 != want) {
         if (wide_log())
-            fprintf(stderr, "[WIDE] t=%.1f camera projection m00 %.2f -> %.2f\n",
+            recomp_log("[WIDE] t=%.1f camera projection m00 %.2f -> %.2f\n",
                     pad_now(), *m00, want);
         *m00 = want;
     }
@@ -4241,7 +4195,7 @@ void sub_00153A90(void)
         { static float said;
           if (wide_log() && t != said) {
               said = t;
-              fprintf(stderr, "[WIDE] t=%.1f culling: side slope %.4f (camera tan %.4f), radius factor %.4f\n",
+              recomp_log("[WIDE] t=%.1f culling: side slope %.4f (camera tan %.4f), radius factor %.4f\n",
                       pad_now(), t, t * nv2a_wide_squeeze(), sec);
           } }
     }
@@ -4274,7 +4228,7 @@ void sub_00154420(void)
             if (wide_log()) {
                 static int n;
                 if (n++ < 40)
-                    fprintf(stderr, "[WIDE] t=%.1f SetTransform(PROJECTION) %08X: %s m00 %.3f m11 %.3f "
+                    recomp_log("[WIDE] t=%.1f SetTransform(PROJECTION) %08X: %s m00 %.3f m11 %.3f "
                             "m22 %.3f m23 %.3f m32 %.3f m33 %.3f\n", pad_now(), mat,
                             mf ? "perspective, widened" : "not perspective, left",
                             mf ? keep[0] : p[0], p[5], p[10], p[11], p[14], p[15]);
@@ -4329,7 +4283,7 @@ static void wide_haze_corners(const char *who)
     }
     have = 1;
     if (moved)
-        fprintf(stderr, "[WIDE] t=%.1f flip %u boost haze (%s): corners x %.4f %.4f %.4f %.4f"
+        recomp_log("[WIDE] t=%.1f flip %u boost haze (%s): corners x %.4f %.4f %.4f %.4f"
                 " -> %.4f %.4f %.4f %.4f (squeeze %.3f)\n", pad_now(), nv2a_gl_flips(), who,
                 was[0], was[1], was[2], was[3], put[0], put[1], put[2], put[3], s);
 }
@@ -4453,16 +4407,16 @@ void sub_00042EE0(void)
         if (k < 0) { if (nseen >= 32) return; k = nseen++; seen[k] = mesh; when[k] = -9; }
         if (now - when[k] < 1.0) return;
         when[k] = now;
-        fprintf(stderr, "[GRF] t=%.2f mesh %08X: +0 %08X +4 %08X +8 %08X", now, mesh, w[0], w[1], w[2]);
+        recomp_log("[GRF] t=%.2f mesh %08X: +0 %08X +4 %08X +8 %08X", now, mesh, w[0], w[1], w[2]);
         if (w[2] >= 0x10000u && w[2] + 16u < lim) {
             const uint32_t *tl = (const uint32_t *)(m + w[2]);
-            fprintf(stderr, " (texlist n=%u id %08X %08X)", tl[0], tl[1], tl[2]);
+            recomp_log(" (texlist n=%u id %08X %08X)", tl[0], tl[1], tl[2]);
         }
         for (i = 0; i < 2; i++) {
             uint32_t o = w[i];
             if (o >= 0x10000u && o + 0x20u < lim) {
                 const uint32_t *b = (const uint32_t *)(m + o);
-                fprintf(stderr, " | +%d-> %08X %08X %08X %08X %08X", i * 4, b[0], b[1], b[2], b[3], b[4]);
+                recomp_log(" | +%d-> %08X %08X %08X %08X %08X", i * 4, b[0], b[1], b[2], b[3], b[4]);
             }
         }
         { uint32_t t = *(const uint32_t *)(m + 0x251D54u);
@@ -4470,39 +4424,39 @@ void sub_00042EE0(void)
            * passes [0x264F68][handle] to D3DDevice_SetTexture when the handle
            * is below [0x264F70]. */
           uint32_t tab = *(const uint32_t *)(m + 0x264F68u), cnt = *(const uint32_t *)(m + 0x264F70u);
-          fprintf(stderr, " | stage0 handle %u (table %08X n %u)", t, tab, cnt);
+          recomp_log(" | stage0 handle %u (table %08X n %u)", t, tab, cnt);
           if (t < cnt && tab >= 0x10000u && tab + 4u * cnt < lim) {
               uint32_t tx = *(const uint32_t *)(m + tab + 4u * t);
-              fprintf(stderr, " -> D3D tex %08X", tx);
+              recomp_log(" -> D3D tex %08X", tx);
               if (tx >= 0x10000u && tx + 0x20u < lim) {
                   const uint32_t *b = (const uint32_t *)(m + tx);
-                  fprintf(stderr, " = common %08X data %08X lock %08X format %08X size %08X", b[0], b[1], b[2], b[3], b[4]);
+                  recomp_log(" = common %08X data %08X lock %08X format %08X size %08X", b[0], b[1], b[2], b[3], b[4]);
               }
           } }
         { uint32_t r = *(const uint32_t *)(m + 0x251D7Cu);
           if (r >= 0x10000u && r + 0x580u < lim)
-              fprintf(stderr, " | fx %08X/%08X", *(const uint32_t *)(m + r + 0x544), *(const uint32_t *)(m + r + 0x56C));
-          fprintf(stderr, " dev %08X vb? %08X draws %u", *(const uint32_t *)(m + 0x1F90C4u),
+              recomp_log(" | fx %08X/%08X", *(const uint32_t *)(m + r + 0x544), *(const uint32_t *)(m + r + 0x56C));
+          recomp_log(" dev %08X vb? %08X draws %u", *(const uint32_t *)(m + 0x1F90C4u),
                   *(const uint32_t *)(m + 0x1F90C8u), *(const uint32_t *)(m + 0x251D40u));
           { uint32_t d = *(const uint32_t *)(m + 0x251D6Cu), d2 = *(const uint32_t *)(m + 0x1F90C4u);
             if (d >= 0x10000u && d + 8u < lim) {
                 uint32_t vt = *(const uint32_t *)(m + d);
                 if (vt >= 0x10000u && vt + 0x150u < lim)
-                    fprintf(stderr, " | d3d %08X vt %08X +144 %08X", d, vt, *(const uint32_t *)(m + vt + 0x144));
+                    recomp_log(" | d3d %08X vt %08X +144 %08X", d, vt, *(const uint32_t *)(m + vt + 0x144));
             }
             if (d2 >= 0x10000u && d2 + 8u < lim) {
                 uint32_t vt = *(const uint32_t *)(m + d2);
                 if (vt >= 0x10000u && vt + 0x60u < lim)
-                    fprintf(stderr, " | drawer vt %08X +58 %08X", vt, *(const uint32_t *)(m + vt + 0x58));
+                    recomp_log(" | drawer vt %08X +58 %08X", vt, *(const uint32_t *)(m + vt + 0x58));
             } } }
-        fprintf(stderr, "\n[GRF]   parts (fadeA fadeB | offA offB):");
+        recomp_log("\n[GRF]   parts (fadeA fadeB | offA offB):");
         for (i = 0; i < 10; i++) {
             float a, b2, c, d;
             memcpy(&a, m + mesh + 0x10 + i * 8, 4); memcpy(&b2, m + mesh + 0xC + i * 8, 4);
             memcpy(&c, m + mesh + 0x68 + i * 8, 4); memcpy(&d, m + mesh + 0x64 + i * 8, 4);
-            fprintf(stderr, " %d:%.2f %.2f|%.2f %.2f", i, a, b2, c, d);
+            recomp_log(" %d:%.2f %.2f|%.2f %.2f", i, a, b2, c, d);
         }
-        fprintf(stderr, "\n");
+        recomp_log("\n");
     }
 }
 
@@ -4696,7 +4650,7 @@ static uint32_t soul_vcall(uint32_t slot, uint32_t ra, int nargs, const uint32_t
     if (!fn) {
         static int said;
         if (!said++)
-            fprintf(stderr, "[SOUL] %08X's slot +%X is %08X, not the game's code: no badge\n",
+            recomp_log("[SOUL] %08X's slot +%X is %08X, not the game's code: no badge\n",
                     args[0], slot, va);
         *ok = 0;
         return 0;
@@ -4717,7 +4671,7 @@ static int soul_batches(uint32_t *batch, uint32_t scratch, int *ok)
         hr = (int32_t)soul_vcall(HUD_FACTORY_MAKE, SOUL_MAKE_RET, 4, a, ok);
         batch[k] = *ok && hr >= 0 ? adx_word(scratch) : 0;
         if (*ok && !batch[k]) {
-            fprintf(stderr, "[SOUL] the factory at %08X gave no batch (%08X): no badge\n", a[0],
+            recomp_log("[SOUL] the factory at %08X gave no batch (%08X): no badge\n", a[0],
                     (uint32_t)hr);
             *ok = 0;
         }
@@ -4774,7 +4728,7 @@ static void soul_draw(uint32_t pass)
     g_ecx = sv_ecx;
     if (tex == HUD_TEXTURE_NONE || !dev) {
         if (!said_texture++)
-            fprintf(stderr, "[SOUL] not drawn: the badge's texture %08X is %08X, the device "
+            recomp_log("[SOUL] not drawn: the badge's texture %08X is %08X, the device "
                     "%08X\n", SOUL_BADGE, tex, dev);
         return;
     }
@@ -4883,7 +4837,7 @@ static void mark_draw(void)
         hr = (int32_t)soul_vcall(HUD_FACTORY_MAKE, SOUL_MAKE_RET, 4, a, &ok);
         batch = ok && hr >= 0 ? adx_word(scratch) : 0;
         if (!batch) {
-            fprintf(stderr, "[PLAYBACK] the mark: the factory at %08X gave no batch (%08X): no mark\n", a[0],
+            recomp_log("[PLAYBACK] the mark: the factory at %08X gave no batch (%08X): no mark\n", a[0],
                     (uint32_t)hr);
             given_up = 1;
             g_esp = esp;
@@ -5423,19 +5377,19 @@ static void menu_told(uint32_t i)
     if (placed && !(2.0f * half < MENU_SMALL)) return;
     ++*tells;
     if (placed)
-        fprintf(stderr, "[INPUT] button prompts: a model of group 0x%X's set %u, type %u, id 0x%X (at %08X): "
+        recomp_log("[INPUT] button prompts: a model of group 0x%X's set %u, type %u, id 0x%X (at %08X): "
                 "node %u of %u, sphere %.2f, scale %.3f, on screen at %.1f, %.1f, %.1f pixels across, in art "
                 "%d\n", (unsigned)s_menu_note[i].group, (unsigned)s_menu_note[i].set,
                 (unsigned)s_menu_note[i].type, (unsigned)s_menu_note[i].id, (unsigned)s_watch.model,
                 s_watch.node, s_watch.nodes, (double)s_watch.r, (double)s_watch.scale, (double)x, (double)y,
                 (double)(2.0f * half), input_prompts_art_now());
     else
-        fprintf(stderr, "[INPUT] button prompts: a model of group 0x%X's set %u, type %u, id 0x%X (at %08X): "
+        recomp_log("[INPUT] button prompts: a model of group 0x%X's set %u, type %u, id 0x%X (at %08X): "
                 "%u nodes, none in front\n", (unsigned)s_menu_note[i].group, (unsigned)s_menu_note[i].set,
                 (unsigned)s_menu_note[i].type, (unsigned)s_menu_note[i].id, (unsigned)s_watch.model,
                 s_watch.nodes);
     if (*tells == MENU_TELLS)
-        fprintf(stderr, "[INPUT] button prompts: %d small models told of (group 0x%X's bucket); no more\n",
+        recomp_log("[INPUT] button prompts: %d small models told of (group 0x%X's bucket); no more\n",
                 MENU_TELLS, (unsigned)s_menu_note[i].group);
 }
 /* A model the getter noted as a button (above), opened as one. */
@@ -5873,7 +5827,7 @@ static void preview_skip(uint32_t runner)
     if (s_skipped) {
         const uint32_t there = rival_actor(s_skipped_slot);
         if (there != s_skipped || rival_arrived(there)) {
-            fprintf(stderr, "[SKIP] t=%.2f the rival in slot %u has arrived, %.2f s after the skip: the "
+            recomp_log("[SKIP] t=%.2f the rival in slot %u has arrived, %.2f s after the skip: the "
                     "mission plays its arrival\n", now, s_skipped_slot, now - s_skipped_at);
             s_skipped = 0;
         } else if (!RECOMP_CHECK(now - s_skipped_at < ARRIVAL_WAIT, "the rival in slot %u (%08X) hasn't "
@@ -5901,14 +5855,14 @@ static void preview_skip(uint32_t runner)
     }
     if (actor != s_told) {
         s_told = actor;
-        fprintf(stderr, "[SKIP] t=%.2f a preview plays: the mission waits on its rival in slot %u (%08X), "
+        recomp_log("[SKIP] t=%.2f a preview plays: the mission waits on its rival in slot %u (%08X), "
                 "on its run: two presses of A end it\n", now, slot, actor);
     }
     if (!cutscene_skip_frame(actor, (MEM8(PAD_PRESSED) & PAD_PRESSED_A) != 0, now)) return;
     record = MEM32(actor + RIVAL_RECORD);
     last = cutscene_skip_run_last((const uint8_t *)g_xbox_mem_offset, ADX_GUEST_RAM, record);
     if (!last) {
-        fprintf(stderr, "[SKIP] t=%.2f the rival in slot %u has no last record from %08X: its preview "
+        recomp_log("[SKIP] t=%.2f the rival in slot %u has no last record from %08X: its preview "
                 "plays on\n", now, slot, record);
         return;
     }
@@ -5917,7 +5871,7 @@ static void preview_skip(uint32_t runner)
     s_skipped = actor;
     s_skipped_slot = slot;
     s_skipped_at = now;
-    fprintf(stderr, "[SKIP] t=%.2f the preview ends: the run of the rival in slot %u (%08X) jumps from its "
+    recomp_log("[SKIP] t=%.2f the preview ends: the run of the rival in slot %u (%08X) jumps from its "
             "record at %08X to its last, at %08X, with one frame left, for the rival to end it and the "
             "mission to play the arrival\n", now, slot, actor, record, last);
 }
@@ -6100,7 +6054,7 @@ static void disp_let_go_held(const char *where)
     a[0] = DISP_GROUP;
     a[1] = 0;
     guest_call_cdecl(sub_00025740_gen, DISP_LET_GO_RA, 2, a);
-    fprintf(stderr, "[SKIP] t=%.2f the game's letting go of its display set, held while it loaded, done "
+    recomp_log("[SKIP] t=%.2f the game's letting go of its display set, held while it loaded, done "
             "now (%s)\n", jsrf_now(), where);
 }
 /* sub_00025740(group, word): the holder lets a group go (table 0x1EC288).
@@ -6113,7 +6067,7 @@ void sub_00025740(void)
 {
     if (GARG(1) == DISP_GROUP && disp_loading(disp_holder())) {
         if (!s_let_go_held)
-            fprintf(stderr, "[SKIP] t=%.2f the game lets its display set go while it loads for the prompt's "
+            recomp_log("[SKIP] t=%.2f the game lets its display set go while it loads for the prompt's "
                     "A (from %08X): held until it's loaded\n", jsrf_now(), GARG(0));
         s_let_go_held = 1;
         g_esp += 4;   /* its `ret` */
@@ -6141,14 +6095,14 @@ static int prompt_a_find(double now, uint32_t *model, uint32_t *anim)
     *anim = anims ? MEM32(anims + A_ANIM * 4u) : 0;
     if (*model) {
         if (s_a_asked >= 0.0)
-            fprintf(stderr, "[SKIP] t=%.2f the game's A: its display set loaded %.2f s after the ask (set "
+            recomp_log("[SKIP] t=%.2f the game's A: its display set loaded %.2f s after the ask (set "
                     "%08X)\n", now, now - s_a_asked, set);
         s_a_since = s_a_asked = -1.0;
         return A_THERE;
     }
     if (!holder || set) {
         if (!s_no_model++)
-            fprintf(stderr, "[SKIP] t=%.2f the game's A not drawn: no model %X in the display set (holder "
+            recomp_log("[SKIP] t=%.2f the game's A not drawn: no model %X in the display set (holder "
                     "%08X, set %08X): the font's cap instead\n", now, s_want_model, holder, set);
         return A_NONE;
     }
@@ -6164,14 +6118,14 @@ static int prompt_a_find(double now, uint32_t *model, uint32_t *anim)
         a[1] = 0;
         if (guest_call_cdecl(sub_000256A0, DISP_ASK_RA, 2, a) && s_a_asked < 0.0) {
             s_a_asked = now;
-            fprintf(stderr, "[SKIP] t=%.2f the game's A: its display set isn't loaded (holder %08X): asked "
+            recomp_log("[SKIP] t=%.2f the game's A: its display set isn't loaded (holder %08X): asked "
                     "the game for it, as its flow asks\n", now, holder);
         }
     }
     if (now - s_a_since < A_WAIT) return A_WAITING;
     if (!s_a_gave_up) {
         s_a_gave_up = 1;
-        fprintf(stderr, "[SKIP] t=%.2f the game's A not drawn: its display set not loaded %.1f s on (holder "
+        recomp_log("[SKIP] t=%.2f the game's A not drawn: its display set not loaded %.1f s on (holder "
                 "%08X, %s): the font's cap instead\n", now, now - s_a_since, holder,
                 MEM32(holder + DISP_BUSY) ? "serving a command" : s_a_asked >= 0.0 ? "asked" : "not asked");
     }
@@ -6188,7 +6142,7 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
     int ok;
     if (!dev) {
         if (!s_a_logged++)
-            fprintf(stderr, "[SKIP] t=%.2f the game's A not drawn: no device: the font's cap instead\n", now);
+            recomp_log("[SKIP] t=%.2f the game's A not drawn: no device: the font's cap instead\n", now);
         return 0;
     }
     /* As the device is now, to put back. */
@@ -6235,11 +6189,11 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
         }
         guest_call_cdecl(sub_001BAA50, BOX_POP_RA, 0, NULL);
         if (!s_a_logged++)
-            fprintf(stderr, "[SKIP] t=%.2f the game's A drawn: model %X at %08X, animation %08X (%d frames), "
+            recomp_log("[SKIP] t=%.2f the game's A drawn: model %X at %08X, animation %08X (%d frames), "
                     "its middle at %.1f, %.1f, %.0f deep (focal %.1f, height %.3f)\n", now, s_want_model, model,
                     anim, anim ? (int)(int16_t)MEM16(anim + 2u) : 0, cx, cy, depth, focal, tall);
     } else if (!s_a_logged++) {
-        fprintf(stderr, "[SKIP] t=%.2f the game's A not drawn: the device's calls aren't the game's code\n", now);
+        recomp_log("[SKIP] t=%.2f the game's A not drawn: the device's calls aren't the game's code\n", now);
     }
     /* Put back. */
     a[0] = dev;
@@ -6292,11 +6246,11 @@ static void prompt_draw(void)
     font = gm ? MEM32(gm + GM_ACTORS + FONT_ACTOR * 4u) : 0;
     if (!font) {
         if (!s_prompt_no_font++)
-            fprintf(stderr, "[SKIP] t=%.2f the prompt not drawn: the game manager has no font\n", now);
+            recomp_log("[SKIP] t=%.2f the prompt not drawn: the game manager has no font\n", now);
         return;
     }
     if (!s_prompt_logged++)
-        fprintf(stderr, "[SKIP] t=%.2f the prompt drawn at the frame's end, with the font at %08X\n",
+        recomp_log("[SKIP] t=%.2f the prompt drawn at the frame's end, with the font at %08X\n",
                 now, font);
     cutscene_skip_place(size, s_prompt_width, place);
     marked = wide_hud_begin(WIDE_HUD_SKIP);
@@ -7079,7 +7033,7 @@ void sub_001284F0(void)
     if (s_ticker.windowed) editor_ticker_window(0.0f, 0.0f);
     if (s_ticker.copied && s_ticker.copies && !told[s_ticker.turns > 0]) {
         told[s_ticker.turns > 0] = 1;
-        fprintf(stderr, "[WIDE] the graffiti editor's ticker: its line, %.1f wide, %s: the game's at %.1f, "
+        recomp_log("[WIDE] the graffiti editor's ticker: its line, %.1f wide, %s: the game's at %.1f, "
                 "drawn in %d %s from %.1f in the widened window (squeeze %.3f)\n", (double)s_ticker.width,
                 s_ticker.turns > 0 ? "after its scroll started again" : "coming on", (double)s_ticker.x,
                 s_ticker.copies, s_ticker.copies == 1 ? "copy" : "copies", (double)s_ticker.at,
@@ -7128,7 +7082,7 @@ static void loaded_text_told(uint32_t ra, const PromptTextMatch *s, int marks, i
         len += snprintf(names + len, sizeof names - (size_t)len, "%s%s at byte %u", k ? ", " : "",
                         s->name[k].what < PROMPT_TEXT_WHATS && what[s->name[k].what] ? what[s->name[k].what] : "?",
                         (unsigned)s->name[k].at);
-    fprintf(stderr, "[INPUT] button prompts: the game's loaded text, by the font call returning to %08X%s, "
+    recomp_log("[INPUT] button prompts: the game's loaded text, by the font call returning to %08X%s, "
             "drawn with %d picture%s in art %d (%s; %u bytes), from %.1f, %.1f at scale %.2f: the first at "
             "%.1f, %.1f, %.1f pixels across\n", (unsigned)ra,
             ra == TALK_WINDOW_DRAW_AT || ra == TALK_WINDOW_DRAW_ROW ? " (the talk window)" : "", marks,
@@ -7176,7 +7130,7 @@ void sub_0003D610(void)
         prompt_buttons_line(m, MEM32(D3D_DEVICE), 0, d3d_make_space);
     if (line >= 0 && line < (int)sizeof told && !told[line] && t.marks) {
         told[line] = 1;
-        fprintf(stderr, "[INPUT] button prompts: the game's line at %08X drawn with %d picture%s in art %d, "
+        recomp_log("[INPUT] button prompts: the game's line at %08X drawn with %d picture%s in art %d, "
                 "from %.1f, %.1f at scale %.2f: the first at %.1f, %.1f, %.1f pixels across\n",
                 (unsigned)prompt_text_lines[line].va, t.marks, t.marks == 1 ? "" : "s", t.art, (double)f[0],
                 (double)f[1], (double)f[3], (double)t.first[0], (double)t.first[1],
@@ -7502,13 +7456,13 @@ static int cam_pad_steered(const uint8_t *m, uint32_t cam, int say)
     if (i == 4) { i = next_slot; next_slot = (next_slot + 1) % 4; }
     said[i].cam = cam; said[i].ok = ok; said[i].ctl = ctl; said[i].pad = pad;
     if (ok)
-        fprintf(stderr, "[FREECAM] t=%.2f camera %08X: its skater is moved by the pad (port %d, control %u); the free camera's\n",
+        recomp_log("[FREECAM] t=%.2f camera %08X: its skater is moved by the pad (port %d, control %u); the free camera's\n",
                 pad_now(), cam, (int)pad, ctl);
     else if (!drv)
-        fprintf(stderr, "[FREECAM] t=%.2f camera %08X: it follows %08X, which no player manager moves; the game's camera\n",
+        recomp_log("[FREECAM] t=%.2f camera %08X: it follows %08X, which no player manager moves; the game's camera\n",
                 pad_now(), cam, who);
     else
-        fprintf(stderr, "[FREECAM] t=%.2f camera %08X: its skater is moved by %s, not a pad (control %u, pad %d); the game's camera\n",
+        recomp_log("[FREECAM] t=%.2f camera %08X: its skater is moved by %s, not a pad (control %u, pad %d); the game's camera\n",
                 pad_now(), cam, pad == DRV_NO_PAD && (ctl == DRV_PAD_PLAYS || ctl == DRV_PAD_RECORDED)
                 ? "nothing" : ctl == DRV_PLAYBACK ? "a recording" : "a script", ctl, (int)pad);
     return ok;
@@ -7548,13 +7502,13 @@ static void camscene_log(uint32_t cam, unsigned shots, unsigned hidden, int exit
     }
     started = shots & ~said[i].shots;
     if (exit_shot && !said[i].exit_shot)
-        fprintf(stderr, "[CAMSCENE] t=%.2f camera %08X: the level exit's shot, as the game has it (no tick's)\n",
+        recomp_log("[CAMSCENE] t=%.2f camera %08X: the level exit's shot, as the game has it (no tick's)\n",
                 pad_now(), cam);
     for (int k = 0; k < CAMSCENES; k++)
         if (started & CAMSCENE_BIT(k)) {
             char how[24] = "";
             if (k == CAMSCENE_FIXED) snprintf(how, sizeof how, ", kind %u", kind);
-            fprintf(stderr, "[CAMSCENE] t=%.2f camera %08X: %s%s, %s\n", pad_now(), cam, what[k], how,
+            recomp_log("[CAMSCENE] t=%.2f camera %08X: %s%s, %s\n", pad_now(), cam, what[k], how,
                     hidden & CAMSCENE_BIT(k) ? "not played: its tick is off, so the camera follows"
                                              : "played as the game frames it");
         }
@@ -7652,7 +7606,7 @@ void sub_000A5070(void)
     }
     { static int looked;
       if (look && !looked)
-          fprintf(stderr, "[FREECAM] t=%.2f talking: no look-at camera while freecam is on\n", pad_now());
+          recomp_log("[FREECAM] t=%.2f talking: no look-at camera while freecam is on\n", pad_now());
       looked = look != NULL; }
     sub_000A5070_gen();
     if (gcam) *gcam = sprayed;
@@ -7742,12 +7696,11 @@ void sub_000A5070(void)
         for (i = 0; i < 10; i++) if (now[i] != last[i]) changed = 1;
         if (changed || jsrf_now() >= next) {
             next = jsrf_now() + 1.0;
-            fprintf(stderr, "[CAM] t=%.2f flip %u cam %08X mode=%u +1E0=%u +40=%08X +98=%u +1DC=%u | char %08X E58=%u F18=%u EC8=%u E38=%u E3C=%u | eye (%.1f %.1f %.1f) tgt (%.1f %.1f %.1f)%s\n",
+            recomp_log("[CAM] t=%.2f flip %u cam %08X mode=%u +1E0=%u +40=%08X +98=%u +1DC=%u | char %08X E58=%u F18=%u EC8=%u E38=%u E3C=%u | eye (%.1f %.1f %.1f) tgt (%.1f %.1f %.1f)%s\n",
                     jsrf_now(), nv2a_gl_flips(), cam, now[0], now[1], now[2], now[3], now[4],
                     tgt, now[5], now[6], now[7], now[8], now[9],
                     cf[0x44 / 4], cf[0x48 / 4], cf[0x4C / 4], cf[0x5C / 4], cf[0x60 / 4], cf[0x64 / 4],
                     changed ? "  <- changed" : "");
-            fflush(stderr);
             memcpy(last, now, sizeof last);
         }
     }
@@ -7944,7 +7897,7 @@ static double camwall_game_line(uint32_t cam, uint32_t scr, const double a[3], c
     res = *(uint32_t *)(m + scr);
     if (res < 0x10000u || res + CAM_WALL_POINT_2 + 3 * sizeof(float) >= lim) {
         static int once;
-        if (res && !once++) fprintf(stderr, "[CAMWALL] wall test gave %08X; no wall test\n", res);
+        if (res && !once++) recomp_log("[CAMWALL] wall test gave %08X; no wall test\n", res);
         return 1.0;
     }
     {
@@ -8044,7 +7997,7 @@ static void camera_walls(uint32_t cam, struct camwall *w, int freecam)
     { static double said_w = -1, said_h = -1;
       if (hw != said_w || hh != said_h) {
           said_w = hw; said_h = hh;
-          fprintf(stderr, "[CAMWALL] t=%.2f view: %.0f degrees across (4:3), starting %.2f ahead of the eye, %.2f by %.2f either side\n",
+          recomp_log("[CAMWALL] t=%.2f view: %.0f degrees across (4:3), starting %.2f ahead of the eye, %.2f by %.2f either side\n",
                   pad_now(), 2 * atan(half) * 180 / 3.14159265358979323846, ahead, hw, hh);
       } }
     if (!(hw >= 0 && hw < HUGE_VAL && hh >= 0 && hh < HUGE_VAL)) hw = hh = 0;
@@ -8085,11 +8038,11 @@ static void camera_walls(uint32_t cam, struct camwall *w, int freecam)
         if (pad_now() >= next[freecam]) {
             next[freecam] = pad_now() + 1.0;
             if (freecam)
-                fprintf(stderr, "[FREECAM] t=%.2f wall: ", pad_now());
+                recomp_log("[FREECAM] t=%.2f wall: ", pad_now());
             else
-                fprintf(stderr, "[CAMWALL] t=%.2f camera %08X mode %u: ", pad_now(), cam,
+                recomp_log("[CAMWALL] t=%.2f camera %08X mode %u: ", pad_now(), cam,
                         ((const uint32_t *)cf)[CAM_MODE / 4]);
-            fprintf(stderr, "eye pulled in to %.0f%% of %.1f and %.1f across, %s, at (%.1f %.1f %.1f)\n",
+            recomp_log("eye pulled in to %.0f%% of %.1f and %.1f across, %s, at (%.1f %.1f %.1f)\n",
                     eased * 100, d,
                     sqrt(push[0] * push[0] + push[1] * push[1] + push[2] * push[2]),
                     (eased < open || push[0] != need[0] || push[1] != need[1] || push[2] != need[2])
@@ -8135,7 +8088,7 @@ void sub_000A6100(void)
                              cf[CAM_TARGET / 4 + 1]);
         if (jump != said) {
             said = jump;
-            fprintf(stderr, "[CAMSCENE] t=%.2f camera %08X: %s\n", pad_now(), cam,
+            recomp_log("[CAMSCENE] t=%.2f camera %08X: %s\n", pad_now(), cam,
                     jump ? "the half pipe's jump, Half pipe cam off: the camera rises and falls with the skater"
                          : "the half pipe's jump over: letting go of the rise");
         }
@@ -8187,7 +8140,7 @@ void sub_000A6100(void)
         static double next;
         if (pad_now() >= next) {
             next = pad_now() + 1.0;
-            fprintf(stderr, "[CAMWALL] t=%.2f camera %08X mode %u: the graffiti shot, as the game frames it (no wall test)\n",
+            recomp_log("[CAMWALL] t=%.2f camera %08X mode %u: the graffiti shot, as the game frames it (no wall test)\n",
                     pad_now(), cam, mode);
         }
         return;
@@ -8362,12 +8315,12 @@ static void cam_hold_log(const uint8_t *m, uint32_t cam)
     holds = *(const uint32_t *)(m + cam + CAM_HOLDS) != 0;
     if (cam == said_cam && holds == said) return;
     if (holds)
-        fprintf(stderr, "[FREECAM] t=%.2f camera %08X: the skater keeps its way (the game's hold, heading %.0f;"
+        recomp_log("[FREECAM] t=%.2f camera %08X: the skater keeps its way (the game's hold, heading %.0f;"
                 " the controls' heading %.0f)\n", pad_now(), cam,
                 (int16_t)*(const uint32_t *)(m + cam + CAM_HELD_HEADING) * (360.0 / 65536.0),
                 (int16_t)*(const uint32_t *)(m + cam + CAM_HEADING) * (360.0 / 65536.0));
     else if (cam == said_cam)
-        fprintf(stderr, "[FREECAM] t=%.2f camera %08X: the game's hold let go; the controls follow heading %.0f\n",
+        recomp_log("[FREECAM] t=%.2f camera %08X: the game's hold let go; the controls follow heading %.0f\n",
                 pad_now(), cam, (int16_t)*(const uint32_t *)(m + cam + CAM_HEADING) * (360.0 / 65536.0));
     said_cam = cam;
     said = holds;
@@ -8457,7 +8410,7 @@ static void jsrf_cam_counts(void)
     for (i = 0; i < (int)(sizeof jsrf_camcnt / sizeof jsrf_camcnt[0]); i++)
         if (jsrf_camcnt[i])
             len += snprintf(line + len, sizeof line - len, " %05X:%lu", jsrf_camva[i], jsrf_camcnt[i]);
-    fprintf(stderr, "%s\n", line); fflush(stderr);
+    recomp_log("%s\n", line);
 }
 
 
@@ -8595,7 +8548,7 @@ static uint32_t dd_vcall(uint32_t self, uint32_t slot, uint32_t ra, int nargs, c
     if (!fn) fn = recomp_lookup(va);
     if (!fn) {
         static int said;
-        if (!said++) fprintf(stderr, "[DRAW] %08X's slot +%X is %08X, not the game's code\n", self, slot, va);
+        if (!said++) recomp_log("[DRAW] %08X's slot +%X is %08X, not the game's code\n", self, slot, va);
         return 0;
     }
     g_ecx = self;
@@ -8943,11 +8896,11 @@ static void area_set_from_game_eye(uint32_t set[DRAW_SET_WORDS], uint32_t ra)
         next = pad_now() + 1.0;
         for (i = 0; i < DRAW_AREAS_MAX; i++) n += (set[i >> 5] >> (i & 31)) & 1;
         if (whole)
-            fprintf(stderr, "[FREECAM] t=%.2f camera %08X's eye is in no area, and the game's camera's too, at "
+            recomp_log("[FREECAM] t=%.2f camera %08X's eye is in no area, and the game's camera's too, at "
                             "(%.1f %.1f %.1f): the whole map's %d areas are drawn\n",
                     pad_now(), cam, game_eye[0], game_eye[1], game_eye[2], n);
         else
-            fprintf(stderr, "[FREECAM] t=%.2f camera %08X's eye is in no area: the areas drawn are the game's "
+            recomp_log("[FREECAM] t=%.2f camera %08X's eye is in no area: the areas drawn are the game's "
                             "camera's, from (%.1f %.1f %.1f): %d areas\n",
                     pad_now(), cam, game_eye[0], game_eye[1], game_eye[2], n);
     }
@@ -9136,7 +9089,7 @@ static int photo_portals(PHOTO_PORTAL out[PHOTO_PORTALS_MOST])
         if (n == PHOTO_PORTALS_MOST) {
             if (!said) {
                 said = 1;
-                fprintf(stderr, "[PHOTO] the map has more than %d portals; photo mode's camera goes "
+                recomp_log("[PHOTO] the map has more than %d portals; photo mode's camera goes "
                                 "through the first %d\n", PHOTO_PORTALS_MOST, PHOTO_PORTALS_MOST);
             }
             break;
@@ -9260,10 +9213,10 @@ static void skater_drawn_log(uint32_t skater, uint32_t cam, int32_t area, uint32
         if (pad_now() >= next_area) {
             next_area = pad_now() + 1.0;
             if (area < 0)
-                fprintf(stderr, "[SKATER] t=%.2f your skater %08X isn't drawn: it is in no area (it was last in %d)\n",
+                recomp_log("[SKATER] t=%.2f your skater %08X isn't drawn: it is in no area (it was last in %d)\n",
                         pad_now(), skater, (int32_t)dd_u32(skater + CHR_LAST_AREA));
             else
-                fprintf(stderr, "[SKATER] t=%.2f your skater %08X isn't drawn: its area, %d, isn't in the set drawn from the eye (%s)\n",
+                recomp_log("[SKATER] t=%.2f your skater %08X isn't drawn: its area, %d, isn't in the set drawn from the eye (%s)\n",
                         pad_now(), skater, area,
                         s_set_widened ? "widened by Far buildings" : "the game's own");
         }
@@ -9280,7 +9233,7 @@ static void skater_drawn_log(uint32_t skater, uint32_t cam, int32_t area, uint32
     alpha = d < hidden ? 0 : (d - hidden) * *dd_float(CAM_SKATER_FADE);
     most = *dd_float(skater + CHR_ALPHA_MOST);
     if (alpha > most) alpha = most;
-    fprintf(stderr, "[SKATER] t=%.2f your skater %08X %s %.0f%%: its camera %08X's eye is %.1f from it (not drawn under %.0f, whole from %.0f), placed by %s\n",
+    recomp_log("[SKATER] t=%.2f your skater %08X %s %.0f%%: its camera %08X's eye is %.1f from it (not drawn under %.0f, whole from %.0f), placed by %s\n",
             pad_now(), skater, alpha > 0 ? "drawn at" : "isn't drawn, at", alpha * 100, cam, d,
             hidden, whole, cam_eye_by(cam));
 }
@@ -9308,7 +9261,7 @@ void sub_0006AC10(void)
         g_eax = 1;
         if (pad_now() >= next) {
             next = pad_now() + 1.0;
-            fprintf(stderr, "[SKATER] t=%.2f your skater %08X is in no area: drawn, as the free camera places its camera's eye\n",
+            recomp_log("[SKATER] t=%.2f your skater %08X is in no area: drawn, as the free camera places its camera's eye\n",
                     pad_now(), skater);
         }
     }
@@ -9346,7 +9299,7 @@ static void dd_zwrite(uint32_t on, uint32_t ra)
     if (!fn) fn = recomp_lookup(va);
     if (!fn) {
         static int said;
-        if (!said++) fprintf(stderr, "[DRAW] the device's depth writes are %08X, not the game's code\n", va);
+        if (!said++) recomp_log("[DRAW] the device's depth writes are %08X, not the game's code\n", va);
         return;
     }
     a[0] = dev;

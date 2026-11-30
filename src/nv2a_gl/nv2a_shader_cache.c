@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "platform/recomp_log.h"
 
 #if defined(_WIN32)
 #  include <windows.h>
@@ -360,7 +361,7 @@ static FILE *open_log(const char *path, long (*load)(FILE *), long *size)
         if (!fseek(f, 0, SEEK_END)) end = ftell(f);
         fclose(f);
         if (end > good) {
-            fprintf(stderr, "  [SHADERS] %s: %ld damaged bytes at the end dropped\n", path, end - good);
+            recomp_log("  [SHADERS] %s: %ld damaged bytes at the end dropped\n", path, end - good);
             sc_truncate(path, good);
         }
     }
@@ -383,10 +384,10 @@ int nv2a_sc_open(const char *dir, const char *tag)
     C.sf = open_log(C.sfile, load_states, &C.ssize);
     ok = C.pf != NULL;
     if (ok) C.open = 1;
-    else fprintf(stderr, "  [SHADERS] cannot write %s: %s -- no shader cache\n", C.pfile, strerror(errno));
+    else recomp_log("  [SHADERS] cannot write %s: %s -- no shader cache\n", C.pfile, strerror(errno));
     unlock();
     if (ok)
-        fprintf(stderr, "  [SHADERS] cache %s: %d programs from earlier runs (%d sources), %d NV2A states%s\n",
+        recomp_log("  [SHADERS] cache %s: %d programs from earlier runs (%d sources), %d NV2A states%s\n",
                 C.pfile, C.nprog, C.nsrc, C.nst, C.sf ? "" : " (cannot write states.dat)");
     return ok;
 }
@@ -618,7 +619,7 @@ int nv2a_sc_bin_open(const char *driver)
     C.bin_open = C.bf != NULL;
     unlock();
     if (C.bin_open)
-        fprintf(stderr, "  [SHADERS] compiled programs for this driver: %d (%s)\n", C.nbin, C.bfile);
+        recomp_log("  [SHADERS] compiled programs for this driver: %d (%s)\n", C.nbin, C.bfile);
     return C.bin_open;
 }
 
@@ -722,10 +723,10 @@ static int sweep_one(const char *dir, const char *name, const void *arg)
         return 0;
     snprintf(path, sizeof path, "%s/%s", dir, name);
     if (!sc_remove(path)) {
-        fprintf(stderr, "  [SHADERS] could not remove %s: %s\n", name, strerror(errno));
+        recomp_log("  [SHADERS] could not remove %s: %s\n", name, strerror(errno));
         return 0;
     }
-    fprintf(stderr, "  [SHADERS] removed %s: %s\n", name, s->why);
+    recomp_log("  [SHADERS] removed %s: %s\n", name, s->why);
     return 1;
 }
 

@@ -54,6 +54,7 @@
 #include "kernel.h"
 #include "missions.h"
 #include "platform/switches.h"
+#include "platform/recomp_log.h"
 
 #define MSN_GUEST_LOW       0x10000u /* below it, no guest address the game uses */
 
@@ -386,7 +387,7 @@ static const char *lines_text(void)
     if (!path[0] || !(f = fopen(path, "rb"))) return NULL;
     if (fseek(f, 0, SEEK_END) || (size = ftell(f)) < 0 || size > LINES_MAX || fseek(f, 0, SEEK_SET)
         || !(text = malloc((size_t)size + 1)))
-        fprintf(stderr, "[MISSION] %s left out: unreadable, or over %d bytes\n", path, LINES_MAX);
+        recomp_log("[MISSION] %s left out: unreadable, or over %d bytes\n", path, LINES_MAX);
     else
         text[fread(text, 1, (size_t)size, f)] = '\0';
     fclose(f);
@@ -451,14 +452,14 @@ void missions_start(void)
     if (load) {
         int at_load = !strcmp(load, "1");
         if (!at_load)
-            fprintf(stderr, "[MISSION] JSRF_START_LOAD=%.16s refused: not 1; left alone\n", load);
+            recomp_log("[MISSION] JSRF_START_LOAD=%.16s refused: not 1; left alone\n", load);
         env_remove("JSRF_START_LOAD");
         if (at_load) {
             if (mission) env_remove("JSRF_START_MISSION");
             for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) env_remove(switch_name(k_env[i]));
             s.load = 1;
             s.step = STEP_TITLE;
-            fprintf(stderr, "[MISSION] starting at Load Game, with the mission runs' saves%s\n",
+            recomp_log("[MISSION] starting at Load Game, with the mission runs' saves%s\n",
                     mission ? " (JSRF_START_MISSION left alone)" : "");
             return;
         }
@@ -466,7 +467,7 @@ void missions_start(void)
     if (!mission) {
         for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) {
             if (!sw_given(k_env[i])) continue;
-            fprintf(stderr, "[MISSION] %s without JSRF_START_MISSION: left alone\n", switch_name(k_env[i]));
+            recomp_log("[MISSION] %s without JSRF_START_MISSION: left alone\n", switch_name(k_env[i]));
             env_remove(switch_name(k_env[i]));
         }
         return;
@@ -485,27 +486,27 @@ void missions_start(void)
         from = MISSIONS_LINES;
     }
     if (s.mission < 0) {
-        fprintf(stderr, "[MISSION] JSRF_START_MISSION=%s refused: not four digits, CCNN; starting normally\n",
+        recomp_log("[MISSION] JSRF_START_MISSION=%s refused: not four digits, CCNN; starting normally\n",
                 mbuf);
     } else if (s.chapter < CHAPTER_FIRST || s.chapter > CHAPTER_LAST) {
-        fprintf(stderr, "[MISSION] JSRF_START_MISSION=%s refused: chapter %d, where only the story's,"
+        recomp_log("[MISSION] JSRF_START_MISSION=%s refused: chapter %d, where only the story's,"
                 " %d to %d, start this way; starting normally\n", mbuf, s.chapter, CHAPTER_FIRST,
                 CHAPTER_LAST);
     } else if (skater && (s.skater = read_skater(kbuf)) < 0) {
-        fprintf(stderr, "[MISSION] JSRF_START_SKATER=%s refused: not 0 to %d, the game's characters;"
+        recomp_log("[MISSION] JSRF_START_SKATER=%s refused: not 0 to %d, the game's characters;"
                 " starting normally\n", kbuf, MISSIONS_CHARACTERS - 1);
     } else if (have_line && !read_state(line, s.mission, &s.line, why, sizeof why)) {
-        fprintf(stderr, "[MISSION] %s refused for %04d: %s; starting normally\n", from, s.mission, why);
+        recomp_log("[MISSION] %s refused for %04d: %s; starting normally\n", from, s.mission, why);
     } else {
         s.step = STEP_TITLE;
         s.progress = have_line ? progress_hash(&s.line) : 0u;
         if (skater) snprintf(skater_said, sizeof skater_said, ", skater %d", s.skater);
         if (!have_line)
-            fprintf(stderr, "[MISSION] starting at %04d: chapter %d, mission %d%s; no JSRF_START_STATE or line"
+            recomp_log("[MISSION] starting at %04d: chapter %d, mission %d%s; no JSRF_START_STATE or line"
                     " in %s, so the progress is New Game's\n", s.mission, s.chapter, s.number, skater_said,
                     MISSIONS_LINES);
         else
-            fprintf(stderr, "[MISSION] starting at %04d: chapter %d, mission %d%s; %s: %s\n",
+            recomp_log("[MISSION] starting at %04d: chapter %d, mission %d%s; %s: %s\n",
                     s.mission, s.chapter, s.number, skater_said, from, line);
     }
 }
@@ -527,7 +528,7 @@ void missions_paths(const char *save_dir)
         oa.ObjectName = &name;
         oa.Attributes = 0;
         if (!NT_SUCCESS(xbox_NtQueryFullAttributesFile(&oa, &info))) {
-            fprintf(stderr, "[MISSION] %04d refused: the game's files have no %s; starting normally\n",
+            recomp_log("[MISSION] %04d refused: the game's files have no %s; starting normally\n",
                     s.mission, path);
             s.step = STEP_NONE;
             return;
@@ -535,7 +536,7 @@ void missions_paths(const char *save_dir)
     }
     snprintf(dir, sizeof dir, "%s/%s", save_dir, MISSIONS_SAVES);
     xbox_path_set_user_dir(dir);
-    fprintf(stderr, "[MISSION] saves in %s (E:\\UDATA and E:\\TDATA), apart from the player's own\n", dir);
+    recomp_log("[MISSION] saves in %s (E:\\UDATA and E:\\TDATA), apart from the player's own\n", dir);
 }
 
 int missions_starting(void)
@@ -626,7 +627,7 @@ static void write_progress(uint8_t *mem, double t)
     if (s.line.tanks) tanks = fill_tanks(p, s.line.tanks);
     memcpy(s_wrote, p, sizeof s_wrote);
     list_bits(skaters, sizeof skaters, p + PRG_SKATERS / 4u, 1);
-    fprintf(stderr, "[MISSION] t=%.2f before the graffiti's resource (state 0x%X): chapter %d, skaters %s%s,"
+    recomp_log("[MISSION] t=%.2f before the graffiti's resource (state 0x%X): chapter %d, skaters %s%s,"
             " Chapter flags %u%s, Global flags %u%s, bank 3 flags %u%s, souls held %u (%u added),"
             " Noise Tanks %u (%u added)\n",
             t, MSN_FLOW_GRAFFITI, s.chapter, skaters, said,
@@ -670,10 +671,10 @@ void missions_flow(uint8_t *mem, uint32_t size, uint32_t flow, missions_title_fn
         if (*state != MSN_FLOW_TITLE) return;
         if (!(v = game_vars(mem, size))) {
             if (s.load)
-                fprintf(stderr, "[MISSION] t=%.2f Load Game: the game manager isn't there at the title;"
+                recomp_log("[MISSION] t=%.2f Load Game: the game manager isn't there at the title;"
                         " starting normally, with the saves still apart\n", t);
             else
-                fprintf(stderr, "[MISSION] t=%.2f %04d: the game manager isn't there at the title;"
+                recomp_log("[MISSION] t=%.2f %04d: the game manager isn't there at the title;"
                         " starting normally, with the saves still apart\n", t, s.mission);
             s.step = STEP_NONE;
             return;
@@ -688,7 +689,7 @@ void missions_flow(uint8_t *mem, uint32_t size, uint32_t flow, missions_title_fn
         v[GV_TITLE_CHOICE] = s.load ? CHOICE_LOAD : CHOICE_NEW_GAME;
         *state = MSN_FLOW_NEW_GAME;
         s.step = s.load ? STEP_DONE : STEP_PROGRESS;
-        fprintf(stderr, "[MISSION] t=%.2f the title (game flow state 0x%X) left out: %s chosen,"
+        recomp_log("[MISSION] t=%.2f the title (game flow state 0x%X) left out: %s chosen,"
                 " on to state 0x%X\n", t, MSN_FLOW_TITLE, s.load ? "Load Game" : "New Game",
                 MSN_FLOW_NEW_GAME);
         return;
@@ -701,7 +702,7 @@ void missions_flow(uint8_t *mem, uint32_t size, uint32_t flow, missions_title_fn
         char changed[200], entrance[48], skater[48];
         if (*state != MSN_FLOW_SCENE) return;
         if (!(v = game_vars(mem, size))) {
-            fprintf(stderr, "[MISSION] t=%.2f %04d: the game manager isn't there at state 0x%X;"
+            recomp_log("[MISSION] t=%.2f %04d: the game manager isn't there at state 0x%X;"
                     " the mission is New Game's\n", t, s.mission, MSN_FLOW_SCENE);
             s.step = STEP_DONE;
             return;
@@ -714,7 +715,7 @@ void missions_flow(uint8_t *mem, uint32_t size, uint32_t flow, missions_title_fn
         if (s.skater >= 0) v[GV_SKATER] = (uint32_t)s.skater;
         snprintf(skater, sizeof skater, s.skater >= 0 ? "%d" : "%d (as the game left it)", (int)v[GV_SKATER]);
         progress_changes(mem, changed, sizeof changed);
-        fprintf(stderr, "[MISSION] t=%.2f %04d started at game flow state 0x%X: chapter %d, mission %d,"
+        recomp_log("[MISSION] t=%.2f %04d started at game flow state 0x%X: chapter %d, mission %d,"
                 " entrance %s, skater %s; the progress %s%s\n", t, s.mission, MSN_FLOW_SCENE, s.chapter,
                 s.number, entrance, skater, changed[0] ? "changed since state 0x11: " : "as written at state 0x11",
                 changed);
@@ -756,7 +757,7 @@ static void say_spot(const char *what, const uint32_t *spot, const char *then, d
 {
     float xyz[3];
     memcpy(xyz, spot, sizeof xyz);
-    fprintf(stderr, "[MISSION] t=%.2f %04d: %s at (%.1f, %.1f, %.1f)%s\n", t, s.mission, what,
+    recomp_log("[MISSION] t=%.2f %04d: %s at (%.1f, %.1f, %.1f)%s\n", t, s.mission, what,
             xyz[0], xyz[1], xyz[2], then);
 }
 
@@ -822,7 +823,7 @@ void missions_script(uint8_t *mem, uint32_t size, uint32_t runner, int when, dou
     if (s_place.header && header != s_place.header) {
         /* The first mission is over: from here the game keeps the place. */
         if (s_place.slot)
-            fprintf(stderr, "[MISSION] t=%.2f %04d: its script gave slot %u no start;"
+            recomp_log("[MISSION] t=%.2f %04d: its script gave slot %u no start;"
                     " player 1 stays at the level start\n", t, s.mission, s_place.slot);
         s_place.armed = 0;
         return;
@@ -837,7 +838,7 @@ void missions_script(uint8_t *mem, uint32_t size, uint32_t runner, int when, dou
         s_place.header = header;
         s_place.armed = 0;
         if (!p1) {
-            fprintf(stderr, "[MISSION] t=%.2f %04d: the scene task keeps no places yet;"
+            recomp_log("[MISSION] t=%.2f %04d: the scene task keeps no places yet;"
                     " player 1's left to the game\n", t, s.mission);
             return;
         }
@@ -846,7 +847,7 @@ void missions_script(uint8_t *mem, uint32_t size, uint32_t runner, int when, dou
             return;
         }
         if (!spot || (kind != ENTRANCE_KIND_SPOT && kind != ENTRANCE_KIND_SPOT2)) {
-            fprintf(stderr, "[MISSION] t=%.2f %04d: its entrance 0 gives no position (%u entrances,"
+            recomp_log("[MISSION] t=%.2f %04d: its entrance 0 gives no position (%u entrances,"
                     " kind %u); player 1's place left empty\n", t, s.mission,
                     word(mem, size, header + HDR_ENTRANCES + 4u), kind);
             return;
@@ -863,7 +864,7 @@ void missions_script(uint8_t *mem, uint32_t size, uint32_t runner, int when, dou
     }
     if (when != MISSIONS_AFTER) return;
     if (!p1 || memcmp(p1, s_place.wrote, sizeof s_place.wrote)) {
-        fprintf(stderr, "[MISSION] t=%.2f %04d: player 1's place changed by the game; left to it\n",
+        recomp_log("[MISSION] t=%.2f %04d: player 1's place changed by the game; left to it\n",
                 t, s.mission);
         s_place.armed = 0;
         return;

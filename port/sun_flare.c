@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "platform/recomp_log.h"
 
 #define NOTE_EVERY   2.0    /* seconds between lines while nothing changes */
 #define NOTE_LEAST   0.25   /* and the least between any two */
@@ -25,7 +26,7 @@ int sun_flare_fix_on(void)
     static int said;
     const int on = switch_on(SW_JSRF_SUN_FIX);
     if (on && !__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
-        fprintf(stderr, "[SUNFLARE] Sun flare fix on (JSRF_SUN_FIX): the flare's line tested along each piece\n");
+        recomp_log("[SUNFLARE] Sun flare fix on (JSRF_SUN_FIX): the flare's line tested along each piece\n");
     return on;
 }
 
@@ -94,7 +95,7 @@ int sun_flare_note(const SunFlareTest *test)
     piece_text(game_text, sizeof game_text, test->game);
     piece_text(real_text, sizeof real_text, test->real);
     if (!(len > 0)) len = 1;
-    fprintf(stderr, "[SUNFLARE] t=%.2f flare %08X state %d: eye (%.0f, %.0f, %.0f), sun's way "
+    recomp_log("[SUNFLARE] t=%.2f flare %08X state %d: eye (%.0f, %.0f, %.0f), sun's way "
             "(%.2f, %.2f, %.2f), game's line mirrored in %s; %d pieces, %d tested; "
             "game's line %s, real line %s; fix %s, so the glare shows %s%s\n",
             test->t, test->flare, test->state, test->eye[0], test->eye[1], test->eye[2],

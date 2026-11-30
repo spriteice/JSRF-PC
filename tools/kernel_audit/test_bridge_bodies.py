@@ -29,11 +29,15 @@ BRIDGE_C = os.path.join(os.path.dirname(__file__), "..", "..",
                         "src", "kernel", "kernel_bridge.c")
 BRIDGE_H = os.path.join(os.path.dirname(__file__), "..", "..",
                         "src", "kernel", "kernel_bridge.h")
+# The log the bridges write to, and the folder its header is in.
+SRC = os.path.join(os.path.dirname(__file__), "..", "..", "src")
+RECOMP_LOG_C = os.path.join(SRC, "platform", "recomp_log.c")
 
 _PRELUDE = r"""
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 static uint32_t guest[0x400];
 uint32_t g_eax, g_esp;
 ptrdiff_t g_xbox_mem_offset;
@@ -103,7 +107,8 @@ def test_protect_and_boost_bridges(tmp_path):
     ])
     c, exe = tmp_path / "bridges.c", tmp_path / "bridges.exe"
     c.write_text(source)
-    built = subprocess.run(c_fixture.command(cc, [c], exe), cwd=tmp_path,
+    built = subprocess.run(c_fixture.command(cc, [c, os.path.abspath(RECOMP_LOG_C)], exe,
+                                             include_dirs=[os.path.abspath(SRC)]), cwd=tmp_path,
                            capture_output=True, text=True)
     assert built.returncode == 0, built.stdout + built.stderr
     code = subprocess.run([str(exe)], capture_output=True, timeout=10).returncode

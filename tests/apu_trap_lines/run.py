@@ -100,7 +100,7 @@ ok = True
 with tempfile.TemporaryDirectory(prefix="apu_trap_lines-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
     command = cc + ["-std=gnu11", "-O2", "-DAPU_G1_REPORT_MS=0", "-Isrc/apu", "-Isrc",
-                    "src/apu/apu_vp.c", "src/apu/apu_dsp.c",
+                    "src/platform/recomp_log.c", "src/apu/apu_vp.c", "src/apu/apu_dsp.c",
                     "src/apu/apu_channels.c", "src/apu/apu_gpfx.c",
                     "tests/apu_trap_lines/test_main.c", "src/platform/switches.c", "-pthread",
                     "-o", exe]

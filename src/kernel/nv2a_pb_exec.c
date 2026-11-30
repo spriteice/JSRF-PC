@@ -35,6 +35,7 @@
 #include "../d3d/d3d8_swizzle.h"
 #include "nv2a_gl.h"
 #include "platform/host_info.h"
+#include "platform/recomp_log.h"
 
 extern ptrdiff_t xbox_GetMemoryOffset(void);
 extern uint32_t g_xbox_image_lo, g_xbox_image_hi;
@@ -130,14 +131,13 @@ static int surface_write_refused(uint32_t base, uint32_t bytes, const char *what
         return 0;
     if (!said) {
         said = 1;
-        fprintf(stderr,
+        recomp_log(
                 "  [GPU] REFUSING to %s surface 0x%08X..0x%08X: that overlaps "
                 "the loaded image (0x%08X..0x%08X).\n"
                 "  [GPU]   SET_SURFACE_COLOR_OFFSET is a DMA-object offset, not "
                 "a guest VA, and this executor treats it as one. Writing here "
                 "would destroy the title's own code and globals.\n",
                 what, base, base + bytes, g_xbox_image_lo, g_xbox_image_hi);
-        fflush(stderr);
     }
     return 1;
 }
@@ -474,7 +474,7 @@ static void dump_surface_bmp(void)
     }
     fclose(f);
     if (seq == 1)
-        fprintf(stderr, "  [GPU] framebuffer dump: %s (%ux%u from 0x%08X %ubpp)\n",
+        recomp_log("  [GPU] framebuffer dump: %s (%ux%u from 0x%08X %ubpp)\n",
                 path, w, h, s_gpu.color_offset, bpp);
 }
 
@@ -532,7 +532,7 @@ static void clear_surface(uint32_t param)
      * summary says drawing stopped; only a marker next to the surrounding
      * activity says what the title was doing when it stopped. */
     if ((s_gpu.clears % 100) == 0)
-        fprintf(stderr, "  [GPU] clear #%u\n", s_gpu.clears);
+        recomp_log("  [GPU] clear #%u\n", s_gpu.clears);
     /* Distinct clear colours actually used. "Cleared to black" and "the clear
      * never ran" look identical in the framebuffer, and only one of them is a
      * bug -- so record what was asked for, not just how often. */
@@ -544,7 +544,7 @@ static void clear_surface(uint32_t param)
             if (seen[i] == s_gpu.clear_color) break;
         if (i == n && n < 8) {
             seen[n++] = s_gpu.clear_color;
-            fprintf(stderr, "  [GPU] clear colour 0x%08X -> surface 0x%08X"
+            recomp_log("  [GPU] clear colour 0x%08X -> surface 0x%08X"
                             " (%ubpp)\n",
                     s_gpu.clear_color, s_gpu.color_offset, surface_bpp());
         }
@@ -574,7 +574,7 @@ static void clear_surface(uint32_t param)
             c[0] = s_gpu.clip_w * 0.15f; c[1] = s_gpu.clip_h * 0.85f;
             raster_triangle(a, b, c, 0xFFFF00FFu, NULL);  /* magenta: never a clear colour */
             if (announced++ == 0)
-            fprintf(stderr, "  [GPU] raster self-test: triangle (%.0f,%.0f)"
+            recomp_log("  [GPU] raster self-test: triangle (%.0f,%.0f)"
                             " (%.0f,%.0f) (%.0f,%.0f) into 0x%08X %ubpp\n",
                     a[0], a[1], b[0], b[1], c[0], c[1],
                     s_gpu.color_offset, surface_bpp());
@@ -830,9 +830,8 @@ static void dump_texture_bmp(uint32_t seq)
         }
     }
     fclose(f);
-    fprintf(stderr, "  [TEXDUMP] %s (%ux%u fmt 0x%02X)\n",
+    recomp_log("  [TEXDUMP] %s (%ux%u fmt 0x%02X)\n",
             path, w, h, s_gpu.tex.color);
-    fflush(stderr);
 }
 
 static void put_pixel(uint8_t *mem, uint32_t bpp, int x, int y, uint32_t argb)
@@ -1177,7 +1176,7 @@ static void raster_batch(void)
     }
 
     if (s_gpu.tris_drawn && (s_gpu.tris_drawn % 500) == 0)
-        fprintf(stderr, "  [GPU] %u triangles rasterised\n", s_gpu.tris_drawn);
+        recomp_log("  [GPU] %u triangles rasterised\n", s_gpu.tris_drawn);
 
     /* Capture the surface while the geometry is still on it.
      *
@@ -1205,7 +1204,7 @@ static void draw_primitive(void)
         return;
     s_gpu.draws++;
     if ((s_gpu.draws % 200) == 0)
-        fprintf(stderr, "  [GPU] draw #%u\n", s_gpu.draws);
+        recomp_log("  [GPU] draw #%u\n", s_gpu.draws);
     s_gpu.verts += s_gpu.idx_count;
 
     /* How many batches carry coordinates at all, and what range they span.
@@ -1229,7 +1228,7 @@ static void draw_primitive(void)
     if (pb_verbose()) {
         static int shown;
         if (shown++ < 6) {
-            fprintf(stderr, "  [GPU] prim %u, %u indices, pos attr:"
+            recomp_log("  [GPU] prim %u, %u indices, pos attr:"
                             " off 0x%08X type %u size %u stride %u\n",
                     s_gpu.prim, s_gpu.idx_count, s_gpu.attr[0].offset,
                     s_gpu.attr[0].type, s_gpu.attr[0].size, s_gpu.attr[0].stride);
@@ -1238,7 +1237,7 @@ static void draw_primitive(void)
              * vertex arrays -- Half-Life 2's menu, for one -- showed no
              * texture state at all, and the reason a quad sampled flat was
              * invisible. */
-            fprintf(stderr, "  [GPU]   tex: off 0x%08X %ux%u pitch %u"
+            recomp_log("  [GPU]   tex: off 0x%08X %ux%u pitch %u"
                             " colour 0x%02X swizzled %d valid %d\n",
                     s_gpu.tex.offset, s_gpu.tex.width, s_gpu.tex.height,
                     s_gpu.tex.pitch, s_gpu.tex.color,
@@ -1248,7 +1247,7 @@ static void draw_primitive(void)
                 for (k = 0; k < s_gpu.idx_count && k < 3; k++) {
                     float t[2];
                     if (fetch_texcoord(s_gpu.idx[k], t))
-                        fprintf(stderr, "  [GPU]   uv[%u] = %.3f %.3f\n",
+                        recomp_log("  [GPU]   uv[%u] = %.3f %.3f\n",
                                 k, t[0], t[1]);
                 }
             }
@@ -1256,17 +1255,17 @@ static void draw_primitive(void)
              * vertices are the payload -- so print the payload too. */
             if (s_gpu.inline_active) {
                 uint32_t k;
-                fprintf(stderr, "  [GPU]   inline %u dwords:", s_gpu.inline_count);
+                recomp_log("  [GPU]   inline %u dwords:", s_gpu.inline_count);
                 for (k = 0; k < s_gpu.inline_count && k < 16; k++)
-                    fprintf(stderr, " %08X", s_gpu.inline_buf[k]);
-                fprintf(stderr, "\n");
+                    recomp_log(" %08X", s_gpu.inline_buf[k]);
+                recomp_log("\n");
                 for (k = 0; k < s_gpu.idx_count && k < 4; k++) {
                     float t[2];
                     if (fetch_texcoord(s_gpu.idx[k], t))
-                        fprintf(stderr, "  [GPU]   uv[%u] = %.3f %.3f\n",
+                        recomp_log("  [GPU]   uv[%u] = %.3f %.3f\n",
                                 k, t[0], t[1]);
                 }
-                fprintf(stderr, "  [GPU]   tex: off 0x%08X %ux%u pitch %u"
+                recomp_log("  [GPU]   tex: off 0x%08X %ux%u pitch %u"
                                 " colour 0x%02X valid %d\n",
                         s_gpu.tex.offset, s_gpu.tex.width, s_gpu.tex.height,
                         s_gpu.tex.pitch, s_gpu.tex.color, s_gpu.tex.valid);
@@ -1284,7 +1283,7 @@ static void draw_primitive(void)
                         continue;
                     for (k = 0; k < 64; k++)
                         if (mem[at->offset + k]) nz++;
-                    fprintf(stderr, "  [GPU]   attr%-2u off 0x%08X type %u"
+                    recomp_log("  [GPU]   attr%-2u off 0x%08X type %u"
                                     " size %u stride %-3u  %u/64 bytes set\n",
                             a, at->offset, at->type, at->size, at->stride, nz);
                 }
@@ -1295,18 +1294,18 @@ static void draw_primitive(void)
                  * buffer genuinely has not been filled yet. */
                 const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
                 uint32_t k;
-                fprintf(stderr, "  [GPU]   bytes @0x%08X:", s_gpu.attr[0].offset);
+                recomp_log("  [GPU]   bytes @0x%08X:", s_gpu.attr[0].offset);
                 for (k = 0; k < 32; k++)
-                    fprintf(stderr, " %02X", mem[s_gpu.attr[0].offset + k]);
-                fprintf(stderr, "\n");
-                fprintf(stderr, "  [GPU]   indices:");
+                    recomp_log(" %02X", mem[s_gpu.attr[0].offset + k]);
+                recomp_log("\n");
+                recomp_log("  [GPU]   indices:");
                 for (k = 0; k < s_gpu.idx_count && k < 8; k++)
-                    fprintf(stderr, " %u", s_gpu.idx[k]);
-                fprintf(stderr, "\n");
+                    recomp_log(" %u", s_gpu.idx[k]);
+                recomp_log("\n");
             }
             for (i = 0; i < s_gpu.idx_count && i < 3; i++) {
                 if (fetch_attr(&s_gpu.attr[0], s_gpu.idx[i], v))
-                    fprintf(stderr, "  [GPU]   v[%u] = %.3f %.3f %.3f %.3f\n",
+                    recomp_log("  [GPU]   v[%u] = %.3f %.3f %.3f %.3f\n",
                             s_gpu.idx[i], v[0], v[1], v[2], v[3]);
             }
         }
@@ -1588,10 +1587,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
         if (method == 0x1D6C) s_sem_offset = param;
         if (method == 0x01A4) { s_sem_handle = param; s_sem_base_known = 0; }
         if (lg && shown < 60) { shown++;
-            fprintf(stderr, "  [SEM] %s = 0x%08X\n",
+            recomp_log("  [SEM] %s = 0x%08X\n",
                     method == 0x1D6C ? "SET_SEMAPHORE_OFFSET"
                   : method == 0x1D70 ? "BACK_END_WRITE_SEMAPHORE_RELEASE"
-                  : "SET_CONTEXT_DMA_SEMAPHORE", param); fflush(stderr); }
+                  : "SET_CONTEXT_DMA_SEMAPHORE", param); }
         if (method == 0x1D70) {
             /* Execute the fence: the GPU has reached this point in the
              * stream -- every draw before it has been issued -- so the value
@@ -1600,8 +1599,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                 uint32_t va;
                 if (!s_sem_base_known) { int ok; uint32_t b = dma_object_base(s_sem_handle, &ok);
                     s_sem_base = ok ? b : 0; s_sem_base_known = 1;
-                    fprintf(stderr, "  [SEM] semaphore DMA handle 0x%08X -> physical base 0x%08X%s\n",
-                            s_sem_handle, s_sem_base, ok ? "" : " (RAMHT lookup failed, assuming 0)"); fflush(stderr); }
+                    recomp_log("  [SEM] semaphore DMA handle 0x%08X -> physical base 0x%08X%s\n",
+                            s_sem_handle, s_sem_base, ok ? "" : " (RAMHT lookup failed, assuming 0)"); }
                 va = dma_resolve(s_sem_base + s_sem_offset);
                 if (va >= 0x1000u && va + 4 <= 0xFFFFFFFCu) {
                     *(volatile uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + va) = param;
@@ -1656,7 +1655,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
         default: break;
         }
         if (slot >= 0 && shown[slot]++ < 4)
-            fprintf(stderr, "  [GPU] subch %u method 0x%04X param 0x%08X\n",
+            recomp_log("  [GPU] subch %u method 0x%04X param 0x%08X\n",
                     subch, method, param);
     }
 
@@ -1752,9 +1751,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
         if (pb_verbose()) {
             static unsigned n;
             if (n++ < 8) {
-                fprintf(stderr, "  [GPU] flip %u: read=%u write=%u\n",
+                recomp_log("  [GPU] flip %u: read=%u write=%u\n",
                         s_gpu.flips, s_gpu.flip_read, s_gpu.flip_write);
-                fflush(stderr);
             }
         }
         return;
@@ -1852,7 +1850,7 @@ static void find_quad_vertices(void)
     const uint32_t *ram = (const uint32_t *)xbox_GetMemoryOffset();
     uint32_t i, hits = 0;
 
-    fprintf(stderr, "[GPU] searching guest RAM for 640.0f/480.0f pairs...\n");
+    recomp_log("[GPU] searching guest RAM for 640.0f/480.0f pairs...\n");
     for (i = 0x1000 / 4; i < (0x04000000u / 4) - 8 && hits < 12; i++) {
         if (ram[i] != W && ram[i] != H)
             continue;
@@ -1869,19 +1867,18 @@ static void find_quad_vertices(void)
                 continue;
         }
         hits++;
-        fprintf(stderr, "  [GPU]   0x%08X:", i * 4);
+        recomp_log("  [GPU]   0x%08X:", i * 4);
         {
             uint32_t k;
             for (k = 0; k < 8; k++)
-                fprintf(stderr, " %08X", ram[i + k]);
+                recomp_log(" %08X", ram[i + k]);
         }
-        fprintf(stderr, "\n");
+        recomp_log("\n");
         i += 8;
     }
     if (!hits)
-        fprintf(stderr, "  [GPU]   none found -- the quad is not in RAM in"
+        recomp_log("  [GPU]   none found -- the quad is not in RAM in"
                         " that form\n");
-    fflush(stderr);
 }
 
 /* Locate NaN-filled transform matrices in guest RAM.
@@ -1896,24 +1893,23 @@ static void find_nan_matrices(void)
     const uint32_t *ram = (const uint32_t *)xbox_GetMemoryOffset();
     uint32_t i, hits = 0;
 
-    fprintf(stderr, "[GPU] searching guest RAM for NaN matrices...\n");
+    recomp_log("[GPU] searching guest RAM for NaN matrices...\n");
     for (i = 0x1000 / 4; i < (0x04000000u / 4) - 20 && hits < 10; i++) {
         if (ram[i] != NAN_NEG || ram[i + 1] != NAN_NEG || ram[i + 2] != NAN_NEG)
             continue;
         hits++;
-        fprintf(stderr, "  [GPU]   0x%08X:", i * 4);
+        recomp_log("  [GPU]   0x%08X:", i * 4);
         {
             uint32_t k;
             for (k = 0; k < 16; k++)
-                fprintf(stderr, " %08X", ram[i + k]);
+                recomp_log(" %08X", ram[i + k]);
         }
-        fprintf(stderr, "\n");
+        recomp_log("\n");
         i += 16;
     }
     if (!hits)
-        fprintf(stderr, "  [GPU]   none in RAM -- the NaNs are computed into"
+        recomp_log("  [GPU]   none in RAM -- the NaNs are computed into"
                         " registers, not stored\n");
-    fflush(stderr);
 }
 
 /* Print guest dwords named by RECOMP_PEEK, as hex and as float.
@@ -1941,9 +1937,8 @@ static void peek_addresses(void)
             continue;
         v = *(const uint32_t *)(mem + va);
         memcpy(&f, &v, 4);
-        fprintf(stderr, "  [PEEK] 0x%08X = %08X  (%g)\n", va, v, f);
+        recomp_log("  [PEEK] 0x%08X = %08X  (%g)\n", va, v, f);
     }
-    fflush(stderr);
 }
 
 /* Walk a pointer chain and print every step.
@@ -1970,30 +1965,29 @@ static void peek_chain(void)
         uint32_t off = (uint32_t)strtoul(tok, NULL, 0);
         if (step == 0) {
             cur = off;
-            fprintf(stderr, "  [CHAIN] start 0x%08X\n", cur);
+            recomp_log("  [CHAIN] start 0x%08X\n", cur);
         } else {
             if (cur < 0x1000u || cur + 4 >= 0x04000000u) {
-                fprintf(stderr, "  [CHAIN] step %d: 0x%08X is not a guest"
+                recomp_log("  [CHAIN] step %d: 0x%08X is not a guest"
                                 " pointer -- chain ends\n", step, cur);
                 return;
             }
             cur = *(const uint32_t *)(mem + cur) + off;
-            fprintf(stderr, "  [CHAIN] step %d: deref +0x%X -> 0x%08X\n",
+            recomp_log("  [CHAIN] step %d: deref +0x%X -> 0x%08X\n",
                     step, off, cur);
         }
         step++;
     }
     if (cur >= 0x1000u && cur + 4 < 0x04000000u)
-        fprintf(stderr, "  [CHAIN] final value at 0x%08X = 0x%08X\n",
+        recomp_log("  [CHAIN] final value at 0x%08X = 0x%08X\n",
                 cur, *(const uint32_t *)(mem + cur));
-    fflush(stderr);
 }
 
 void nv2a_pb_exec_report(void)
 {
     /* The report's head: the seconds since the start, and the power state
      * (src/platform/host_info.h). */
-    host_info_report(stderr, "  [HOST] ");
+    host_info_report("  [HOST] ");
     nv2a_gl_report();
     {
         int k, any = 0;
@@ -2009,7 +2003,7 @@ void nv2a_pb_exec_report(void)
             extern void xbox_nv2a_swm_stats(unsigned long *, unsigned long *);
             unsigned long raised = 0, dropped = 0;
             xbox_nv2a_swm_stats(&raised, &dropped);
-            fprintf(stderr, "%s; delivered %lu, dropped %lu\n", line, raised, dropped);
+            recomp_log("%s; delivered %lu, dropped %lu\n", line, raised, dropped);
         }
     }
     {
@@ -2018,14 +2012,14 @@ void nv2a_pb_exec_report(void)
         unsigned long long us = __atomic_exchange_n(&s_fw.us, 0, __ATOMIC_RELAXED);
         unsigned long long most = __atomic_exchange_n(&s_fw.longest_us, 0, __ATOMIC_RELAXED);
         if (slept || spun)
-            fprintf(stderr, "  [NV2A] waits for a fence: %lu asleep, %.0f ms in all, the longest "
+            recomp_log("  [NV2A] waits for a fence: %lu asleep, %.0f ms in all, the longest "
                     "%.1f ms; %lu spun\n", slept, us / 1000.0, most / 1000.0, spun);
     }
     {   /* PFIFO's CACHE1_STATUS, read through the MMIO path (kernel_mmio.c). */
         extern unsigned long kernel_mmio_cache1_status_reads(void);
         unsigned long reads = kernel_mmio_cache1_status_reads();
         if (reads)
-            fprintf(stderr, "  [NV2A] PFIFO's CACHE1_STATUS read %lu times since the last "
+            recomp_log("  [NV2A] PFIFO's CACHE1_STATUS read %lu times since the last "
                     "report (it reads empty here, always)\n", reads);
     }
     {   /* D3D's long waits, beside the short ones (nv2a_pb_long_wait). */
@@ -2039,7 +2033,7 @@ void nv2a_pb_exec_report(void)
         unsigned long long before = __atomic_exchange_n(&s_lw.early_us, 0, __ATOMIC_RELAXED);
         unsigned long long before_most = __atomic_exchange_n(&s_lw.early_most_us, 0, __ATOMIC_RELAXED);
         if (n)
-            fprintf(stderr, "  [NV2A] D3D's long waits, to NOP(5): %lu, %.0f ms in all, the longest "
+            recomp_log("  [NV2A] D3D's long waits, to NOP(5): %lu, %.0f ms in all, the longest "
                     "%.1f ms; each for a number %.1f ahead of the walk's and %.0f KB of the push "
                     "buffer, on average; that number written %.1f ms before the wait ended, on "
                     "average (the most %.1f ms, %lu of them over 1 ms), %lu not seen\n",
@@ -2062,12 +2056,12 @@ void nv2a_pb_exec_report(void)
     }
     int i, j;
 
-    fprintf(stderr, "[GPU] surface 0x%08X pitch %u clip %ux%u+%u+%u"
+    recomp_log("[GPU] surface 0x%08X pitch %u clip %ux%u+%u+%u"
                     " clears %u | %u unhandled methods (%d distinct)\n",
             s_gpu.color_offset, s_gpu.pitch, s_gpu.clip_w, s_gpu.clip_h,
             s_gpu.clip_x, s_gpu.clip_y, s_gpu.clears,
             s_gpu.unhandled_total, s_unhandled_count);
-    fprintf(stderr, "[GPU] draws %u (%u with coordinates), %u indices;"
+    recomp_log("[GPU] draws %u (%u with coordinates), %u indices;"
                     " x %.1f..%.1f  y %.1f..%.1f\n",
             s_gpu.draws, s_gpu.nonzero_draws, s_gpu.verts,
             s_gpu.min_x, s_gpu.max_x, s_gpu.min_y, s_gpu.max_y);
@@ -2078,7 +2072,7 @@ void nv2a_pb_exec_report(void)
     /* Drawn and skipped separately: "nothing appeared" and "every batch needed
      * a vertex program we do not run" look identical on screen, and only one
      * of them means the rasteriser is broken. */
-    fprintf(stderr, "[GPU] rasterised %u triangles; %u batches skipped as not"
+    recomp_log("[GPU] rasterised %u triangles; %u batches skipped as not"
                     " screen-space, %u triangles fully off-surface\n",
             s_gpu.tris_drawn, s_gpu.batches_untransformed,
             s_gpu.tris_skipped_offscreen);
@@ -2087,11 +2081,11 @@ void nv2a_pb_exec_report(void)
      * that draws its background from one texture and its text from another
      * shows both as flat colour if either half is missing, so the split is
      * what says which half. */
-    fprintf(stderr, "[GPU] batches: %u textured, %u with no texcoords,"
+    recomp_log("[GPU] batches: %u textured, %u with no texcoords,"
                     " %u with texcoords but no usable stage\n",
             s_gpu.batches_textured, s_gpu.batches_no_uv, s_gpu.batches_no_tex);
     for (i = 0; i < s_tex_use_count; i++)
-        fprintf(stderr, "  [TEXUSE] 0x%08X %ux%u fmt 0x%02X%s: %u batches\n",
+        recomp_log("  [TEXUSE] 0x%08X %ux%u fmt 0x%02X%s: %u batches\n",
                 s_tex_use[i].offset, s_tex_use[i].width, s_tex_use[i].height,
                 s_tex_use[i].color,
                 d3d8_format_dxt_block_bytes(s_tex_use[i].color) ? " dxt"
@@ -2102,7 +2096,7 @@ void nv2a_pb_exec_report(void)
         uint32_t k;
         for (k = 0; k < sizeof s_tex_set / sizeof s_tex_set[0]; k++)
             if (s_tex_set[k])
-                fprintf(stderr, "  [TEX] 0x%04X = 0x%08X\n",
+                recomp_log("  [TEX] 0x%04X = 0x%08X\n",
                         (unsigned)(NV_TEX_FIRST + k * 4), s_tex_reg[k]);
     }
 
@@ -2126,8 +2120,8 @@ void nv2a_pb_exec_report(void)
             s_unhandled[i] = s_unhandled[best];
             s_unhandled[best] = t;
         }
-        fprintf(stderr, "  [GPU]   0x%04X x%u\n",
+        recomp_log("  [GPU]   0x%04X x%u\n",
                 s_unhandled[i].method, s_unhandled[i].count);
     }
-    }    fflush(stderr);
+    }
 }

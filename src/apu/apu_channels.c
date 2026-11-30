@@ -32,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "platform/recomp_log.h"
 
 #define CH_RATE        48000           /* the encode processor's samples a second */
 #define CH_WINDOW      (CH_RATE / 10)  /* a tenth of a second */
@@ -102,7 +103,7 @@ static void ch_report_voices(void)
                           (double)ch_db(s_bin_pk[b], 1.0f));
             shown++;
         }
-    fprintf(stderr, "%s%s\n", line, shown ? " dBFS" : " all below -60 dBFS");
+    recomp_log("%s%s\n", line, shown ? " dBFS" : " all below -60 dBFS");
 
     for (v = 0; v < MCPX_HW_MAX_VOICES; v++) {
         if (!s_voice[v].seen) continue;
@@ -123,9 +124,8 @@ static void ch_report_voices(void)
                               (double)ch_db(s_voice[v].gain[b], 1.0f));
         if (line[n - 1] == ',') line[n - 1] = 0;
         else snprintf(line + n, sizeof line - n, " no bin");
-        fprintf(stderr, "%s\n", line);
+        recomp_log("%s\n", line);
     }
-    fflush(stderr);
 }
 
 static void ch_tenth(void)
@@ -155,10 +155,9 @@ static void ch_tenth(void)
         s_back = 0;
         s_spell_start = s_tenths - CH_ONSET;
         s_sum_spells++;
-        fprintf(stderr, "[AUDIO-CH] after %.1f s of sound: the %s side went quiet:"
+        recomp_log("[AUDIO-CH] after %.1f s of sound: the %s side went quiet:"
                 " left %s, right %s\n", s_spell_start / 10.0, k_side[quiet],
                 ch_level(s_pk[0], a), ch_level(s_pk[1], b));
-        fflush(stderr);
         if (!s_last_detail || s_tenths - s_last_detail >= CH_DETAIL_GAP) {
             s_last_detail = s_tenths;
             memset(s_voice, 0, sizeof s_voice);
@@ -169,26 +168,24 @@ static void ch_tenth(void)
     } else if (s_spell >= 0) {
         s_back = quiet == s_spell ? 0 : s_back + 1;
         if (s_back >= CH_ONSET) {
-            fprintf(stderr, "[AUDIO-CH] after %.1f s of sound: the %s side is back"
+            recomp_log("[AUDIO-CH] after %.1f s of sound: the %s side is back"
                     " after %.1f s: left %s, right %s\n", s_tenths / 10.0,
                     k_side[s_spell], (s_tenths - CH_ONSET - s_spell_start) / 10.0,
                     ch_level(s_pk[0], a), ch_level(s_pk[1], b));
-            fflush(stderr);
             s_spell = -1;
         }
     }
 
     if (s_tenths % CH_SUMMARY == 0) {
-        fprintf(stderr, "[AUDIO-CH] the last %d s: peaks left %s, right %s;"
+        recomp_log("[AUDIO-CH] the last %d s: peaks left %s, right %s;"
                 " one-sided for %.1f s, quiet spells: %d", CH_SUMMARY / 10,
                 ch_level(s_sum_pk[0], a), ch_level(s_sum_pk[1], b),
                 s_sum_onesided / 10.0, s_sum_spells);
         if (s_gap_seen)
-            fprintf(stderr, "; the widest gap %.0f dB (left %s, right %s)\n",
+            recomp_log("; the widest gap %.0f dB (left %s, right %s)\n",
                     (double)s_gap_db, ch_level(s_gap_pk[0], a), ch_level(s_gap_pk[1], b));
         else
-            fprintf(stderr, "; nothing playing\n");
-        fflush(stderr);
+            recomp_log("; nothing playing\n");
         memset(s_sum_pk, 0, sizeof s_sum_pk);
         s_sum_onesided = s_sum_spells = s_gap_seen = 0;
     }
@@ -202,7 +199,7 @@ void apu_ch_frame(const int16_t out[NUM_SAMPLES_PER_FRAME][2],
     if (!sw_int(SW_RECOMP_APU_CHANNELS)) return;
     if (!s_said) {
         s_said = 1;
-        fprintf(stderr, "[AUDIO-CH] on: a line when one side is %.0f dB below the"
+        recomp_log("[AUDIO-CH] on: a line when one side is %.0f dB below the"
                 " other for %.1f s, a summary every %d s\n",
                 20.0 * log10(CH_QUIET_RATIO), CH_ONSET / 10.0, CH_SUMMARY / 10);
     }

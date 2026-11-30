@@ -58,6 +58,7 @@
 #include "missions.h"
 #include "photo_mode.h"
 #include "playback.h"
+#include "platform/recomp_log.h"
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
 #endif
@@ -468,7 +469,7 @@ static void skater_pick(int i)
     if (i < 0 || i >= CHARACTER_NAMES) return;
     s_skater = s_order[i];
     nv_window_file_set(MSN_CFG, MSN_CFG_SKATER, s_skater);
-    fprintf(stderr, "[MISSION] Developer > Missions > Character: %s (skater %d), from the next mission"
+    recomp_log("[MISSION] Developer > Missions > Character: %s (skater %d), from the next mission"
             " picked\n", s_character[s_skater], s_skater);
 }
 
@@ -487,14 +488,14 @@ static void level_pick(const void *data, int i)
     set_env("JSRF_START_SKATER", skater);
     set_env(PHOTO_START_VAR, photo_mode_ticked() ? "1" : "");
     set_env(PLAYBACK_RECORD_VAR, playback_missions_ticked() ? "1" : "");
-    fprintf(stderr, "[MISSION] %s picked in Developer > Missions, skater %s%s%s: restarting\n", mission, skater,
+    recomp_log("[MISSION] %s picked in Developer > Missions, skater %s%s%s: restarting\n", mission, skater,
             photo_mode_ticked() ? ", in photo mode" : "", playback_missions_ticked() ? ", recording" : "");
     nv_window_restart();                /* does not return when it restarts */
     set_env("JSRF_START_MISSION", "");
     set_env("JSRF_START_SKATER", "");
     set_env(PHOTO_START_VAR, "");
     set_env(PLAYBACK_RECORD_VAR, "");
-    fprintf(stderr, "[MISSION] %s: the game couldn't restart; nothing started\n", mission);
+    recomp_log("[MISSION] %s: the game couldn't restart; nothing started\n", mission);
 }
 
 /* Load game, once confirmed: the title's Load Game, with the mission runs'
@@ -506,13 +507,13 @@ static void load_pick(void)
     set_env("JSRF_START_LOAD", "1");
     set_env(PHOTO_START_VAR, photo_mode_ticked() ? "1" : "");
     set_env(PLAYBACK_RECORD_VAR, playback_missions_ticked() ? "1" : "");
-    fprintf(stderr, "[MISSION] Load game picked in Developer > Missions%s%s: restarting\n",
+    recomp_log("[MISSION] Load game picked in Developer > Missions%s%s: restarting\n",
             photo_mode_ticked() ? ", in photo mode" : "", playback_missions_ticked() ? ", recording" : "");
     nv_window_restart();                /* does not return when it restarts */
     set_env("JSRF_START_LOAD", "");
     set_env(PHOTO_START_VAR, "");
     set_env(PLAYBACK_RECORD_VAR, "");
-    fprintf(stderr, "[MISSION] Load game: the game couldn't restart; nothing started\n");
+    recomp_log("[MISSION] Load game: the game couldn't restart; nothing started\n");
 }
 
 static void separator(XBOX_MENU_ITEM *row)
@@ -534,16 +535,16 @@ void missions_menu_start(const uint8_t *mem, uint32_t size)
     if (!strcmp(s_character[CHARACTER_GARAM], GARAM_PROGRAM))
         snprintf(s_character[CHARACTER_GARAM], NAME_LONGEST + 1, GARAM_SHOWN);
     if (!names)
-        fprintf(stderr, "[MISSION] Developer > Missions: the game's level names aren't at 0x%08X;"
+        recomp_log("[MISSION] Developer > Missions: the game's level names aren't at 0x%08X;"
                 " levels by their sets alone\n", XBE_LEVEL_NAMES);
     if (characters < CHARACTER_NAMES)
-        fprintf(stderr, "[MISSION] Developer > Missions: %d of the game's %d character names at 0x%08X;"
+        recomp_log("[MISSION] Developer > Missions: %d of the game's %d character names at 0x%08X;"
                 " the rest by number\n", characters, CHARACTER_NAMES, XBE_CHARACTER_NAMES);
     if (!guest_order(mem, size))
-        fprintf(stderr, "[MISSION] Developer > Missions: the game's order of its characters isn't at 0x%08X;"
+        recomp_log("[MISSION] Developer > Missions: the game's order of its characters isn't at 0x%08X;"
                 " Character by number\n", XBE_CHARACTER_ORDER);
     if (!list_missions(&unreadable)) {
-        fprintf(stderr, "[MISSION] Developer > Missions: no story mission files in %s%s; not shown\n",
+        recomp_log("[MISSION] Developer > Missions: no story mission files in %s%s; not shown\n",
                 MSN_FOLDER, unreadable ? " that could be read" : "");
         return;
     }
@@ -551,7 +552,7 @@ void missions_menu_start(const uint8_t *mem, uint32_t size)
     for (i = 0; i < s_nfiles; i++) off += missions_off_story(s_files[i].mission);
     kept = nv_window_file_get(MSN_CFG, MSN_CFG_SKATER, MISSIONS_SKATER_YOYO);
     if (kept >= 0 && kept < CHARACTER_NAMES) s_skater = kept;
-    else fprintf(stderr, "[MISSION] " MSN_CFG "'s " MSN_CFG_SKATER "=%d isn't one of the game's characters"
+    else recomp_log("[MISSION] " MSN_CFG "'s " MSN_CFG_SKATER "=%d isn't one of the game's characters"
                  " (0 to %d); Yoyo instead\n", kept, CHARACTER_NAMES - 1);
     for (i = 0; i < CHARACTER_NAMES; i++) s_skater_choice[i] = s_character[s_order[i]];
 
@@ -605,7 +606,7 @@ void missions_menu_start(const uint8_t *mem, uint32_t size)
                      : "This level's missions in story order; one picked restarts the game.";
     }
     xbox_MenuAdd(rows, n);
-    fprintf(stderr, "[MISSION] Developer > Missions: %d story missions from %s, in %d levels%s;"
+    recomp_log("[MISSION] Developer > Missions: %d story missions from %s, in %d levels%s;"
             " %d off the story's way (" MISSIONS_LINES "); %d unreadable; Character %s\n",
             s_nfiles, MSN_FOLDER, s_nlevels - (s_levels[s_nlevels - 1].set == SET_OTHER),
             s_levels[s_nlevels - 1].set == SET_OTHER ? " and Other sets" : "", off, unreadable,

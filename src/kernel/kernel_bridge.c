@@ -42,6 +42,7 @@
 #include <stdlib.h>
 #include <float.h>
 #include <unistd.h>   /* usleep */
+#include "platform/recomp_log.h"
 
 #ifndef MAXIMUM_WAIT_OBJECTS
 #define MAXIMUM_WAIT_OBJECTS 64
@@ -74,13 +75,12 @@ static int bridge_out_ok(uint32_t va, uint32_t bytes, const char *who)
       for (i = 0; i < n; i++) if (said[i] == va) return 0;
       if (n < 32) {
           said[n++] = va;
-          fprintf(stderr, "  [KERNEL] %s: out pointer 0x%08X is not a writable "
+          recomp_log("  [KERNEL] %s: out pointer 0x%08X is not a writable "
                           "guest address -- refusing the store, returning "
                           "failure%s\n", who, va,
                   va == 0xC0000001u ? " (that value is STATUS_UNSUCCESSFUL:"
                                       " a caller used a failed result as a"
                                       " pointer)" : "");
-          fflush(stderr);
       } }
     return 0;
 }
@@ -211,7 +211,7 @@ static void kernel_data_init(void)
 
                 BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_LAUNCH_DATA_PAGE) =
                     page;
-                fprintf(stderr, "  Launch data: type 3 at 0x%08X, "
+                recomp_log("  Launch data: type 3 at 0x%08X, "
                                 "command line %s\n", page, cmdline);
             } else {
                 BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_LAUNCH_DATA_PAGE) = 0;
@@ -304,7 +304,7 @@ static void kernel_data_init(void)
         }
     }
 
-    fprintf(stderr, "  Kernel data exports: initialized at Xbox VA 0x%08X\n",
+    recomp_log("  Kernel data exports: initialized at Xbox VA 0x%08X\n",
             XBOX_KERNEL_DATA_BASE);
 }
 
@@ -478,7 +478,7 @@ static DWORD WINAPI bridge_thread_main(LPVOID param)
         if (tib)
             g_fs_base = tib;
         else
-            fprintf(stderr, "  [KERNEL] worker thread has no TIB of its own;"
+            recomp_log("  [KERNEL] worker thread has no TIB of its own;"
                             " it shares the main thread's\n");
     }
     free(s);
@@ -487,8 +487,7 @@ static DWORD WINAPI bridge_thread_main(LPVOID param)
     bridge_run_thread_inline(fn, ctx1, ctx2);
     xbox_guest_lock_release();
 
-    fprintf(stderr, "  [KERNEL] worker thread returned (eax=0x%08X)\n", g_eax);
-    fflush(stderr);
+    recomp_log("  [KERNEL] worker thread returned (eax=0x%08X)\n", g_eax);
     /* The routine returned instead of calling PsTerminateSystemThread; the
      * stack is still ours to give back. */
     xbox_FreeThreadStack(g_thread_stack_top);
@@ -544,9 +543,8 @@ static void bridge_PsCreateSystemThreadEx(void)
                         && (g_thread_call_count == 0);
     g_thread_call_count++;
 
-    fprintf(stderr, "  [KERNEL] PsCreateSystemThreadEx #%d: routine=0x%08X ctx1=0x%08X ctx2=0x%08X\n",
+    recomp_log("  [KERNEL] PsCreateSystemThreadEx #%d: routine=0x%08X ctx1=0x%08X ctx2=0x%08X\n",
             g_thread_call_count, start_routine, start_context1, start_context2);
-    fflush(stderr);
 
     /* Write a fake handle to the output pointer */
     if (xbox_handle_ptr) {
@@ -575,8 +573,7 @@ static void bridge_PsCreateSystemThreadEx(void)
                 g_esp -= 4; BRIDGE_MEM32(g_esp) = 0;
                 fn();
                 g_esp += 12;
-                fprintf(stderr, "  [KERNEL] PsCreateSystemThreadEx: main thread returned (g_eax=0x%08X)\n", g_eax);
-                fflush(stderr);
+                recomp_log("  [KERNEL] PsCreateSystemThreadEx: main thread returned (g_eax=0x%08X)\n", g_eax);
             } else {
                 /* Worker thread: a real one.
                  *
@@ -602,9 +599,8 @@ static void bridge_PsCreateSystemThreadEx(void)
                 uint32_t stack_top;
 
                 if (inline_workers && !strcmp(inline_workers, "inline")) {
-                    fprintf(stderr, "  [KERNEL] RECOMP_WORKERS=inline: running "
+                    recomp_log("  [KERNEL] RECOMP_WORKERS=inline: running "
                             "worker 0x%08X on this thread\n", start_routine);
-                    fflush(stderr);
                     bridge_run_thread_inline(fn, start_context1, start_context2);
                     return;
                 }
@@ -612,10 +608,9 @@ static void bridge_PsCreateSystemThreadEx(void)
                 stack_top = xbox_AllocThreadStack();
 
                 if (!stack_top) {
-                    fprintf(stderr, "  [KERNEL] PsCreateSystemThreadEx: out of "
+                    recomp_log("  [KERNEL] PsCreateSystemThreadEx: out of "
                             "thread stacks, running worker 0x%08X inline\n",
                             start_routine);
-                    fflush(stderr);
                     bridge_run_thread_inline(fn, start_context1, start_context2);
                 } else {
                     /* The child takes the lock: give it up for the spawn, so
@@ -625,17 +620,16 @@ static void bridge_PsCreateSystemThreadEx(void)
                     HANDLE th = bridge_spawn_thread(fn, start_routine, start_context1,
                                                     start_context2, stack_top);
                     xbox_guest_lock_retake(held);
-                    fprintf(stderr, "  [KERNEL] PsCreateSystemThreadEx: spawned "
+                    recomp_log("  [KERNEL] PsCreateSystemThreadEx: spawned "
                             "worker 0x%08X (ctx=0x%08X, stack top 0x%08X)\n",
                             start_routine, start_context1, stack_top);
-                    fflush(stderr);
                     if (xbox_handle_ptr && th) {
                         bridge_write_handle(xbox_handle_ptr, th);
                     }
                 }
             }
         } else {
-            fprintf(stderr, "  [KERNEL] PsCreateSystemThreadEx: start routine 0x%08X not found in dispatch!\n",
+            recomp_log("  [KERNEL] PsCreateSystemThreadEx: start routine 0x%08X not found in dispatch!\n",
                     start_routine);
         }
     }
@@ -658,8 +652,7 @@ static void bridge_NtClose(void)
     uint32_t raw_handle = STACK_ARG(0);
 
     if (KERNEL_LOG_ON()) {
-        fprintf(stderr, "  [KERNEL] NtClose: handle=0x%08X\n", raw_handle);
-        fflush(stderr);
+        recomp_log("  [KERNEL] NtClose: handle=0x%08X\n", raw_handle);
     }
 
     /* Close real handles but skip fake/synthetic ones */
@@ -686,7 +679,7 @@ static void contig_trace(const char *what, uint32_t va, uint32_t size)
             len += snprintf(buf + len, sizeof buf - len, " %08X", w); shown++;
         }
     }
-    fprintf(stderr, "%s\n", buf);
+    recomp_log("%s\n", buf);
 }
 
 /* ── MmAllocateContiguousMemory (ordinal 165) ─────────────
@@ -705,9 +698,8 @@ static void bridge_MmAllocateContiguousMemory(void)
     contig_trace("alloc", xbox_va, size);
     if (xbox_mmtrace_on()) xbox_mmtrace("MmAllocateContiguousMemory", size, 4096, xbox_va);
     if (KERNEL_LOG_ON_HALF()) {
-        fprintf(stderr, "  [KERNEL] MmAllocateContiguousMemory: size=%u → Xbox VA 0x%08X\n",
+        recomp_log("  [KERNEL] MmAllocateContiguousMemory: size=%u → Xbox VA 0x%08X\n",
                 size, xbox_va);
-        fflush(stderr);
     }
 
     g_eax = xbox_va;
@@ -745,7 +737,7 @@ static void bridge_MmAllocateSystemMemory(void)
     if (xbox_va)
         memset((void *)((uintptr_t)xbox_va + g_xbox_mem_offset), 0, size);
     else
-        fprintf(stderr, "  [KERNEL] MmAllocateSystemMemory: %u bytes REFUSED\n",
+        recomp_log("  [KERNEL] MmAllocateSystemMemory: %u bytes REFUSED\n",
                 size);
     g_eax = xbox_va;
 }
@@ -792,10 +784,9 @@ static void bridge_MmAllocateContiguousMemoryEx(void)
             xbox_mmtrace("MmAllocateContiguousMemoryEx (a fixed address)", size, 0, xbox_va);
 
         if (KERNEL_LOG_ON_HALF()) {
-            fprintf(stderr, "  [KERNEL] MmAllocateContiguousMemoryEx: size=%u "
+            recomp_log("  [KERNEL] MmAllocateContiguousMemoryEx: size=%u "
                     "pinned phys 0x%08X -> Xbox VA 0x%08X (zeroed)\n",
                     size, low, xbox_va);
-            fflush(stderr);
         }
         g_eax = xbox_va;
         return;
@@ -807,9 +798,8 @@ static void bridge_MmAllocateContiguousMemoryEx(void)
     if (xbox_mmtrace_on()) xbox_mmtrace("MmAllocateContiguousMemoryEx", size, align, xbox_va);
 
     if (KERNEL_LOG_ON_HALF()) {
-        fprintf(stderr, "  [KERNEL] MmAllocateContiguousMemoryEx: size=%u align=%u → Xbox VA 0x%08X\n",
+        recomp_log("  [KERNEL] MmAllocateContiguousMemoryEx: size=%u align=%u → Xbox VA 0x%08X\n",
                 size, align, xbox_va);
-        fflush(stderr);
     }
 
     g_eax = xbox_va;
@@ -852,9 +842,8 @@ static void bridge_NtAllocateVirtualMemory(void)
     uint32_t base_hint = base_ptr ? BRIDGE_MEM32(base_ptr) : 0;
 
     if (KERNEL_LOG_ON()) {
-        fprintf(stderr, "  [KERNEL] NtAllocateVirtualMemory: base=0x%08X size=%u type=0x%X prot=0x%X\n",
+        recomp_log("  [KERNEL] NtAllocateVirtualMemory: base=0x%08X size=%u type=0x%X prot=0x%X\n",
                 base_hint, size, alloc_type, protect);
-        fflush(stderr);
     }
 
     if (size == 0) {
@@ -891,7 +880,7 @@ static void bridge_NtAllocateVirtualMemory(void)
     if (base_hint >= (g_xbox_map_size ? g_xbox_map_size : g_xbox_total_ram)) {
         static unsigned warned;
         if (warned++ < 8)
-            fprintf(stderr,
+            recomp_log(
                     "  [KERNEL] WARNING: allocation at 0x%08X is above "
                     "%u MB mapped; it aliases 0x%08X\n",
                     base_hint,
@@ -901,7 +890,6 @@ static void bridge_NtAllocateVirtualMemory(void)
                     (uint32_t)(base_hint % (g_xbox_map_size
                                             ? g_xbox_map_size
                                             : g_xbox_total_ram)));
-        fflush(stderr);
     }
 
     if (base_hint != 0 && (alloc_type & 0x2000) == 0) {
@@ -909,8 +897,7 @@ static void bridge_NtAllocateVirtualMemory(void)
          * The memory is already committed by our bump allocator.
          * Don't change the base address - just return success. */
         if (KERNEL_LOG_ON()) {
-            fprintf(stderr, "  [KERNEL] → MEM_COMMIT on existing region 0x%08X, no-op\n", base_hint);
-            fflush(stderr);
+            recomp_log("  [KERNEL] → MEM_COMMIT on existing region 0x%08X, no-op\n", base_hint);
         }
         /* Not quite a no-op: a range the title decommitted earlier
          * (NtFreeVirtualMemory MEM_DECOMMIT is mprotect PROT_NONE here) has
@@ -967,9 +954,8 @@ static void bridge_NtAllocateVirtualMemory(void)
          * RAM, so nothing changes for titles that did not. */
         xbox_va = xbox_ReserveAlloc(size, 4096);
         if (xbox_va) {
-            fprintf(stderr, "  [KERNEL] NtAllocateVirtualMemory: reserve of %u"
+            recomp_log("  [KERNEL] NtAllocateVirtualMemory: reserve of %u"
                             " granted at 0x%08X above RAM\n", size, xbox_va);
-            fflush(stderr);
         }
     }
     if (!xbox_va && (alloc_type & 0x2000) && !(alloc_type & 0x1000)) {
@@ -979,10 +965,9 @@ static void bridge_NtAllocateVirtualMemory(void)
             xbox_va = xbox_HeapAlloc(want, 4096, XBOX_HEAP_VIRTUAL);
         }
         if (xbox_va) {
-            fprintf(stderr, "  [KERNEL] NtAllocateVirtualMemory: reserve of %u "
+            recomp_log("  [KERNEL] NtAllocateVirtualMemory: reserve of %u "
                             "clamped to %u (heap cannot back the full range)\n",
                     size, want);
-            fflush(stderr);
             size = want;
         }
     }
@@ -1063,11 +1048,10 @@ static void bridge_NtQueryVirtualMemory(void)
     }
 
     if (KERNEL_LOG_ON()) {
-        fprintf(stderr, "  [KERNEL] NtQueryVirtualMemory: base=0x%08X -> "
+        recomp_log("  [KERNEL] NtQueryVirtualMemory: base=0x%08X -> "
                         "state=0x%X size=%u\n", base_va,
                         BRIDGE_MEM32(info_va + 0x10),
                         BRIDGE_MEM32(info_va + 0x0C));
-        fflush(stderr);
     }
     g_eax = 0;                                          /* STATUS_SUCCESS */
 }
@@ -1120,7 +1104,7 @@ static void bridge_NtFreeVirtualMemory(void)
          * this one and the first came from. */
         if (xbox_HeapIsFreeSpace(base)) {
             if (KERNEL_LOG_ON())
-                fprintf(stderr, "  [KERNEL] NtFreeVirtualMemory: MEM_RELEASE of 0x%08X,"
+                recomp_log("  [KERNEL] NtFreeVirtualMemory: MEM_RELEASE of 0x%08X,"
                                 " %s\n", base, xbox_HeapDescribe(base));
             xbox_HeapFree(base, XBOX_HEAP_VIRTUAL);
             g_eax = 0xC00000A0u;   /* STATUS_MEMORY_NOT_ALLOCATED */
@@ -1298,18 +1282,18 @@ static void bridge_HalReturnToFirmware(void)
                 path[i] = (char)c;
             }
             path[i] = 0;
-            fprintf(stderr, "  [KERNEL] launch data page 0x%08X:"
+            recomp_log("  [KERNEL] launch data page 0x%08X:"
                             " type=%u titleid=0x%08X path='%s'\n",
                     page, BRIDGE_MEM32(page), BRIDGE_MEM32(page + 4), path);
             /* XapiBootToDash packs its reason and two parameters into the
              * front of the launch data, so this says why the title asked to
              * leave rather than merely that it did. */
-            fprintf(stderr, "  [KERNEL]   launch data:");
+            recomp_log("  [KERNEL]   launch data:");
             for (i = 0; i < 8; i++)
-                fprintf(stderr, " %08X", BRIDGE_MEM32(page + 1024 + i * 4));
-            fprintf(stderr, "\n");
+                recomp_log(" %08X", BRIDGE_MEM32(page + 1024 + i * 4));
+            recomp_log("\n");
         } else {
-            fprintf(stderr, "  [KERNEL] no launch data page set\n");
+            recomp_log("  [KERNEL] no launch data page set\n");
         }
     }
 
@@ -1323,19 +1307,17 @@ static void bridge_HalReturnToFirmware(void)
         const uint8_t *mem = (const uint8_t *)g_xbox_mem_offset;
         uint32_t i;
 
-        fprintf(stderr, "  [KERNEL] exit requested, guest esp=0x%08X:\n", g_esp);
+        recomp_log("  [KERNEL] exit requested, guest esp=0x%08X:\n", g_esp);
         for (i = 0; i < 200; i++) {
             uint32_t a = g_esp + i * 4;
             if (a < 0x00010000u || a >= 0x04000000u) break;
-            fprintf(stderr, "    GS %08X %08X\n", a,
+            recomp_log("    GS %08X %08X\n", a,
                     *(const uint32_t *)(mem + a));
         }
-        fflush(stderr);
     }
 
-    fprintf(stderr, "  [KERNEL] HalReturnToFirmware: routine=%u - title is exiting\n",
+    recomp_log("  [KERNEL] HalReturnToFirmware: routine=%u - title is exiting\n",
             routine);
-    fflush(stderr);
 
     /* Write the indirect-branch targets before the process goes away. This
      * path ends in ExitProcess, which does not run atexit handlers, so the
@@ -1353,9 +1335,8 @@ static void bridge_ExAllocatePool(void)
     uint32_t xbox_va = xbox_HeapAlloc(size, 16, XBOX_HEAP_POOL);
 
     if (KERNEL_LOG_ON()) {
-        fprintf(stderr, "  [KERNEL] ExAllocatePool: size=%u → Xbox VA 0x%08X\n",
+        recomp_log("  [KERNEL] ExAllocatePool: size=%u → Xbox VA 0x%08X\n",
                 size, xbox_va);
-        fflush(stderr);
     }
 
     g_eax = xbox_va;
@@ -1368,12 +1349,11 @@ static void bridge_ExAllocatePoolWithTag(void)
     uint32_t xbox_va = xbox_HeapAlloc(size, 16, XBOX_HEAP_POOL);
 
     if (KERNEL_LOG_ON()) {
-        fprintf(stderr, "  [KERNEL] ExAllocatePoolWithTag: size=%u tag='%c%c%c%c' → Xbox VA 0x%08X\n",
+        recomp_log("  [KERNEL] ExAllocatePoolWithTag: size=%u tag='%c%c%c%c' → Xbox VA 0x%08X\n",
                 size,
                 (char)(tag & 0xFF), (char)((tag >> 8) & 0xFF),
                 (char)((tag >> 16) & 0xFF), (char)((tag >> 24) & 0xFF),
                 xbox_va);
-        fflush(stderr);
     }
 
     g_eax = xbox_va;
@@ -1472,23 +1452,22 @@ void xbox_guest_cs_report(void)
         if (!printed) {
             printed = 1;
             said = now;
-            fprintf(stderr, "  [CS] a guest critical section has been held "
+            recomp_log("  [CS] a guest critical section has been held "
                             "against a waiting thread:\n");
         }
-        fprintf(stderr, "       thread %lu has waited %lld ms for section "
+        recomp_log("       thread %lu has waited %lld ms for section "
                         "0x%08X (from 0x%08X)\n",
                 g_gcs_wait[i].tid, waited, g_gcs_wait[i].cs,
                 g_gcs_wait[i].site);
         h = gcs_find(g_gcs_wait[i].cs);
         if (h >= 0 && g_gcs[h].owner)
-            fprintf(stderr, "       it is held by thread %lu, taken %lld ms "
+            recomp_log("       it is held by thread %lu, taken %lld ms "
                             "ago from 0x%08X\n",
                     g_gcs[h].owner, now - g_gcs[h].since, g_gcs[h].site);
         else
-            fprintf(stderr, "       nothing here owns it -- the section is "
+            recomp_log("       nothing here owns it -- the section is "
                             "free and the wait is inside the host mutex\n");
     }
-    if (printed) fflush(stderr);
 }
 
 static void bridge_RtlEnterCriticalSection(void)
@@ -1623,7 +1602,7 @@ static void bridge_NtCreateEvent(void)
     }
 
     if (kernel_io_on())
-        fprintf(stderr, "  [BRIDGE] NtCreateEvent: handle_ptr=0x%08X type=%u init=%u → status=0x%08X handle=0x%08X\n",
+        recomp_log("  [BRIDGE] NtCreateEvent: handle_ptr=0x%08X type=%u init=%u → status=0x%08X handle=0x%08X\n",
                 handle_ptr, event_type, initial_state, (uint32_t)status,
                 (uint32_t)(uintptr_t)local_handle);
 
@@ -1824,10 +1803,9 @@ static void bridge_NtWaitForSingleObjectEx(void)
 
     static int logged = 0;
     if (logged++ < 20) {
-        fprintf(stderr, "  [KERNEL] NtWaitForSingleObjectEx: token=0x%08X "
+        recomp_log("  [KERNEL] NtWaitForSingleObjectEx: token=0x%08X "
                 "handle=%p timeout=%s\n",
                 STACK_ARG(0), handle, timeout_ptr ? "finite" : "INFINITE");
-        fflush(stderr);
     }
 
     if (alertable && bridge_deliver_pending_apcs()) {
@@ -1897,12 +1875,11 @@ static void bridge_NtWaitForMultipleObjectsEx(void)
     {
         static int logged;
         if (logged++ < 20) {
-            fprintf(stderr, "  [KERNEL] NtWaitForMultipleObjectsEx: count=%u type=%u timeout=%s\n",
+            recomp_log("  [KERNEL] NtWaitForMultipleObjectsEx: count=%u type=%u timeout=%s\n",
                     count, wait_type, timeout_ptr ? "finite" : "INFINITE");
             for (i = 0; i < count; i++)
-                fprintf(stderr, "      [%u] token=0x%08X host=%p\n", i,
+                recomp_log("      [%u] token=0x%08X host=%p\n", i,
                         BRIDGE_MEM32(handles_va + i * 4), handles[i]);
-            fflush(stderr);
         }
     }
 
@@ -1957,9 +1934,8 @@ static void bridge_NtUserIoApcDispatcher(void)
     fn = recomp_lookup(apc_context);
     if (!fn) fn = recomp_lookup_manual(apc_context);
     if (!fn) {
-        fprintf(stderr, "  [KERNEL] NtUserIoApcDispatcher: completion routine "
+        recomp_log("  [KERNEL] NtUserIoApcDispatcher: completion routine "
                 "0x%08X not in dispatch\n", apc_context);
-        fflush(stderr);
         g_eax = 0;
         return;
     }
@@ -2002,19 +1978,17 @@ static void bridge_KeDelayExecutionThread(void)
  */
 static void bridge_KeBugCheck(void)
 {
-    fprintf(stderr, "  [KERNEL] *** KeBugCheck: code=0x%08X ***\n",
+    recomp_log("  [KERNEL] *** KeBugCheck: code=0x%08X ***\n",
             STACK_ARG(0));
-    fflush(stderr);
     g_eax = 0;
 }
 
 static void bridge_KeBugCheckEx(void)
 {
-    fprintf(stderr, "  [KERNEL] *** KeBugCheckEx: code=0x%08X "
+    recomp_log("  [KERNEL] *** KeBugCheckEx: code=0x%08X "
             "(0x%08X, 0x%08X, 0x%08X, 0x%08X) ***\n",
             STACK_ARG(0), STACK_ARG(1), STACK_ARG(2),
             STACK_ARG(3), STACK_ARG(4));
-    fflush(stderr);
     g_eax = 0;
 }
 
@@ -2059,9 +2033,8 @@ static void bridge_AvSetDisplayMode(void)
      * in. This is the only place the address is stated: the title never writes
      * PCRTC_START itself, so without this there is nothing that says where the
      * guest believes its picture is. */
-    fprintf(stderr, "  [AV] SetDisplayMode mode=0x%08X format=0x%08X"
+    recomp_log("  [AV] SetDisplayMode mode=0x%08X format=0x%08X"
                     " pitch=%u fb=0x%08X\n", mode, format, pitch, fb);
-    fflush(stderr);
 
     {
         uint32_t fb_va = fb;
@@ -2101,9 +2074,8 @@ static void bridge_PsTerminateSystemThread(void)
 {
     uint32_t exit_status = STACK_ARG(0);
 
-    fprintf(stderr, "  [KERNEL] PsTerminateSystemThread: status=0x%08X%s\n",
+    recomp_log("  [KERNEL] PsTerminateSystemThread: status=0x%08X%s\n",
             exit_status, g_is_spawned_thread ? " (worker)" : " (main)");
-    fflush(stderr);
 
     g_eax = exit_status;
 
@@ -2203,11 +2175,10 @@ void kernel_apu_tick(void)
      * run as informative as a bad one. */
     { static long long said;
       long long now2 = (long long)GetTickCount64();
-      extern void mcpx_apu_debug_print(FILE *, const char *) __attribute__((weak));
+      extern void mcpx_apu_debug_print(const char *) __attribute__((weak));
       if (mcpx_apu_debug_print && now2 - said >= 10000) {
           said = now2;
-          mcpx_apu_debug_print(stderr, "  [APU] ");
-          fflush(stderr);
+          mcpx_apu_debug_print("  [APU] ");
       } }
 
     { static long long next;
@@ -2236,10 +2207,9 @@ void kernel_apu_tick(void)
     if (claimed > 0) g_apu_claimed++;
     if (raised <= 3 || (claimed <= 0 && declined < 3)) {
         if (claimed <= 0) declined++;
-        fprintf(stderr, "  [APU] interrupt #%u -> ISR %s\n", raised,
+        recomp_log("  [APU] interrupt #%u -> ISR %s\n", raised,
                 claimed < 0 ? "not callable" :
                 claimed ? "claimed it" : "declined it");
-        fflush(stderr);
     }
     if (claimed <= 0) backoff = 16;
 #undef raised
@@ -2301,7 +2271,7 @@ void kernel_cvfs_watch(void)
         if (state == last_state[n] && pos == last_pos[n] && state != 2)
             continue;
         live++;
-        fprintf(stderr, "  [CVFS] h%02d %08X state=%u pos=%u/%u issue=%u "
+        recomp_log("  [CVFS] h%02d %08X state=%u pos=%u/%u issue=%u "
                         "pending=%u off=%u len=%u%s\n",
                 n, h, state, pos, total, issue, pending,
                 BRIDGE_MEM32(h + 0x140), BRIDGE_MEM32(h + 0x144),
@@ -2311,10 +2281,9 @@ void kernel_cvfs_watch(void)
         last_pos[n]   = pos;
     }
     if (live) {
-        fprintf(stderr, "  [CVFS] server guard @%08X = %u%s\n",
+        recomp_log("  [CVFS] server guard @%08X = %u%s\n",
                 CVFS_GUARD, BRIDGE_MEM32(CVFS_GUARD),
                 BRIDGE_MEM32(CVFS_GUARD) ? "   <-- HELD: the server is dead" : "");
-        fflush(stderr);
     }
 }
 
@@ -2499,11 +2468,11 @@ static uint32_t bridge_handle_token(HANDLE h)
         s_handle_table[i] = h;
         { static int hw;
           if (used > hw + 1024) { hw = used;
-              fprintf(stderr, "  [BRIDGE] handle table now holding %d live "
-                              "handles\n", used); fflush(stderr); } }
+              recomp_log("  [BRIDGE] handle table now holding %d live "
+                              "handles\n", used); } }
         return BRIDGE_HANDLE_TAG | (uint32_t)i;
     }
-    fprintf(stderr, "  [BRIDGE] handle table full\n");
+    recomp_log("  [BRIDGE] handle table full\n");
     return 0;
 }
 
@@ -2533,7 +2502,7 @@ static uint32_t bridge_truncate_ptr(void *p, const char *what)
         int i;
         for (i = 0; i < n; i++) if (seen[i] == what) return (uint32_t)v;
         if (n < 8) seen[n++] = what;
-        fprintf(stderr, "  [BRIDGE] WARNING: %s returned host pointer %p, "
+        recomp_log("  [BRIDGE] WARNING: %s returned host pointer %p, "
                 "truncated to 0x%08X for the guest -- it will fault if it "
                 "dereferences that\n", what, p, (uint32_t)v);
     }
@@ -2748,15 +2717,14 @@ static void bridge_NtCreateFile(void)
         extern uint32_t xbox_LastFileError(void);
         uint32_t _e = g_eax ? xbox_LastFileError() : 0u;
         if (g_eax)
-            fprintf(stderr, "  [FILE] -> 0x%08X FAILED (win32 err=%u%s)\n",
+            recomp_log("  [FILE] -> 0x%08X FAILED (win32 err=%u%s)\n",
                     g_eax, _e,
                     _e == 32u ? " ERROR_SHARING_VIOLATION"
                   : _e ==  2u ? " ERROR_FILE_NOT_FOUND"
                   : _e ==  3u ? " ERROR_PATH_NOT_FOUND" : "");
         else
-            fprintf(stderr, "  [FILE] -> 0x%08X\n", g_eax);
+            recomp_log("  [FILE] -> 0x%08X\n", g_eax);
     }
-    fflush(stderr);
 }
 
 /* ── NtOpenFile (ordinal 202, 6 args = 24 bytes) ──────── */
@@ -2843,7 +2811,7 @@ static void bridge_XeSection(int load)
     BRIDGE_MEM32(section + XBE_SECTION_REFCOUNT_OFFSET) = count;
 
     if (KERNEL_LOG_ON())
-        fprintf(stderr, "  [XBE] Xe%sSection(0x%08X) refcount=%u\n",
+        recomp_log("  [XBE] Xe%sSection(0x%08X) refcount=%u\n",
                 load ? "Load" : "Unload", section, count);
     g_eax = 0;
 }
@@ -2982,17 +2950,16 @@ static void bridge_NtReadFile(void)
          * early looks identical to one that never started -- until you can
          * see where each one landed. */
         if (poff)
-            fprintf(stderr, "  [READ] @%lld want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
+            recomp_log("  [READ] @%lld want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
                     (long long)off.QuadPart, length, got,
                     (uint32_t)ios.Status,
                     got > 0 ? p[0] : 0, got > 1 ? p[1] : 0,
                     got > 2 ? p[2] : 0, got > 3 ? p[3] : 0);
         else
-            fprintf(stderr, "  [READ] @seq want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
+            recomp_log("  [READ] @seq want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
                     length, got, (uint32_t)ios.Status,
                     got > 0 ? p[0] : 0, got > 1 ? p[1] : 0,
                     got > 2 ? p[2] : 0, got > 3 ? p[3] : 0);
-        fflush(stderr);
     }
     bridge_write_iostatus(iostatus, ios.Status, (uint32_t)ios.Information);
     bridge_complete_file_io(STACK_ARG(1), STACK_ARG(2), STACK_ARG(3),
@@ -3188,12 +3155,11 @@ static void bridge_NtQuerySymbolicLinkObject(void)
         if (!buf_va || len >= max_len) {
             static unsigned warned;
             if (warned++ < 4) {
-                fprintf(stderr,
+                recomp_log(
                         "  [KERNEL] NtQuerySymbolicLinkObject: buffer 0x%08X "
                         "max=%u cannot hold %u bytes; returning "
                         "STATUS_BUFFER_TOO_SMALL\n",
                         buf_va, (unsigned)max_len, (unsigned)len + 1);
-                fflush(stderr);
             }
             g_eax = 0xC0000023u;         /* STATUS_BUFFER_TOO_SMALL */
             return;
@@ -3284,7 +3250,7 @@ static void bridge_NtDeviceIoControlFile(void)
         if (!size.QuadPart && h && h != INVALID_HANDLE_VALUE)
             GetFileSizeEx(h, &size);
         /* The length a title formats the partition to, so a log shows it. */
-        fprintf(stderr, "  [FILE] partition length %lld bytes\n", (long long)size.QuadPart);
+        recomp_log("  [FILE] partition length %lld bytes\n", (long long)size.QuadPart);
         BRIDGE_MEM32(out_va +  0) = 0;                       /* StartingOffset */
         BRIDGE_MEM32(out_va +  4) = 0;
         BRIDGE_MEM32(out_va +  8) = (uint32_t)size.LowPart;  /* PartitionLength */
@@ -3298,7 +3264,7 @@ static void bridge_NtDeviceIoControlFile(void)
         return;
     }
 
-    fprintf(stderr, "  [FILE] NtDeviceIoControlFile(0x%X) - unhandled\n", ioctl);
+    recomp_log("  [FILE] NtDeviceIoControlFile(0x%X) - unhandled\n", ioctl);
     bridge_write_iostatus(ios_va, 0xC00000BBu, 0);
     g_eax = 0xC00000BBu; /* STATUS_NOT_SUPPORTED */
 }
@@ -3308,7 +3274,7 @@ static void bridge_NtFsControlFile(void)
 {
     uint32_t fsctl = STACK_ARG(5);
     uint32_t ios_va = STACK_ARG(4);
-    fprintf(stderr, "  [FILE] NtFsControlFile(0x%X) - stub\n", fsctl);
+    recomp_log("  [FILE] NtFsControlFile(0x%X) - stub\n", fsctl);
     bridge_write_iostatus(ios_va, 0xC00000BBu, 0);
     g_eax = 0xC00000BBu;
 }
@@ -3402,9 +3368,8 @@ static void bridge_RtlRaiseException(void)
     static int raise_count = 0;
     raise_count++;
     if (raise_count <= 10) {
-        fprintf(stderr, "  [KERNEL] RtlRaiseException: record=0x%08X code=0x%08X (#%d)\n",
+        recomp_log("  [KERNEL] RtlRaiseException: record=0x%08X code=0x%08X (#%d)\n",
                 record_ptr, code, raise_count);
-        fflush(stderr);
     }
 
     /* Handle float exceptions by clearing the FPU status.
@@ -3437,9 +3402,8 @@ static void bridge_MmMapIoSpace(void)
     uint32_t protect = STACK_ARG(2);
     uint32_t xbox_va = xbox_HeapAlloc(num_bytes, 4096, XBOX_HEAP_IO_SPACE);
 
-    fprintf(stderr, "  [KERNEL] MmMapIoSpace: phys=0x%08X size=%u → Xbox VA 0x%08X\n",
+    recomp_log("  [KERNEL] MmMapIoSpace: phys=0x%08X size=%u → Xbox VA 0x%08X\n",
             phys_addr, num_bytes, xbox_va);
-    fflush(stderr);
 
     g_eax = xbox_va;
 }
@@ -3587,7 +3551,7 @@ static void bridge_KeSetBasePriorityThread(void)
     LONG inc = (LONG)STACK_ARG(1);
     g_eax = (uint32_t)xbox_KeSetBasePriorityThread(
         (PVOID)bridge_thread_object(tok), inc);
-    if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "  [PRIO] KeSetBasePriorityThread(tok=%08X, inc=%d) from %08X\n", tok, (int)inc, g_xbox_kernel_caller);
+    if (sw_given(SW_JSRF_DBG)) recomp_log("  [PRIO] KeSetBasePriorityThread(tok=%08X, inc=%d) from %08X\n", tok, (int)inc, g_xbox_kernel_caller);
     /* THREAD_PRIORITY_IDLE (-15 -> KeSetBasePriorityThread(-16)) on the
      * calling thread: it opts out of the guest scheduler lock. */
     if ((tok == 0xFFFFFFFEu) && inc <= -15) {
@@ -3736,10 +3700,9 @@ static void bridge_NtSuspendThread(void)
         long long now = (long long)GetTickCount64();
         if (n < 5 || now - said >= 1000) {
             said = now; n++;
-            fprintf(stderr, "  [SUSPEND] NtSuspendThread(handle 0x%08X -> %p)"
+            recomp_log("  [SUSPEND] NtSuspendThread(handle 0x%08X -> %p)"
                             " failed: 0x%08X  (call %u from guest 0x%08X)\n",
                     handle, (void *)h, (unsigned)st, n, gcs_caller());
-            fflush(stderr);
         }
 
         /* Report success anyway.
@@ -5485,7 +5448,7 @@ void xbox_guest_lock_acquire(void)
         static int said;
         t_guest_idle = 0;
         if (!said++)
-            fprintf(stderr, "  [LOCK] a thread left idle priority and is "
+            recomp_log("  [LOCK] a thread left idle priority and is "
                             "taking the guest lock again (it would have run "
                             "unsynchronised for the rest of the run)\n");
     }
@@ -5578,21 +5541,20 @@ void xbox_guest_lock_report(void)
     if (now - since < 500) return;
     if (now - said < 1000) return;
     said = now;
-    fprintf(stderr, "  [LOCK] thread %lu has held the guest lock for %lld ms"
+    recomp_log("  [LOCK] thread %lu has held the guest lock for %lld ms"
                     " (critical-section handoffs %lu, free releases %lu)\n",
             owner, now - since, g_cs_handoffs, g_cs_free_releases);
     if (g_lock_owner_edge) {
-        extern void mcpx_apu_debug_print(FILE *, const char *) __attribute__((weak));
-        fprintf(stderr, "  [LOCK] its latest loop back edge: guest 0x%08X at "
+        extern void mcpx_apu_debug_print(const char *) __attribute__((weak));
+        recomp_log("  [LOCK] its latest loop back edge: guest 0x%08X at "
                         "IRQL %u; APU interrupts taken on a spinning thread: "
                         "%lu\n", g_lock_owner_edge, g_lock_owner_irql,
                 g_spin_isrs);
         if (mcpx_apu_debug_print)
-            mcpx_apu_debug_print(stderr, "  [LOCK] APU: ");
+            mcpx_apu_debug_print("  [LOCK] APU: ");
     }
     { extern void xbox_kernel_thread_report(void);
       xbox_kernel_thread_report(); }
-    fflush(stderr);
 }
 
 /* The shape of the contention, every few seconds: who takes the lock, how
@@ -5606,28 +5568,28 @@ void xbox_guest_lock_stats(void)
     now = (long long)GetTickCount64();
     if (last && now - last < 5000) return;
     if (!last) { last = now; return; }
-    fprintf(stderr, "  [LOCK] t=%.1fs, in the last %lld ms:\n", host_info_seconds(), now - last);
+    recomp_log("  [LOCK] t=%.1fs, in the last %lld ms:\n", host_info_seconds(), now - last);
     last = now;
     for (i = 0; i < LOCK_SLOTS; i++) {
         if (!g_lock_takes[i]) continue;
-        fprintf(stderr, "        thread %-6lu %8lu takes, held %6lld ms, "
+        recomp_log("        thread %-6lu %8lu takes, held %6lld ms, "
                         "queued %6lld ms\n",
                 g_lock_tid[i], g_lock_takes[i], g_lock_hold_ms[i],
                 g_lock_wait_ms[i]);
         g_lock_takes[i] = 0; g_lock_hold_ms[i] = 0; g_lock_wait_ms[i] = 0;
     }
-    fprintf(stderr, "        %lu time slices ended in a hand-over (%lu taken over by "
+    recomp_log("        %lu time slices ended in a hand-over (%lu taken over by "
                     "nobody within RECOMP_HANDOFF_US), %lu slice ends put off at "
                     "raised IRQL or in an interrupt or DPC\n",
             g_slice_handoffs, g_slice_handoff_timeouts, g_slice_held_raised);
-    fprintf(stderr, "        %lu resumes of a thread above the caller's priority handed "
+    recomp_log("        %lu resumes of a thread above the caller's priority handed "
                     "it the lock (%lu taken over by nobody within RECOMP_HANDOFF_US)\n",
             g_resume_handoffs, g_resume_handoff_timeouts);
     kernel_call_lock_report();
     /* The baseline's figures (b3's row 22): what rows 13, 15, 18 and 9d are
      * held to. Each since the last report, but for the counts said to be
      * since the start. */
-    fprintf(stderr, "        queued while nobody held it: %lld us in %lu takes (the "
+    recomp_log("        queued while nobody held it: %lld us in %lu takes (the "
                     "longest %lld us)\n",
             g_lock_idle_us, g_lock_idle_takes, g_lock_idle_max_us);
     g_lock_idle_us = g_lock_idle_max_us = 0;
@@ -5644,43 +5606,42 @@ void xbox_guest_lock_stats(void)
         if (g_lock_pairs_other && len < (int)sizeof line)
             snprintf(line + len, sizeof line - len, ", %lu more", g_lock_pairs_other);
         g_lock_pairs_other = 0;
-        fprintf(stderr, "%s\n", line);
+        recomp_log("%s\n", line);
     }
     {   unsigned long raises, late, dpcs, passes, vraised, vclaimed, vdeclined, queued, run;
         long long longest, dpc_longest, gap, timer_late;
         long waiting;
         uint32_t enabled;
         kernel_interrupt_latency(kernel_vblank_vector(), &raises, &late, &longest);
-        fprintf(stderr, "        interrupts: the display's %lu raised, %lu over 1 ms for the "
+        recomp_log("        interrupts: the display's %lu raised, %lu over 1 ms for the "
                         "lock (the longest %lld us)", raises, late, longest);
         kernel_interrupt_latency(APU_VECTOR, &raises, &late, &longest);
-        fprintf(stderr, "; the APU's %lu, %lu over 1 ms (the longest %lld us)\n",
+        recomp_log("; the APU's %lu, %lu over 1 ms (the longest %lld us)\n",
                 raises, late, longest);
         kernel_vblank_counts(&vraised, &vclaimed, &vdeclined, &enabled);
         kernel_dpc_counts(&queued, &run, &waiting);
-        fprintf(stderr, "        since the start: the display's %lu raised, %lu claimed; the "
+        recomp_log("        since the start: the display's %lu raised, %lu claimed; the "
                         "APU's %u raised, %u claimed, %lu taken on a spinning thread; DPCs "
                         "%lu queued, %lu run\n",
                 vraised, vclaimed, g_apu_raised, g_apu_claimed, g_spin_isrs, queued, run);
         kernel_dpc_waits(&dpcs, &dpc_longest);
         kernel_timer_lateness(&passes, &gap, &timer_late);
-        fprintf(stderr, "        DPCs: %lu run, the longest wait from queued to run %lld us; "
+        recomp_log("        DPCs: %lu run, the longest wait from queued to run %lld us; "
                         "the timer thread: %lu passes, the longest gap %lld us, a timer at most "
                         "%lld ms late, the vblank at most %lld ms late\n",
                 dpcs, dpc_longest, passes, gap, timer_late, kernel_vblank_lateness());
     }
-    fprintf(stderr, "        since the start: %lu critical section releases slept 20 us for a "
+    recomp_log("        since the start: %lu critical section releases slept 20 us for a "
                     "waiter (%lu with none)", g_cs_handoffs, g_cs_free_releases);
 #if !defined(_WIN32)
-    fprintf(stderr, "; the polling wait's 1 ms laps %lu", win32_compat_wait_laps());
+    recomp_log("; the polling wait's 1 ms laps %lu", win32_compat_wait_laps());
 #endif
-    fputc('\n', stderr);
+    recomp_log("%c", '\n');
     g_slice_handoffs = 0;
     g_slice_handoff_timeouts = 0;
     g_resume_handoffs = 0;
     g_resume_handoff_timeouts = 0;
     g_slice_held_raised = 0;
-    fflush(stderr);
 }
 
 /* The guest lock's reports, and the freeze watch, on a thread of their own.
@@ -6191,7 +6152,7 @@ void xbox_waitlog_report(void)
     last_ms = now;
     EnterCriticalSection(&g_waitlog_cs);
     n = g_waitlog_n;
-    fprintf(stderr, "  [WAITLOG] %.1f s window\n", secs);
+    recomp_log("  [WAITLOG] %.1f s window\n", secs);
     for (i = 0; i < n; i++) {
         WaitRow *r = &g_waitlog[i];
         unsigned long long dw = r->waits - prev[i].waits;
@@ -6199,7 +6160,7 @@ void xbox_waitlog_report(void)
         long long dms = r->total_ms - prev[i].total_ms;
         prev[i] = *r;
         if (!dw) continue;
-        fprintf(stderr, "  [WAITLOG] tid %-6llu ord %-3u obj 0x%08X from 0x%08X"
+        recomp_log("  [WAITLOG] tid %-6llu ord %-3u obj 0x%08X from 0x%08X"
                 "%s%08X:"
                 " %.1f waits/s (%llu), %llu timeouts (%.0f%%), %.0f ms/s inside,"
                 " %.1f ms each, asked %s (%lld), max %lld ms\n",
@@ -6216,7 +6177,7 @@ void xbox_waitlog_report(void)
         unsigned long long ds = g_waitsig[i].signals - prevs[i].signals;
         prevs[i] = g_waitsig[i];
         if (!ds) continue;
-        fprintf(stderr, "  [WAITLOG] signal ord %-3u obj 0x%08X from 0x%08X:"
+        recomp_log("  [WAITLOG] signal ord %-3u obj 0x%08X from 0x%08X:"
                 " %.1f/s (%llu)\n",
                 g_waitsig[i].ordinal, g_waitsig[i].object, g_waitsig[i].caller,
                 (double)ds / secs, (unsigned long long)ds);
@@ -6227,12 +6188,11 @@ void xbox_waitlog_report(void)
         unsigned long long dr = g_waitdpc[i].runs - prevd[i].runs;
         prevd[i] = g_waitdpc[i];
         if (!dr) continue;
-        fprintf(stderr, "  [WAITLOG] dpc routine 0x%08X ran %.1f/s (%llu)\n",
+        recomp_log("  [WAITLOG] dpc routine 0x%08X ran %.1f/s (%llu)\n",
                 g_waitdpc[i].routine, (double)dr / secs,
                 (unsigned long long)dr);
     }
     LeaveCriticalSection(&g_waitlog_cs);
-    fflush(stderr);
 }
 
 /* Kernel calls that can block: the lock is dropped across them so another
@@ -6419,13 +6379,13 @@ static void kernel_freeze_watch(void)
 
     /* The frame named is the title's own. The count watched has more in it:
      * the frames the start-up shader build showed before the title's first. */
-    fprintf(stderr, "\n  [FROZEN] nothing has been presented for %lld ms "
+    recomp_log("\n  [FROZEN] nothing has been presented for %lld ms "
                     "(still at frame %lu). Every guest thread:\n",
             now - since, nv2a_gl_flips ? (unsigned long)nv2a_gl_flips() : frames);
-    {   extern void mcpx_apu_debug_print(FILE *, const char *) __attribute__((weak));
+    {   extern void mcpx_apu_debug_print(const char *) __attribute__((weak));
         if (mcpx_apu_debug_print)
-            mcpx_apu_debug_print(stderr, "  [FROZEN] APU: ");
-        fprintf(stderr, "  [FROZEN] APU interrupts: %u raised, %u claimed by "
+            mcpx_apu_debug_print("  [FROZEN] APU: ");
+        recomp_log("  [FROZEN] APU interrupts: %u raised, %u claimed by "
                         "the title's ISR\n", g_apu_raised, g_apu_claimed);
     }
     /* In the first-frame freeze (known bug 16) the display interrupt declined
@@ -6437,7 +6397,7 @@ static void kernel_freeze_watch(void)
         uint32_t enabled;
         kernel_dpc_counts(&queued, &run, &waiting);
         kernel_vblank_counts(&raised, &claimed, &declined, &enabled);
-        fprintf(stderr, "  [FROZEN] display interrupts: %lu raised, %lu claimed, "
+        recomp_log("  [FROZEN] display interrupts: %lu raised, %lu claimed, "
                         "%lu declined since the last claim; PMC_INTR_EN_0 = "
                         "0x%08X. DPCs: %lu queued, %lu run, %ld waiting\n",
                 raised, claimed, declined, enabled, queued, run, waiting);
@@ -6453,19 +6413,18 @@ static void kernel_freeze_watch(void)
         kernel_swm_counts(&raised, &waiting, &in_flight, &param, &intr, &fifo);
         if (in_flight) snprintf(what, sizeof what, "parameter %u in flight", param);
         else snprintf(what, sizeof what, "none in flight");
-        fprintf(stderr, "  [FROZEN] software methods: %lu raised, %s, %lu waiting; "
+        recomp_log("  [FROZEN] software methods: %lu raised, %s, %lu waiting; "
                         "PGRAPH_INTR = 0x%08X, PGRAPH_FIFO = 0x%08X\n",
                 raised, what, waiting, intr, fifo);
     }
     kthread_report();
-    fflush(stderr);
 }
 
 static void kthread_report(void)
 {
     long long now = (long long)GetTickCount64();
     long i, n = __atomic_load_n(&g_kthread_n, __ATOMIC_ACQUIRE);
-    fprintf(stderr, "  [THREADS] %ld guest threads have started or called the "
+    recomp_log("  [THREADS] %ld guest threads have started or called the "
                     "kernel:\n", n);
     for (i = 0; i < n && i < KTHREAD_SLOTS; i++) {
         const KThreadState *k = &g_kthreads[i];
@@ -6481,16 +6440,15 @@ static void kthread_report(void)
          * be missing from this list, and only a log of a good start beside
          * it showed that. */
         if (!k->calls)
-            fprintf(stderr, "  %s tid %-6llu starting, worker 0x%08X (ctx=0x%08X)  "
+            recomp_log("  %s tid %-6llu starting, worker 0x%08X (ctx=0x%08X)  "
                     "for %lld ms\n", mark, k->tid, k->caller, k->start_ctx, age);
         else
-            fprintf(stderr, "  %s tid %-6llu ordinal %-4u from 0x%08X  %s %lld ms  "
+            recomp_log("  %s tid %-6llu ordinal %-4u from 0x%08X  %s %lld ms  "
                     "(%llu calls)\n",
                     mark, k->tid, k->ordinal, k->caller,
                     k->left_ms ? "idle for" : "INSIDE for", age,
                     (unsigned long long)k->calls);
     }
-    fflush(stderr);
 }
 
 /* The minute's third [MEM] line: each thread's deepest at a kernel call
@@ -6509,9 +6467,8 @@ static void kernel_memory_stacks(void)
         len += (size_t)snprintf(line + len, sizeof line - len, "%stid %llu %u of %u KB",
                                 len ? ", " : "", k->tid, (top - low) / 1024, size / 1024);
     }
-    fprintf(stderr, "  [MEM] stacks, the deepest at a kernel call: %s\n",
+    recomp_log("  [MEM] stacks, the deepest at a kernel call: %s\n",
             len ? line : "no calls yet");
-    fflush(stderr);
 }
 
 /* The game's memory, once a minute and always on (row 16's memory manager is
@@ -6536,9 +6493,9 @@ static void kernel_memory_minute(void)
     if (next_ms <= now) next_ms = now + 60000;   /* a stall: no catching up */
 
     xbox_heap_usage(line, sizeof line);
-    fprintf(stderr, "  [MEM] t=%.1fs: the heap by call: %s\n", host_info_seconds(), line);
+    recomp_log("  [MEM] t=%.1fs: the heap by call: %s\n", host_info_seconds(), line);
     xbox_ContiguousUsage(&live, &peak, &high, &blocks);
-    fprintf(stderr, "  [MEM] contiguous: %u KB live (peak %u) in %u, %u KB of the window "
+    recomp_log("  [MEM] contiguous: %u KB live (peak %u) in %u, %u KB of the window "
                     "reached\n", live / 1024, peak / 1024, blocks, high / 1024);
     kernel_memory_stacks();
 }
@@ -6596,10 +6553,9 @@ static void kernel_call_unlocked(ULONG ordinal, uint32_t caller)
     if (ordinal >= XBOX_KERNEL_THUNK_TABLE_SIZE) return;
     if (said[ordinal / 8] & (1u << (ordinal % 8))) return;
     said[ordinal / 8] |= (unsigned char)(1u << (ordinal % 8));
-    fprintf(stderr, "  [LOCK] thread %lu made kernel call %u (from guest 0x%08X) "
+    recomp_log("  [LOCK] thread %lu made kernel call %u (from guest 0x%08X) "
                     "without the guest lock\n",
             (unsigned long)GetCurrentThreadId(), (unsigned)ordinal, caller);
-    fflush(stderr);
 }
 
 /* ---- Take-overs at the calls that give the guest lock up ----------------
@@ -6764,11 +6720,11 @@ static void kernel_call_lock_report(void)
         gave_up += d[i].gave_up;
         taken += d[i].taken;
     }
-    fprintf(stderr, "        %lu calls gave the guest lock up, and another guest thread "
+    recomp_log("        %lu calls gave the guest lock up, and another guest thread "
                     "took it over at %lu of them\n", gave_up, taken);
     for (i = 0; i < XBOX_KERNEL_THUNK_TABLE_SIZE; i++) {
         if (!d[i].taken) continue;
-        fprintf(stderr, "        kernel call %d: another guest thread took the lock at "
+        recomp_log("        kernel call %d: another guest thread took the lock at "
                         "%lu of %lu calls: %lu that didn't wait (%lu by a thread below "
                         "the caller's priority, %lu at it), %lu that waited, %lu not "
                         "known\n",
@@ -6785,7 +6741,7 @@ static void kernel_thunk_dispatch(void)
     ULONG ordinal;
 
     if (slot < 0 || slot >= XBOX_KERNEL_THUNK_TABLE_SIZE) {
-        fprintf(stderr, "  [KERNEL] bad slot %d\n", slot);
+        recomp_log("  [KERNEL] bad slot %d\n", slot);
         g_eax = 0;
         g_esp += 4;  /* pop dummy return address */
         return;
@@ -6803,7 +6759,7 @@ static void kernel_thunk_dispatch(void)
          * can't. By number: the names come with row 10's one table. */
         if (!__atomic_load_n(&g_ordinal_seen[ordinal], __ATOMIC_RELAXED)
          && !__atomic_exchange_n(&g_ordinal_seen[ordinal], 1, __ATOMIC_RELAXED)) {
-            fprintf(stderr, "  [KERNEL] first call of ordinal %lu (slot %d), from guest "
+            recomp_log("  [KERNEL] first call of ordinal %lu (slot %d), from guest "
                             "0x%08X, at t=%.1fs\n", (unsigned long)ordinal, slot,
                     g_esp ? BRIDGE_MEM32(g_esp) : 0u, host_info_seconds());
         }
@@ -6827,11 +6783,10 @@ static void kernel_thunk_dispatch(void)
          * caller pushed it before dispatching here. Logging it turns "some
          * function is calling this" into "this call site is", which is the
          * difference between guessing and knowing when a title recurses. */
-        fprintf(stderr,
+        recomp_log(
                 "  [KERNEL] #%d: ordinal %u (slot %d) esp=0x%08X ret=0x%08X\n",
                 g_kernel_call_count, ordinal, slot, g_esp,
                 g_esp ? BRIDGE_MEM32(g_esp) : 0);
-        fflush(stderr);
     }
 
     {
@@ -6839,7 +6794,7 @@ static void kernel_thunk_dispatch(void)
         DWORD now = GetTickCount();
         if (last_summary_tick == 0) last_summary_tick = now;
         if (now - last_summary_tick >= 2000 && g_kernel_call_count > 200) {
-            fprintf(stderr, "  [KERNEL] summary: %d total calls, latest ordinal %u (slot %d) esp=0x%08X\n",
+            recomp_log("  [KERNEL] summary: %d total calls, latest ordinal %u (slot %d) esp=0x%08X\n",
                     g_kernel_call_count, ordinal, slot, g_esp);
             /* And which ones, ranked. "Latest" names whatever the sample
              * happened to land on; the question behind this line is what a
@@ -6859,7 +6814,7 @@ static void kernel_thunk_dispatch(void)
                     if (best < 0)
                         break;
                     shown_ord[best] = 1;
-                    fprintf(stderr, "  [KERNEL]   ordinal %3d x%llu\n", best,
+                    recomp_log("  [KERNEL]   ordinal %3d x%llu\n", best,
                             (unsigned long long)g_ordinal_calls[best]);
                 }
             }
@@ -6876,7 +6831,7 @@ static void kernel_thunk_dispatch(void)
                  * different question, and the call count alone cannot answer
                  * it. */
                 extern unsigned long long g_read_bytes, g_read_calls;
-                fprintf(stderr, "  [KERNEL-IO] file reads: %llu calls, "
+                recomp_log("  [KERNEL-IO] file reads: %llu calls, "
                         "%llu KB\n", g_read_calls, g_read_bytes / 1024);
             }
             if (kernel_io_on()) {
@@ -6894,7 +6849,7 @@ static void kernel_thunk_dispatch(void)
                 int q;
                 for (q = 0; io[q].nm; q++)
                     if (g_ordinal_calls[io[q].ord])
-                        fprintf(stderr, "  [KERNEL-IO] %-26s x%llu\n", io[q].nm,
+                        recomp_log("  [KERNEL-IO] %-26s x%llu\n", io[q].nm,
                                 (unsigned long long)g_ordinal_calls[io[q].ord]);
             }
             kthread_report();
@@ -6912,14 +6867,13 @@ static void kernel_thunk_dispatch(void)
                 int stuck = kthread_all_stuck_ms();
                 if (stuck >= 2000 && said < 3) {
                     said++;
-                    fprintf(stderr, "  [STALL] every guest thread has been "
+                    recomp_log("  [STALL] every guest thread has been "
                             "blocked or spinning for %d ms -- this is the "
                             "loading-screen hang, not slow loading\n", stuck);
                     if (w32_handoff_report) w32_handoff_report();
                 }
                 if (stuck < 2000) said = 0;
             }
-            fflush(stderr);
             last_summary_tick = now;
         }
     }
@@ -6955,11 +6909,10 @@ static void kernel_thunk_dispatch(void)
             static uint32_t seen = 0xDEADBEEFu;
             if (_watch_before != seen) {
                 seen = _watch_before;
-                fprintf(stderr, "  [KWATCH] 0x%08X = %08X before ordinal %u"
+                recomp_log("  [KWATCH] 0x%08X = %08X before ordinal %u"
                                 " (call #%d)\n",
                         g_kernel_watch_va, _watch_before, ordinal,
                         g_kernel_call_count);
-                fflush(stderr);
             }
         }
     }
@@ -7009,7 +6962,7 @@ static void kernel_thunk_dispatch(void)
         static uint8_t warned[XBOX_KERNEL_THUNK_TABLE_SIZE];
         if (!warned[slot]) {
             warned[slot] = 1;
-            fprintf(stderr, "  [KERNEL] WARNING: no bridge for ordinal %u (slot %d), returning 0\n",
+            recomp_log("  [KERNEL] WARNING: no bridge for ordinal %u (slot %d), returning 0\n",
                     ordinal, slot);
             /* "Returning 0" is the harmless half. The damaging half is the
              * stack: the Xbox kernel is stdcall, so the callee owes the caller
@@ -7020,11 +6973,10 @@ static void kernel_thunk_dispatch(void)
              * frames away from here. Say so, because a title that dies of this
              * looks nothing like a title that is missing a kernel function. */
             if (g_slot_arg_unknown[slot])
-                fprintf(stderr, "  [KERNEL]   ordinal %u has no entry in "
+                recomp_log("  [KERNEL]   ordinal %u has no entry in "
                         "stdcall_args_for_ordinal(). If it takes arguments, "
                         "this call is corrupting the caller's stack -- add its "
                         "argument size there before anything else.\n", ordinal);
-            fflush(stderr);
         }
         g_eax = 0;
     }
@@ -7038,17 +6990,15 @@ static void kernel_thunk_dispatch(void)
     if (g_kernel_watch_va) {
         uint32_t _after = BRIDGE_MEM32(g_kernel_watch_va);
         if (_after != _watch_before) {
-            fprintf(stderr,
+            recomp_log(
                     "  [KWATCH] ordinal %u changed Xbox VA 0x%08X: "
                     "%08X -> %08X\n",
                     ordinal, g_kernel_watch_va, _watch_before, _after);
-            fflush(stderr);
         }
     }
 
     if (KERNEL_LOG_ON()) {
-        fprintf(stderr, "  [KERNEL] → returned 0x%08X\n", g_eax);
-        fflush(stderr);
+        recomp_log("  [KERNEL] → returned 0x%08X\n", g_eax);
     }
 }
 
@@ -7098,7 +7048,7 @@ void xbox_kernel_set_thunk_address(uint32_t xbox_va, uint32_t count)
     if (count && count <= XBOX_KERNEL_THUNK_TABLE_SIZE) {
         g_thunk_table_count = count;
     } else if (count > XBOX_KERNEL_THUNK_TABLE_SIZE) {
-        fprintf(stderr,
+        recomp_log(
                 "  Kernel thunk bridge: XBE declares %u thunk slots, clamping to %d\n",
                 count, XBOX_KERNEL_THUNK_TABLE_SIZE);
         g_thunk_table_count = XBOX_KERNEL_THUNK_TABLE_SIZE;
@@ -7133,7 +7083,7 @@ void xbox_kernel_bridge_init(void)
     int unbridged = 0;
     DWORD old_protect;
 
-    fprintf(stderr, "  Kernel thunk bridge: resolving %d entries at 0x%08X\n",
+    recomp_log("  Kernel thunk bridge: resolving %d entries at 0x%08X\n",
             g_thunk_table_count, g_thunk_table_base);
 
     /* The thunk table lives in .rdata which is marked PAGE_READONLY.
@@ -7185,7 +7135,7 @@ void xbox_kernel_bridge_init(void)
                 bridged++;
             } else {
                 unbridged++;
-                fprintf(stderr, "  [KERNEL] unbridged function thunk: ordinal %lu"
+                recomp_log("  [KERNEL] unbridged function thunk: ordinal %lu"
                         " (slot %u, VA 0x%08X)\n",
                         (unsigned long)ordinal, i, KERNEL_VA_BASE + i * 4);
             }
@@ -7242,7 +7192,7 @@ void xbox_kernel_bridge_init(void)
             resolved++;
             if (g_slot_bridges[slot]) bridged++; else unbridged++;
 
-            fprintf(stderr, "  [KERNEL] extra thunk at 0x%08X: ordinal %u (slot %d)\n",
+            recomp_log("  [KERNEL] extra thunk at 0x%08X: ordinal %u (slot %d)\n",
                     va, g_slot_ordinals[slot], slot);
         }
 
@@ -7258,9 +7208,9 @@ void xbox_kernel_bridge_init(void)
         &old_protect
     );
 
-    fprintf(stderr, "  Kernel thunk bridge: %d/%d resolved (%d bridged, %d stub)\n",
+    recomp_log("  Kernel thunk bridge: %d/%d resolved (%d bridged, %d stub)\n",
             resolved, g_thunk_table_count, bridged, unbridged);
-    fprintf(stderr, "  Synthetic VA range: 0x%08X-0x%08X\n",
+    recomp_log("  Synthetic VA range: 0x%08X-0x%08X\n",
             KERNEL_VA_BASE, KERNEL_VA_BASE + (resolved - 1) * 4);
 
     /* Before the title's code runs, so a hang at its first frame is
@@ -7309,7 +7259,7 @@ static void watch_parse(const char *v, uint32_t *lo, uint32_t *span)
     if (!end || *end != ':') return;
     n = strtoul(end + 1, NULL, 0);
     *lo = (uint32_t)a; *span = (uint32_t)n;
-    fprintf(stderr, "[WATCH] armed: guest %08lX..%08lX\n", a, a + n);
+    recomp_log("[WATCH] armed: guest %08lX..%08lX\n", a, a + n);
 }
 
 __attribute__((constructor)) static void watch_init(void)
@@ -7352,18 +7302,17 @@ void recomp_watch_hit(uint32_t a, uint32_t n)
     if (now.tv_sec - last.tv_sec >= 4) {
         int f;
         last = now;
-        fprintf(stderr, "[WATCH] %lu stores so far, %d distinct writers:\n",
+        recomp_log("[WATCH] %lu stores so far, %d distinct writers:\n",
                 total, nseen);
         for (i = 0; i < nseen; i++) {
-            fprintf(stderr, "[WATCH]   writer 0x%llx x%lu  guest %08X..%08X  chain",
+            recomp_log("[WATCH]   writer 0x%llx x%lu  guest %08X..%08X  chain",
                     (unsigned long long)seen[i].ra, seen[i].hits,
                     seen[i].amin, seen[i].amax);
             for (f = 1; f < seen[i].nbt; f++)
-                fprintf(stderr, " 0x%llx",
+                recomp_log(" 0x%llx",
                         (unsigned long long)(uintptr_t)seen[i].bt[f]);
-            fprintf(stderr, "\n");
+            recomp_log("\n");
         }
-        fflush(stderr);
     }
     pthread_mutex_unlock(&mu);
 }
@@ -7407,13 +7356,12 @@ void recomp_trig_log(int kind, float a, float b, int32_t r, uint32_t guest_ret)
     clock_gettime(CLOCK_MONOTONIC, &now);
     if (now.tv_sec - last.tv_sec >= 5) {
         last = now;
-        fprintf(stderr, "[TRIG] %d call sites:\n", nrec);
+        recomp_log("[TRIG] %d call sites:\n", nrec);
         for (i = 0; i < nrec; i++)
-            fprintf(stderr, "[TRIG]   %s from %08X x%-8lu in [%.4f %.4f]%s"
+            recomp_log("[TRIG]   %s from %08X x%-8lu in [%.4f %.4f]%s"
                     " -> angle [%d %d]  out-of-domain %lu\n",
                     nm[rec[i].kind], rec[i].site, rec[i].n, rec[i].amin, rec[i].amax,
                     rec[i].kind == 2 ? "" : "", rec[i].rmin, rec[i].rmax, rec[i].bad);
-        fflush(stderr);
     }
     pthread_mutex_unlock(&mu);
 }
@@ -7451,14 +7399,13 @@ void recomp_rot_log(int axis, int32_t angle, uint32_t guest_ret)
     clock_gettime(CLOCK_MONOTONIC, &now);
     if (now.tv_sec - last.tv_sec >= 5) {
         last = now;
-        fprintf(stderr, "[ROT] %d call sites:\n", nrec);
+        recomp_log("[ROT] %d call sites:\n", nrec);
         for (i = 0; i < nrec; i++)
-            fprintf(stderr, "[ROT]   Rotate%c from %08X x%-9lu angle [%d %d]"
+            recomp_log("[ROT]   Rotate%c from %08X x%-9lu angle [%d %d]"
                     " (%.1f..%.1f deg)  over 90deg: %lu\n", "XYZ"[rec[i].axis],
                     rec[i].site, rec[i].n, rec[i].amin, rec[i].amax,
                     rec[i].amin * 360.0 / 65536.0, rec[i].amax * 360.0 / 65536.0,
                     rec[i].big);
-        fflush(stderr);
     }
     pthread_mutex_unlock(&mu);
 }
@@ -7513,20 +7460,19 @@ void recomp_zyx_log(uint32_t p, uint32_t guest_ret)
           /* +0x68 is only a per-frame copy of +0x204 (sub_000AD7C0 copies it
            * across); the value is computed into +0x204, so watch that. */
           g_recomp_watch2_lo = p - 0x68 + 0x204; g_recomp_watch2_span = 12; armed = 1;
-          fprintf(stderr, "[ZYX] lean triple at %08X = (%d %d %d): store watch armed on"
+          recomp_log("[ZYX] lean triple at %08X = (%d %d %d): store watch armed on"
                   " its source %08X\n", p, a[0], a[1], a[2], p - 0x68 + 0x204);
       } }
     clock_gettime(CLOCK_MONOTONIC, &now);
     if (now.tv_sec - last.tv_sec >= 5) {
         last = now;
-        fprintf(stderr, "[ZYX] %d call sites:\n", nrec);
+        recomp_log("[ZYX] %d call sites:\n", nrec);
         for (i = 0; i < nrec; i++) {
             if (!rec[i].bad) continue;
-            fprintf(stderr, "[ZYX]   from %08X x%-8lu BAD %lu  first bad triple at %08X ="
+            recomp_log("[ZYX]   from %08X x%-8lu BAD %lu  first bad triple at %08X ="
                     " (%d %d %d)\n", rec[i].site, rec[i].n, rec[i].bad, rec[i].bad_p,
                     rec[i].bx, rec[i].by, rec[i].bz);
         }
-        fflush(stderr);
     }
     pthread_mutex_unlock(&mu);
 }

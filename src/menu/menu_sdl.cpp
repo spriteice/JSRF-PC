@@ -23,6 +23,7 @@
 #include "backends/imgui_impl_sdl2.h"
 #include "backends/imgui_impl_opengl3.h"
 #include <stdio.h>
+#include "platform/recomp_log.h"
 
 /* The GLSL ImGui's shaders are compiled as: the context the window asks for
  * (nv2a_gl.c's gl_init), not ImGui's default guess. */
@@ -155,7 +156,7 @@ static_assert(sizeof k_preset_rows / sizeof k_preset_rows[0] == XBOX_PRESETS
 
 static void preset_pick(int i)
 {
-    fprintf(stderr, "[MENU] preset %s chosen\n", k_preset_names[i]);
+    recomp_log("[MENU] preset %s chosen\n", k_preset_names[i]);
     /* A (Restart) row the preset set was kept, or its own row asked first:
      * the game starts again (returns only where it can't). */
     if (menu_preset_apply(i) || k_preset_asks[i]) nv_window_restart();
@@ -241,7 +242,7 @@ static void set_open(int on)
         io.ClearInputMouse();
     }
     g_open = on;
-    fprintf(stderr, "[MENU] %s\n", on ? "open" : "closed");
+    recomp_log("[MENU] %s\n", on ? "open" : "closed");
 }
 
 /* With g_mu held: F9's box shut, what was held let go of, as the menu's is
@@ -254,7 +255,7 @@ static void box_shut(const char *how)
     io.ClearInputMouse();
     g_box_up = 0;
     g_shown = 0;
-    fprintf(stderr, "[MENU] %s box closed%s\n", g_box.title, how);
+    recomp_log("[MENU] %s box closed%s\n", g_box.title, how);
 }
 
 /* With g_mu held, between ImGui::NewFrame() and ImGui::Render(): a frame of
@@ -265,7 +266,7 @@ static void box_frame(void)
     g_box_just = 0;
     if (r == MENU_BOX_UP) return;
     if (r >= 0) {
-        fprintf(stderr, "[MENU] %s: %s chosen\n", g_box.title, g_box.choices[r]);
+        recomp_log("[MENU] %s: %s chosen\n", g_box.title, g_box.choices[r]);
         g_box.pick(r);
     }
     box_shut(r >= 0 ? "" : ", nothing chosen");
@@ -288,7 +289,7 @@ extern "C" int xbox_MenuInit(SDL_Window *window, void *gl_context, const char *a
     menu_style_apply(&ImGui::GetStyle());
     g_style = ImGui::GetStyle();
     if (!ImGui_ImplSDL2_InitForOpenGL(window, gl_context) || !ImGui_ImplOpenGL3_Init(OV_GLSL)) {
-        fprintf(stderr, "[MENU] Dear ImGui did not start: no in-game menu\n");
+        recomp_log("[MENU] Dear ImGui did not start: no in-game menu\n");
         return 0;
     }
     g_mu = SDL_CreateMutex();
@@ -300,7 +301,7 @@ extern "C" int xbox_MenuInit(SDL_Window *window, void *gl_context, const char *a
         xbox_MenuAdd(rows, file_rows(rows, recomp_restart_self ? 1 : 0));
     }
     g_ready = 1;
-    fprintf(stderr, "[MENU] in-game menu: F1, or Back on a controller (Dear ImGui %s)\n",
+    recomp_log("[MENU] in-game menu: F1, or Back on a controller (Dear ImGui %s)\n",
             IMGUI_VERSION);
     return 1;
 }
@@ -495,7 +496,7 @@ extern "C" void xbox_MenuBox(const XBOX_MENU_BOX *box)
     ImGui_ImplSDL2_SetGamepadMode(ImGui_ImplSDL2_GamepadMode_AutoAll);
     g_box_up = 1;
     SDL_UnlockMutex(g_mu);
-    fprintf(stderr, "[MENU] %s box open\n", box->title);
+    recomp_log("[MENU] %s box open\n", box->title);
 }
 
 extern "C" int xbox_MenuIsOpen(void)

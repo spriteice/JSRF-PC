@@ -49,6 +49,7 @@ source = ("""
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -122,7 +123,8 @@ with tempfile.TemporaryDirectory(prefix="guest_suspend-") as directory:
     # -Wno-comment: kernel.h has a "/*" inside a comment, which is upstream's.
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-comment",
                     "-pthread", "-I", "src", "-I", "src/platform",
-                    "-x", "c", "-", "-x", "none", compat, "src/platform/switches.c", "-lm",
+                    "-x", "c", "-", "-x", "none", compat, "src/platform/switches.c",
+                    "src/platform/recomp_log.c", "-lm",
                     "-o", exe],
                    cwd=root, input=source, text=True, check=True)
     env = {k: v for k, v in os.environ.items()

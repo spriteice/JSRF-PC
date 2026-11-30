@@ -78,7 +78,8 @@ with tempfile.TemporaryDirectory(prefix="host_info-") as directory:
     exe = str(work / "test")
     subprocess.run(cc + ["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", f"-I{root / 'src'}",
                          str(root / "tests/host_info/test_main.c"),
-                         str(root / "src/platform/host_info.c"), "-o", exe],
+                         str(root / "src/platform/host_info.c"),
+                         str(root / "src/platform/recomp_log.c"), "-o", exe],
                    check=True)
 
     lines = run(exe, "switches").splitlines()

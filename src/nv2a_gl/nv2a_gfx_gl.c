@@ -50,6 +50,7 @@
 #endif
 
 #include <string.h>
+#include "platform/recomp_log.h"
 
 /* Reversed depth: nv2a_gl.c turns it on with clip control, before init.
  * The emitters store nearer as larger (nv2a_vsh.c), so every depth
@@ -255,7 +256,7 @@ static uint32_t target_new(uint32_t pw, uint32_t ph, int flat)
     int i;
     for (i = 0; i < MAX_TARGETS; i++) if (!g_rt[i].used) break;
     if (i == MAX_TARGETS) {
-        fprintf(stderr, "  [GL] out of render targets\n");
+        recomp_log("  [GL] out of render targets\n");
         return 0;
     }
     rt_colour(pw, ph, &g_rt[i].fbo, &g_rt[i].tex);
@@ -263,7 +264,7 @@ static uint32_t target_new(uint32_t pw, uint32_t ph, int flat)
     if (!flat && g_samples == 1) rb_need(i);
     glBindFramebuffer(GL_FRAMEBUFFER, g_rt[i].fbo);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        fprintf(stderr, "  [GL] framebuffer incomplete at %ux%u\n", pw, ph);
+        recomp_log("  [GL] framebuffer incomplete at %ux%u\n", pw, ph);
         glDeleteFramebuffers(1, &g_rt[i].fbo);
         glDeleteTextures(1, &g_rt[i].tex);
         glDeleteRenderbuffers(1, &g_rt[i].rb);
@@ -277,7 +278,7 @@ static uint32_t target_new(uint32_t pw, uint32_t ph, int flat)
      * this size -- drawn single-sampled, which is still the right picture,
      * into a depth buffer of its own. */
     if (g_samples > 1 && !flat && !ms_new(i, g_samples)) {
-        fprintf(stderr, "  [GL] %d samples refused at %ux%u: that target is not multisampled\n",
+        recomp_log("  [GL] %d samples refused at %ux%u: that target is not multisampled\n",
                 g_samples, pw, ph);
         rb_need(i);
     }
@@ -328,7 +329,7 @@ static int glx_target_resize(uint32_t h, uint32_t pw, uint32_t ph)
     rt_colour(pw, ph, &fbo, &tex);
     if (!g_rt[i].flat) rb = rb_make(fbo, pw, ph);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        fprintf(stderr, "  [GL] framebuffer incomplete at %ux%u: the target stays %ux%u\n",
+        recomp_log("  [GL] framebuffer incomplete at %ux%u: the target stays %ux%u\n",
                 pw, ph, g_rt[i].pw, g_rt[i].ph);
         glDeleteFramebuffers(1, &fbo);
         glDeleteTextures(1, &tex);
@@ -363,7 +364,7 @@ static int glx_target_resize(uint32_t h, uint32_t pw, uint32_t ph)
             blit(i, g_rt[i].fbo, g_rt[i].msfbo, GL_COLOR_BUFFER_BIT | ds);
             rb_idle(i);
         } else {
-            fprintf(stderr, "  [GL] %d samples refused at %ux%u: that target is not multisampled\n",
+            recomp_log("  [GL] %d samples refused at %ux%u: that target is not multisampled\n",
                     g_samples, pw, ph);
         }
         g_rt[i].drawn = 0;
@@ -613,9 +614,9 @@ static GLuint compile(GLenum stage, const char *src, const char *what)
         char log[4096];
         GLsizei n = 0;
         glGetShaderInfoLog(s, sizeof log, &n, log);
-        fprintf(stderr, "  [GL] %s failed to compile:\n%.*s\n", what, (int)n, log);
+        recomp_log("  [GL] %s failed to compile:\n%.*s\n", what, (int)n, log);
         if (sw_given(SW_RECOMP_GL_DUMP_SHADER))
-            fprintf(stderr, "----- source -----\n%s\n------------------\n", src);
+            recomp_log("----- source -----\n%s\n------------------\n", src);
         glDeleteShader(s);
         return 0;
     }
@@ -643,7 +644,7 @@ static GLuint glx_build(const char *vsrc, const char *fsrc, const char *what)
     if (!ok) {
         char log[4096]; GLsizei n = 0;
         glGetProgramInfoLog(prog, sizeof log, &n, log);
-        fprintf(stderr, "  [GL] %s: link failed:\n%.*s\n", what, (int)n, log);
+        recomp_log("  [GL] %s: link failed:\n%.*s\n", what, (int)n, log);
         glDeleteProgram(prog);
         return 0;
     }
@@ -659,7 +660,7 @@ static uint32_t glx_adopt(GLuint prog)
         if (!g_prog) { glDeleteProgram(prog); return 0; }
     }
     for (i = 0; i < MAX_PROGS; i++) if (!g_prog[i].used) break;
-    if (i == MAX_PROGS) { fprintf(stderr, "  [GL] out of program slots\n"); glDeleteProgram(prog); return 0; }
+    if (i == MAX_PROGS) { recomp_log("  [GL] out of program slots\n"); glDeleteProgram(prog); return 0; }
     g_prog[i].prog = prog;
     g_prog[i].used = 1;
     /* Where this program keeps each uniform, looked up once. A name looked
@@ -848,7 +849,7 @@ static void glx_cache_open(const char *dir, const char *tag)
         g_todo[g_ntodo++] = i;
         queued++;
     }
-    fprintf(stderr, "  [SHADERS] OpenGL: program binaries %s; %d programs to build on loading screens\n",
+    recomp_log("  [SHADERS] OpenGL: program binaries %s; %d programs to build on loading screens\n",
             g_bin_ok ? "kept"
             : sw_int(SW_RECOMP_SHADER_BINARIES) == 0 ? "off (RECOMP_SHADER_BINARIES=0)"
             : "not available from this driver", queued);
@@ -1000,7 +1001,7 @@ static GLuint sampler_for(const Nv2aSampler *s)
     if (g_nsmp == MAX_SAMPLERS) {
         static int said;
         if (!said++)
-            fprintf(stderr, "  [GL] more than %d ways of sampling: the rest sampled as made\n",
+            recomp_log("  [GL] more than %d ways of sampling: the rest sampled as made\n",
                     MAX_SAMPLERS);
         return 0;
     }
@@ -1263,7 +1264,7 @@ static void glx_state(const Nv2aRenderState *rs)
               seen_cf[(rs->cull_face - 0x404) & 7]++;
               seen_ff[(rs->front_face - 0x900) & 3]++;
               if (++n % 50000 == 0)
-                  fprintf(stderr, "  [GL] cull: off %u on %u | face F%u B%u "
+                  recomp_log("  [GL] cull: off %u on %u | face F%u B%u "
                           "FB%u other%u | front CW%u CCW%u other %u/%u\n",
                           seen_en[0], seen_en[1], seen_cf[0], seen_cf[1],
                           seen_cf[4], seen_cf[2] + seen_cf[3] + seen_cf[5]
@@ -1655,18 +1656,18 @@ static void glx_report(void)
                               g_rt[i].rb ? " +depth" : g_rt[i].msfbo ? "" : " no depth", mb);
       }
       if (n)
-          fprintf(stderr, "  [GL] %d render targets, %d multisampled at %dx: %.0f MB in all;%s\n",
+          recomp_log("  [GL] %d render targets, %d multisampled at %dx: %.0f MB in all;%s\n",
                   n, ms, g_samples, all, line);
     }
     if (g_copies)
-        fprintf(stderr, "  [GL] %d copies of a surface sampled while drawn into\n", g_copies);
+        recomp_log("  [GL] %d copies of a surface sampled while drawn into\n", g_copies);
     if (g_resolves)
-        fprintf(stderr, "  [GL] %d multisampled pictures resolved (%d samples a pixel at the end)\n",
+        recomp_log("  [GL] %d multisampled pictures resolved (%d samples a pixel at the end)\n",
                 g_resolves, g_samples);
     if (nv2a_sc_is_open()) {
         int progs = 0, bins = 0, added = 0;
         nv2a_sc_stats(&progs, &bins, &added);
-        fprintf(stderr, "  [SHADERS] programs asked for: %u built ahead (%u of them on loading screens, "
+        recomp_log("  [SHADERS] programs asked for: %u built ahead (%u of them on loading screens, "
                 "%.0f ms), %u from saved binaries%s, %u compiled then; %u binaries saved; on disk %d "
                 "programs (%d new), %d binaries\n",
                 g_cst.warm, g_cst.idle_built, g_cst.idle_ms, g_cst.bin,
@@ -1719,7 +1720,7 @@ static int glx_samples(int n)
         for (i = 0; i < MAX_TARGETS; i++)
             if (g_rt[i].used && !g_rt[i].flat && !ms_new(i, n)) break;
         if (i == MAX_TARGETS) break;
-        fprintf(stderr, "  [GL] %d samples refused at %ux%u\n", n, g_rt[i].pw, g_rt[i].ph);
+        recomp_log("  [GL] %d samples refused at %ux%u\n", n, g_rt[i].pw, g_rt[i].ph);
         for (i = 0; i < MAX_TARGETS; i++) ms_free(i);
     }
     for (i = 0; i < MAX_TARGETS; i++) {
@@ -1805,7 +1806,7 @@ static int smaa_build(void)
                          nv2a_smaa_area(), GL_LINEAR);
     g_sm.search = smaa_tex(GL_R8, GL_RED, NV2A_SMAA_SEARCH_W, NV2A_SMAA_SEARCH_H,
                            nv2a_smaa_search(), GL_NEAREST);
-    fprintf(stderr, "  [GL] SMAA: built in %.0f ms\n", glx_now_ms() - t0);
+    recomp_log("  [GL] SMAA: built in %.0f ms\n", glx_now_ms() - t0);
     return 1;
 }
 
@@ -1841,7 +1842,7 @@ static int smaa_size(uint32_t pw, uint32_t ph)
     if (rt_ok(g_cur_rt)) glBindFramebuffer(GL_FRAMEBUFFER, draw_fbo(g_cur_rt));
     if (!g_sm.out) { smaa_unsize(); return 0; }
     g_sm.w = pw; g_sm.h = ph;
-    fprintf(stderr, "  [GL] SMAA: the frame shown at %ux%u\n", pw, ph);
+    recomp_log("  [GL] SMAA: the frame shown at %ux%u\n", pw, ph);
     return 1;
 }
 
@@ -1859,13 +1860,13 @@ static uint32_t glx_target_smaa(uint32_t h)
     pw = g_rt[h - 1].pw; ph = g_rt[h - 1].ph;
     if (!g_sm.prog[2] && !smaa_build()) {
         g_sm.bad = 1;
-        fprintf(stderr, "  [GL] SMAA: no programs; frames are shown without it\n");
+        recomp_log("  [GL] SMAA: no programs; frames are shown without it\n");
         glUseProgram(prog_ok(g_cur_prog) ? g_prog[g_cur_prog - 1].prog : 0);
         return h;
     }
     if ((g_sm.w != pw || g_sm.h != ph || !rt_ok(g_sm.out)) && !smaa_size(pw, ph)) {
         g_sm.bad = 1;
-        fprintf(stderr, "  [GL] SMAA: no images at %ux%u; frames are shown without it\n", pw, ph);
+        recomp_log("  [GL] SMAA: no images at %ux%u; frames are shown without it\n", pw, ph);
         return h;
     }
     resolve(h);                     /* multisampled: its picture, up to date */
@@ -1975,7 +1976,7 @@ static int up_build(void)
     glGetIntegerv(GL_MAX_VIEWPORT_DIMS, vp);
     if (vp[0] < g_up.side_max) g_up.side_max = vp[0];
     if (vp[1] < g_up.side_max) g_up.side_max = vp[1];
-    fprintf(stderr, "  [GL] upscaling: built in %.0f ms, sides up to %d\n",
+    recomp_log("  [GL] upscaling: built in %.0f ms, sides up to %d\n",
             glx_now_ms() - t0, (int)g_up.side_max);
     return 1;
 }
@@ -2036,7 +2037,7 @@ static uint32_t glx_tex_upscale(uint32_t tex, uint32_t w, uint32_t h, int factor
     if (!(edge >= 0.0f && edge <= 5.0f)) edge = 0.6f;
     if (!g_up.prog[NV2A_UP_PASSES - 1] && !up_build()) {
         g_up.bad = 1;
-        fprintf(stderr, "  [GL] upscaling: no programs; the game's own textures are kept\n");
+        recomp_log("  [GL] upscaling: no programs; the game's own textures are kept\n");
         glActiveTexture(GL_TEXTURE0 + SCRATCH_UNIT);
         glUseProgram(prog_ok(g_cur_prog) ? g_prog[g_cur_prog - 1].prog : 0);
         return 0;
@@ -2180,7 +2181,7 @@ static void glx_picture(uint32_t tex, const float rect[4], const float part[4], 
         g_pic.prog = glx_build(pic_vs, pic_fs, "button prompts' picture");
         if (!g_pic.prog) {
             g_pic.bad = 1;
-            fprintf(stderr, "  [GL] button prompts: no program for the flat pictures; they aren't drawn\n");
+            recomp_log("  [GL] button prompts: no program for the flat pictures; they aren't drawn\n");
             glUseProgram(prog_ok(g_cur_prog) ? g_prog[g_cur_prog - 1].prog : 0);
             return;
         }

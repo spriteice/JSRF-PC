@@ -36,6 +36,7 @@
 /* Last-error (thread-local)                                             */
 /* ===================================================================== */
 
+#include "recomp_log.h"
 static __thread DWORD t_last_error = 0;
 
 DWORD GetLastError(void)            { return t_last_error; }
@@ -888,18 +889,17 @@ void w32_handoff_report(void)
     pthread_mutex_lock(&g_handoff_lock);
     n = g_handoff_n < W32_HANDOFF_LOG ? g_handoff_n : W32_HANDOFF_LOG;
     first = g_handoff_n < W32_HANDOFF_LOG ? 0 : g_handoff_n % W32_HANDOFF_LOG;
-    fprintf(stderr, "  [HANDOFF] last %d suspend/resume calls "
+    recomp_log("  [HANDOFF] last %d suspend/resume calls "
                     "(S=parked self, s=suspended another, R=resumed, "
                     "r=resume banked for a suspend that had not happened):\n", n);
     for (i = 0; i < n; i++) {
         w32_handoff *e = &g_handoff[(first + i) % W32_HANDOFF_LOG];
-        fprintf(stderr, "  [HANDOFF]   -%6lldms  tid %lu  %c  thread %lu"
+        recomp_log("  [HANDOFF]   -%6lldms  tid %lu  %c  thread %lu"
                         "  count now %d\n",
                 now - e->ms, (unsigned long)e->by, e->op,
                 (unsigned long)e->target, e->count);
     }
     pthread_mutex_unlock(&g_handoff_lock);
-    fflush(stderr);
 }
 
 DWORD ResumeThread(HANDLE h)
@@ -1094,7 +1094,7 @@ void w32_suspend_checkpoint(void)
     if (o->suspend_count > 0) {
         static int said;
         if (!said++)
-            fprintf(stderr, "  [THREAD] a thread suspended by another thread "
+            recomp_log("  [THREAD] a thread suspended by another thread "
                             "has stopped at a checkpoint (this used not to "
                             "stop at all)\n");
         o->parked = 1;
@@ -1132,7 +1132,7 @@ DWORD SuspendThread(HANDLE h)
         static int said;
         o->pending_resume--;
         if (!said++)
-            fprintf(stderr, "  [THREAD] a resume arrived before its suspend "
+            recomp_log("  [THREAD] a resume arrived before its suspend "
                             "and was held; the worker did not park\n");
         pthread_mutex_unlock(&o->lock);
         handoff_note('r', o->tid, 0);
@@ -1177,7 +1177,7 @@ DWORD SuspendThread(HANDLE h)
                 static unsigned long n;
                 o->suspend_count = 0;
                 if (++n <= 8 || (n % 256) == 0)
-                    fprintf(stderr, "  [THREAD] thread %u waited %lld ms for a "
+                    recomp_log("  [THREAD] thread %u waited %lld ms for a "
                             "resume that did not come and was released "
                             "(%lu so far)\n",
                             (unsigned)o->tid,
@@ -1604,7 +1604,7 @@ BOOL VirtualFree(LPVOID address, SIZE_T size, DWORD freeType)
         return munmap(address, size) == 0;
     }
     if (freeType & MEM_DECOMMIT) {
-        if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "  [VM] DECOMMIT %p size 0x%zx\n", address, size);
+        if (sw_given(SW_JSRF_DBG)) recomp_log("  [VM] DECOMMIT %p size 0x%zx\n", address, size);
         return protect_within_host_pages(address, size, PROT_NONE) == 0;
     }
     return TRUE;
@@ -1613,7 +1613,7 @@ BOOL VirtualFree(LPVOID address, SIZE_T size, DWORD freeType)
 BOOL VirtualProtect(LPVOID address, SIZE_T size, DWORD newProtect, PDWORD oldProtect)
 {
     if (oldProtect) *oldProtect = PAGE_READWRITE;
-    if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "  [VM] PROTECT %p size 0x%zx -> 0x%x\n", address, size, (unsigned)newProtect);
+    if (sw_given(SW_JSRF_DBG)) recomp_log("  [VM] PROTECT %p size 0x%zx -> 0x%x\n", address, size, (unsigned)newProtect);
     return protect_within_host_pages(address, size,
                                      prot_from_page(newProtect)) == 0;
 }
@@ -1693,7 +1693,7 @@ BOOL QueryPerformanceFrequency(PLARGE_INTEGER freq)
 
 VOID OutputDebugStringA(LPCSTR str)
 {
-    if (str) fputs(str, stderr);
+    if (str) recomp_log("%s", str);
 }
 
 VOID ExitProcess(UINT exitCode) { exit((int)exitCode); }
@@ -1824,7 +1824,7 @@ BOOL  EnumWindows(WNDENUMPROC p, LPARAM l) { (void)p; (void)l; return FALSE; }
 int MessageBoxA(HWND h, LPCSTR text, LPCSTR caption, UINT type)
 {
     (void)h; (void)type;
-    fprintf(stderr, "[%s] %s\n", caption ? caption : "MessageBox",
+    recomp_log("[%s] %s\n", caption ? caption : "MessageBox",
                                    text    ? text    : "");
     return 1;   /* IDOK */
 }
@@ -1850,7 +1850,7 @@ VOID OutputDebugStringW(LPCWSTR str)
 {
     if (!str) return;
     for (const WCHAR *p = str; *p; p++)
-        fputc((*p < 128) ? (int)*p : '?', stderr);
+        recomp_log("%c", (*p < 128) ? (int)*p : '?');
 }
 
 /*
@@ -2216,7 +2216,7 @@ VOID RtlUnwind(PVOID TargetFrame, PVOID TargetIp,
 VOID RaiseException(DWORD code, DWORD flags, DWORD nargs, const ULONG_PTR *args)
 {
     (void)flags; (void)nargs; (void)args;
-    fprintf(stderr, "[win32_compat] RaiseException(0x%08X): SEH not emulated\n", code);
+    recomp_log("[win32_compat] RaiseException(0x%08X): SEH not emulated\n", code);
     /* TODO: on Windows this does not return; SEH dispatch unimplemented. */
 }
 

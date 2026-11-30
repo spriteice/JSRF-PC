@@ -15,7 +15,7 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-sources = ["tests/float_modes/test_main.c", "src/kernel/kernel_float.c"]
+sources = ["tests/float_modes/test_main.c", "src/platform/recomp_log.c", "src/kernel/kernel_float.c"]
 flags = []
 if os.name != "nt":
     sources += ["src/platform/win32_compat.c", "src/platform/switches.c"]

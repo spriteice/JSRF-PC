@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include "xbox_memory_layout.h"
 #include "kernel_bridge.h"
+#include "platform/recomp_log.h"
 
 void deliver_one_apc(uint32_t apc_routine, uint32_t apc_context,
                      uint32_t iostatus)
@@ -58,9 +59,8 @@ void deliver_one_apc(uint32_t apc_routine, uint32_t apc_context,
         if (apc_routine >= KERNEL_VA_BASE && apc_routine < KERNEL_VA_END) {
             ord = g_slot_ordinals[(apc_routine - KERNEL_VA_BASE) / 4];
         }
-        fprintf(stderr, "  [KERNEL] file I/O APC 0x%08X unresolved"
+        recomp_log("  [KERNEL] file I/O APC 0x%08X unresolved"
                 " (kernel ordinal %u)\n", apc_routine, ord);
-        fflush(stderr);
     }
 }
 
@@ -83,12 +83,12 @@ static RECOMP_TLS int t_apc_head, t_apc_count;
 void bridge_queue_apc(uint32_t apc_routine, uint32_t apc_context, uint32_t iostatus)
 {
     if (t_apc_count >= BRIDGE_APC_RING) {
-        fprintf(stderr, "  [KERNEL] APC ring full; delivering 0x%08X inline\n", apc_routine);
+        recomp_log("  [KERNEL] APC ring full; delivering 0x%08X inline\n", apc_routine);
         deliver_one_apc(apc_routine, apc_context, iostatus);
         return;
     }
     int i = (t_apc_head + t_apc_count) % BRIDGE_APC_RING;
-    if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "  [APC] queued routine=0x%08X ctx=0x%08X (pending %d)\n", apc_routine, apc_context, t_apc_count + 1);
+    if (sw_given(SW_JSRF_DBG)) recomp_log("  [APC] queued routine=0x%08X ctx=0x%08X (pending %d)\n", apc_routine, apc_context, t_apc_count + 1);
     t_apc_ring[i].routine = apc_routine;
     t_apc_ring[i].context = apc_context;
     t_apc_ring[i].iostatus = iostatus;
@@ -105,7 +105,7 @@ int bridge_deliver_pending_apcs(void)
         uint32_t r = t_apc_ring[i].routine, c = t_apc_ring[i].context, io = t_apc_ring[i].iostatus;
         t_apc_head = (t_apc_head + 1) % BRIDGE_APC_RING;
         t_apc_count--;
-        if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "  [APC] delivering routine=0x%08X ctx=0x%08X\n", r, c);
+        if (sw_given(SW_JSRF_DBG)) recomp_log("  [APC] delivering routine=0x%08X ctx=0x%08X\n", r, c);
         deliver_one_apc(r, c, io);
         n++;
     }

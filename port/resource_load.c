@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "resource_load.h"
+#include "platform/recomp_log.h"
 
 #define RL_MGR_FILE_BUF   0x268u   /* the resource manager's file buffer, VirtualAlloc'd */
 #define RL_MGR_GRAFFITI_BUF 0x1888u /* the graffiti cache builder's file buffer, VirtualAlloc'd */
@@ -62,7 +63,7 @@ void resource_load_char_step(uint8_t *mem, uint32_t mgr, resource_load_released_
     uint32_t buf = forget_released(mem, mgr + RL_MGR_FILE_BUF, released);
 
     if (buf)
-        fprintf(stderr, "[LOAD] t=%.1f the character loader released its file buffer %08X"
+        recomp_log("[LOAD] t=%.1f the character loader released its file buffer %08X"
                         " and kept it: forgotten, so a character unload can't release it again\n",
                 t, buf);
 }
@@ -85,7 +86,7 @@ void resource_load_graffiti_sheet(int sheet, double t)
 {
     if (!s_graffiti_forgotten)
         return;
-    fprintf(stderr, "[LOAD] t=%.1f writing graffiti sheet %d: the cache's file buffer was released"
+    recomp_log("[LOAD] t=%.1f writing graffiti sheet %d: the cache's file buffer was released"
                     " and kept %u time%s since the last sheet, last %08X, and forgotten each time,"
                     " so the write can't release it again\n",
             t, sheet, s_graffiti_forgotten, s_graffiti_forgotten == 1 ? "" : "s", s_graffiti_last);
@@ -107,10 +108,10 @@ uint32_t resource_load_stage_step(const uint8_t *mem, uint32_t flow, uint32_t st
     asked = rd32(mem, file);
     loaded = rd32(mem, flow + RL_FLOW_STAGE);
     if (asked == loaded)
-        fprintf(stderr, "[LOAD] t=%.1f mission %08X asks for stage %08X (its file at %08X)\n",
+        recomp_log("[LOAD] t=%.1f mission %08X asks for stage %08X (its file at %08X)\n",
                 t, rd32(mem, flow + RL_FLOW_MISSION), asked, file);
     else
-        fprintf(stderr, "[LOAD] t=%.1f mission %08X asks for stage %08X, but its file at %08X"
+        recomp_log("[LOAD] t=%.1f mission %08X asks for stage %08X, but its file at %08X"
                         " said %08X when it loaded: something wrote over it since\n",
                 t, rd32(mem, flow + RL_FLOW_MISSION), asked, file, loaded);
     return asked;

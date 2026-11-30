@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "platform/recomp_log.h"
 
 /* ── DSP command doorbell acknowledgement ────────────────────────────────
  *
@@ -81,7 +82,7 @@ static void dsp_ack_init(void)
         p = (*end == ',') ? end + 1 : end;
     }
     if (s_dsp_ack_count)
-        fprintf(stderr, "[APU] DSP doorbell ack: %d address(es), first 0x%08X\n",
+        recomp_log("[APU] DSP doorbell ack: %d address(es), first 0x%08X\n",
                 s_dsp_ack_count, s_dsp_ack[0]);
 }
 
@@ -104,18 +105,17 @@ static void g3_compare(MCPXAPUState *d)
     __atomic_store_n(&s_g3_addr, 0, __ATOMIC_RELAXED);
     s_g3_frames = 0;
     if (!table) {
-        fprintf(stderr, "[APU] DSP doorbell against the GP's scratch table: GPSADDR still 0 "
+        recomp_log("[APU] DSP doorbell against the GP's scratch table: GPSADDR still 0 "
                 "about ten seconds after the title's 0x%08X\n", addr);
     } else if (!d->ram_ptr || table > APU_DSP_WINDOW_SIZE - 8) {
-        fprintf(stderr, "[APU] DSP doorbell against the GP's scratch table: GPSADDR 0x%08X, "
+        recomp_log("[APU] DSP doorbell against the GP's scratch table: GPSADDR 0x%08X, "
                 "outside the window; the title's 0x%08X\n", table, addr);
     } else {
         memcpy(&first, d->ram_ptr + table, 4);
-        fprintf(stderr, "[APU] DSP doorbell against the GP's scratch table: GPSADDR 0x%08X, its "
+        recomp_log("[APU] DSP doorbell against the GP's scratch table: GPSADDR 0x%08X, its "
                 "first page 0x%08X, plus 0x810 0x%08X: %s the title's 0x%08X\n", table, first,
                 first + 0x810u, first + 0x810u == addr ? "the same as" : "not", addr);
     }
-    fflush(stderr);
 }
 
 static void dsp_ack_frame(MCPXAPUState *d)
@@ -133,7 +133,7 @@ static void dsp_ack_frame(MCPXAPUState *d)
         if (*slot) {
             static int shown[APU_DSP_ACK_MAX];
             if (shown[i]++ < 3)
-                fprintf(stderr, "[APU] DSP doorbell 0x%08X: command 0x%08X"
+                recomp_log("[APU] DSP doorbell 0x%08X: command 0x%08X"
                                 " acknowledged\n", s_dsp_ack[i], *slot);
             /* What the GP would copy in before clearing it (apu_gpfx.c). */
             apu_gpfx_command(d->ram_ptr, APU_DSP_WINDOW_SIZE, s_dsp_ack[i]);
@@ -168,8 +168,7 @@ void mcpx_apu_dsp_ack_add(uint32_t addr)
     if (s_dsp_ack_count >= APU_DSP_ACK_MAX)
         return;
     s_dsp_ack[s_dsp_ack_count++] = addr;
-    fprintf(stderr, "[APU] DSP doorbell registered by the title: 0x%08X\n", addr);
-    fflush(stderr);
+    recomp_log("[APU] DSP doorbell registered by the title: 0x%08X\n", addr);
     __atomic_store_n(&s_g3_addr, addr, __ATOMIC_RELAXED);
 }
 
@@ -195,7 +194,7 @@ void mcpx_apu_dsp_init(MCPXAPUState *d)
     d->gp.realtime = false;
     d->ep.realtime = false;
 
-    fprintf(stderr, "[APU] DSP GP/EP initialized (STUBBED - passthrough mode)\n");
+    recomp_log("[APU] DSP GP/EP initialized (STUBBED - passthrough mode)\n");
 }
 
 void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
@@ -255,8 +254,7 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
                 for (b = 0; b < NUM_MIXBINS; b++)
                     if (peak[b] > 0.0005f)
                         n += snprintf(line + n, sizeof line - n, " %d=%.3f", b, peak[b]);
-                fprintf(stderr, "%s\n", line);
-                fflush(stderr);
+                recomp_log("%s\n", line);
                 memset(peak, 0, sizeof peak);
                 last = now;
             }
@@ -350,7 +348,7 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
             tried = 1;
             if (path) {
                 wav = fopen(path, "wb");
-                if (wav) fprintf(stderr, "  [APU] writing raw 48 kHz stereo "
+                if (wav) recomp_log("  [APU] writing raw 48 kHz stereo "
                                          "s16 to %s\n", path);
             }
         }
@@ -388,8 +386,7 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
             }
             if (!last_ms) last_ms = now;
             if (now - last_ms >= 1000) {
-                fprintf(stderr, "[APU] encode processor peak %d/32767\n", peak);
-                fflush(stderr);
+                recomp_log("[APU] encode processor peak %d/32767\n", peak);
                 last_ms = now; peak = 0;
             }
         }

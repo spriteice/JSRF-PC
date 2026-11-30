@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory(prefix="stick_shape-") as directory:
     exe = str(pathlib.Path(directory) / "stick_shape")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-DXBOXRECOMP_MENU",
                     "-I", "src", "-I", "src/input", "-I", "src/menu",
-                    "src/input/stick_shape.c", "tests/stick_shape/test_main.c",
+                    "src/platform/recomp_log.c", "src/input/stick_shape.c", "tests/stick_shape/test_main.c",
                     "-lm", "-o", exe], cwd=root, check=True)
     # Each case, and the lines it must say in the log, in their order.
     said = {

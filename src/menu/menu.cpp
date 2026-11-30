@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "platform/recomp_log.h"
 
 static const char *const k_menu_title[] = { "File", "Display", "Graphics", "Audio", "Input", "Gameplay",
                                             "Developer" };
@@ -57,7 +58,7 @@ extern "C" void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count)
         g_nqueued += count;
     }
     queue_unlock();
-    if (!q) fprintf(stderr, "[MENU] out of memory: %d rows not added\n", count);
+    if (!q) recomp_log("[MENU] out of memory: %d rows not added\n", count);
 }
 
 /* For each row, whether the log has said its row to go under (menu.h,
@@ -290,7 +291,7 @@ extern "C" int menu_preset_apply(int p)
         else if (it.kind == XBOX_ITEM_TOGGLE) snprintf(shown, sizeof shown, "%s", v != 0 ? "on" : "off");
         else if (it.kind == XBOX_ITEM_TOGGLES) ticks_shown(it, (int)v, shown, sizeof shown);
         else snprintf(shown, sizeof shown, it.format, v);
-        fprintf(stderr, "[MENU] preset: %s to %s%s\n", it.label, shown, it.keep ? ", from the next start" : "");
+        recomp_log("[MENU] preset: %s to %s%s\n", it.label, shown, it.keep ? ", from the next start" : "");
         if (it.keep) {
             it.keep((int)v);
             restart = 1;
@@ -627,7 +628,7 @@ static void draw_unplaced(const XBOX_MENU_ITEM *it, const number_cols *cols)
     int i = g_items.index_from_ptr(it);
     if (!g_under_told[i]) {
         g_under_told[i] = 1;
-        fprintf(stderr, "[MENU] %s: no %s \"%s\" to go %s; drawn below the others\n",
+        recomp_log("[MENU] %s: no %s \"%s\" to go %s; drawn below the others\n",
                 it->label ? it->label : "a row", it->group ? "submenu" : "row",
                 it->group ? it->group : it->under, it->group ? "in" : "under");
     }

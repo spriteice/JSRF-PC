@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "cutscene_skip.h"
+#include "platform/recomp_log.h"
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
 #endif
@@ -62,7 +63,7 @@ static int  menu_on(void) { return s_on; }
 static void menu_flip(void)
 {
     s_on = !s_on;
-    fprintf(stderr, "[SKIP] skip cutscenes %s (the menu)\n", s_on ? "on" : "off");
+    recomp_log("[SKIP] skip cutscenes %s (the menu)\n", s_on ? "on" : "off");
     nv_window_pref_set_num("skipcutscenes", s_on);
 }
 #endif
@@ -71,7 +72,7 @@ void cutscene_skip_start(void)
 {
     double v;
     s_on = nv_window_pref_num("skipcutscenes", &v) > 0 ? v != 0 : CUTSCENE_SKIP_DEFAULT;
-    fprintf(stderr, "[SKIP] skip cutscenes %s (settings)\n", s_on ? "on" : "off");
+    recomp_log("[SKIP] skip cutscenes %s (settings)\n", s_on ? "on" : "off");
 #if defined(XBOXRECOMP_MENU)
     {
         /* In Gameplay's Skips, which the window adds once it is up, below
@@ -121,11 +122,11 @@ int cutscene_skip_frame(uint32_t scene, int pressed, double now)
         s_shown = -1.0;
         s_scene = 0;
         s_ended = now;
-        fprintf(stderr, "[SKIP] t=%.2f A pressed again: the scene at %08X ends\n", now, scene);
+        recomp_log("[SKIP] t=%.2f A pressed again: the scene at %08X ends\n", now, scene);
         return 1;
     }
     s_shown = now;
-    fprintf(stderr, "[SKIP] t=%.2f A pressed in the scene at %08X: the prompt shows\n", now, scene);
+    recomp_log("[SKIP] t=%.2f A pressed in the scene at %08X: the prompt shows\n", now, scene);
     return 0;
 }
 
@@ -134,7 +135,7 @@ void cutscene_skip_try(double now)
     s_scene = 0;
     s_shown = now;
     s_seen = now + CUTSCENE_SKIP_WINDOW + CUTSCENE_SKIP_FADE;  /* no scene to go with */
-    fprintf(stderr, "[SKIP] t=%.2f the prompt shown for a try (JSRF_SKIP_PROMPT_AT)\n", now);
+    recomp_log("[SKIP] t=%.2f the prompt shown for a try (JSRF_SKIP_PROMPT_AT)\n", now);
 }
 
 int cutscene_skip_prompt(double now, float *alpha, float *size)

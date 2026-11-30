@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix="thread_reports-") as directory:
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Wno-unused-function",
                          "-Wno-unused-parameter", "-Wno-comment", "-Werror", "-pthread",
                          "-I", "src", "-I", "src/platform", "-I", "src/kernel", str(c),
-                         "src/platform/win32_compat.c", "src/platform/switches.c", "-lm",
+                         "src/platform/recomp_log.c", "src/platform/win32_compat.c", "src/platform/switches.c", "-lm",
                          "-o", exe], cwd=root, check=True)
     try:
         run = subprocess.run([exe], capture_output=True, text=True, timeout=60)

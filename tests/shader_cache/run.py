@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix="shader-cache-") as directory:
     exe = str(work / "test.exe")
     threads = [] if sys.platform == "win32" else ["-pthread"]
     subprocess.run(cc + ["-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Isrc/nv2a_gl",
-                         "tests/shader_cache/test_main.c", "src/nv2a_gl/nv2a_shader_cache.c",
+                         "tests/shader_cache/test_main.c", "-Isrc", "src/platform/recomp_log.c", "src/nv2a_gl/nv2a_shader_cache.c",
                          "-o", exe] + threads, cwd=root, check=True)
     (work / "shaders").mkdir()
     subprocess.run([exe, str(work / "shaders"), "sweep"], check=True, timeout=30)

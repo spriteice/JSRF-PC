@@ -29,6 +29,7 @@ source = """
 #define _GNU_SOURCE 1
 #include <errno.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #if defined(_WIN32)
@@ -60,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="restart-") as directory:
     work = pathlib.Path(directory)
     for name, (flags, case, want) in variants.items():
         exe = str(work / (name + ".exe"))
-        command = cc + ["-std=c11", "-Wall", "-Wextra", *flags, "-x", "c", "-", "-o", exe]
+        command = cc + ["-std=c11", "-Wall", "-Wextra", *flags, f"-I{root / 'src'}", "-x", "c", "-", str(root / "src/platform/recomp_log.c"), "-o", exe]
         subprocess.run(command, cwd=root, input=source, text=True, check=True)
         env = dict(os.environ, RESTART_TEST_DIR=directory)
         env.pop("RESTART_TEST_RUN", None)

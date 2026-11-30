@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
+#include "platform/recomp_log.h"
 
 /*
  * Helper: check if an ANSI string starts with a prefix (case-insensitive).
@@ -514,8 +515,7 @@ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, D
     }
 
     if (xbox_partition_device_path(xbox_path, host_path_buf, buf_size)) {
-        fprintf(stderr, "  [PATH] %s -> partition image\n", xbox_path);
-        fflush(stderr);
+        recomp_log("  [PATH] %s -> partition image\n", xbox_path);
         return TRUE;
     }
 
@@ -535,8 +535,7 @@ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, D
     return TRUE;
 
 translate:
-    fprintf(stderr, "  [PATH] %s\n", xbox_path);
-    fflush(stderr);
+    recomp_log("  [PATH] %s\n", xbox_path);
     {
         WCHAR remainder_wide[MAX_PATH];
         MultiByteToWideChar(CP_ACP, 0, remainder, -1, remainder_wide, MAX_PATH);
@@ -838,7 +837,7 @@ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, D
     }
 
     if (posix_partition_device_path(xbox_path, host_path_buf, buf_size)) {
-        fprintf(stderr, "  [PATH] %s -> partition image %s\n", xbox_path, host_path_buf);
+        recomp_log("  [PATH] %s -> partition image %s\n", xbox_path, host_path_buf);
         return TRUE;
     }
 

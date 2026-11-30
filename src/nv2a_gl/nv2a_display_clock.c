@@ -50,6 +50,7 @@
  */
 #include "nv2a_display_clock.h"
 #include "platform/switches.h"
+#include "platform/recomp_log.h"
 
 #if defined(NV2A_DISPLAY_CLOCK)
 
@@ -116,8 +117,7 @@ static double now_s(void)
 static void say(const char *what)
 {
     if (g_dc.said++ < DC_SAID) {
-        fprintf(stderr, "[WIN] %s\n", what);
-        fflush(stderr);
+        recomp_log("[WIN] %s\n", what);
     }
 }
 
@@ -385,12 +385,12 @@ void nv2a_dclock_open(int hz)
     g_dc.at /= 100.0;                           /* hundredths */
     find_display();
     if (g_dc.fd < 0) {
-        fprintf(stderr, "[WIN] frames are paced by the game's clock: %s\n", g_dc.why);
+        recomp_log("[WIN] frames are paced by the game's clock: %s\n", g_dc.why);
         return;
     }
     g_dc.state = DC_COUNTING;
     snprintf(g_dc.why, sizeof g_dc.why, "%s", "still counting the display's refreshes");
-    fprintf(stderr, "[WIN] counting the display's refreshes from the kernel: /dev/dri/card%d, "
+    recomp_log("[WIN] counting the display's refreshes from the kernel: /dev/dri/card%d, "
             "CRTC %u, %.3f Hz by its mode (SDL says %d)%s\n", g_dc.card, g_dc.crtc,
             g_dc.mode_hz, hz, g_dc.vrr ? "" : "; the kernel has no setting that says whether "
             "its rate follows the frames");
@@ -468,14 +468,14 @@ void nv2a_dclock_report(void)
                      "from that on average and %lu more than a quarter of a refresh off",
                      g_dc.paced_frames, g_dc.at * g_dc.period * 1000.0,
                      g_dc.off_sum / (double)g_dc.paced_frames * 1000.0, g_dc.off);
-        fprintf(stderr, "  [PACE] the display: %.3f Hz by the kernel's count; since the last "
+        recomp_log("  [PACE] the display: %.3f Hz by the kernel's count; since the last "
                 "report, %lu frames handed over while its counts kept time, %s; in each eighth of a refresh %lu %lu %lu %lu "
                 "%lu %lu %lu %lu; counted %lu times, the longest %.3f ms\n",
                 1.0 / g_dc.period, g_dc.frames, paced, g_dc.slice[0], g_dc.slice[1],
                 g_dc.slice[2], g_dc.slice[3], g_dc.slice[4], g_dc.slice[5], g_dc.slice[6],
                 g_dc.slice[7], g_dc.counts, g_dc.count_most * 1000.0);
     } else {
-        fprintf(stderr, "  [PACE] the display: frames paced by the game's clock (%s); counted "
+        recomp_log("  [PACE] the display: frames paced by the game's clock (%s); counted "
                 "%lu times since the last report, the longest %.3f ms\n", g_dc.why, g_dc.counts,
                 g_dc.count_most * 1000.0);
     }

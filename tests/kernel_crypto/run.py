@@ -16,7 +16,7 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-sources = ["tests/kernel_crypto/test_main.c", "src/kernel/kernel_crypto.c"]
+sources = ["tests/kernel_crypto/test_main.c", "src/platform/recomp_log.c", "src/kernel/kernel_crypto.c"]
 if os.name == "nt":
     flags = []
 else:

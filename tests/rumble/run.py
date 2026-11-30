@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix="rumble-") as directory:
     hold_exe = str(pathlib.Path(directory) / "hold")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-I", "port", "-I", "src", "-I", "src/input",
-                    "port/pad.c", "src/platform/switches.c", "tests/rumble/test_hook.c",
+                    "src/platform/recomp_log.c", "port/pad.c", "src/platform/switches.c", "tests/rumble/test_hook.c",
                     "-pthread", "-o", hook_exe], cwd=root, check=True)
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", "src/input",
                     "src/input/rumble_hold.c", "tests/rumble/test_hold.c",

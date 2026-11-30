@@ -20,6 +20,7 @@
 
 #include "xbox_memory_layout.h"
 #include "platform/switches.h"
+#include "platform/recomp_log.h"
 
 extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
 extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
@@ -70,7 +71,7 @@ static void prof_report(void)
 
     if (!g_prof_used)
         return;
-    fprintf(stderr, "\n[PROFILE] %d functions entered%s, hottest first:\n",
+    recomp_log("\n[PROFILE] %d functions entered%s, hottest first:\n",
             g_prof_used, g_prof_full ? " (table full, some dropped)" : "");
     for (shown = 0; shown < 40; shown++) {
         int best = -1;
@@ -88,11 +89,10 @@ static void prof_report(void)
         if (best < 0)
             break;
         taken[ntaken++] = best;
-        fprintf(stderr, "  %14llu  %s (0x%08X)\n",
+        recomp_log("  %14llu  %s (0x%08X)\n",
                 g_prof[best].hits, g_prof_name[best] ? g_prof_name[best] : "?",
                 g_prof[best].va);
     }
-    fflush(stderr);
 }
 
 /* RECOMP_TRACE_PROFILE=1 profiles; a larger number is also how often to
@@ -301,22 +301,22 @@ static void recomp_fp_summary(void)
     char done[FPV_SLOTS];
     memset(done, 0, sizeof(done));
 
-    fprintf(stderr, "[FPU] %llu returns out of %llu calls changed the x87 "
+    recomp_log("[FPU] %llu returns out of %llu calls changed the x87 "
                     "stack depth, over %d function(s)%s\n",
             (unsigned long long)g_fpv_events, (unsigned long long)g_fpv_calls,
             g_fpv_count, g_fpv_lost ? " (table full, some untracked)" : "");
-    fprintf(stderr, "[FPU]   coverage: %llu shadow stack(s) abandoned "
+    recomp_log("[FPU]   coverage: %llu shadow stack(s) abandoned "
                     "(%s)\n", (unsigned long long)g_fpv_resets,
             g_fpv_resets * 100 < g_fpv_calls
                 ? "rare, so a clean result below means something"
                 : "OFTEN -- a clean result below means little");
-    if (!g_fpv_count) { fprintf(stderr, "[FPU]   nothing at all.\n");
-                        fflush(stderr); return; }
+    if (!g_fpv_count) { recomp_log("[FPU]   nothing at all.\n");
+                        return; }
 
     for (i = 0; i < g_fpv_count; i++)
         if (!fpv_suspicious(i)) { benign_fns++; benign_hits += fpv_total(i); }
     if (benign_fns)
-        fprintf(stderr, "[FPU]   %llu of them are plain float returns from "
+        recomp_log("[FPU]   %llu of them are plain float returns from "
                         "%llu function(s) -- expected, not shown\n",
                 (unsigned long long)benign_hits,
                 (unsigned long long)benign_fns);
@@ -331,17 +331,16 @@ static void recomp_fp_summary(void)
         }
         if (best < 0) break;
         done[best] = 1; shown++;
-        fprintf(stderr, "[FPU]   sub_%08X ", g_fpv_seen[best]);
+        recomp_log("[FPU]   sub_%08X ", g_fpv_seen[best]);
         for (b = 0; b < 8; b++) {
             if (!g_fpv_hits[best][b]) continue;
             buckets++;
-            fprintf(stderr, " %+d deeper x%llu", FPV_DEPTH(b),
+            recomp_log(" %+d deeper x%llu", FPV_DEPTH(b),
                     (unsigned long long)g_fpv_hits[best][b]);
         }
-        fprintf(stderr, "%s\n", buckets > 1 ? "   <-- its paths disagree" : "");
+        recomp_log("%s\n", buckets > 1 ? "   <-- its paths disagree" : "");
     }
-    if (!shown) fprintf(stderr, "[FPU]   nothing suspicious.\n");
-    fflush(stderr);
+    if (!shown) recomp_log("[FPU]   nothing suspicious.\n");
 }
 
 /* Called from the kernel's report thread (kernel_bridge.c), which ticks
@@ -419,7 +418,7 @@ void recomp_trace_enter(const char *name, uint32_t va)
      * [esp], and it names the call site, which is the thing a trace of "who
      * reached this" actually needs. Reading a guest stack dump for it works
      * only when the frames above are still live. */
-    fprintf(stderr, "[TRACE] -> %s (0x%08X)  from=%08X esp=%08X eax=%08X "
+    recomp_log("[TRACE] -> %s (0x%08X)  from=%08X esp=%08X eax=%08X "
             "ecx=%08X esi=%08X edi=%08X ebx=%08X\n",
             name, va,
             *(const uint32_t *)((uintptr_t)g_esp + xbox_GetMemoryOffset()),
@@ -435,11 +434,11 @@ void recomp_trace_enter(const char *name, uint32_t va)
 
         if (n <= 0 || n > 32)
             n = 8;
-        fprintf(stderr, "         args:");
+        recomp_log("         args:");
         for (i = 1; i <= n; i++)
-            fprintf(stderr, " %d=%08X", i,
+            recomp_log(" %d=%08X", i,
                     *(const uint32_t *)(mem + g_esp + i * 4));
-        fprintf(stderr, "\n");
+        recomp_log("\n");
         /* And the object eax points at. A matrix of NaNs says the maths went
          * wrong; whether its inputs were already zero says whether the maths
          * is at fault or the data behind it was never built. */
@@ -452,22 +451,21 @@ void recomp_trace_enter(const char *name, uint32_t va)
                 int k;
                 if (a < 0x00010000u || a >= 0x04000000u)
                     continue;
-                fprintf(stderr, "         arg%d -> [%08X]:", i, a);
+                recomp_log("         arg%d -> [%08X]:", i, a);
                 for (k = 0; k < 12; k++)
-                    fprintf(stderr, " %08X",
+                    recomp_log(" %08X",
                             *(const uint32_t *)(mem + a + k * 4));
-                fprintf(stderr, "\n");
+                recomp_log("\n");
             }
         }
         if (g_eax > 0x00010000u && g_eax < 0x04000000u) {
-            fprintf(stderr, "         [eax=%08X]:", g_eax);
+            recomp_log("         [eax=%08X]:", g_eax);
             for (i = 0; i < 24; i++)
-                fprintf(stderr, " %08X",
+                recomp_log(" %08X",
                         *(const uint32_t *)(mem + g_eax + i * 4));
-            fprintf(stderr, "\n");
+            recomp_log("\n");
         }
     }
-    fflush(stderr);
 }
 
 /* Entry values answer "what was it called with"; only exit values answer "what
@@ -478,10 +476,9 @@ void recomp_trace_exit(const char *name, uint32_t va)
     if (prof_enabled()) return;     /* entries alone carry the count */
     if (!trace_armed(0)) return;
     if (!trace_budget()) return;
-    fprintf(stderr, "[TRACE] <- %s (0x%08X)  esp=%08X eax=%08X ecx=%08X "
+    recomp_log("[TRACE] <- %s (0x%08X)  esp=%08X eax=%08X ecx=%08X "
             "esi=%08X edi=%08X ebx=%08X\n",
             name, va, g_esp, g_eax, g_ecx, g_esi, g_edi, g_ebx);
-    fflush(stderr);
 }
 
 /* esp at a specific point inside a traced function. The epilogue's
@@ -492,9 +489,8 @@ void recomp_trace_esp(const char *name, const char *tag)
     if (prof_enabled()) return;
     if (!trace_armed(0)) return;
     if (!trace_budget()) return;
-    fprintf(stderr, "[ESP] %s @%s  esp=%08X esi=%08X edi=%08X\n",
+    recomp_log("[ESP] %s @%s  esp=%08X esi=%08X edi=%08X\n",
             name, tag, g_esp, g_esi, g_edi);
-    fflush(stderr);
 }
 
 /* ---------------------------------------------------------------------------
@@ -520,9 +516,8 @@ void recomp_debug_service(uint32_t service, uint32_t arg_va)
     uint32_t buffer_va;
 
     if (service != 1) {
-        fprintf(stderr, "[GUEST] DebugService %u (arg 0x%08X), ignored\n",
+        recomp_log("[GUEST] DebugService %u (arg 0x%08X), ignored\n",
                 (unsigned)service, arg_va);
-        fflush(stderr);
         return;
     }
 
@@ -534,8 +529,7 @@ void recomp_debug_service(uint32_t service, uint32_t arg_va)
     if (!buffer_va || !length)
         return;
 
-    fprintf(stderr, "[GUEST] %.*s", (int)length, (const char *)(mem + buffer_va));
+    recomp_log("[GUEST] %.*s", (int)length, (const char *)(mem + buffer_va));
     if (length && ((const char *)(mem + buffer_va))[length - 1] != '\n')
-        fputc('\n', stderr);
-    fflush(stderr);
+        recomp_log("%c", '\n');
 }

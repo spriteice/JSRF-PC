@@ -32,7 +32,8 @@ with tempfile.TemporaryDirectory(prefix="psh-consts-") as directory:
     exe = str(pathlib.Path(directory) / "gl")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-w", "-no-pie", "-I", str(root / "src"), "-I", str(root / "src/input"), "-I", str(root / "src/nv2a_gl"),
                     "-I", str(root / "src/d3d"), str(here / "test_gl.c"), "-o", exe,
-                    str(root / "src/platform/switches.c"), "-pthread",
+                    str(root / "src/platform/switches.c"), str(root / "src/platform/recomp_log.c"),
+                    "-pthread",
                     "-Wl,--unresolved-symbols=ignore-all", "-lm"], check=True)
     run = subprocess.run([exe], capture_output=True, text=True, timeout=120)
     print(run.stdout.strip())

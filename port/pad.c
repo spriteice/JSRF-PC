@@ -12,6 +12,7 @@
 #include "keyboard_move.h"
 #include "photo_mode.h"
 #include "playback.h"
+#include "platform/recomp_log.h"
 
 /* What the game's pad functions return (Win32's error numbers). */
 #define XPP_ERROR_SUCCESS              0x000u
@@ -66,7 +67,7 @@ int pad_read(uint32_t port, XBOX_INPUT_STATE *st)
     static int inited;
     if (!inited) { inited = 1; xbox_InputInit(); pad_test_start(); }
     { static int polls; if (++polls == 1 || polls == 600)
-        fprintf(stderr, "[PAD] title polled the pad (%d times, t=%.1fs)\n",
+        recomp_log("[PAD] title polled the pad (%d times, t=%.1fs)\n",
                 polls, pad_now()); }
     memset(st, 0, sizeof *st);
     if (pad_test_inputs(port, st)) return 1;
@@ -135,7 +136,7 @@ uint32_t pad_get_device_changes(uint8_t *m, uint32_t type, uint32_t pins, uint32
 uint32_t pad_open(uint32_t type, uint32_t port)
 {
     uint32_t h = (pad_mask(type) >> port) & 1 ? (XPP_HANDLE_BASE | port) : 0;
-    if (sw_given(SW_JSRF_DBG)) fprintf(stderr, "[PAD] XInputOpen(type=%08X port=%u) = %08X\n", type, port, h);
+    if (sw_given(SW_JSRF_DBG)) recomp_log("[PAD] XInputOpen(type=%08X port=%u) = %08X\n", type, port, h);
     return h;
 }
 
@@ -181,7 +182,7 @@ uint32_t pad_get_state(uint8_t *m, uint32_t h, uint32_t st)
     *(int16_t *)(m + st + XPP_STATE_RX) = s.Gamepad.sThumbRX; *(int16_t *)(m + st + XPP_STATE_RY) = s.Gamepad.sThumbRY;
     if (sw_given(SW_JSRF_DBG) && (s.Gamepad.wButtons != last_btn || s.Gamepad.bAnalogButtons[0] != last_a)) {
         last_btn = s.Gamepad.wButtons; last_a = s.Gamepad.bAnalogButtons[0];
-        fprintf(stderr, "[PAD] state buttons=%04X A=%u B=%u X=%u Y=%u\n", last_btn, last_a,
+        recomp_log("[PAD] state buttons=%04X A=%u B=%u X=%u Y=%u\n", last_btn, last_a,
                 s.Gamepad.bAnalogButtons[1], s.Gamepad.bAnalogButtons[2], s.Gamepad.bAnalogButtons[3]);
     }
     return XPP_ERROR_SUCCESS;
@@ -207,7 +208,7 @@ uint32_t pad_set_state(uint8_t *m, uint32_t h, uint32_t fb)
         W32(m, fb + XPP_FEEDBACK_STATUS) = XPP_ERROR_SUCCESS;
         XBOX_VIBRATION v = { W16(m, fb + XPP_FEEDBACK_LEFT), W16(m, fb + XPP_FEEDBACK_RIGHT) };
         xbox_InputSetState(h & XPP_HANDLE_PORT, &v);
-        if (ev) { static int once; if (!once++) fprintf(stderr, "[PAD] XInputSetState with hEvent=%08X (not signalled)\n", ev); }
+        if (ev) { static int once; if (!once++) recomp_log("[PAD] XInputSetState with hEvent=%08X (not signalled)\n", ev); }
     }
     return XPP_ERROR_SUCCESS;
 }

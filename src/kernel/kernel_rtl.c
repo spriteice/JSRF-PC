@@ -17,6 +17,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <ctype.h>
+#include "platform/recomp_log.h"
 
 /* ============================================================================
  * String Conversion (ANSI ↔ Unicode)
@@ -174,7 +175,7 @@ static CRITICAL_SECTION* xbox_cs_shadow(PRTL_CRITICAL_SECTION guest)
     const char* mode = sw_text(SW_RECOMP_CS_MODE);
     if (mode && !strcmp(mode, "single")) {
         if (!__atomic_exchange_n(&g_cs_single_said, 1, __ATOMIC_RELAXED))
-            fprintf(stderr, "  [CS] RECOMP_CS_MODE=single: every guest lock "
+            recomp_log("  [CS] RECOMP_CS_MODE=single: every guest lock "
                             "shares one recursive lock\n");
         if (!guest)
             return NULL;
@@ -262,7 +263,7 @@ static void xbox_guest_backtrace(int depth)
         uint32_t word = *(const uint32_t *)((uintptr_t)(sp + i * 4)
                                             + g_xbox_mem_offset);
         if (word >= g_xbox_code_lo && word < g_xbox_code_hi) {
-            fprintf(stderr, "  [CS]     guest 0x%08X\n", word);
+            recomp_log("  [CS]     guest 0x%08X\n", word);
             shown++;
         }
     }
@@ -335,24 +336,21 @@ static void crt_lock_trace(const char *what, PRTL_CRITICAL_SECTION guest)
     {
         const char *w = sw_text(SW_RECOMP_CS_WATCH);
         if (w && va == (uint32_t)strtoul(w, NULL, 0)) {
-            fprintf(stderr, "  [CSWATCH] t%-6lu %s 0x%08X\n",
+            recomp_log("  [CSWATCH] t%-6lu %s 0x%08X\n",
                     (unsigned long)GetCurrentThreadId(), what, va);
             xbox_guest_backtrace(8);
-            fflush(stderr);
         }
     }
 
     if (all) {
-        fprintf(stderr, "  [CSTRACE] t%-6lu %-4s 0x%08X idx %d\n",
+        recomp_log("  [CSTRACE] t%-6lu %-4s 0x%08X idx %d\n",
                 (unsigned long)GetCurrentThreadId(), what, va, idx);
-        fflush(stderr);
         return;
     }
     if (idx < 0)
         return;
-    fprintf(stderr, "  [CSTRACE] t%-6lu %-4s lock %d\n",
+    recomp_log("  [CSTRACE] t%-6lu %-4s lock %d\n",
             (unsigned long)GetCurrentThreadId(), what, idx);
-    fflush(stderr);
 }
 
 extern RECOMP_TLS uint32_t g_xbox_kernel_caller;
@@ -392,7 +390,7 @@ VOID __stdcall xbox_RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSectio
     }
     xbox_kernel_call_waited(1);
     if (InterlockedIncrement(&g_cs_contention_reports) <= 16) {
-        fprintf(stderr, "  [CS] thread %lu waiting on guest lock 0x%08X"
+        recomp_log("  [CS] thread %lu waiting on guest lock 0x%08X"
                         " (held by thread %lu)\n",
                 (unsigned long)GetCurrentThreadId(),
                 (uint32_t)((uintptr_t)CriticalSection
@@ -403,7 +401,7 @@ VOID __stdcall xbox_RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSectio
                 (uint32_t)((uintptr_t)CriticalSection
                            - (uintptr_t)g_xbox_mem_offset));
             if (idx >= 0)
-                fprintf(stderr, "  [CS]   that is CRT lock %d\n", idx);
+                recomp_log("  [CS]   that is CRT lock %d\n", idx);
         }
         {
             /* Where the holder took it. The waiter's own backtrace below
@@ -411,24 +409,22 @@ VOID __stdcall xbox_RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSectio
              * at. */
             XBOX_CS_SLOT* slot = xbox_cs_slot_of(cs);
             if (slot && slot->owner_tid)
-                fprintf(stderr, "  [CS]   holder thread %lu took it at guest"
+                recomp_log("  [CS]   holder thread %lu took it at guest"
                                 " 0x%08X (depth %ld)\n",
                         slot->owner_tid, slot->owner_site, slot->depth);
         }
-        fprintf(stderr, "  [CS] enters=%ld leaves=%ld (outstanding %ld)\n",
+        recomp_log("  [CS] enters=%ld leaves=%ld (outstanding %ld)\n",
                 (long)g_cs_enters, (long)g_cs_leaves,
                 (long)(g_cs_enters - g_cs_leaves));
         xbox_guest_backtrace(10);
-        fflush(stderr);
     }
     EnterCriticalSection(cs);
     xbox_cs_note_owner(cs);
     if (g_cs_contention_reports <= 16) {
-        fprintf(stderr, "  [CS] thread %lu acquired 0x%08X\n",
+        recomp_log("  [CS] thread %lu acquired 0x%08X\n",
                 (unsigned long)GetCurrentThreadId(),
                 (uint32_t)((uintptr_t)CriticalSection
                            - (uintptr_t)g_xbox_mem_offset));
-        fflush(stderr);
     }
 }
 

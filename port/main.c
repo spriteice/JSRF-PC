@@ -63,6 +63,7 @@
 #include "ohci.h"
 #include "platform/host_info.h"
 #include "platform/switches.h"
+#include "platform/recomp_log.h"
 
 /* generated dispatch table (src/recomp/gen/recomp_types.h) */
 int recomp_dispatch_init(void);
@@ -186,7 +187,7 @@ void recomp_restart_self(void)
      * exit (port/playback.c). */
     { extern void playback_restart(void); playback_restart(); }
     { extern void developer_restart(void); developer_restart(); }
-    fflush(stdout); fflush(stderr);
+    fflush(stdout);
 #if defined(_WIN32)
     /* _execv would split a path with spaces in it ("JSRF - Jet Set Radio
      * Future (USA)") into several arguments: start the same command line
@@ -212,7 +213,7 @@ void recomp_restart_self(void)
             CloseHandle(pi.hProcess);
             ExitProcess(0);
         }
-        fprintf(stderr, "  [WIN] could not relaunch (error %lu)\n", GetLastError());
+        recomp_log("  [WIN] could not relaunch (error %lu)\n", GetLastError());
         if (n > 0) {
             DeleteProcThreadAttributeList(si.lpAttributeList);
             free(si.lpAttributeList);
@@ -221,7 +222,7 @@ void recomp_restart_self(void)
 #else
     restart_close_on_exec();
     execv(g_argv[0], g_argv);          /* only returns on failure */
-    fprintf(stderr, "  [WIN] could not relaunch: %s\n", strerror(errno));
+    recomp_log("  [WIN] could not relaunch: %s\n", strerror(errno));
 #endif
 }
 
@@ -288,11 +289,11 @@ static void print_guest_context(void)
     if (g_xbox_mem_offset && g_esp) {
         const uint32_t *sp = (const uint32_t *)((uintptr_t)g_xbox_mem_offset + g_esp);
         int shown = 0, i;
-        fprintf(stderr, "  guest stack (return addresses, innermost first):\n");
+        recomp_log("  guest stack (return addresses, innermost first):\n");
         for (i = 0; i < 256 && shown < 24; i++) {
             uint32_t v = sp[i];
             if (v > g_xbox_code_lo && v < g_xbox_code_hi) {
-                fprintf(stderr, "    [esp+%-4d] 0x%08X\n", i * 4, v);
+                recomp_log("    [esp+%-4d] 0x%08X\n", i * 4, v);
                 shown++;
             }
         }
@@ -337,7 +338,6 @@ static void term_handler(int sig)
 {
     (void)sig;
     RECOMP_ICALL_FEEDBACK_DUMP();
-    fflush(stderr);
     _exit(0);
 }
 
@@ -351,7 +351,7 @@ void jsrf_protect_data_arm(void)
 {
     static int said;
     if (sw_given(SW_JSRF_PROTECT_DATA) && !said++)
-        fprintf(stderr, "[PROTECT] JSRF_PROTECT_DATA is not available on Windows\n");
+        recomp_log("[PROTECT] JSRF_PROTECT_DATA is not available on Windows\n");
 }
 #else
 #include <sys/mman.h>
@@ -385,8 +385,7 @@ void jsrf_protect_data_arm(void)
         }
         mprotect((void *)((uintptr_t)0xF0000000u + k_trap_pages[i] + g_xbox_mem_offset), 0x1000, PROT_READ);
     }
-    fprintf(stderr, "[PROTECT] trap pages armed through all aliases\n");
-    fflush(stderr);
+    recomp_log("[PROTECT] trap pages armed through all aliases\n");
 }
 #endif /* !_WIN32 */
 
@@ -438,7 +437,7 @@ static void report_bad_pointer(uintptr_t fault_addr)
                 for (ci = 0; ci < ncand; ci++) {
                     if (w != cand[ci] || found[ci] >= 4) continue;
                     found[ci]++; total++;
-                    fprintf(stderr, "  %08X is stored at guest 0x%08X\n",
+                    recomp_log("  %08X is stored at guest 0x%08X\n",
                             cand[ci], (unsigned)(i * 4));
                     if (found[ci] <= 2) {
                         /* The object around it. A scene-graph node is walked
@@ -450,7 +449,7 @@ static void report_bad_pointer(uintptr_t fault_addr)
                         if (base < 0) base = 0;
                         if ((size_t)(base >> 2) + 16 > words) base = 0;
                         for (k = 0; k < 16; k += 4) {
-                            fprintf(stderr, "    +%04lX: %08X %08X %08X %08X\n",
+                            recomp_log("    +%04lX: %08X %08X %08X %08X\n",
                                     (unsigned long)(base + k * 4),
                                     ram[(base >> 2) + k + 0], ram[(base >> 2) + k + 1],
                                     ram[(base >> 2) + k + 2], ram[(base >> 2) + k + 3]);
@@ -461,7 +460,7 @@ static void report_bad_pointer(uintptr_t fault_addr)
             }
             for (ci = 0; ci < ncand; ci++)
                 if (!found[ci])
-                    fprintf(stderr, "  %08X is not stored anywhere in guest "
+                    recomp_log("  %08X is not stored anywhere in guest "
                             "RAM -- it was computed, not loaded\n", cand[ci]);
         }
     }
@@ -529,11 +528,10 @@ static void segv_handler(int sig, siginfo_t *si, void *ctx)
             Dl_info di;
             host_fault_regs(ctx, &rip, &rsp_unused);
             if (shown++ < 40) {
-                fprintf(stderr, "[PROTECT] write via VA 0x%08X (alias base 0x%08X) from native %s+0x%lx (guest esp=%08X eax=%08X ecx=%08X edx=%08X esi=%08X edi=%08X)\n",
+                recomp_log("[PROTECT] write via VA 0x%08X (alias base 0x%08X) from native %s+0x%lx (guest esp=%08X eax=%08X ecx=%08X edx=%08X esi=%08X edi=%08X)\n",
                         va, alias_base, (dladdr((void *)rip, &di) && di.dli_sname) ? di.dli_sname : "?",
                         (di.dli_saddr ? (unsigned long)(rip - (uintptr_t)di.dli_saddr) : 0ul), g_esp, g_eax, g_ecx, g_edx, g_esi, g_edi);
                 print_guest_context();
-                fflush(stderr);
             }
             /* Whole host pages, whatever their size: rounding to 4 KB on a
              * host with larger pages would leave the faulting address still
@@ -558,7 +556,7 @@ static void segv_handler(int sig, siginfo_t *si, void *ctx)
                  : si->si_code == BUS_ADRERR ? "no physical object at that address"
                  : si->si_code == BUS_OBJERR ? "object-specific hardware error"
                  : "SIGBUS";
-        fprintf(stderr, "[CRASH] signal %d (si_code %d: %s), fault addr=0x%llX\n",
+        recomp_log("[CRASH] signal %d (si_code %d: %s), fault addr=0x%llX\n",
                 sig, si->si_code, what, (unsigned long long)fault_addr);
         /* The faulting instruction itself.
          *
@@ -576,17 +574,17 @@ static void segv_handler(int sig, siginfo_t *si, void *ctx)
                 memcpy(&insn, (const void *)pc, 4);
                 Dl_info di;
                 if (dladdr((void *)pc, &di) && di.dli_sname)
-                    fprintf(stderr, "  faulting instruction at %p: %08X"
+                    recomp_log("  faulting instruction at %p: %08X"
                             "  in %s+0x%lx\n", (void *)pc, insn, di.dli_sname,
                             di.dli_saddr ? (unsigned long)(pc - (uintptr_t)di.dli_saddr) : 0ul);
                 else
-                    fprintf(stderr, "  faulting instruction at %p: %08X\n",
+                    recomp_log("  faulting instruction at %p: %08X\n",
                             (void *)pc, insn);
             }
 #else
             if (pc) {
                 const uint8_t *p = (const uint8_t *)pc;
-                fprintf(stderr, "  faulting instruction at %p: "
+                recomp_log("  faulting instruction at %p: "
                         "%02X %02X %02X %02X %02X %02X %02X %02X\n", (void *)pc,
                         p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
             }
@@ -597,34 +595,33 @@ static void segv_handler(int sig, siginfo_t *si, void *ctx)
       xbox_kernel_thread_report(); }
 
     report_bad_pointer(fault_addr);
-    fprintf(stderr, "  Xbox regs: eax=0x%08X ecx=0x%08X edx=0x%08X esp=0x%08X\n", g_eax, g_ecx, g_edx, g_esp);
-    fprintf(stderr, "  Xbox regs: ebx=0x%08X esi=0x%08X edi=0x%08X\n", g_ebx, g_esi, g_edi);
-    fprintf(stderr, "  Xbox VA of fault: 0x%08X\n", (uint32_t)(fault_addr - (uintptr_t)g_xbox_mem_offset));
+    recomp_log("  Xbox regs: eax=0x%08X ecx=0x%08X edx=0x%08X esp=0x%08X\n", g_eax, g_ecx, g_edx, g_esp);
+    recomp_log("  Xbox regs: ebx=0x%08X esi=0x%08X edi=0x%08X\n", g_ebx, g_esi, g_edi);
+    recomp_log("  Xbox VA of fault: 0x%08X\n", (uint32_t)(fault_addr - (uintptr_t)g_xbox_mem_offset));
     { extern uint32_t xbox_current_thread_stack_top(void);
-      fprintf(stderr, "  thread stack top: 0x%08X (0 = main thread)\n", xbox_current_thread_stack_top()); }
+      recomp_log("  thread stack top: 0x%08X (0 = main thread)\n", xbox_current_thread_stack_top()); }
     print_guest_context();
     if (ctx) {
         uintptr_t rip, rsp;
         Dl_info di;
         host_fault_regs(ctx, &rip, &rsp);
-        fprintf(stderr, "  native RIP=%p", (void *)rip);
-        if (dladdr((void *)rip, &di) && di.dli_sname) fprintf(stderr, " in %s+0x%lx", di.dli_sname, (unsigned long)(rip - (uintptr_t)di.dli_saddr));
-        fprintf(stderr, "\n  native stack (symbols found in the first 2000 slots):\n");
+        recomp_log("  native RIP=%p", (void *)rip);
+        if (dladdr((void *)rip, &di) && di.dli_sname) recomp_log(" in %s+0x%lx", di.dli_sname, (unsigned long)(rip - (uintptr_t)di.dli_saddr));
+        recomp_log("\n  native stack (symbols found in the first 2000 slots):\n");
         { int shown = 0; for (int i = 0; i < 2000 && shown < 20; i++) {
             uintptr_t v = ((uintptr_t *)rsp)[i];
             if (dladdr((void *)v, &di) && di.dli_sname && di.dli_fname && (strstr(di.dli_fname, "jsrf_recomp") || strstr(di.dli_fname, "libmain.so"))
                 && strncmp(di.dli_sname, "sub_", 4) == 0) {
-                fprintf(stderr, "    [rsp+%-5d] %s+0x%lx\n", i*8, di.dli_sname, (unsigned long)(v - (uintptr_t)di.dli_saddr)); shown++; }
+                recomp_log("    [rsp+%-5d] %s+0x%lx\n", i*8, di.dli_sname, (unsigned long)(v - (uintptr_t)di.dli_saddr)); shown++; }
         } }
     }
     {
         void *bt[32]; int n = backtrace(bt, 32);
-        fprintf(stderr, "  native backtrace:\n");
+        recomp_log("  native backtrace:\n");
         backtrace_symbols_fd(bt, n, 2);
     }
     { extern void recomp_icallv_dump(void); recomp_icallv_dump(); }
     RECOMP_ICALL_FEEDBACK_DUMP();
-    fflush(stderr);
     _exit(139);
 }
 
@@ -678,40 +675,40 @@ static LONG WINAPI win_crash_filter(EXCEPTION_POINTERS *ep)
              : er->ExceptionInformation[0] == 1 ? " (write)" : " (execute)";
     }
     exe_range(&lo, &hi);
-    fprintf(stderr, "[CRASH] exception 0x%08lX%s, fault addr=0x%llX\n",
+    recomp_log("[CRASH] exception 0x%08lX%s, fault addr=0x%llX\n",
             (unsigned long)er->ExceptionCode, what, (unsigned long long)fault_addr);
     if (c->Rip >= lo && c->Rip < hi)
-        fprintf(stderr, "  native RIP=%p (jsrf_recomp.exe+0x%llX)\n",
+        recomp_log("  native RIP=%p (jsrf_recomp.exe+0x%llX)\n",
                 (void *)(uintptr_t)c->Rip, (unsigned long long)(c->Rip - lo));
     else
-        fprintf(stderr, "  native RIP=%p (outside the engine's image)\n",
+        recomp_log("  native RIP=%p (outside the engine's image)\n",
                 (void *)(uintptr_t)c->Rip);
     { const unsigned char *p = (const unsigned char *)(uintptr_t)c->Rip;
       if (!IsBadReadPtr(p, 8))
-          fprintf(stderr, "  faulting instruction: %02X %02X %02X %02X %02X %02X %02X %02X\n",
+          recomp_log("  faulting instruction: %02X %02X %02X %02X %02X %02X %02X %02X\n",
                   p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]); }
     { extern void xbox_kernel_thread_report(void);
       xbox_kernel_thread_report(); }
     if (fault_addr)
         report_bad_pointer(fault_addr);
-    fprintf(stderr, "  Xbox regs: eax=0x%08X ecx=0x%08X edx=0x%08X esp=0x%08X\n", g_eax, g_ecx, g_edx, g_esp);
-    fprintf(stderr, "  Xbox regs: ebx=0x%08X esi=0x%08X edi=0x%08X\n", g_ebx, g_esi, g_edi);
+    recomp_log("  Xbox regs: eax=0x%08X ecx=0x%08X edx=0x%08X esp=0x%08X\n", g_eax, g_ecx, g_edx, g_esp);
+    recomp_log("  Xbox regs: ebx=0x%08X esi=0x%08X edi=0x%08X\n", g_ebx, g_esi, g_edi);
     if (fault_addr)
-        fprintf(stderr, "  Xbox VA of fault: 0x%08X\n", (uint32_t)(fault_addr - (uintptr_t)g_xbox_mem_offset));
+        recomp_log("  Xbox VA of fault: 0x%08X\n", (uint32_t)(fault_addr - (uintptr_t)g_xbox_mem_offset));
     { extern uint32_t xbox_current_thread_stack_top(void);
-      fprintf(stderr, "  thread stack top: 0x%08X (0 = main thread)\n", xbox_current_thread_stack_top()); }
+      recomp_log("  thread stack top: 0x%08X (0 = main thread)\n", xbox_current_thread_stack_top()); }
     print_guest_context();
     /* Return addresses into the engine on the native stack, innermost first. */
     {
         const uintptr_t *sp = (const uintptr_t *)(uintptr_t)c->Rsp;
         int i, shown = 0;
-        fprintf(stderr, "  native stack (engine addresses in the first 2000 slots):\n");
+        recomp_log("  native stack (engine addresses in the first 2000 slots):\n");
         for (i = 0; i < 2000 && shown < 20; i++) {
             uintptr_t v;
             if (IsBadReadPtr(sp + i, sizeof *sp)) break;
             v = sp[i];
             if (v > lo && v < hi) {
-                fprintf(stderr, "    [rsp+%-5d] jsrf_recomp.exe+0x%llX\n", i * 8,
+                recomp_log("    [rsp+%-5d] jsrf_recomp.exe+0x%llX\n", i * 8,
                         (unsigned long long)(v - lo));
                 shown++;
             }
@@ -719,7 +716,6 @@ static LONG WINAPI win_crash_filter(EXCEPTION_POINTERS *ep)
     }
     { extern void recomp_icallv_dump(void); recomp_icallv_dump(); }
     RECOMP_ICALL_FEEDBACK_DUMP();
-    fflush(stderr);
     _exit(139);
     return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -863,7 +859,7 @@ static int host_main(void)
 
     /* Step 1: Load XBE */
     if (!load_xbe(game_xbe_path(), &xbe_data, &xbe_size)) {
-        fprintf(stderr, "%s\n", "Failed to load default.xbe.\n"
+        recomp_log("%s\n", "Failed to load default.xbe.\n"
                     "Place the game files in the 'game' subdirectory.");
         return 1;
     }
@@ -879,11 +875,11 @@ static int host_main(void)
         const char *any = sw_text(SW_JSRF_ANY_XBE);
         if (jsrf_xbe_check((const unsigned char *)xbe_data, xbe_size, why, sizeof why) != JSRF_XBE_OK) {
             if (any && atoi(any)) {
-                fprintf(stderr, "[XBE] %s\n  (%s)\n[XBE] JSRF_ANY_XBE is set: running it anyway.\n",
+                recomp_log("[XBE] %s\n  (%s)\n[XBE] JSRF_ANY_XBE is set: running it anyway.\n",
                         why, jsrf_xbe_detail());
             } else {
-                fprintf(stderr, "[XBE] %s\n[XBE] %s\n", why, JSRF_XBE_OTHER_ADVICE);
-                fprintf(stderr, "  (%s)\n", jsrf_xbe_detail());
+                recomp_log("[XBE] %s\n[XBE] %s\n", why, JSRF_XBE_OTHER_ADVICE);
+                recomp_log("  (%s)\n", jsrf_xbe_detail());
                 printf("Not the standalone US disc's default.xbe -- stopping (exit 3).\n");
                 free(xbe_data);
                 return 3;
@@ -903,7 +899,7 @@ static int host_main(void)
         xbox_SetMapSize(mb << 20);
     }
     if (!xbox_MemoryLayoutInit(xbe_data, xbe_size)) {
-        fprintf(stderr, "%s\n", "Failed to initialize Xbox memory layout.\n"
+        recomp_log("%s\n", "Failed to initialize Xbox memory layout.\n"
                     "The required virtual address range may be unavailable.");
         free(xbe_data);
         return 1;
@@ -963,7 +959,7 @@ static int host_main(void)
      * Optional by design: if the allocation fails the search still works,
      * so a failure is worth one line and not a fatal error. */
     if (!recomp_dispatch_init())
-        fprintf(stderr, "[BOOT] flat dispatch unavailable; "
+        recomp_log("[BOOT] flat dispatch unavailable; "
                         "indirect calls will use the binary search\n");
 
     /* Arm the hang watchdog. Does nothing unless RECOMP_WATCHDOG_SECS is set,
@@ -984,7 +980,7 @@ static int host_main(void)
     if (sw_given(SW_JSRF_RO_RDATA)) {
         DWORD old;
         VirtualProtect((void *)((uint8_t *)g_xbox_mem_offset + 0x1C4000u), 0x27000u, PAGE_READONLY, &old);
-        fprintf(stderr, "  .rdata pages 0x001C4000-0x001EB000 made read-only\n");
+        recomp_log("  .rdata pages 0x001C4000-0x001EB000 made read-only\n");
     }
 
     /* JSRF's D3D8 (XDK 4134): the device struct pointer lives at 0x0019DCE0;
@@ -1019,7 +1015,7 @@ static int host_main(void)
             extern void (*g_recomp_mmio_write_fn)(uint32_t, uint32_t, unsigned);
             g_recomp_mmio_read_fn = jsrf_apu_mmio_read;
             g_recomp_mmio_write_fn = jsrf_apu_mmio_write;
-            fprintf(stderr, "  APU: MMIO 0xFE800000..0xFED00000 routed (APU emulation + AC97 quirks)\n");
+            recomp_log("  APU: MMIO 0xFE800000..0xFED00000 routed (APU emulation + AC97 quirks)\n");
         }
     }
 
@@ -1060,7 +1056,7 @@ static BOOL load_xbe(const char *path, void **out_data, size_t *out_size)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
-        fprintf(stderr, "Cannot open XBE: %s\n", path);
+        recomp_log("Cannot open XBE: %s\n", path);
         return FALSE;
     }
 

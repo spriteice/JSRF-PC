@@ -66,6 +66,7 @@ settings = gl[gl.index("static void sdl_cfg_path(char *buf, size_t n)"):
               gl.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 setting_source = """
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -152,11 +153,11 @@ with tempfile.TemporaryDirectory(prefix="camera_walls-") as directory:
     work = pathlib.Path(directory)
     walls = str(work / "camera_walls.o")
     subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-DNV2A_GL_USE_SDL=1", "-DXBOXRECOMP_MENU=1",
-                         "-Iport", "-Isrc/menu", "-c", "port/camera_walls.c", "-o", walls],
+                         "-Iport", "-Isrc", "-Isrc/menu", "-c", "port/camera_walls.c", "-o", walls],
                    cwd=root, check=True)
     exe = str(work / "test.exe")
     subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Iport", "-Isrc/menu",
-                         "tests/camera_walls/test_main.c", walls, "-o", exe, "-lm"],
+                         "tests/camera_walls/test_main.c", walls, "src/platform/recomp_log.c", "-o", exe, "-lm"],
                    cwd=root, check=True)
     for name, logs in cases.items():
         run = subprocess.run([exe, name], capture_output=True, text=True, timeout=10)
@@ -171,7 +172,8 @@ with tempfile.TemporaryDirectory(prefix="camera_walls-") as directory:
     subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Wno-unused-function",
                          "-DNV2A_GL_USE_SDL=1", "-DXBOXRECOMP_MENU=1",
                          "-pthread", "-Iport", "-Isrc", "-Isrc/menu", "-x", "c", "-",
-                         "src/platform/switches.c", "-x", "none", walls, "-o", exe, "-lm"],
+                         "src/platform/switches.c", "src/platform/recomp_log.c",
+                         "-x", "none", walls, "-o", exe, "-lm"],
                    cwd=root, input=setting_source, text=True, check=True)
     for name, (text, logs) in setting_cases.items():
         path = work / (name + ".cfg")

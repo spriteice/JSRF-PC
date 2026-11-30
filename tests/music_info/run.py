@@ -28,6 +28,7 @@ settings = gl[gl.index("static void sdl_cfg_path(char *buf, size_t n)"):
               gl.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 source = """
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -80,7 +81,7 @@ with tempfile.TemporaryDirectory(prefix="music_info-") as directory:
     exe = str(work / "test.exe")
     command = cc + ["-std=gnu11", "-O2", "-DNDEBUG", "-DNV2A_GL_USE_SDL=1", "-DXBOXRECOMP_MENU=1",
                     "-Iport", "-Isrc", "-Isrc/menu", "-pthread", "-x", "c", "-",
-                    "src/platform/switches.c", "-lm", "-o", exe]
+                    "src/platform/recomp_log.c", "src/platform/switches.c", "-lm", "-o", exe]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)
     for name, (text, logs) in cases.items():
         path = work / (name + ".cfg")

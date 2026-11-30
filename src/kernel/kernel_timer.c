@@ -24,6 +24,7 @@
 #include "kernel_bridge.h"
 #include "platform/recomp_check.h"
 #include "platform/host_info.h"
+#include "platform/recomp_log.h"
 
 /* ── KeInitializeTimerEx (ordinal 113) ────────────────────
  * VOID KeInitializeTimerEx(PKTIMER Timer, TIMER_TYPE Type)
@@ -164,7 +165,7 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
                     if (!stride) stride = 16;
                     on = base ? 1 : 0;
                     if (on)
-                        fprintf(stderr, "  [WATCH] %u bytes at guest %08X, "
+                        recomp_log("  [WATCH] %u bytes at guest %08X, "
                                 "every %u, for pointers that stop making "
                                 "sense\n", len, base, stride);
                 }
@@ -183,11 +184,10 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
                           || (v >= 0x00F80000u && v < 0x04000000u);  /* heap */
                     if (!ok || (prev_valid && v != prev[i] && v && !ok)) {
                         reported++;
-                        fprintf(stderr, "  [WATCH] entry %u at %08X became "
+                        recomp_log("  [WATCH] entry %u at %08X became "
                                 "%08X (was %08X) -- not a plausible object "
                                 "pointer\n", i, base + i * stride, v,
                                 prev_valid ? prev[i] : 0);
-                        fflush(stderr);
                         { extern void xbox_kernel_thread_report(void);
                           xbox_kernel_thread_report(); }
                         break;
@@ -253,9 +253,8 @@ void kernel_timer_start(void)
      * block. */
     slot = xbox_worker_stack_alloc();
     if (slot < 0) {
-        fprintf(stderr, "  [KERNEL] timer thread has no worker stack; "
+        recomp_log("  [KERNEL] timer thread has no worker stack; "
                         "it doesn't start: no clock, timers or DPCs\n");
-        fflush(stderr);
         return;
     }
     g_timer_esp = XBOX_WORKER_STACK_TOP(slot);
@@ -265,13 +264,12 @@ void kernel_timer_start(void)
      * routine runs. */
     g_timer_tib = xbox_AllocThreadTib();
     if (!g_timer_tib) {
-        fprintf(stderr, "  [KERNEL] timer thread has no TIB; "
+        recomp_log("  [KERNEL] timer thread has no TIB; "
                         "it doesn't start: no clock, timers or DPCs\n");
-        fflush(stderr);
         return;
     }
     CloseHandle(CreateThread(NULL, 0, kernel_timer_thread, NULL, 0, NULL));
-    fprintf(stderr, "  Kernel timer thread: KeTickCount, timers, DPCs and "
+    recomp_log("  Kernel timer thread: KeTickCount, timers, DPCs and "
                     "device interrupts every millisecond\n");
 }
 

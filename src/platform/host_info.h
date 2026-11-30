@@ -52,8 +52,9 @@ long long host_info_us(void);
 /* The calling thread is the game's or the renderer's. */
 void host_info_thread(int which);
 
-/* The [HOST] line, with prefix before it ("  [HOST] " in the report). */
-void host_info_report(FILE *f, const char *prefix);
+/* The [HOST] line, with prefix before it ("  [HOST] " in the report), to
+ * the log (recomp_log.h). */
+void host_info_report(const char *prefix);
 
 /* For the tests (tests/host_info):
  *

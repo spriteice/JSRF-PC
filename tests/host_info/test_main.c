@@ -40,16 +40,9 @@ static int switches(void)
 
 static int report(void)
 {
-#if defined(_WIN32)
-    FILE *f = fopen("NUL", "w");
-#else
-    FILE *f = fopen("/dev/null", "w");
-#endif
     int i;
-    if (!f) return 1;
     for (i = 0; i < 3; i++)
-        host_info_report(f, "[HOST] ");
-    fclose(f);
+        host_info_report("[HOST] ");
     printf("report: %ld of 3\n", host_info_power_samples());
     return 0;
 }

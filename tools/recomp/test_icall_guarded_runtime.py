@@ -34,6 +34,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 HEADER = os.path.join(ROOT, "templates", "runtime", "recomp_types.h")
 FEEDBACK_C = os.path.join(ROOT, "src", "kernel", "icall_feedback.c")
 FEEDBACK_H_DIR = os.path.join(ROOT, "src", "kernel")
+# The log icall_feedback.c writes to, and the folder its header is in.
+RECOMP_LOG_C = os.path.join(ROOT, "src", "platform", "recomp_log.c")
+SRC_DIR = os.path.join(ROOT, "src")
 
 A, B, C = 0x00011000, 0x00011100, 0x00011200
 SITE = 0x00010040
@@ -178,8 +181,8 @@ def test_runtime_site_dump_round_trips_through_the_merge_parser():
         p = os.path.join(tmp, "rec.c")
         with open(p, "w") as f:
             f.write(RECORDER)
-        r = _run(tmp, [p, FEEDBACK_C],
-                 defines=['RECOMP_ICALL_FEEDBACK'], include_dirs=[FEEDBACK_H_DIR])
+        r = _run(tmp, [p, FEEDBACK_C, RECOMP_LOG_C],
+                 defines=['RECOMP_ICALL_FEEDBACK'], include_dirs=[FEEDBACK_H_DIR, SRC_DIR])
         assert r.returncode == 0, r.stdout + r.stderr
         sites = parse_sites_dump(os.path.join(tmp, "icall_sites.dump"))
         assert sites[0x00010040] == ({0x00011000}, False)

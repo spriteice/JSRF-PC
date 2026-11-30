@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdio.h>
 #include "stick_shape.h"
+#include "platform/recomp_log.h"
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
 #endif
@@ -60,7 +61,7 @@ static void menu_shape_pick(int i)
 {
     if (i < 0 || i >= STICK_SHAPE_CHOICES) return;
     s_shape = i;
-    fprintf(stderr, "[PAD] stick shape: %s (the menu)\n", k_names[i]);
+    recomp_log("[PAD] stick shape: %s (the menu)\n", k_names[i]);
     if (nv_window_pref_set_num) nv_window_pref_set_num("stick_shape", i);
 }
 #endif
@@ -73,8 +74,8 @@ void stick_shape_start(void)
     if (r > 0 && (v == STICK_SHAPE_SQUARE || v == STICK_SHAPE_ROUND))
         s_shape = (int)v;
     else if (r != 0)
-        fprintf(stderr, "[PAD] settings: stick_shape is not 0 or 1; using %d\n", STICK_SHAPE_DEFAULT);
-    fprintf(stderr, "[PAD] stick shape: %s (settings)\n", k_names[s_shape]);
+        recomp_log("[PAD] settings: stick_shape is not 0 or 1; using %d\n", STICK_SHAPE_DEFAULT);
+    recomp_log("[PAD] stick shape: %s (settings)\n", k_names[s_shape]);
 #if defined(XBOXRECOMP_MENU)
     {
         /* The last row of Input > Behaviour, after Keyboard moves

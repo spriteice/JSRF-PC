@@ -264,7 +264,7 @@ failed = 0
 with tempfile.TemporaryDirectory(prefix="random_graffiti-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
     subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Iport", "-Isrc", "-pthread",
-                    "port/random_graffiti.c", "src/platform/switches.c",
+                    "src/platform/recomp_log.c", "port/random_graffiti.c", "src/platform/switches.c",
                     "port/random_graffiti_kept.c", "tests/random_graffiti/test_main.c",
                     "-o", exe],
                    cwd=root, check=True)

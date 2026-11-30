@@ -51,8 +51,8 @@ with tempfile.TemporaryDirectory(prefix="shader_build_watch-") as directory:
     (directory / "kernel.c").write_text(kernel, encoding="utf-8")
     exe = str(directory / "shader_build_watch.exe")
     subprocess.run(cc + ["-std=gnu11", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Werror",
-                         "-I", "src/nv2a_gl", str(directory / "renderer.c"),
-                         str(directory / "kernel.c"), "-lm", "-o", exe],
+                         "-I", "src/nv2a_gl", "-I", "src", str(directory / "renderer.c"),
+                         str(directory / "kernel.c"), "src/platform/recomp_log.c", "-lm", "-o", exe],
                    cwd=root, check=True)
     try:
         run = subprocess.run([exe, str(directory / "stderr.txt")], capture_output=True,

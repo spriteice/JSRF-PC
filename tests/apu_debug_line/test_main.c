@@ -2,8 +2,8 @@
  *
  * The APU's line in the [APU], [LOCK] and [FROZEN] reports, at its longest:
  * every counter at its largest and every flag on, written by
- * src/apu/apu_core.c's mcpx_apu_debug_print after each prefix given on the
- * command line, which run.py takes from the three reports in
+ * src/apu/apu_core.c's mcpx_apu_debug_print to the log after each prefix
+ * given on the command line, which run.py takes from the three reports in
  * src/kernel/kernel_bridge.c. run.py checks each line is there whole. The
  * first line says what the largest counter is; the music watchdog's count
  * is given as its widest, -32768.
@@ -12,8 +12,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "apu_state.h"
+#include "platform/recomp_log.h"
 
-void mcpx_apu_debug_print(FILE *f, const char *prefix);
+void mcpx_apu_debug_print(const char *prefix);
 void mcpx_apu_music_watchdog(int count);
 
 /* apu_core.c's sound output, apu_sdl.c, which needs SDL: none here. */
@@ -49,10 +50,10 @@ int main(int argc, char **argv)
     g_apu_voices_seen = g_apu_stream_voices = g_apu_voices_paused = ULONG_MAX;
     mcpx_apu_music_watchdog(-32768);   /* the watchdog's count, an int16, at its widest */
 
-    printf("max %lu %u\n", ULONG_MAX, UINT_MAX);
-    mcpx_apu_debug_print(stdout, "no state: ");
+    recomp_log("max %lu %u\n", ULONG_MAX, UINT_MAX);
+    mcpx_apu_debug_print("no state: ");
     g_apu_state = &d;
     for (i = 1; i < argc; i++)
-        mcpx_apu_debug_print(stdout, argv[i]);
+        mcpx_apu_debug_print(argv[i]);
     return 0;
 }

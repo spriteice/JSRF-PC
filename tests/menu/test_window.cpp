@@ -29,6 +29,7 @@
  * goes on to the window, which keeps it from the game.
  */
 #include "menu.h"
+#include "platform/recomp_log.h"
 #include "imgui.h"
 #include "backends/imgui_impl_null.h"
 #include <math.h>

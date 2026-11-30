@@ -94,6 +94,7 @@ settings = gl[gl.index("static void sdl_cfg_path(char *buf, size_t n)"):
               gl.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 preamble = """
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -456,8 +457,8 @@ with tempfile.TemporaryDirectory(prefix="missions-") as directory:
     flags = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-DNV2A_GL_USE_SDL=1",
                   "-pthread", "-Iport", "-Isrc", "-Isrc/kernel"]
     # Each program's own file, with the settings code in front, named apart,
-    # and port/missions.c and the switch registry built once and linked into
-    # both, as the engine builds them: built with line counts
+    # and port/missions.c, the switch registry and the log built once and
+    # linked into both, as the engine builds them: built with line counts
     # (tests/run_all.py --coverage), two sources read from standard input,
     # or a second build of either, would share one counts file with another
     # stamp, and the second program's run would say so in the log this
@@ -468,12 +469,16 @@ with tempfile.TemporaryDirectory(prefix="missions-") as directory:
     menu_c.write_text(preamble + (root / "tests/missions/test_menu.c").read_text(encoding="utf-8"),
                       encoding="utf-8")
     missions_o, switches_o = str(work / "missions.o"), str(work / "switches.o")
+    log_o = str(work / "recomp_log.o")
     subprocess.run([*flags, "-c", "port/missions.c", "-o", missions_o], cwd=root, check=True)
     subprocess.run([*flags, "-c", "src/platform/switches.c", "-o", switches_o], cwd=root,
                     check=True)
-    subprocess.run([*flags, str(main_c), missions_o, switches_o, "-o", exe], cwd=root, check=True)
+    subprocess.run([*flags, "-c", "src/platform/recomp_log.c", "-o", log_o], cwd=root,
+                    check=True)
+    subprocess.run([*flags, str(main_c), missions_o, switches_o, log_o, "-o", exe], cwd=root,
+                    check=True)
     subprocess.run([*flags, "-DXBOXRECOMP_MENU=1", "-Isrc/menu", "-Isrc/input", str(menu_c), missions_o,
-                    switches_o, "port/missions_menu.c", "-o", menu_exe], cwd=root, check=True)
+                    switches_o, log_o, "port/missions_menu.c", "-o", menu_exe], cwd=root, check=True)
 
     def run(name, exe, arg, extra, lines, dev):
         folder = work / name

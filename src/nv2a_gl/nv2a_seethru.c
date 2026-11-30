@@ -111,6 +111,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "platform/recomp_log.h"
 
 /* Blend factors, depth and stencil functions, and stencil operations, as
  * the title writes them. */
@@ -193,7 +194,7 @@ static int census_on(void)
         g_c_on = switch_is(SW_RECOMP_GL_SEETHRU_LOG, "1");
         if (g_c_on && !(g_c = (CRec *)malloc(C_RECS * sizeof *g_c))) g_c_on = 0;
         if (g_c_on)
-            fprintf(stderr, "  [SEETHRU] census on: one whole frame in %u\n", NV2A_SEE_EVERY);
+            recomp_log("  [SEETHRU] census on: one whole frame in %u\n", NV2A_SEE_EVERY);
     }
     return g_c_on;
 }
@@ -255,7 +256,7 @@ static void census_report(void)
         if (r->kind == CK_SEE_Z) n_kept[r->why]++;
     }
     learnt = ol_learnt(&most);
-    fprintf(stderr, "  [SEETHRU] frame %u%s: %d draws, %d see-through with depth writes: %d split"
+    recomp_log("  [SEETHRU] frame %u%s: %d draws, %d see-through with depth writes: %d split"
             " (%d of them drawn in place, %d using the stencil, %d pieces an outline follows),"
             " kept whole %d for an outline, %d outlines (%d of them kept off %u marked pieces),"
             " %u of %u pieces learnt,"
@@ -270,8 +271,8 @@ static void census_report(void)
             n_kept[WHY_OVER], n_kept[WHY_READS], n_kept[WHY_FUNC], n_kept[WHY_OFF], n_held,
             n_flushes);
     for (i = 0, k = 0; i < FLS; i++)
-        if (n_fl[i]) fprintf(stderr, "%s%d at %s", k++ ? ", " : "", n_fl[i], k_fl[i]);
-    fprintf(stderr, "), %u draws drawn again, %u KB kept for them\n", g_c_redrawn,
+        if (n_fl[i]) recomp_log("%s%d at %s", k++ ? ", " : "", n_fl[i], k_fl[i]);
+    recomp_log("), %u draws drawn again, %u KB kept for them\n", g_c_redrawn,
             (g_c_bytes + 1023) / 1024);
     /* The frame in order, as runs of draws next to each other in one surface
      * of the same kind, skinned or not, gone the same way, with the same
@@ -283,12 +284,12 @@ static void census_report(void)
         uint32_t verts = 0, tex = 0;
         runs++;
         if (r->kind == CK_CLEAR) {
-            fprintf(stderr, "  [SEETHRU]   at draw %u: depth clear, surface %08X\n", r->draw, r->surf);
+            recomp_log("  [SEETHRU]   at draw %u: depth clear, surface %08X\n", r->draw, r->surf);
             j = i + 1;
             continue;
         }
         if (r->kind == CK_FLUSH) {
-            fprintf(stderr, "  [SEETHRU]   at draw %u: %u held back drawn, at %s\n", r->draw, r->verts,
+            recomp_log("  [SEETHRU]   at draw %u: %u held back drawn, at %s\n", r->draw, r->verts,
                     k_fl[r->why]);
             j = i + 1;
             continue;
@@ -307,24 +308,23 @@ static void census_report(void)
             for (k = 0; k < nslot && slots[k] != q->slot; k++) ;
             if (k == nslot) { if (nslot < 4) slots[nslot++] = q->slot; else more = 1; }
         }
-        fprintf(stderr, "  [SEETHRU]   draws %u-%u (%d): %s%s", r->draw, g_c[j - 1].draw, j - i,
+        recomp_log("  [SEETHRU]   draws %u-%u (%d): %s%s", r->draw, g_c[j - 1].draw, j - i,
                 r->kind == CK_SOLID ? "solid" : r->kind == CK_SEE_Z ? "see-through with depth writes"
                 : r->kind == CK_SEE ? "see-through without" : "no depth test",
                 r->skinned ? ", skinned" : "");
         if (r->stencil)
-            fprintf(stderr, ", stencil func %03X ref %02X masks %02X %02X ops %04X %04X %04X", r->sfunc,
+            recomp_log(", stencil func %03X ref %02X masks %02X %02X ops %04X %04X %04X", r->sfunc,
                     r->sref, r->srmask, r->swmask, r->sop[0], r->sop[1], r->sop[2]);
-        fprintf(stderr, ", surface %08X, programs", r->surf);
-        for (k = 0; k < nslot; k++) fprintf(stderr, "%s %d", k ? "," : "", slots[k]);
-        fprintf(stderr, "%s, %u verts, %u textured", more ? " and more" : "", verts, tex);
+        recomp_log(", surface %08X, programs", r->surf);
+        for (k = 0; k < nslot; k++) recomp_log("%s %d", k ? "," : "", slots[k]);
+        recomp_log("%s, %u verts, %u textured", more ? " and more" : "", verts, tex);
         if (see)
-            fprintf(stderr, "; blend %04X %04X, alpha test %s, depth func %03X", r->src, r->dst,
+            recomp_log("; blend %04X %04X, alpha test %s, depth func %03X", r->src, r->dst,
                     r->atest ? "on" : "off", r->func);
-        fprintf(stderr, "%s\n", k_why[r->why]);
+        recomp_log("%s\n", k_why[r->why]);
     }
     for (k = 0; i < g_c_n; i++) k++;
-    if (k) fprintf(stderr, "  [SEETHRU]   (and %d more draws and clears)\n", k);
-    fflush(stderr);
+    if (k) recomp_log("  [SEETHRU]   (and %d more draws and clears)\n", k);
 }
 
 /* ---- which draws are split, kept whole or held back ---------------------- */
@@ -432,7 +432,7 @@ static void ol_add(uint64_t key, int maskable)
             g_ol_keys[h] = key;
             g_ol_maskable[h] = (uint8_t)maskable;
             if (++g_ol_learnt == OL_KEYS / 2)
-                fprintf(stderr, "  [SEETHRU] the outline table is full, %u pieces learnt: one met from now"
+                recomp_log("  [SEETHRU] the outline table is full, %u pieces learnt: one met from now"
                         " on isn't learnt, and if skinned is kept whole, as on the console\n", g_ol_learnt);
             return;
         }
@@ -725,7 +725,7 @@ static void hold_break(const char *what)
     g_holding = 0;
     if (!(g_told & 1)) {
         g_told |= 1;
-        fprintf(stderr, "  [SEETHRU] %s while a draw was held back: the rest of it drawn in place\n", what);
+        recomp_log("  [SEETHRU] %s while a draw was held back: the rest of it drawn in place\n", what);
     }
 }
 
@@ -1636,7 +1636,7 @@ const Nv2aGfx *nv2a_seethru_wrap(const Nv2aGfx *dev)
     if (dev->fill_sides)     W.fill_sides = w_fill_sides;
     if (dev->fill_strip)     W.fill_strip = w_fill_strip;
     if (dev->target_resize)  W.target_resize = w_target_resize;
-    fprintf(stderr, "  [SEETHRU] what shows through see-through surfaces is drawn %s\n",
+    recomp_log("  [SEETHRU] what shows through see-through surfaces is drawn %s\n",
             hold_on() ? "behind them: their see-through pixels held back to the pass's end"
             : "over them: their see-through pixels in place (RECOMP_GL_SEETHRU_HOLD=0)");
     return &W;

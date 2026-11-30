@@ -31,6 +31,7 @@ source = ("""
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 static ptrdiff_t g_xbox_mem_offset;
 static int s_wide_on;
 static float s_squeeze = 1.0f;
@@ -45,7 +46,7 @@ static uint32_t nv2a_gl_flips(void) { return 0; }
 with tempfile.TemporaryDirectory(prefix="boost_haze-") as directory:
     exe = str(pathlib.Path(directory) / "boost_haze.exe")
     subprocess.run(cc + ["-std=gnu11", "-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Werror",
-                         "-x", "c", "-", "-lm", "-o", exe],
+                         f"-I{root / 'src'}", "-x", "c", "-", str(root / "src/platform/recomp_log.c"), "-lm", "-o", exe],
                    cwd=root, input=source, text=True, check=True)
     try:
         run = subprocess.run([exe], capture_output=True, text=True, timeout=60)

@@ -51,6 +51,7 @@ source = ("""
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -124,7 +125,8 @@ sanitizer = os.environ.get("TEST_SANITIZER")
 with tempfile.TemporaryDirectory(prefix="nv2a_queue-") as directory:
     exe = str(pathlib.Path(directory) / "test")
     command = cc + ["-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", "-Isrc",
-               "-x", "c", "-", "src/kernel/nv2a_pb_scan.c", "src/platform/switches.c", "-o", exe]
+               "-x", "c", "-", "src/kernel/nv2a_pb_scan.c", "src/platform/switches.c",
+               "src/platform/recomp_log.c", "-o", exe]
     # nv2a_intr.c and win32_compat.c build as the runtime builds them, with
     # the runtime's headers and without -Werror.
     objects = []

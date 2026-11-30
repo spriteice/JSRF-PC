@@ -343,8 +343,8 @@ log takes about 45 s.
 
 Its test, `tools/test_logdigest.py`, writes its logs from the engine's own
 lines, as logsum's does. It also reads every format the engine prints (each
-call of fprintf, printf, guard_say and fputs, and each string that starts
-with a tag): every line among them with an error word (fail, error, cannot,
+call of recomp_log, recomp_log_to, fprintf, printf, guard_say and fputs, and
+each string that starts with a tag): every line among them with an error word (fail, error, cannot,
 could not, refused, crash, frozen, fatal, corrupt, bad, unable, abort) must
 be in `ERRORS` or `NOT_ERRORS`, and not in both, so a new error line in the
 engine fails the test until the tool has it.

@@ -29,6 +29,7 @@
 #include <string.h>
 #include "xbox_memory_layout.h"
 #include "kernel_bridge.h"
+#include "platform/recomp_log.h"
 
 /* Bump allocator for pure address-space reservations, above RAM.
  *
@@ -266,8 +267,7 @@ static void guard_say(const char *fmt, ...)
 static void guard_flush(void)
 {
     if (!t_said) return;
-    fputs(t_say, stderr);
-    fflush(stderr);
+    recomp_log("%s", t_say);
     t_said = 0;
 }
 
@@ -654,13 +654,12 @@ void xbox_HeapInit(void)
         g_guard_ring = calloc(HEAP_GUARD_RECORDS, sizeof *g_guard_ring);
         g_guard_high = g_heap_next;
         if (g_guard_ring)
-            fprintf(stderr, "[HEAPGUARD] on: a released block is held, with its whole pages'"
+            recomp_log("[HEAPGUARD] on: a released block is held, with its whole pages'"
                             " access taken away, until the heap hands its space out again,"
                             " and the last %d releases are kept; each block goes where it"
                             " would with the guard off\n", HEAP_GUARD_RECORDS);
         else
-            fprintf(stderr, "[HEAPGUARD] off: no memory for its records\n");
-        fflush(stderr);
+            recomp_log("[HEAPGUARD] off: no memory for its records\n");
     }
 }
 
@@ -682,10 +681,9 @@ static void heap_check(const char *where)
         if (i + 1 < g_heap_block_count && e > g_heap_blocks[i + 1].addr) bad = 2;
         if (e > g_heap_next_for_check()) bad = 3;
         if (bad) {
-            fprintf(stderr, "[HEAPCHK] %s: block %d addr=%08X size=%u state=%d violates rule %d (next=%08X)\n",
+            recomp_log("[HEAPCHK] %s: block %d addr=%08X size=%u state=%d violates rule %d (next=%08X)\n",
                     where, i, a, g_heap_blocks[i].size, g_heap_blocks[i].state, bad,
                     i + 1 < g_heap_block_count ? g_heap_blocks[i + 1].addr : 0);
-            fflush(stderr);
             abort();
         }
     }
@@ -809,7 +807,7 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
     if (size > XBOX_HEAP_TOP - XBOX_HEAP_BASE ||
         result + size < result ||
         result + size > XBOX_HEAP_TOP) {
-        fprintf(stderr, "xbox_HeapAlloc: cannot serve %u bytes (0x%08X) at "
+        recomp_log("xbox_HeapAlloc: cannot serve %u bytes (0x%08X) at "
                 "0x%08X align %u -- used %u/%u%s\n",
                 size, size, result, alignment, g_heap_next - XBOX_HEAP_BASE,
                 (unsigned)(XBOX_HEAP_TOP - XBOX_HEAP_BASE),
@@ -829,14 +827,13 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
             const uint32_t *sp = (const uint32_t *)((uint8_t *)g_xbox_mem_offset
                                                     + g_esp);
             int i, shown = 0;
-            fprintf(stderr, "  request exceeds the whole heap: corrupt size."
+            recomp_log("  request exceeds the whole heap: corrupt size."
                             " Guest callers:\n");
             for (i = 0; i < 400 && shown < 24; i++)
                 if (sp[i] > 0x11000 && sp[i] < 0x1C4000) {
-                    fprintf(stderr, "    [esp+%03X] %08X\n", i * 4, sp[i]);
+                    recomp_log("    [esp+%03X] %08X\n", i * 4, sp[i]);
                     shown++;
                 }
-            fflush(stderr);
         }
         /* Who ate the heap? Group live blocks by size -- an exhausted heap is
          * nearly always one request size repeated, and the count names it. */
@@ -859,11 +856,10 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
                 }
                 for (int j = 0; j < used; j++) {
                     if ((uint64_t)hist[j].n * hist[j].size < 1024 * 1024) continue;
-                    fprintf(stderr, "  [HEAP] %d live blocks of %u bytes (%u KB)\n",
+                    recomp_log("  [HEAP] %d live blocks of %u bytes (%u KB)\n",
                             hist[j].n, hist[j].size,
                             (unsigned)((uint64_t)hist[j].n * hist[j].size / 1024));
                 }
-                fflush(stderr);
             }
         }
         return 0;
@@ -888,11 +884,10 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
     /* Rate-limited: a debug title makes thousands of these and the log is a
      * diagnostic, not a transaction record. */
     if (g_heap_alloc_count <= 32 || (g_heap_alloc_count % 512) == 0) {
-        fprintf(stderr, "  [HEAP] #%d: size=%u align=%u → 0x%08X..0x%08X (used %u/%u)\n",
+        recomp_log("  [HEAP] #%d: size=%u align=%u → 0x%08X..0x%08X (used %u/%u)\n",
                 g_heap_alloc_count, size, alignment, result, result + size,
                 g_heap_next - XBOX_HEAP_BASE,
                 (unsigned)(XBOX_HEAP_TOP - XBOX_HEAP_BASE));
-        fflush(stderr);
     }
 
     return result;
@@ -912,10 +907,10 @@ int xbox_mmtrace_on(void)
 }
 void xbox_mmtrace(const char *what, uint32_t size, uint32_t alignment, uint32_t va)
 {
-    fprintf(stderr, "  [MMTRACE] t=%.3fs %s %u bytes", host_info_seconds ? host_info_seconds() : 0.0,
+    recomp_log("  [MMTRACE] t=%.3fs %s %u bytes", host_info_seconds ? host_info_seconds() : 0.0,
             what, size);
-    if (alignment) fprintf(stderr, " (aligned to %u)", alignment);
-    fprintf(stderr, " at 0x%08X, from guest 0x%08X\n", va,
+    if (alignment) recomp_log(" (aligned to %u)", alignment);
+    recomp_log(" at 0x%08X, from guest 0x%08X\n", va,
             kernel_guest_caller ? kernel_guest_caller() : 0u);
 }
 
@@ -1091,9 +1086,8 @@ static void heap_free(uint32_t xbox_va, XboxHeapCall call)
     heap_check("free-entry");
     frees++;
     if (frees <= 8) {
-        fprintf(stderr, "  [HEAP] free #%d va=0x%08X blocks=%d\n",
+        recomp_log("  [HEAP] free #%d va=0x%08X blocks=%d\n",
                 frees, xbox_va, g_heap_block_count);
-        fflush(stderr);
     }
     i = heap_find(xbox_va);
     if (i < 0 || g_heap_blocks[i].addr != xbox_va || g_heap_blocks[i].state != HEAP_LIVE) {
@@ -1102,9 +1096,8 @@ static void heap_free(uint32_t xbox_va, XboxHeapCall call)
         return;
     }
     if (++matched % 512 == 0) {
-        fprintf(stderr, "  [HEAP] frees=%d matched=%d blocks=%d\n",
+        recomp_log("  [HEAP] frees=%d matched=%d blocks=%d\n",
                 frees, matched, g_heap_block_count);
-        fflush(stderr);
     }
     heap_count_gone((XboxHeapCall)g_heap_blocks[i].call, g_heap_blocks[i].size);
     if (g_guard_ring)

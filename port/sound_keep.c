@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "platform/recomp_log.h"
 
 /* Where each of the slot step's calls to the sample count (sub_0013A9A0)
  * returns to, in its order: the music's next track (while +0xA4 is set, in
@@ -52,11 +53,11 @@ void sound_keep_say(void)
                  s->given_up, SOUND_KEEP_WAIT);
     if (!s->passes) return;
     if (s->data_least >= 0)
-        fprintf(stderr, "[PLAYBACK] the sound kept to %d passes: %d slots ready on their pass, their data there %d"
+        recomp_log("[PLAYBACK] the sound kept to %d passes: %d slots ready on their pass, their data there %d"
                 " to %d passes after they began loading%s\n", s->passes, s->ready, s->data_least, s->data_most,
                 more);
     else
-        fprintf(stderr, "[PLAYBACK] the sound kept to %d passes: %d slots ready on their pass%s\n", s->passes,
+        recomp_log("[PLAYBACK] the sound kept to %d passes: %d slots ready on their pass%s\n", s->passes,
                 s->ready, more);
 }
 
@@ -114,14 +115,14 @@ uint32_t sound_keep_count(int slot, const SOUND_KEEP_IO *io)
         waited = io->now() - from;
         if (n < SOUND_KEEP_READY) {
             s_stats.given_up++;
-            fprintf(stderr, "[PLAYBACK] the sound: %s not there %.0f s after its pass (%u samples of %u):"
+            recomp_log("[PLAYBACK] the sound: %s not there %.0f s after its pass (%u samples of %u):"
                     " ready on its own time\n", k_name[slot], SOUND_KEEP_WAIT, n, SOUND_KEEP_READY);
             return n;
         }
         s_slot[slot].data_at = (int)age;
         s_stats.waited++;
         if (waited > s_stats.wait_most) s_stats.wait_most = waited;
-        fprintf(stderr, "[PLAYBACK] the sound: %s waited for at its pass, %u passes after it began loading:"
+        recomp_log("[PLAYBACK] the sound: %s waited for at its pass, %u passes after it began loading:"
                 " %.3f s\n", k_name[slot], age, waited);
     }
     s_stats.ready++;

@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix="photo_mode-") as directory:
     exe = str(pathlib.Path(directory) / "photo_mode")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-DNV2A_GL_USE_SDL",
                     "-I", "port", "-I", "src", "-I", "src/input", "-pthread",
-                    "port/photo_mode.c", "port/freecam.c", "src/platform/switches.c",
+                    "src/platform/recomp_log.c", "port/photo_mode.c", "port/freecam.c", "src/platform/switches.c",
                     "tests/photo_mode/test_main.c",
                     "-lm", "-o", exe], cwd=root, check=True)
     for case, (start, lines) in cases.items():

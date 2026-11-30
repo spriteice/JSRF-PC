@@ -25,7 +25,7 @@ root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 bridge = (root / "src/kernel/kernel_bridge.c").read_text(encoding="utf-8")
 
-prefixes = re.findall(r'mcpx_apu_debug_print\(stderr, "([^"\\]*)"\)', bridge)
+prefixes = re.findall(r'mcpx_apu_debug_print\("([^"\\]*)"\)', bridge)
 if sorted(prefixes) != sorted(["  [APU] ", "  [LOCK] APU: ", "  [FROZEN] APU: "]):
     sys.exit(f"apu_debug_line: kernel_bridge.c's reports print the APU's line after {prefixes}, "
              "not '  [APU] ', '  [LOCK] APU: ' and '  [FROZEN] APU: '")
@@ -33,7 +33,7 @@ if sorted(prefixes) != sorted(["  [APU] ", "  [LOCK] APU: ", "  [FROZEN] APU: "]
 with tempfile.TemporaryDirectory(prefix="apu_debug_line-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
     command = cc + ["-std=gnu11", "-O2", "-Isrc/apu", "-Isrc",
-                    "tests/apu_debug_line/test_main.c", "src/apu/apu_core.c",
+                    "tests/apu_debug_line/test_main.c", "src/platform/recomp_log.c", "src/apu/apu_core.c",
                     "src/apu/apu_vp.c", "src/apu/apu_dsp.c",
                     "src/apu/apu_channels.c", "src/apu/apu_gpfx.c", "src/platform/switches.c",
                     "-pthread", "-o", exe]
@@ -44,10 +44,10 @@ with tempfile.TemporaryDirectory(prefix="apu_debug_line-") as directory:
     subprocess.run(command, cwd=root, check=True)
     run = subprocess.run([exe, *prefixes], capture_output=True, text=True, timeout=60)
 
-lines = run.stdout.split("\n")
+lines = run.stderr.split("\n")
 ok = run.returncode == 0 and len(lines) == len(prefixes) + 3 and lines[-1] == ""
 if not ok:
-    print(f"apu_debug_line: exit {run.returncode}, {len(lines) - 1} lines:\n{run.stdout}{run.stderr}")
+    print(f"apu_debug_line: exit {run.returncode}, {len(lines) - 1} lines in the log:\n{run.stdout}{run.stderr}")
     sys.exit(1)
 big, small = lines[0].split()[1:]
 want_end = f"voices processed {big} ({big} in stream format, {big} paused)"

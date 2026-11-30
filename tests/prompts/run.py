@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix="prompts-") as directory:
     exe = str(work / "prompts")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-DNDEBUG",
                     "-I", "src", "-I", "src/input", "-I", "src/nv2a_gl",
-                    "src/input/input_layout.c", "src/input/prompt_art.c", str(data),
+                    "src/platform/recomp_log.c", "src/input/input_layout.c", "src/input/prompt_art.c", str(data),
                     "src/nv2a_gl/nv2a_prompts.c", "tests/prompts/test_main.c", str(miniz),
                     "-o", exe, "-lm"], cwd=root, check=True)
     # Each case, and the lines it must say in the log, in their order.

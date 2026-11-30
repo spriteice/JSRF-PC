@@ -108,7 +108,7 @@ failed = 0
 with tempfile.TemporaryDirectory(prefix="adx_err-") as directory:
     exe = str(pathlib.Path(directory) / "test")
     subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Iport", "-Isrc", "-pthread",
-                    "port/adx_err.c", "src/platform/switches.c", "tests/adx_err/test_main.c",
+                    "src/platform/recomp_log.c", "port/adx_err.c", "src/platform/switches.c", "tests/adx_err/test_main.c",
                     "-o", exe],
                    cwd=root, check=True)
     env = {k: v for k, v in os.environ.items() if k != "JSRF_ADX_ERR_LOG"}

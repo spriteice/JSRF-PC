@@ -37,6 +37,7 @@
 #include <string.h>
 #include <xmmintrin.h>
 #include "xbox_memory_layout.h"
+#include "platform/recomp_log.h"
 
 /* A thread's MXCSR at its start on the console. */
 #define XBOX_MXCSR_AT_START   0x1F80u
@@ -114,12 +115,12 @@ void xbox_float_modes_at_start(void)
     char why[160];
 
     if (xbox_modes(found)) {
-        fprintf(stderr, "[SSE] float modes at the start: MXCSR 0x%04X, the "
+        recomp_log("[SSE] float modes at the start: MXCSR 0x%04X, the "
                         "Xbox's modes\n", found);
         return;
     }
     describe(found, why, sizeof why);
-    fprintf(stderr, "[SSE] float modes at the start: MXCSR 0x%04X, not the "
+    recomp_log("[SSE] float modes at the start: MXCSR 0x%04X, not the "
                     "Xbox's modes (%s); each thread gets 0x%04X where it "
                     "enters the game's code\n",
             found, why, XBOX_MXCSR_AT_START);
@@ -137,13 +138,13 @@ void xbox_float_modes_enter(void)
     if (!t_entered) {
         t_entered = 1;
         if (xbox_modes(found)) {
-            fprintf(stderr, "[SSE] thread %lu enters the game's code: MXCSR "
+            recomp_log("[SSE] thread %lu enters the game's code: MXCSR "
                             "0x%04X, the Xbox's modes\n", tid, found);
             return;
         }
         describe(found, why, sizeof why);
         _mm_setcsr(XBOX_MXCSR_AT_START);
-        fprintf(stderr, "[SSE] thread %lu enters the game's code: MXCSR "
+        recomp_log("[SSE] thread %lu enters the game's code: MXCSR "
                         "0x%04X, not the Xbox's modes (%s); set to 0x%04X\n",
                 tid, found, why, XBOX_MXCSR_AT_START);
         return;
@@ -152,16 +153,16 @@ void xbox_float_modes_enter(void)
     _mm_setcsr(XBOX_MXCSR_AT_START);
     n = __atomic_add_fetch(&g_changes, 1, __ATOMIC_RELAXED);
     if (n <= CHANGES_SAID) {
-        fprintf(stderr, "[SSE] thread %lu: MXCSR changed to 0x%04X outside "
+        recomp_log("[SSE] thread %lu: MXCSR changed to 0x%04X outside "
                         "the game's code (%s); set back to 0x%04X\n",
                 tid, found, why, XBOX_MXCSR_AT_START);
         if (n == CHANGES_SAID)
-            fprintf(stderr, "[SSE] further changes are counted, and the count "
+            recomp_log("[SSE] further changes are counted, and the count "
                             "said at each power of ten\n");
         return;
     }
     if (power_of_ten(n))
-        fprintf(stderr, "[SSE] MXCSR changed outside the game's code %lu "
+        recomp_log("[SSE] MXCSR changed outside the game's code %lu "
                         "times so far, on any thread; each set back to "
                         "0x%04X\n", n, XBOX_MXCSR_AT_START);
 }

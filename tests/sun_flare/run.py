@@ -45,7 +45,7 @@ cases = {
 with tempfile.TemporaryDirectory(prefix="sun-flare-") as directory:
     exe = str(pathlib.Path(directory) / "test.exe")
     command = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Iport", "-Isrc", "-pthread",
-                    "tests/sun_flare/test_main.c", "port/sun_flare.c", "src/platform/switches.c",
+                    "tests/sun_flare/test_main.c", "src/platform/recomp_log.c", "port/sun_flare.c", "src/platform/switches.c",
                     "-lm", "-o", exe]
     subprocess.run(command, cwd=root, check=True)
     for name, (arg, extra, want, unwanted) in cases.items():

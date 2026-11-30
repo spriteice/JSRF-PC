@@ -268,7 +268,7 @@ def test_a_very_long_line_is_cut_and_says_so():
 # A word that may make a line an error.
 ERROR_WORD = re.compile(r"(?i)\b(?:fail\w*|errors?|cannot|could ?n[o']t|refus\w*|crash\w*|frozen|fatal\w*"
                         r"|corrupt\w*|bad|unable|abort\w*)\b")
-PRINTS = re.compile(r"\b(?:fprintf|printf|guard_say|fputs)\s*\(")
+PRINTS = re.compile(r"\b(?:recomp_log|recomp_log_to|fprintf|printf|guard_say|fputs)\s*\(")
 TAG_LITERAL = re.compile(r'"\s*\[[A-Z][A-Z0-9_]*\]')
 CONVERSION = re.compile(r"%[-+ #0]*(?:\*|\d*)(?:\.(?:\*|\d+))?(?:hh|h|ll|l|L|z|j|t)?([diouxXeEfgGcCsSp%])")
 SAMPLE = {"%": "%", "s": "x", "S": "x", "c": "x", "C": "x", "p": "0x1",
@@ -301,8 +301,8 @@ def _call_end(text, i):
 def engine_strings():
     """(file, line, text, a line's start): every string the engine prints, as
     far as the source shows it, with its adjacent strings joined. A line's
-    start: the format of a call of fprintf, printf, guard_say or fputs (its
-    first string), or a string that starts with a tag, wherever it is (a line
+    start: the format of a call of recomp_log, recomp_log_to, fprintf,
+    printf, guard_say or fputs (its first string), or a string that starts with a tag, wherever it is (a line
     put together with snprintf). Not: the other strings in those calls, which
     go into a line through its format's %s."""
     for rel, path in engine_sources():

@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "draw_distance.h"
+#include "platform/recomp_log.h"
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
 #endif
@@ -192,7 +193,7 @@ static void draw_log(double now, unsigned frame)
             snprintf(line + len, sizeof line - len,
                      "; Far buildings test: the backdrop's depth writes as the game sets them");
     }
-    fprintf(stderr, "%s\n", line);
+    recomp_log("%s\n", line);
     memset(s_eye_seen, 0, sizeof s_eye_seen);
     if (s_eye >= 0) s_eye_seen[s_eye >> 5] |= 1u << (s_eye & 31);
     s_eye_lines = s_eye_unsaid = 0;
@@ -247,7 +248,7 @@ void draw_misc_drawn(uint32_t object, uint32_t model, uint32_t area, uint32_t pl
         i = (i + 1) & (MISC_SLOTS - 1);
     if (s_misc[i].used && places <= s_misc[i].places) return;
     if (s_misc_lines == DRAW_MISC_LINES) {
-        fprintf(stderr, "[DRAW] Misc group: %d lines on this map, the most; no more until the next map\n",
+        recomp_log("[DRAW] Misc group: %d lines on this map, the most; no more until the next map\n",
                 DRAW_MISC_LINES);
         s_misc_lines++;
         return;
@@ -257,7 +258,7 @@ void draw_misc_drawn(uint32_t object, uint32_t model, uint32_t area, uint32_t pl
     s_misc[i].model = model;
     s_misc[i].places = places;
     s_misc_lines++;
-    fprintf(stderr, "[DRAW] Misc group %08X: model %X, in area %u, at %u places\n",
+    recomp_log("[DRAW] Misc group %08X: model %X, in area %u, at %u places\n",
             object, model, area, places);
 }
 
@@ -588,7 +589,7 @@ static void map_take(const DrawArea *a, int n, uint32_t key)
     /* Developer > Far buildings test's Leave out area: area numbers are the
      * map's own. */
     if (s_leave_out >= 0)
-        fprintf(stderr, "[DRAW] Far buildings test: a new map, so area %d is no longer left out\n",
+        recomp_log("[DRAW] Far buildings test: a new map, so area %d is no longer left out\n",
                 s_leave_out);
     s_leave_out = -1;
     s_leave_press = 0;
@@ -613,17 +614,17 @@ static void map_take(const DrawArea *a, int n, uint32_t key)
     for (i = 0, k = 0; i < n && len > 0 && len < (int)sizeof line; i++)
         if (!set_has(s_map.listed, i))
             len += snprintf(line + len, sizeof line - len, "%s %d", k++ ? "," : "; no list names", i);
-    fprintf(stderr, "%s\n", line);
+    recomp_log("%s\n", line);
     for (i = 0; i < n; i++)
         if (set_has(s_map.listed, i))
-            fprintf(stderr, "[DRAW] area %d: fog %g to %g, density %g\n",
+            recomp_log("[DRAW] area %d: fog %g to %g, density %g\n",
                     i, a[i].fog_start, a[i].fog_end, a[i].fog_density);
     for (i = 0; i < DRAW_RULES; i++) {
         char never[512], from[512];
         int many = runs_many(k_rules[i].never, k_rules[i].nnever);
         if (k_rules[i].stage != s_map.stage) continue;
         if (k_rules[i].areas != n) {
-            fprintf(stderr, "[DRAW] Far buildings: stage %08X has %d areas, not %s's %d, so its rule is "
+            recomp_log("[DRAW] Far buildings: stage %08X has %d areas, not %s's %d, so its rule is "
                     "left out\n", s_map.stage, n, k_rules[i].map, k_rules[i].areas);
             continue;
         }
@@ -635,15 +636,15 @@ static void map_take(const DrawArea *a, int n, uint32_t key)
             areas_said(from + said, (int)sizeof from - said, k_rules[i].from, k_rules[i].nfrom);
         } else snprintf(from, sizeof from, "any area");
         if (k_rules[i].scene != RULE_ANY_SCENE)
-            fprintf(stderr, "[DRAW] Far buildings: %s (stage %08X), area%s %s never added from %s while "
+            recomp_log("[DRAW] Far buildings: %s (stage %08X), area%s %s never added from %s while "
                     "the game's scene %u plays, whose shots it frames without them\n", k_rules[i].map,
                     s_map.stage, many ? "s" : "", never, from, (unsigned)k_rules[i].scene);
         else if (k_rules[i].shadows_only)
-            fprintf(stderr, "[DRAW] Far shadows: %s (stage %08X), the shadows of area%s %s never added "
+            recomp_log("[DRAW] Far shadows: %s (stage %08X), the shadows of area%s %s never added "
                     "from %s, where they make patches of light\n", k_rules[i].map, s_map.stage,
                     many ? "s" : "", never, from);
         else
-            fprintf(stderr, "[DRAW] Far buildings: %s (stage %08X), area%s %s and what lies past %s never "
+            recomp_log("[DRAW] Far buildings: %s (stage %08X), area%s %s and what lies past %s never "
                     "added from %s, where the game hides them\n", k_rules[i].map, s_map.stage,
                     many ? "s" : "", never, many ? "them" : "it", from);
     }
@@ -780,10 +781,10 @@ static void eye_note(const uint32_t set[DRAW_SET_WORDS], double now)
         if (s_eye_lines < DRAW_EYE_LINES) {
             s_eye_lines++;
             if (eye >= 0)
-                fprintf(stderr, "[DRAW] the eye at t=%.2f: area %d%s, from %d; Far buildings adds %s there\n",
+                recomp_log("[DRAW] the eye at t=%.2f: area %d%s, from %d; Far buildings adds %s there\n",
                         now, eye, many ? " (another area's list is the set too)" : "", s_eye, added);
             else
-                fprintf(stderr, "[DRAW] the eye at t=%.2f: no area's list is the set, from %d; "
+                recomp_log("[DRAW] the eye at t=%.2f: no area's list is the set, from %d; "
                         "Far buildings adds %s\n", now, s_eye, added);
         } else s_eye_unsaid++;
     }
@@ -811,11 +812,11 @@ static void leave_step(void)
     }
     s_leave_out = to;
     set_print(added, sizeof added, s_added_now);
-    if (to >= 0) fprintf(stderr, "[DRAW] Far buildings test: leaving out area %d (the menu)", to);
-    else fprintf(stderr, "[DRAW] Far buildings test: leaving out none (the menu)");
-    if (s_eye >= 0) fprintf(stderr, "; the eye in area %d", s_eye);
-    else fprintf(stderr, "; the eye's area unknown");
-    fprintf(stderr, ", Far buildings %s adding %s\n", k_far_names[s_far], added);
+    if (to >= 0) recomp_log("[DRAW] Far buildings test: leaving out area %d (the menu)", to);
+    else recomp_log("[DRAW] Far buildings test: leaving out none (the menu)");
+    if (s_eye >= 0) recomp_log("; the eye in area %d", s_eye);
+    else recomp_log("; the eye's area unknown");
+    recomp_log(", Far buildings %s adding %s\n", k_far_names[s_far], added);
 }
 
 /* A line as a scene one of the map's rules is for starts or ends, at the
@@ -828,10 +829,10 @@ static void scene_note(double now)
     for (r = 0; r < DRAW_RULES; r++) {
         if (!(s_map.rules >> r & 1u) || k_rules[r].scene == RULE_ANY_SCENE) continue;
         if (k_rules[r].scene == s_scene)
-            fprintf(stderr, "[DRAW] t=%.2f the game's scene %u plays: %s's rule for it holds\n", now,
+            recomp_log("[DRAW] t=%.2f the game's scene %u plays: %s's rule for it holds\n", now,
                     (unsigned)s_scene, k_rules[r].map);
         else if (k_rules[r].scene == s_scene_said)
-            fprintf(stderr, "[DRAW] t=%.2f the game's scene %u is over: %s's rule for it no longer holds\n",
+            recomp_log("[DRAW] t=%.2f the game's scene %u is over: %s's rule for it no longer holds\n",
                     now, (unsigned)s_scene_said, k_rules[r].map);
     }
     s_scene_said = s_scene;
@@ -934,7 +935,7 @@ static void menu_step_pick(int i)
 {
     if (i < 0 || i >= DRAW_DISTANCE_STEPS) return;
     s_step = i;
-    fprintf(stderr, "[DRAW] objects at %s (the menu)\n", k_names[i]);
+    recomp_log("[DRAW] objects at %s (the menu)\n", k_names[i]);
     nv_window_pref_set_num("drawdistance", i);
 }
 static int  menu_far(void) { return s_far; }
@@ -943,7 +944,7 @@ static void menu_far_pick(int i)
     if (i < 0 || i >= DRAW_FAR_STEPS) return;
     s_misc_map = 0;     /* the map may change while it is off */
     s_far = i;
-    fprintf(stderr, "[DRAW] Far buildings %s (the menu)\n", k_far_names[i]);
+    recomp_log("[DRAW] Far buildings %s (the menu)\n", k_far_names[i]);
     nv_window_pref_set_num("farbuildingsahead", i);
 }
 static int  menu_shadows(void) { return s_shadows_far; }
@@ -951,7 +952,7 @@ static void menu_shadows_pick(int i)
 {
     if (i < 0 || i >= DRAW_FAR_STEPS) return;
     s_shadows_far = i;
-    fprintf(stderr, "[DRAW] Far shadows %s (the menu)\n", k_far_names[i]);
+    recomp_log("[DRAW] Far shadows %s (the menu)\n", k_far_names[i]);
     nv_window_pref_set_num("farshadowsahead", i);
 }
 #endif
@@ -984,7 +985,7 @@ static int test_backdrop_state(void)
 static void test_backdrop_flip(void)
 {
     s_backdrop_game = !s_backdrop_game;
-    fprintf(stderr, "[DRAW] Far buildings test: the backdrop's depth writes %s (the menu)\n",
+    recomp_log("[DRAW] Far buildings test: the backdrop's depth writes %s (the menu)\n",
             s_backdrop_game ? "as the game sets them" : "off, as Far buildings sets them");
 }
 #endif
@@ -998,10 +999,10 @@ static int far_setting(const char *key, const char *legacy, int def)
     int r = nv_window_pref_num(key, &v);
     if (r > 0 && v >= 0 && v < DRAW_FAR_STEPS && v == (int)v) return (int)v;
     if (r > 0)
-        fprintf(stderr, "[DRAW] settings: %s=%g is not 0 to %d; using %d\n", key, v,
+        recomp_log("[DRAW] settings: %s=%g is not 0 to %d; using %d\n", key, v,
                 DRAW_FAR_STEPS - 1, def);
     else if (r < 0)
-        fprintf(stderr, "[DRAW] settings: %s is not a number; using %d\n", key, def);
+        recomp_log("[DRAW] settings: %s is not a number; using %d\n", key, def);
     else if (nv_window_pref_num(legacy, &v) > 0)
         return v != 0 ? DRAW_FAR_ONCE_ON : 0;
     return def;
@@ -1015,16 +1016,16 @@ void draw_distance_start(void)
     if (r > 0 && v >= 0 && v < DRAW_DISTANCE_STEPS && v == (int)v)
         s_step = (int)v;
     else if (r > 0)
-        fprintf(stderr, "[DRAW] settings: drawdistance=%g is not 0 to %d; using %d\n", v,
+        recomp_log("[DRAW] settings: drawdistance=%g is not 0 to %d; using %d\n", v,
                 DRAW_DISTANCE_STEPS - 1, DRAW_DISTANCE_DEFAULT);
     else if (r < 0)
-        fprintf(stderr, "[DRAW] settings: drawdistance is not a number; using %d\n",
+        recomp_log("[DRAW] settings: drawdistance is not a number; using %d\n",
                 DRAW_DISTANCE_DEFAULT);
-    fprintf(stderr, "[DRAW] objects at %s (settings)\n", k_names[s_step]);
+    recomp_log("[DRAW] objects at %s (settings)\n", k_names[s_step]);
     s_far = far_setting("farbuildingsahead", "farbuildings", DRAW_FAR_DEFAULT);
-    fprintf(stderr, "[DRAW] Far buildings %s (settings)\n", k_far_names[s_far]);
+    recomp_log("[DRAW] Far buildings %s (settings)\n", k_far_names[s_far]);
     s_shadows_far = far_setting("farshadowsahead", "farshadows", DRAW_SHADOWS_DEFAULT);
-    fprintf(stderr, "[DRAW] Far shadows %s (settings)\n", k_far_names[s_shadows_far]);
+    recomp_log("[DRAW] Far shadows %s (settings)\n", k_far_names[s_shadows_far]);
 #if defined(XBOXRECOMP_MENU)
     {
         /* Rows are drawn in the order added, and the window adds HUD
@@ -1158,7 +1159,7 @@ void draw_from_frame(double now, unsigned frame, unsigned long long seethru_seco
     if (now - s_from_since < DRAW_LOG_EVERY) return;
     f = frame != s_from_since_frame ? (double)(frame - s_from_since_frame) : 1.0;
     for (k = 0; k < DRAW_FROMS; k++) d[k] = __atomic_exchange_n(&s_from[k], 0, __ATOMIC_RELAXED);
-    fprintf(stderr, "[DRAW] t=%.1f draws a frame by where they come from: the game's own areas "
+    recomp_log("[DRAW] t=%.1f draws a frame by where they come from: the game's own areas "
                     "%.1f (%.1f areas, %.1f of them in view), the areas Far buildings adds %.1f "
                     "in view (%.1f areas) and %.1f out of it (%.1f areas), the shadow passes "
                     "%.1f, the rest %.1f; the see-through fix's second draws %.1f\n",

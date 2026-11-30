@@ -29,6 +29,7 @@
 #include "photo_mode.h"
 #include "playback_mark.h"
 #include "sound_keep.h"
+#include "platform/recomp_log.h"
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
 #endif
@@ -428,40 +429,40 @@ static const char *outcome(void)
 
 static void summary(void)
 {
-    fprintf(stderr, "[PLAYBACK] t=%.1f summary: %s%s%s; %u frames played; anchors met %d of %d"
+    recomp_log("[PLAYBACK] t=%.1f summary: %s%s%s; %u frames played; anchors met %d of %d"
             " (%d skipped); %d checks, the largest drift %.1f units at recorded frame %u;"
             " idle moments put back %d of %d\n",
             pad_now(), outcome(), s_res.why[0] ? ": " : "", s_res.why, s_res.frames,
             s_res.anchors_met, s_res.anchors, s_res.anchors_skipped, s_res.checks,
             s_res.drift_most, s_res.drift_most_at, s_res.idles_put_back, s_idles.n);
     if (s_flow_kept)
-        fprintf(stderr, "[PLAYBACK] the mission's steps: %d met, %d of them late or early\n", s_res.flow_met,
+        recomp_log("[PLAYBACK] the mission's steps: %d met, %d of them late or early\n", s_res.flow_met,
                 s_res.flow_off);
     if (s_sound_passes) sound_keep_say();
     if (s_steps.n)
-        fprintf(stderr, "[PLAYBACK] steps run %d of %d (" PLAYBACK_STEPS ")\n", s_steps_run, s_steps.n);
+        recomp_log("[PLAYBACK] steps run %d of %d (" PLAYBACK_STEPS ")\n", s_steps_run, s_steps.n);
     if (s_random_kept && s_res.random_checks > s_res.random_same)
-        fprintf(stderr, "[PLAYBACK] the game's random numbers at the checks: as recorded at %d of %d,"
+        recomp_log("[PLAYBACK] the game's random numbers at the checks: as recorded at %d of %d,"
                 " first not at recorded frame %u; put back at each\n", s_res.random_same,
                 s_res.random_checks, s_res.random_apart_at);
     else if (s_random_kept)
-        fprintf(stderr, "[PLAYBACK] the game's random numbers at the checks: as recorded at %d of %d\n",
+        recomp_log("[PLAYBACK] the game's random numbers at the checks: as recorded at %d of %d\n",
                 s_res.random_same, s_res.random_checks);
     if (s_res.follows)
-        fprintf(stderr, "[PLAYBACK] the free camera taking over: as recorded at %d of %d%s\n",
+        recomp_log("[PLAYBACK] the free camera taking over: as recorded at %d of %d%s\n",
                 s_res.follows_same, s_res.follows, s_res.follows_same < s_res.follows ? "; put back at each" : "");
     if (s_res.freecam_checks && s_res.freecam_checks > s_res.freecam_same)
-        fprintf(stderr, "[PLAYBACK] the free camera at the checks: as recorded at %d of %d, first not at"
+        recomp_log("[PLAYBACK] the free camera at the checks: as recorded at %d of %d, first not at"
                 " recorded frame %u; put back at each\n", s_res.freecam_same, s_res.freecam_checks,
                 s_res.freecam_apart_at);
     else if (s_res.freecam_checks)
-        fprintf(stderr, "[PLAYBACK] the free camera at the checks: as recorded at %d of %d\n",
+        recomp_log("[PLAYBACK] the free camera at the checks: as recorded at %d of %d\n",
                 s_res.freecam_same, s_res.freecam_checks);
     if (s_res.trace_frames && s_res.trace_frames > s_res.trace_same)
-        fprintf(stderr, "[PLAYBACK] the trace from the first press: as recorded at %d of %d frames, first not"
+        recomp_log("[PLAYBACK] the trace from the first press: as recorded at %d of %d frames, first not"
                 " at recorded frame %u\n", s_res.trace_same, s_res.trace_frames, s_res.trace_apart_at);
     else if (s_res.trace_frames)
-        fprintf(stderr, "[PLAYBACK] the trace from the first press: as recorded at %d of %d frames\n",
+        recomp_log("[PLAYBACK] the trace from the first press: as recorded at %d of %d frames\n",
                 s_res.trace_same, s_res.trace_frames);
     if (s_res.trace_frames > s_res.trace_same) {
         static const char *const what[PLAYBACK_TRACE_WHATS] = {
@@ -481,7 +482,7 @@ static void summary(void)
                 snprintf(said + len, sizeof said - len, "%sthe skater's state at bytes %03X at %u", n++ ? ", " : "",
                          (unsigned)(k * (PLAYBACK_SKATER_BYTES / PLAYBACK_SKATER_PARTS)), s_res.trace_part_first[k]);
         }
-        fprintf(stderr, "[PLAYBACK] the trace, each first not as recorded at recorded frame: %s\n", said);
+        recomp_log("[PLAYBACK] the trace, each first not as recorded at recorded frame: %s\n", said);
     }
 }
 
@@ -501,7 +502,7 @@ static void settings_back(void)
         snprintf(said + len, sizeof said - len, "%s%s %d", n++ ? ", " : "", k_setting[k].name,
                  s_set_play[k].player);
     }
-    if (n) fprintf(stderr, "[PLAYBACK] your settings back, as the play ends: %s\n", said);
+    if (n) recomp_log("[PLAYBACK] your settings back, as the play ends: %s\n", said);
 }
 
 /* The mark's colour for how a play ended. */
@@ -520,10 +521,10 @@ static void play_over(PLAYBACK_STATE state)
     playback_mark_end(&s_mark, mark_how(state), pad_now());
     if (!s_exit_at_end || state == PLAYBACK_HANDED_BACK) return;
 #if defined(NV2A_GL_USE_SDL)
-    fprintf(stderr, "[PLAYBACK] closing the game, as --play asks\n");
+    recomp_log("[PLAYBACK] closing the game, as --play asks\n");
     nv_window_close();
 #else
-    fprintf(stderr, "[PLAYBACK] no window to close: the game goes on\n");
+    recomp_log("[PLAYBACK] no window to close: the game goes on\n");
 #endif
 }
 
@@ -533,7 +534,7 @@ static void off_route(const char *fmt, ...)
     va_start(a, fmt);
     vsnprintf(s_res.why, sizeof s_res.why, fmt, a);
     va_end(a);
-    fprintf(stderr, "[PLAYBACK] frame %u: off route: %s\n", s_frame, s_res.why);
+    recomp_log("[PLAYBACK] frame %u: off route: %s\n", s_frame, s_res.why);
     play_over(PLAYBACK_OFF_ROUTE);
 }
 
@@ -553,7 +554,7 @@ static FILE *rec(void)
         if (st.set) {
             s_missions_tick = 1;
             say_start(&st, said, sizeof said);
-            fprintf(stderr, "[PLAYBACK] this run started at %s (Developer > Missions): so will its plays\n",
+            recomp_log("[PLAYBACK] this run started at %s (Developer > Missions): so will its plays\n",
                     said);
         }
     }
@@ -569,7 +570,7 @@ static void end_recording(const char *why)
     s_out = NULL;
     s_res.state = PLAYBACK_RECORDED;
     s_res.frames = s_frame;
-    fprintf(stderr, "[PLAYBACK] t=%.1f recording ended at frame %u (%s): %s/" PLAYBACK_FILE "\n",
+    recomp_log("[PLAYBACK] t=%.1f recording ended at frame %u (%s): %s/" PLAYBACK_FILE "\n",
             pad_now(), s_frame, why, s_folder);
     if (s_sound_passes) sound_keep_say();
 }
@@ -617,7 +618,7 @@ int playback_record(const char *folder)
     snprintf(s_folder, sizeof s_folder, "%s", folder);
     snprintf(path, sizeof path, "%s/" PLAYBACK_FILE, folder);
     if (!make_folder(folder) || !(s_out = fopen(path, "w"))) {
-        fprintf(stderr, "[PLAYBACK] can't write %s: nothing is recorded\n", path);
+        recomp_log("[PLAYBACK] can't write %s: nothing is recorded\n", path);
         pb_unlock();
         return 0;
     }
@@ -637,7 +638,7 @@ int playback_record(const char *folder)
     memset(s_set_last, 0, sizeof s_set_last);
     s_trace_on = 0;
     hook_exit();
-    fprintf(stderr, "[PLAYBACK] recording from the first frame into %s (JSRF-PC %s, " PB_PLATFORM ")\n",
+    recomp_log("[PLAYBACK] recording from the first frame into %s (JSRF-PC %s, " PB_PLATFORM ")\n",
             path, JSRF_VERSION);
     pb_unlock();
     return 1;
@@ -647,7 +648,7 @@ void playback_stop(void)
 {
     pb_lock();
     if (s_out) end_recording("Stop recording");
-    else fprintf(stderr, "[PLAYBACK] Stop recording: nothing is being recorded\n");
+    else recomp_log("[PLAYBACK] Stop recording: nothing is being recorded\n");
     pb_unlock();
 }
 
@@ -861,7 +862,7 @@ static int load(const char *path)
     forget();
     s_end = 0;
     memset(&s_start, 0, sizeof s_start);
-    if (!f) { fprintf(stderr, "[PLAYBACK] can't read %s: nothing is played\n", path); return 0; }
+    if (!f) { recomp_log("[PLAYBACK] can't read %s: nothing is played\n", path); return 0; }
     while (fgets(line, sizeof line, f)) {
         const char *s = line;
         int used = 0, ok = 1;
@@ -879,7 +880,7 @@ static int load(const char *path)
         s += used;
         if (!strcmp(word, "version")) {
             if (sscanf(s, "%63s %15s", version, platform) == 2)
-                fprintf(stderr, "[PLAYBACK] recorded on JSRF-PC %s, %s; this is %s, " PB_PLATFORM "\n",
+                recomp_log("[PLAYBACK] recorded on JSRF-PC %s, %s; this is %s, " PB_PLATFORM "\n",
                         version, platform, JSRF_VERSION);
             continue;
         }
@@ -986,7 +987,7 @@ static int load(const char *path)
         ended = ok && !strcmp(word, "end");
 bad:
         if (!ok || !format) {
-            fprintf(stderr, "[PLAYBACK] %s, line %d: %s; nothing is played\n", path, n,
+            recomp_log("[PLAYBACK] %s, line %d: %s; nothing is played\n", path, n,
                     !format ? "not a recording (no \"" PB_FORMAT "\" first)"
                     : ended ? "a line after the end"
                     : !strcmp(word, "start") ? "a start line that can't be read, comes twice or after a frame"
@@ -999,12 +1000,12 @@ bad:
     }
     fclose(f);
     if (!format) {
-        fprintf(stderr, "[PLAYBACK] %s: empty; nothing is played\n", path);
+        recomp_log("[PLAYBACK] %s: empty; nothing is played\n", path);
         return 0;
     }
     if (!ended) {
         s_end = last;
-        fprintf(stderr, "[PLAYBACK] %s has no end line (the game closed while recording?):"
+        recomp_log("[PLAYBACK] %s has no end line (the game closed while recording?):"
                 " played to its last, frame %u\n", path, last);
     }
     return 1;
@@ -1060,19 +1061,19 @@ static int copy_tree(const char *from, const char *to, int depth)
     DIR *d;
     int ok = 1;
     if (depth > PB_COPY_DEPTH || !make_folder(to) || !(d = opendir(from))) {
-        fprintf(stderr, "[PLAYBACK] can't copy %s to %s\n", from, to);
+        recomp_log("[PLAYBACK] can't copy %s to %s\n", from, to);
         return 0;
     }
     while (ok && (e = readdir(d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
         if ((size_t)snprintf(a, sizeof a, "%s/%s", from, e->d_name) >= sizeof a
             || (size_t)snprintf(b, sizeof b, "%s/%s", to, e->d_name) >= sizeof b || stat(a, &st)) {
-            fprintf(stderr, "[PLAYBACK] can't copy %s/%s\n", from, e->d_name);
+            recomp_log("[PLAYBACK] can't copy %s/%s\n", from, e->d_name);
             ok = 0;
         } else if (S_ISDIR(st.st_mode))
             ok = copy_tree(a, b, depth + 1);    /* which says what it can't */
         else if (S_ISREG(st.st_mode) && !(ok = copy_file(a, b)))
-            fprintf(stderr, "[PLAYBACK] can't copy %s to %s\n", a, b);
+            recomp_log("[PLAYBACK] can't copy %s to %s\n", a, b);
     }
     closedir(d);
     return ok;
@@ -1156,7 +1157,7 @@ static void profile_copy(const char *run)
     if (stat(from, &st) || !S_ISDIR(st.st_mode)) return;
     s_profile = 1;
     if (!play_folder(run)) {
-        fprintf(stderr, "[PLAYBACK] no folder for this play in %s/" PLAYBACK_PLAYS "\n", run);
+        recomp_log("[PLAYBACK] no folder for this play in %s/" PLAYBACK_PLAYS "\n", run);
         s_profile_bad = 1;
         return;
     }
@@ -1169,7 +1170,7 @@ static void profile_copy(const char *run)
     switches_put(SW_JSRF_SAVE_DIR, path);
     snprintf(path, sizeof path, "%s/" PLAYBACK_PROFILE_SETTINGS, s_play_dir);
     switches_put(SW_JSRF_SETTINGS_FILE, path);
-    fprintf(stderr, "[PLAYBACK] a copy of %s for this play, in %s: its settings, Developer switches and saves;"
+    recomp_log("[PLAYBACK] a copy of %s for this play, in %s: its settings, Developer switches and saves;"
             " yours aren't opened\n", from, s_play_dir);
     snprintf(path, sizeof path, "%s/" PLAYBACK_STEPS, run);
     f = fopen(path, "r");
@@ -1182,7 +1183,7 @@ static void profile_copy(const char *run)
         if (!read_setting(s + (dev ? 10 : 8), key, sizeof key, &value)) continue;  /* playback_play says */
         snprintf(path, sizeof path, "%s/%s", s_play_dir, dev ? "developer.cfg" : PLAYBACK_PROFILE_SETTINGS);
         ok = set_key(path, key, value);
-        fprintf(stderr, "[PLAYBACK] " PLAYBACK_STEPS ", line %d: %s=%s %s the copy's %s\n", n, key, value,
+        recomp_log("[PLAYBACK] " PLAYBACK_STEPS ", line %d: %s=%s %s the copy's %s\n", n, key, value,
                 ok ? "in" : "can't be written into", dev ? "developer.cfg" : PLAYBACK_PROFILE_SETTINGS);
     }
     if (f) fclose(f);
@@ -1270,19 +1271,19 @@ static int load_steps(const char *run)
         }
 said:
         if (why) {
-            fprintf(stderr, "[PLAYBACK] %s, line %d: %s; nothing is played\n", path, n, why);
+            recomp_log("[PLAYBACK] %s, line %d: %s; nothing is played\n", path, n, why);
             fclose(f);
             return 0;
         }
     }
     fclose(f);
     if (shots && !s_play_dir[0] && !play_folder(run)) {
-        fprintf(stderr, "[PLAYBACK] %s: no folder in %s/" PLAYBACK_PLAYS " for its screenshots; nothing is"
+        recomp_log("[PLAYBACK] %s: no folder in %s/" PLAYBACK_PLAYS " for its screenshots; nothing is"
                 " played\n", path, run);
         return 0;
     }
     s_steps_checked = !menus;
-    fprintf(stderr, "[PLAYBACK] %s: %d steps, %d of them menu rows, %d screenshots%s%s\n", path, s_steps.n, menus,
+    recomp_log("[PLAYBACK] %s: %d steps, %d of them menu rows, %d screenshots%s%s\n", path, s_steps.n, menus,
             shots, shots ? ", into " : "", shots ? s_play_dir : "");
     return 1;
 }
@@ -1306,7 +1307,7 @@ int playback_play(const char *folder, int exit_at_end)
     s_step_settle = 0;
     s_steps_checked = 1;
     if (s_profile_bad)
-        fprintf(stderr, "[PLAYBACK] %s/" PLAYBACK_PROFILE " couldn't be copied for this play; nothing is played\n",
+        recomp_log("[PLAYBACK] %s/" PLAYBACK_PROFILE " couldn't be copied for this play; nothing is played\n",
                 folder);
     if (s_profile_bad || !load(path) || !load_steps(folder)) {
         forget();
@@ -1338,15 +1339,15 @@ int playback_play(const char *folder, int exit_at_end)
     s_res.anchors = s_anchors.n;
     playback_mark_play(&s_mark);
     hook_exit();
-    fprintf(stderr, "[PLAYBACK] playing %s: %d pad changes, %d free camera changes, %d mouse moves,"
+    recomp_log("[PLAYBACK] playing %s: %d pad changes, %d free camera changes, %d mouse moves,"
             " %d camera tick changes, %d setting lines, %d anchors, %d checks, %d free camera takeovers,"
             " %d trace frames, %d idle moments, %u frames%s\n", path, pads, s_freecams.n, s_mice.n,
             s_cameras.n, s_settings.n, s_anchors.n, s_checks.n, s_follows.n, s_traces.n, s_idles.n, s_end,
             exit_at_end ? "; the game closes at its end" : "; the game is yours at its end");
     if (s_sound_passes)
-        fprintf(stderr, "[PLAYBACK] the sound kept to %d passes, as it was recorded\n", s_sound_passes);
+        recomp_log("[PLAYBACK] the sound kept to %d passes, as it was recorded\n", s_sound_passes);
     else
-        fprintf(stderr, "[PLAYBACK] recorded before the sound was kept to the passes: played without it\n");
+        recomp_log("[PLAYBACK] recorded before the sound was kept to the passes: played without it\n");
     pb_unlock();
     return 1;
 }
@@ -1408,7 +1409,7 @@ static void waits_run(void)
     while (s_steps_checked && s_step_next < s_steps.n && PB_STEP[s_step_next].what == PB_STEP_WAIT
            && step_due(&PB_STEP[s_step_next]) && wait_met(&PB_STEP[s_step_next])) {
         const PbStep *st = &PB_STEP[s_step_next];
-        fprintf(stderr, "[PLAYBACK] frame %u: wait: %s, its appearance %d, up %u passes: held %u frames"
+        recomp_log("[PLAYBACK] frame %u: wait: %s, its appearance %d, up %u passes: held %u frames"
                 " (" PLAYBACK_STEPS ", line %d)\n", s_frame, st->text, st->count, PLAYBACK_WAIT_SETTLE,
                 s_holding ? s_frame - s_hold_from : 0u, st->line);
         s_holding = 0;
@@ -1437,7 +1438,7 @@ static void steps_stop(const char *fmt, ...)
     va_start(a, fmt);
     vsnprintf(s_res.why, sizeof s_res.why, fmt, a);
     va_end(a);
-    fprintf(stderr, "[PLAYBACK] frame %u: %s: the play stops\n", s_frame, s_res.why);
+    recomp_log("[PLAYBACK] frame %u: %s: the play stops\n", s_frame, s_res.why);
     play_over(PLAYBACK_OFF);
 }
 
@@ -1463,7 +1464,7 @@ static void play_settings(uint32_t f)
                  was != e->value ? (first ? " (yours differs)" : " (changed)") : "");
     }
     if (n)
-        fprintf(stderr, "[PLAYBACK] frame %u: %s settings as recorded at frame %u, for this play: %s\n",
+        recomp_log("[PLAYBACK] frame %u: %s settings as recorded at frame %u, for this play: %s\n",
                 s_frame, first ? "the" : "more", f, said);
 }
 
@@ -1506,7 +1507,7 @@ static void play_pass(void)
         /* The flow's steps are many, and most are met on their frame: one
          * is said only as it is met late or early (play_anchor). */
         if (a->kind != PLAYBACK_FLOW)
-            fprintf(stderr, "[PLAYBACK] frame %u: waiting for anchor %d of %d (%s %08X), recorded at frame %u\n",
+            recomp_log("[PLAYBACK] frame %u: waiting for anchor %d of %d (%s %08X), recorded at frame %u\n",
                     s_frame, s_anchor_next + 1, s_anchors.n, k_kind[a->kind], a->value, a->frame);
     }
     if (s_res.state == PLAYBACK_WAITING) {
@@ -1518,7 +1519,7 @@ static void play_pass(void)
         return;
     }
     if (f > s_end) {
-        fprintf(stderr, "[PLAYBACK] frame %u: past the recording's end, frame %u\n", s_frame, s_end);
+        recomp_log("[PLAYBACK] frame %u: past the recording's end, frame %u\n", s_frame, s_end);
         play_over(PLAYBACK_FINISHED);
         return;
     }
@@ -1543,7 +1544,7 @@ static void play_anchor(PLAYBACK_ANCHOR kind, uint32_t value, uint32_t *random)
      * early, the recording skips to it. Either way it goes on from there. */
     off = s_res.state == PLAYBACK_WAITING ? s_frame - s_wait_from : PB_ANCHOR[j].frame - was;
     if (kind != PLAYBACK_FLOW || off || j > s_anchor_next)
-        fprintf(stderr, "[PLAYBACK] frame %u: anchor %d of %d met (%s %08X), recorded at frame %u: %u frames"
+        recomp_log("[PLAYBACK] frame %u: anchor %d of %d met (%s %08X), recorded at frame %u: %u frames"
                 " %s%s\n", s_frame, j + 1, s_anchors.n, k_kind[kind], value, PB_ANCHOR[j].frame, off,
                 s_res.state == PLAYBACK_WAITING ? "late" : "early",
                 j > s_anchor_next ? ", past anchors the game didn't reach" : "");
@@ -1567,7 +1568,7 @@ static int play_pad(uint32_t port, XBOX_INPUT_STATE *st, int connected)
     /* A real pad or the keyboard, once let go of since playback started. */
     if (connected && pressed(&st->Gamepad)) {
         if (s_armed[port]) {
-            fprintf(stderr, "[PLAYBACK] frame %u: something was pressed on port %u: the game is yours\n",
+            recomp_log("[PLAYBACK] frame %u: something was pressed on port %u: the game is yours\n",
                     s_frame, port);
             play_over(PLAYBACK_HANDED_BACK);
             return connected;
@@ -1594,7 +1595,7 @@ static int play_freecam(FREECAM_SETTINGS *fc)
     int c = s_fc_cur;
     /* The player's own change, by F8, the pad or the menu: the game is theirs. */
     if (s_fc_player_seen && !same_freecam(fc, &s_fc_player) && !s_step_running) {
-        fprintf(stderr, "[PLAYBACK] frame %u: the free camera was changed (F8, the pad or the menu): the game is yours\n",
+        recomp_log("[PLAYBACK] frame %u: the free camera was changed (F8, the pad or the menu): the game is yours\n",
                 s_frame);
         play_over(PLAYBACK_HANDED_BACK);
         return 0;
@@ -1605,7 +1606,7 @@ static int play_freecam(FREECAM_SETTINGS *fc)
     if (c < 0) return 0;
     if (c != s_fc_cur) {
         const FREECAM_SETTINGS *r = &PB_FREECAM[c].fc;
-        fprintf(stderr, "[PLAYBACK] frame %u: the free camera as recorded at frame %u: %s; invert x %d y %d,"
+        recomp_log("[PLAYBACK] frame %u: the free camera as recorded at frame %u: %s; invert x %d y %d,"
                 " sensitivity x %g y %g, deadzone %g, auto centre %s, mouse look %s at %g\n", s_frame,
                 PB_FREECAM[c].frame, r->on ? "on" : "off", r->invert_x, r->invert_y, r->sens_x, r->sens_y,
                 r->deadzone, freecam_centre_name(r->centre), r->mouse ? "on" : "off", r->mouse_sens);
@@ -1623,7 +1624,7 @@ static int play_mouse(int *dx, int *dy)
     /* The player's own mouse, once still since playback started. */
     if (*dx || *dy) {
         if (s_mouse_armed) {
-            fprintf(stderr, "[PLAYBACK] frame %u: the mouse was moved: the game is yours\n", s_frame);
+            recomp_log("[PLAYBACK] frame %u: the mouse was moved: the game is yours\n", s_frame);
             play_over(PLAYBACK_HANDED_BACK);
             return 0;
         }
@@ -1646,7 +1647,7 @@ static int play_camscenes(unsigned *ticks)
     int c = s_cam_cur;
     /* The player's own change, in the menu: the game is theirs. */
     if (s_cam_player_seen && *ticks != s_cam_player && !s_step_running) {
-        fprintf(stderr, "[PLAYBACK] frame %u: the camera ticks were changed (the menu): the game is yours\n",
+        recomp_log("[PLAYBACK] frame %u: the camera ticks were changed (the menu): the game is yours\n",
                 s_frame);
         play_over(PLAYBACK_HANDED_BACK);
         return 0;
@@ -1655,7 +1656,7 @@ static int play_camscenes(unsigned *ticks)
     s_cam_player_seen = 1;
     if (!s_cameras.n) {
         if (!s_cam_before_said++)
-            fprintf(stderr, "[PLAYBACK] frame %u: no camera line: the game's own shots as before the Camera"
+            recomp_log("[PLAYBACK] frame %u: no camera line: the game's own shots as before the Camera"
                     " ticks (the graffiti shot only while the free camera is off)\n", s_frame);
         *ticks = PLAYBACK_CAMSCENES_BEFORE;
         return 1;
@@ -1664,7 +1665,7 @@ static int play_camscenes(unsigned *ticks)
     if (c < 0) return 0;
     if (c != s_cam_cur) {
         unsigned r = PB_CAMERA[c].ticks;
-        fprintf(stderr, "[PLAYBACK] frame %u: the camera ticks as recorded at frame %u: Graffiti cam %s,"
+        recomp_log("[PLAYBACK] frame %u: the camera ticks as recorded at frame %u: Graffiti cam %s,"
                 " Half pipe cam %s, Loop cam %s\n", s_frame, PB_CAMERA[c].frame, r & 1u ? "on" : "off",
                 r & 2u ? "on" : "off", r & 4u ? "on" : "off");
     }
@@ -1691,7 +1692,7 @@ static void play_random(const PbSpot *c, uint32_t *random)
         else {
             if (s_res.random_checks - s_res.random_same == 1) s_res.random_apart_at = c->frame;
             if (s_random_said++ < PB_RANDOM_SAY)
-                fprintf(stderr, "[PLAYBACK] frame %u: check at recorded frame %u: the game's random numbers"
+                recomp_log("[PLAYBACK] frame %u: check at recorded frame %u: the game's random numbers"
                         " %08X, recorded %08X: drawn %u times on the game's thread since the check before"
                         " (recorded %u), %u on others (recorded %u); where they return to: %s; put back"
                         " as recorded%s\n", s_frame, c->frame, *random, c->random, n[1], c->drawn, n[0],
@@ -1726,12 +1727,12 @@ static void play_freecam_check(const PbSpot *c)
     if (on && c->view_on) freecam_put(c->yaw, c->pitch);
     if (s_freecam_said++ >= PLAYBACK_SAY) return;
     if (on && c->view_on)
-        fprintf(stderr, "[PLAYBACK] frame %u: check at recorded frame %u: the free camera's heading %.6f"
+        recomp_log("[PLAYBACK] frame %u: check at recorded frame %u: the free camera's heading %.6f"
                 " degrees, pitch %.6f, recorded %.6f, %.6f; put back as recorded%s\n", s_frame, c->frame,
                 degrees(yaw), degrees(pitch), degrees(c->yaw), degrees(c->pitch),
                 s_freecam_said == PLAYBACK_SAY ? " (no more said: the summary counts them)" : "");
     else
-        fprintf(stderr, "[PLAYBACK] frame %u: check at recorded frame %u: the free camera %s, where the"
+        recomp_log("[PLAYBACK] frame %u: check at recorded frame %u: the free camera %s, where the"
                 " recording's %s; left as it is\n", s_frame, c->frame, on ? "steers" : "steers no camera",
                 c->view_on ? "steers" : "steers none");
 }
@@ -1788,7 +1789,7 @@ static void play_trace(const float position[3], uint32_t turn, uint32_t camera, 
     t = &PB_TRACE[s_trace_next++];
     on = freecam_angles(&yaw, &pitch);
     if (!s_res.trace_frames)
-        fprintf(stderr, "[PLAYBACK] frame %u: the trace from recorded frame %u, %d frames: compared frame by"
+        recomp_log("[PLAYBACK] frame %u: the trace from recorded frame %u, %d frames: compared frame by"
                 " frame\n", s_frame, t->frame, s_traces.n);
     s_res.trace_frames++;
     if (memcmp(position, t->pos, sizeof t->pos))
@@ -1825,7 +1826,7 @@ static void play_trace(const float position[3], uint32_t turn, uint32_t camera, 
             snprintf(parts + len, sizeof parts - len, "%s%03X", n++ ? ", " : "", (unsigned)(k * size));
             if (s_res.trace_part_first[k]) continue;
             s_res.trace_part_first[k] = t->frame;
-            fprintf(stderr, "[PLAYBACK] frame %u: trace at recorded frame %u: the skater's state at bytes %03X"
+            recomp_log("[PLAYBACK] frame %u: trace at recorded frame %u: the skater's state at bytes %03X"
                     " to %03X, first not as recorded\n", s_frame, t->frame, (unsigned)(k * size),
                     (unsigned)((k + 1) * size - 1));
         }
@@ -1837,7 +1838,7 @@ static void play_trace(const float position[3], uint32_t turn, uint32_t camera, 
     if (!said[0]) { s_res.trace_same++; return; }
     if (s_res.trace_frames - s_res.trace_same == 1) s_res.trace_apart_at = t->frame;
     if (s_trace_said++ < PLAYBACK_SAY)
-        fprintf(stderr, "[PLAYBACK] frame %u: trace at recorded frame %u: not as recorded%s%s\n", s_frame,
+        recomp_log("[PLAYBACK] frame %u: trace at recorded frame %u: not as recorded%s%s\n", s_frame,
                 t->frame, said, s_trace_said == PLAYBACK_SAY ? " (no more said: the summary counts them)" : "");
 }
 
@@ -1865,7 +1866,7 @@ static void play_view(float position[3], uint32_t *turn, uint32_t camera, const 
         /* Said when it changes much: by half, or a unit, whichever is more. */
         if (s_drift_said < 0 || d - s_drift_said > (s_drift_said > 2 ? s_drift_said / 2 : 1)
             || s_drift_said - d > (s_drift_said > 2 ? s_drift_said / 2 : 1)) {
-            fprintf(stderr, "[PLAYBACK] frame %u: check at recorded frame %u: %.1f units off,"
+            recomp_log("[PLAYBACK] frame %u: check at recorded frame %u: %.1f units off,"
                     " camera %u (recorded %u)\n", s_frame, c->frame, d, camera, c->camera);
             s_drift_said = d;
         }
@@ -1881,17 +1882,17 @@ static void play_view(float position[3], uint32_t *turn, uint32_t camera, const 
         const PbSpot *i = &PB_IDLE[s_idle_next];
         float d = distance(position, i->pos);
         if (f - i->frame >= PLAYBACK_CHECK_EVERY) {
-            fprintf(stderr, "[PLAYBACK] frame %u: idle moment %d (recorded frame %u) passed without the skater"
+            recomp_log("[PLAYBACK] frame %u: idle moment %d (recorded frame %u) passed without the skater"
                     " still: not put back\n", s_frame, s_idle_next + 1, i->frame);
             s_idle_next++;
             continue;
         }
         if (!still) break;                  /* not yet: wait for it */
         if (camera != i->camera || d > PLAYBACK_DRIFT_LIMIT)
-            fprintf(stderr, "[PLAYBACK] frame %u: idle moment %d: not put back (%.1f units off, camera %u,"
+            recomp_log("[PLAYBACK] frame %u: idle moment %d: not put back (%.1f units off, camera %u,"
                     " recorded %u)\n", s_frame, s_idle_next + 1, d, camera, i->camera);
         else {
-            fprintf(stderr, "[PLAYBACK] frame %u: idle moment %d: the skater put back on the recorded spot,"
+            recomp_log("[PLAYBACK] frame %u: idle moment %d: the skater put back on the recorded spot,"
                     " %.1f units away, turn %08X to %08X\n", s_frame, s_idle_next + 1, d, *turn, i->turn);
             memcpy(position, i->pos, sizeof i->pos);
             *turn = i->turn;
@@ -1929,7 +1930,7 @@ static void steps_check(void)
     pb_lock();
     if (playing() && !s_steps_checked) {
         s_steps_checked = 1;
-        fprintf(stderr, "[PLAYBACK] frame %u: each menu row in " PLAYBACK_STEPS " is there\n", s_frame);
+        recomp_log("[PLAYBACK] frame %u: each menu row in " PLAYBACK_STEPS " is there\n", s_frame);
     }
     pb_unlock();
 }
@@ -1983,14 +1984,14 @@ void playback_flip(int (*shot)(const char *path))
             return;
         }
 #endif
-        fprintf(stderr, "[PLAYBACK] frame %u: menu %s (" PLAYBACK_STEPS ", line %d)\n", frame, st.text, st.line);
+        recomp_log("[PLAYBACK] frame %u: menu %s (" PLAYBACK_STEPS ", line %d)\n", frame, st.text, st.line);
         s_step_settle = PLAYBACK_STEP_SETTLE;
         break;
     case PB_STEP_MARK:
-        fprintf(stderr, "[PLAYBACK] frame %u: mark: %s (" PLAYBACK_STEPS ", line %d)\n", frame, st.text, st.line);
+        recomp_log("[PLAYBACK] frame %u: mark: %s (" PLAYBACK_STEPS ", line %d)\n", frame, st.text, st.line);
         break;
     default:
-        fprintf(stderr, "[PLAYBACK] frame %u: screenshot %s%s (" PLAYBACK_STEPS ", line %d)\n", frame, path,
+        recomp_log("[PLAYBACK] frame %u: screenshot %s%s (" PLAYBACK_STEPS ", line %d)\n", frame, path,
                 ok ? "" : " couldn't be written", st.line);
         break;
     }
@@ -2039,7 +2040,7 @@ void playback_menu_drew(const char *name, uint32_t self)
         s_menus[i].appearances++;
         s_menus[i].since = s_frame;
         if (s_menus[i].appearances <= PB_MENU_SAY)
-            fprintf(stderr, "[PLAYBACK] frame %u: %s: its appearance %d, at recorded frame %u, object %08X%s\n",
+            recomp_log("[PLAYBACK] frame %u: %s: its appearance %d, at recorded frame %u, object %08X%s\n",
                     s_frame, name, s_menus[i].appearances, s_out ? s_frame : recorded_frame(), self,
                     s_menus[i].appearances == PB_MENU_SAY ? " (no more said)" : "");
     }
@@ -2077,7 +2078,7 @@ void playback_freecam_took(double *yaw, double *pitch)
         put_number(*yaw);
         put_number(*pitch);
         fputc('\n', rec());
-        fprintf(stderr, "[PLAYBACK] frame %u: the free camera took over, heading %.6f degrees, pitch %.6f:"
+        recomp_log("[PLAYBACK] frame %u: the free camera took over, heading %.6f degrees, pitch %.6f:"
                 " recorded\n", s_frame, degrees(*yaw), degrees(*pitch));
     } else if (playing()) {
         f = recorded_frame();
@@ -2085,7 +2086,7 @@ void playback_freecam_took(double *yaw, double *pitch)
         e = s_follow_next < s_follows.n && PB_FOLLOW[s_follow_next].frame == f ? &PB_FOLLOW[s_follow_next++] : NULL;
         if (!e) {
             if (s_follows.n && s_follow_said++ < PLAYBACK_SAY)
-                fprintf(stderr, "[PLAYBACK] frame %u: the free camera took over at recorded frame %u, heading"
+                recomp_log("[PLAYBACK] frame %u: the free camera took over at recorded frame %u, heading"
                         " %.6f degrees, pitch %.6f, where the recording has it take over at no frame:"
                         " left as it is\n", s_frame, f, degrees(*yaw), degrees(*pitch));
         } else {
@@ -2093,7 +2094,7 @@ void playback_freecam_took(double *yaw, double *pitch)
             s_res.follows++;
             s_res.follows_same += same;
             if (s_follow_said++ < PLAYBACK_SAY)
-                fprintf(stderr, "[PLAYBACK] frame %u: the free camera took over at recorded frame %u, heading"
+                recomp_log("[PLAYBACK] frame %u: the free camera took over at recorded frame %u, heading"
                         " %.6f degrees, pitch %.6f%s%.6f, %.6f%s\n", s_frame, f, degrees(*yaw), degrees(*pitch),
                         same ? ", as recorded (" : "; recorded ", degrees(e->yaw), degrees(e->pitch),
                         same ? ")" : ": put back as recorded");
@@ -2315,10 +2316,10 @@ static void list_recordings(const char *folder)
 static void record_pick(void)
 {
     set_env(PLAYBACK_RECORD_VAR, "1");
-    fprintf(stderr, "[PLAYBACK] Record picked in Developer > Playback: restarting\n");
+    recomp_log("[PLAYBACK] Record picked in Developer > Playback: restarting\n");
     nv_window_restart();                /* does not return when it restarts */
     set_env(PLAYBACK_RECORD_VAR, "");
-    fprintf(stderr, "[PLAYBACK] Record: the game couldn't restart; nothing is recorded\n");
+    recomp_log("[PLAYBACK] Record: the game couldn't restart; nothing is recorded\n");
 }
 
 static int  play_none(void) { return -1; }     /* no recording is ticked */
@@ -2329,10 +2330,10 @@ static void play_pick(int i)
     recordings_folder(folder, sizeof folder);
     snprintf(path, sizeof path, "%s/%s", folder, s_list[i]);
     set_env("JSRF_PLAY_MENU", path);
-    fprintf(stderr, "[PLAYBACK] Play %s picked in Developer > Playback: restarting\n", s_list[i]);
+    recomp_log("[PLAYBACK] Play %s picked in Developer > Playback: restarting\n", s_list[i]);
     nv_window_restart();                /* does not return when it restarts */
     set_env("JSRF_PLAY_MENU", "");
-    fprintf(stderr, "[PLAYBACK] Play: the game couldn't restart; nothing is played\n");
+    recomp_log("[PLAYBACK] Play: the game couldn't restart; nothing is played\n");
 }
 
 static void rows(void)
@@ -2371,7 +2372,7 @@ static void rows(void)
         row[n++].hint = "Restarts the game and plays a recording. Any press ends it.";
     }
     xbox_MenuAdd(row, n);
-    fprintf(stderr, "[PLAYBACK] Developer > Playback: %d recordings in %s%s\n", s_nlist, folder,
+    recomp_log("[PLAYBACK] Developer > Playback: %d recordings in %s%s\n", s_nlist, folder,
             s_nlist == PB_LIST ? " shown (the newest)" : "");
 }
 #endif
@@ -2381,7 +2382,7 @@ int playback_missions_ticked(void) { return s_missions_tick; }
 void playback_missions_flip(void)
 {
     s_missions_tick = !s_missions_tick;
-    fprintf(stderr, "[PLAYBACK] Developer > Missions > Record %s\n", s_missions_tick ? "ticked" : "unticked");
+    recomp_log("[PLAYBACK] Developer > Missions > Record %s\n", s_missions_tick ? "ticked" : "unticked");
 }
 
 /* The start line of the recording in folder, if it has one before its first
@@ -2428,12 +2429,12 @@ void playback_first(void)
     else {
         snprintf(profile, sizeof profile, "%s/" PLAYBACK_PROFILE, m);
         if (!stat(profile, &ps) && S_ISDIR(ps.st_mode))
-            fprintf(stderr, "[PLAYBACK] %s left out: only --play plays on a copy of a run's profile; Play plays"
+            recomp_log("[PLAYBACK] %s left out: only --play plays on a copy of a run's profile; Play plays"
                     " on your own settings and saves\n", profile);
     }
     if (!start_of(folder, &st) || !st.set) return;
     if (sw_given(SW_JSRF_START_MISSION) || sw_text(SW_JSRF_START_LOAD))
-        fprintf(stderr, "[PLAYBACK] JSRF_START_MISSION or JSRF_START_LOAD replaced by the recording's start\n");
+        recomp_log("[PLAYBACK] JSRF_START_MISSION or JSRF_START_LOAD replaced by the recording's start\n");
     snprintf(v, sizeof v, "%04d", st.mission);
     switches_put(SW_JSRF_START_MISSION, st.load ? "" : v);
     snprintf(v, sizeof v, "%d", st.skater);
@@ -2441,7 +2442,7 @@ void playback_first(void)
     switches_put(SW_JSRF_START_LOAD, st.load ? "1" : "");
     switches_put(SW_JSRF_START_PHOTO, st.photo ? "1" : "");   /* PHOTO_START_VAR */
     say_start(&st, said, sizeof said);
-    fprintf(stderr, "[PLAYBACK] the recording to play started at %s: the game starts there, as Developer >"
+    recomp_log("[PLAYBACK] the recording to play started at %s: the game starts there, as Developer >"
             " Missions starts it\n", said);
 }
 
@@ -2466,14 +2467,14 @@ void playback_start(void)
     rows();
 #endif
     if (p || m) {
-        if (r) fprintf(stderr, "[PLAYBACK] " PLAYBACK_RECORD_VAR " left out: a recording is played, not made\n");
+        if (r) recomp_log("[PLAYBACK] " PLAYBACK_RECORD_VAR " left out: a recording is played, not made\n");
         playback_play(p ? p : m, p != NULL);
         return;
     }
     if (!r) return;
     recordings_folder(folder, sizeof folder);
     if (!folder[0] || !make_folder(folder)) {
-        fprintf(stderr, "[PLAYBACK] " PLAYBACK_RECORD_VAR ": no folder for recordings beside the settings file"
+        recomp_log("[PLAYBACK] " PLAYBACK_RECORD_VAR ": no folder for recordings beside the settings file"
                 " (%s); nothing is recorded\n", folder[0] ? folder : "none");
         return;
     }

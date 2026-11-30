@@ -29,6 +29,7 @@
 #include <time.h>
 #include "adx_err.h"
 #include "platform/switches.h"
+#include "platform/recomp_log.h"
 
 /* The Win32 shim's thread id, the one the runtime's own lines name threads
  * by. (On Windows it is the real one, from <windows.h>.) */
@@ -116,32 +117,31 @@ void adx_err_recovery_end(uint32_t h)
         return;
     }
     s_rec.open = 0;
-    fprintf(stderr, "[ADXREC] t=%.2f handle %08X code %d: %s on tid %lu%s, from %08X, CRI's lock %d deep; "
+    recomp_log("[ADXREC] t=%.2f handle %08X code %d: %s on tid %lu%s, from %08X, CRI's lock %d deep; "
                     "file %08X (%u sectors); %.2f ms\n",
             s_rec.t, s_rec.h, s_rec.code, s_rec.restart ? "restart" : "stop", s_rec.tid,
             s_rec.tid == s_update_tid ? " (the sound update's)" : "", s_rec.from, s_rec.depth,
             s_rec.dev, s_rec.sectors, clock_ms() - s_rec.t0);
     if (!s_rec.takes) {
-        fprintf(stderr, "[ADXREC]   no other thread took the guest lock meanwhile\n");
+        recomp_log("[ADXREC]   no other thread took the guest lock meanwhile\n");
     } else {
-        fprintf(stderr, "[ADXREC]   the guest lock changed hands %d time%s meanwhile:", s_rec.takes,
+        recomp_log("[ADXREC]   the guest lock changed hands %d time%s meanwhile:", s_rec.takes,
                 s_rec.takes == 1 ? "" : "s");
         for (i = 0; i < s_rec.takes && i < TAKES_KEPT; i++) {
             if (s_rec.take[i].tid == s_rec.tid)
-                fprintf(stderr, "%s back at +%.2f ms (priority %d)", i ? "," : "",
+                recomp_log("%s back at +%.2f ms (priority %d)", i ? "," : "",
                         s_rec.take[i].at, s_rec.take[i].prio);
             else
-                fprintf(stderr, "%s tid %lu at +%.2f ms (priority %d%s)", i ? "," : "",
+                recomp_log("%s tid %lu at +%.2f ms (priority %d%s)", i ? "," : "",
                         s_rec.take[i].tid, s_rec.take[i].at, s_rec.take[i].prio,
                         s_rec.take[i].tid == s_update_tid ? ", the sound update's" : "");
         }
-        if (s_rec.takes > TAKES_KEPT) fprintf(stderr, ", and %d more", s_rec.takes - TAKES_KEPT);
-        fprintf(stderr, "\n");
+        if (s_rec.takes > TAKES_KEPT) recomp_log(", and %d more", s_rec.takes - TAKES_KEPT);
+        recomp_log("\n");
     }
     if (s_rec.updates)
-        fprintf(stderr, "[ADXREC]   the sound manager's update started %d time%s meanwhile\n", s_rec.updates,
+        recomp_log("[ADXREC]   the sound manager's update started %d time%s meanwhile\n", s_rec.updates,
                 s_rec.updates == 1 ? "" : "s");
-    fflush(stderr);
 }
 
 void adx_err_sound_update(void)
@@ -149,7 +149,7 @@ void adx_err_sound_update(void)
     unsigned long tid = (unsigned long)GetCurrentThreadId();
     if (tid != s_update_tid) {
         s_update_tid = tid;
-        fprintf(stderr, "[ADXREC] the sound manager's update runs on tid %lu\n", tid);
+        recomp_log("[ADXREC] the sound manager's update runs on tid %lu\n", tid);
     }
     if (s_rec.open && tid != s_rec.tid) s_rec.updates++;
 }
@@ -158,12 +158,12 @@ void adx_err_raised(double now, int code)
 {
     unsigned long tid = (unsigned long)GetCurrentThreadId();
     if (s_rec.open)
-        fprintf(stderr, "[ADXREC] t=%.2f code %d raised on tid %lu%s, %.2f ms into tid %lu's %s of handle %08X "
+        recomp_log("[ADXREC] t=%.2f code %d raised on tid %lu%s, %.2f ms into tid %lu's %s of handle %08X "
                         "for code %d\n",
                 now, code, tid, tid == s_update_tid ? " (the sound update's)" : "", clock_ms() - s_rec.t0,
                 s_rec.tid, s_rec.restart ? "restart" : "stop", s_rec.h, s_rec.code);
     else
-        fprintf(stderr, "[ADXREC] t=%.2f code %d raised on tid %lu%s, with no recovery running\n",
+        recomp_log("[ADXREC] t=%.2f code %d raised on tid %lu%s, with no recovery running\n",
                 now, code, tid, tid == s_update_tid ? " (the sound update's)" : "");
 }
 
@@ -280,10 +280,9 @@ static void crs_taken(unsigned long tid, int prio)
     }
     crs_unlock();
     if (line) {
-        fprintf(stderr, "[ADXLOCK] t=%.2f the sound update's thread (tid %lu, priority %d) took the guest lock "
+        recomp_log("[ADXLOCK] t=%.2f the sound update's thread (tid %lu, priority %d) took the guest lock "
                         "%.3f ms into tid %lu's hold of CRI's lock, %s\n",
                 t, tid, prio, into, owner, k_phase[phase]);
-        fflush(stderr);
     }
 }
 
@@ -322,10 +321,9 @@ void adx_err_crs_lock(double now, int depth)
     }
     crs_unlock();
     if (line) {
-        fprintf(stderr, "[ADXLOCK] t=%.2f tid %lu (priority %d%s) entered CRI's lock %.3f ms into tid %lu's hold of "
+        recomp_log("[ADXLOCK] t=%.2f tid %lu (priority %d%s) entered CRI's lock %.3f ms into tid %lu's hold of "
                         "it, %s\n",
                 t, tid, prio, whose(tid), into, owner, k_phase[phase]);
-        fflush(stderr);
     }
 }
 
@@ -347,30 +345,29 @@ void adx_err_crs_unlock(int depth)
 static void crs_report(const CrsPeriod *p, double secs)
 {
     int i;
-    fprintf(stderr, "[ADXLOCK] the last %.1f s: CRI's lock was held %lu time%s, the longest %.2f ms; another thread "
+    recomp_log("[ADXLOCK] the last %.1f s: CRI's lock was held %lu time%s, the longest %.2f ms; another thread "
                     "took the guest lock during %lu of them, and entered CRI's lock itself during %lu\n",
             secs, p->holds, p->holds == 1 ? "" : "s", p->longest, p->taken, p->entered);
-    fprintf(stderr, "[ADXLOCK]   held by");
+    recomp_log("[ADXLOCK]   held by");
     for (i = 0; i < TIDS_KEPT && p->holder[i].tid; i++)
-        fprintf(stderr, "%s tid %lu (priority %d%s) %lu time%s, %lu with a take", i ? ";" : "",
+        recomp_log("%s tid %lu (priority %d%s) %lu time%s, %lu with a take", i ? ";" : "",
                 p->holder[i].tid, p->holder[i].prio, whose(p->holder[i].tid), p->holder[i].n,
                 p->holder[i].n == 1 ? "" : "s", p->holder[i].with);
-    if (p->holder_rest) fprintf(stderr, "; and %lu by other threads", p->holder_rest);
-    fprintf(stderr, "\n");
+    if (p->holder_rest) recomp_log("; and %lu by other threads", p->holder_rest);
+    recomp_log("\n");
     if (!p->takes) {
-        fprintf(stderr, "[ADXLOCK]   no other thread took the guest lock while it was held\n");
+        recomp_log("[ADXLOCK]   no other thread took the guest lock while it was held\n");
     } else {
-        fprintf(stderr, "[ADXLOCK]   taken by");
+        recomp_log("[ADXLOCK]   taken by");
         for (i = 0; i < TIDS_KEPT && p->taker[i].tid; i++)
-            fprintf(stderr, "%s tid %lu (priority %d%s) %lu time%s: %lu %s, %lu %s, %lu %s", i ? ";" : "",
+            recomp_log("%s tid %lu (priority %d%s) %lu time%s: %lu %s, %lu %s, %lu %s", i ? ";" : "",
                     p->taker[i].tid, p->taker[i].prio, whose(p->taker[i].tid), p->taker[i].n,
                     p->taker[i].n == 1 ? "" : "s", p->taker[i].at[AS_TAKEN], k_phase[AS_TAKEN],
                     p->taker[i].at[WHILE_HELD], k_phase[WHILE_HELD], p->taker[i].at[AS_LET_GO],
                     k_phase[AS_LET_GO]);
-        if (p->taker_rest) fprintf(stderr, "; and %lu by other threads", p->taker_rest);
-        fprintf(stderr, "\n");
+        if (p->taker_rest) recomp_log("; and %lu by other threads", p->taker_rest);
+        recomp_log("\n");
     }
-    fflush(stderr);
 }
 
 void adx_err_crs_unlock_end(double now, int depth)
