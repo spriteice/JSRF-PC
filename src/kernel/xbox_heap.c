@@ -684,6 +684,7 @@ static void heap_check(const char *where)
             recomp_log("[HEAPCHK] %s: block %d addr=%08X size=%u state=%d violates rule %d (next=%08X)\n",
                     where, i, a, g_heap_blocks[i].size, g_heap_blocks[i].state, bad,
                     i + 1 < g_heap_block_count ? g_heap_blocks[i + 1].addr : 0);
+            recomp_log_end();
             abort();
         }
     }

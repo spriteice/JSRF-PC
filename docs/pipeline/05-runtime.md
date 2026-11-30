@@ -256,7 +256,7 @@ JSRF-PC is built with CMake from `port/` ([building-on-linux.md](../building-on-
 
 ## Startup Sequence
 
-port/main.c's `host_main()`, in order:
+port/main.c's `host_main()`, in order, once the Developer menu's switches are in the environment and the log's own thread has started (The log, below):
 
 1. Load the XBE file from disk, keep it in memory for .rdata string fallback, and check it is the standalone US disc's `default.xbe`
 2. Call `xbox_MemoryLayoutInit()` to map sections to Xbox VAs
@@ -269,3 +269,60 @@ port/main.c's `host_main()`, in order:
 9. Start the USB host controllers, `xbox_OhciInit()`, which answer the game's own pad driver
 10. Call the generated entry point, `xbe_entry_point()`, on this thread, holding the guest lock
 11. The game runs from there, on that thread and the threads it starts. The renderer (src/nv2a_gl) opens the window and its OpenGL context, with SDL2, when the game first draws into a surface
+
+## The log
+
+Everything the engine writes to its log (what the launchers keep as
+`last-run.log`: the game's standard output and error, one file) goes through
+one call, `recomp_log()` (src/platform/recomp_log.h), as
+`fprintf(stderr, ...)` did: the same text, a piece of a line or a whole one
+each call. The kernel's own log, `xbox_log()` into `xbox_kernel.log`, goes
+the same way, into a file of its own (`recomp_log_file()`).
+
+A thread that logs doesn't write. Its piece is formatted on its own stack
+and copied into a ring of the thread's own, 256 KB, with a number from the
+one counter the threads share, and the call returns: no system call and no
+lock, so a line logged with the guest lock held, or from the renderer's
+thread, never makes the thread wait for the file. A thread of the log's own
+drains every ring each 5 ms, puts the pieces back in their numbers' order,
+which is the order they were logged in, and writes them in as few writes as
+it can: through the C library's `_write` on Windows, so each LF is written
+as CR LF there, as before. A piece still being put when the logger comes to
+its number is waited for 50 ms at most (the game suspends its threads); a
+piece that finds its thread's ring full is dropped, never waited for, and
+the log says how many on which thread. A thread's ring is made the first
+time it logs and given back when it ends, to the next thread that logs.
+What other code writes to stderr itself (SDL, the drivers) goes straight to
+the file, between the logger's writes.
+
+The log is written at once, as before:
+
+- before `recomp_log_start()`, which `host_main()` calls once the Developer
+  menu's switches are in place, and in a program that never calls it (the
+  command-line checks, the tests);
+- after `recomp_log_end()`, which writes out what the rings hold and is
+  called where the process ends: the crash handlers (the POSIX signal
+  handler and Windows' crash filter), SIGTERM's, the game's exit (an
+  `atexit` handler), File > Restart before it starts the game again, and
+  the engine's `_exit()`, `abort()` and `ExitProcess()` calls. From a crash
+  it uses only `write()`, the clock and a short sleep, and a thread that
+  logs while it runs waits for it, so each thread's lines keep their order.
+  A run killed outright (SIGKILL, or Windows' TerminateProcess) loses at
+  most the last 5 ms of lines;
+- with `RECOMP_LOG_DIRECT` (a Developer > Logging row): each line written
+  by the thread that logs it, the old way, timed, to compare the two on one
+  build.
+
+Developer > Log to file waits for the log (`recomp_log_sync()`) before it
+swaps the log for the null device, and before it swaps it back.
+
+Every ten seconds the logger's own `[LOG]` line says what the log cost: the
+lines and kilobytes, from how many threads, the longest a thread spent on a
+piece (formatting and copying it, in microseconds), the pieces dropped, and
+the logger's longest write, which is the wait no game thread has now. A
+"longest a thread spent" in milliseconds means a write is on a game thread
+again.
+
+`RECOMP_LOG_FIRST(n, ...)` logs at most n lines from its place in the code,
+and `RECOMP_LOG_EVERY(ms, ...)` at most one each ms milliseconds, the next
+after some were held back led by a line saying how many.

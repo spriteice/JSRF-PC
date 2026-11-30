@@ -103,6 +103,7 @@ static const DevSwitch k_logging[] = {
     { SW_RECOMP_INPUT_LATENCY, "1" },       /* each press's way to the screen (src/nv2a_gl/nv2a_latency.h) */
     { SW_RECOMP_KERNEL_IO, "1" },
     { SW_RECOMP_LOCK_WATCH, "1" },
+    { SW_RECOMP_LOG_DIRECT, "1" },          /* each line written at once by its thread, timed (src/platform/recomp_log.h) */
     { SW_RECOMP_MMTRACE, "1" },             /* each block the heap and the contiguous window hand out and take back (src/kernel/xbox_heap.c) */
     { SW_RECOMP_USB_TRACE, "1" },
     { SW_RECOMP_WAITLOG, "1" },
@@ -199,11 +200,14 @@ static void set_env(const char *name, const char *val)
 #endif
 }
 
-/* Standard output and error to the null device, or back to the log. */
+/* Standard output and error to the null device, or back to the log: each
+ * once the log's own thread has written every line before it
+ * (src/platform/recomp_log.h), so none goes to the wrong one. */
 static void log_output(int on)
 {
     int null;
     fflush(stdout);
+    recomp_log_sync();
     if (!on && s_err < 0) {
         if ((null = open(DEV_NULL, O_WRONLY)) < 0) return;
         s_out = dup(1);

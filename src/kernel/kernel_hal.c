@@ -12,6 +12,7 @@
  */
 
 #include "kernel.h"
+#include "platform/recomp_log.h"
 #include "platform/switches.h"
 #include <stdlib.h>
 #include <string.h>
@@ -226,12 +227,14 @@ VOID __stdcall xbox_HalReturnToFirmware(ULONG Routine)
 {
     xbox_log(XBOX_LOG_INFO, XBOX_LOG_HAL,
         "HalReturnToFirmware: routine=%u (exiting)", Routine);
+    recomp_log_end();
     ExitProcess(0);
 }
 
 VOID __stdcall xbox_HalInitiateShutdown(void)
 {
     xbox_log(XBOX_LOG_INFO, XBOX_LOG_HAL, "HalInitiateShutdown (exiting)");
+    recomp_log_end();
     ExitProcess(0);
 }
 

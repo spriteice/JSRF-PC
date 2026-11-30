@@ -1269,6 +1269,7 @@ static DWORD WINAPI xbox_watchdog_thread(LPVOID unused)
         recomp_log("    GS %08X %08X\n", a,
                 *(const uint32_t *)(mem + a));
     }
+    recomp_log_end();
     _exit(3);
     return 0;
 }

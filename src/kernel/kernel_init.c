@@ -2,15 +2,19 @@
  * kernel_init.c - The kernel layer's start and end, and its log
  *
  * This file provides:
- *   - xbox_kernel_init() - opens the log, before any game code runs
- *   - xbox_kernel_shutdown() - closes it
- *   - xbox_log() - the log itself (xbox_kernel.log, or stderr)
+ *   - xbox_kernel_init() - makes the log, before any game code runs
+ *   - xbox_kernel_shutdown() - says the layer is going
+ *   - xbox_log() - the log itself (xbox_kernel.log, or stderr), written
+ *     as the engine's other log is, by the log's own thread
+ *     (src/platform/recomp_log.h): a line is a piece of its own, so no
+ *     lock keeps threads' lines apart, and no thread waits for the file
  *
  * The game's kernel imports are kernel_bridge.c's: xbox_kernel_bridge_init()
  * routes each slot of the game's thunk table to its bridge_* function.
  */
 
 #include "kernel.h"
+#include "platform/recomp_log.h"
 #include "platform/switches.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,10 +25,8 @@
  * Logging Implementation
  * ============================================================================ */
 
-static FILE* g_log_file = NULL;
+static int   g_log_file = -1;        /* recomp_log_file's number, or -1: stderr */
 static int   g_log_level = XBOX_LOG_INFO;
-static CRITICAL_SECTION g_log_cs;
-static BOOL  g_log_cs_init = FALSE;
 
 static const char* xbox_log_level_str(int level)
 {
@@ -40,9 +42,10 @@ static const char* xbox_log_level_str(int level)
 
 void xbox_log(int level, const char* subsystem, const char* fmt, ...)
 {
-    va_list args;
-    char timestamp[32];
+    va_list args, again;
+    char timestamp[32], stack[1024], *text = stack;
     SYSTEMTIME st;
+    int n;
 
     if (level > g_log_level)
         return;
@@ -51,21 +54,26 @@ void xbox_log(int level, const char* subsystem, const char* fmt, ...)
     snprintf(timestamp, sizeof(timestamp), "%02d:%02d:%02d.%03d",
         st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
 
-    if (g_log_cs_init)
-        EnterCriticalSection(&g_log_cs);
-
-    FILE* out = g_log_file ? g_log_file : stderr;
-    fprintf(out, "[%s] %s [%-6s] ", timestamp, xbox_log_level_str(level), subsystem);
-
+    /* The message, then the whole line as one piece. */
     va_start(args, fmt);
-    vfprintf(out, fmt, args);
+    va_copy(again, args);
+    n = vsnprintf(stack, sizeof stack, fmt, args);
+    if (n >= (int)sizeof stack) {
+        char *heap = (char *)malloc((size_t)n + 1);
+        if (heap) {
+            vsnprintf(heap, (size_t)n + 1, fmt, again);
+            text = heap;
+        }
+    }
+    va_end(again);
     va_end(args);
 
-    fprintf(out, "\n");
-    fflush(out);
-
-    if (g_log_cs_init)
-        LeaveCriticalSection(&g_log_cs);
+    if (g_log_file >= 0)
+        recomp_log_to(g_log_file, "[%s] %s [%-6s] %s\n", timestamp, xbox_log_level_str(level), subsystem, text);
+    else
+        recomp_log("[%s] %s [%-6s] %s\n", timestamp, xbox_log_level_str(level), subsystem, text);
+    if (text != stack)
+        free(text);
 }
 
 /* ============================================================================
@@ -77,12 +85,8 @@ void xbox_log(int level, const char* subsystem, const char* fmt, ...)
 
 void xbox_kernel_init(void)
 {
-    /* Initialize logging */
-    InitializeCriticalSection(&g_log_cs);
-    g_log_cs_init = TRUE;
-
-    /* Try to open log file, fall back to stderr */
-    g_log_file = fopen("xbox_kernel.log", "w");
+    /* Make the log file, or fall back to stderr */
+    g_log_file = recomp_log_file("xbox_kernel.log");
 
     /* Set log level from environment variable if present */
     const char* log_env = sw_text(SW_XBOX_LOG_LEVEL);
@@ -109,17 +113,8 @@ void xbox_kernel_init(void)
 
 void xbox_kernel_shutdown(void)
 {
+    /* The file stays the log's: the log's own thread may still have lines
+     * for it, and writes them out at the process's end. */
     xbox_log(XBOX_LOG_INFO, XBOX_LOG_THUNK,
         "=== Xbox Kernel Replacement Layer shutting down ===");
-
-    /* Close log file */
-    if (g_log_file) {
-        fclose(g_log_file);
-        g_log_file = NULL;
-    }
-
-    if (g_log_cs_init) {
-        DeleteCriticalSection(&g_log_cs);
-        g_log_cs_init = FALSE;
-    }
 }

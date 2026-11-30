@@ -613,6 +613,11 @@ running while it is open, but your input goes to the menu.
     it can be seen. For a key, also how long before the read the window took
     it in. Every 10 s, each of those steps' median and worst. What the
     compositor and the screen add after that isn't in it.
+    RECOMP_LOG_DIRECT writes each line of the log at once, from the thread
+    that logs it, as the engine did before the log had a thread of its own,
+    and times it: the log's [LOG] line, every 10 s, says the longest a line
+    took. It is for comparing the two ways on one build, and can slow the
+    game where the log is busy.
     RECOMP_MMTRACE logs each block of memory the game asks for and gives
     back, a line each: the call it used, the size, the address, and where in
     the game's code it asked. Without it, the log says once a minute how

@@ -328,7 +328,7 @@ void recomp_unimpl(const char *text, uint32_t va)
                 " (a no-op; set RECOMP_UNIMPL_TRAP=1 to stop here)\n",
                 text, va);
     }
-    if (stop) abort();
+    if (stop) { recomp_log_end(); abort(); }
 }
 
 
@@ -717,6 +717,7 @@ static void jsrf_check_tree(uint32_t node, int depth, uint32_t holder, const cha
             { const uint32_t *sp = (const uint32_t *)(m + g_esp);
               for (int i = 0; i < 200; i++)
                   if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]); }
+            recomp_log_end();
             abort();
         }
         if (depth < 64 && *(uint32_t *)(m + node + 0x28))
@@ -785,6 +786,7 @@ void sub_000128C0(void)
         const uint32_t *sp = (const uint32_t *)(m + g_esp);
         for (int i = 0; i < 200; i++)
             if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]);
+        recomp_log_end();
         abort();
     }
 }
@@ -999,6 +1001,7 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
                     { const uint32_t *sp = (const uint32_t *)(m + g_esp);
                       for (int k = 0; k < 120; k++)
                           if (sp[k] > 0x11000 && sp[k] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", k*4, sp[k]); }
+                    recomp_log_end();
                     abort();
                 }
             }

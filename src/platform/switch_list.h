@@ -288,6 +288,7 @@ SWITCH(RECOMP_KERNEL_WATCH,        TEXT, NULL,  "the dword at this address, chec
 SWITCH(RECOMP_KERNEL_WATCH_ALL,    FLAG, NULL,  "the kernel watch, on every call, not only on a change")
 SWITCH(RECOMP_LOCK_IDLE,           NUM,  "1",   "=0: the game's idle-priority threads run without the guest lock")
 SWITCH(RECOMP_LOCK_WATCH,          FLAG, NULL,  "the guest lock's holders and waits")
+SWITCH(RECOMP_LOG_DIRECT,          FLAG, NULL,  "each line written at once by the thread that logs it, the old way, timed")
 SWITCH(RECOMP_MENU_STICK_BOTH,     FLAG, NULL,  "the sticks still reach the game while the in-game menu is open")
 SWITCH(RECOMP_MINIMIZED,           TEXT, NULL,  "the window starts minimized (the launchers' --minimized)")
 SWITCH(RECOMP_MMIO_TRACE,          FLAG, NULL,  "every hardware register read and write")

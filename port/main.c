@@ -188,6 +188,9 @@ void recomp_restart_self(void)
     { extern void playback_restart(void); playback_restart(); }
     { extern void developer_restart(void); developer_restart(); }
     fflush(stdout);
+    /* What the rings hold, written before the next run starts on the same
+     * log; if it can't start, this run's lines go on, each at once. */
+    recomp_log_end();
 #if defined(_WIN32)
     /* _execv would split a path with spaces in it ("JSRF - Jet Set Radio
      * Future (USA)") into several arguments: start the same command line
@@ -337,6 +340,7 @@ static void jsrf_apu_mmio_write(uint32_t addr, uint32_t val, unsigned size)
 static void term_handler(int sig)
 {
     (void)sig;
+    recomp_log_end();
     RECOMP_ICALL_FEEDBACK_DUMP();
     _exit(0);
 }
@@ -542,6 +546,9 @@ static void segv_handler(int sig, siginfo_t *si, void *ctx)
             return;
         }
     }
+    /* A crash: what the rings hold is written first, then each line of the
+     * report at once (src/platform/recomp_log.h). */
+    recomp_log_end();
     /* si_code says what kind of bad access this was: the signal alone does
      * not distinguish "wrote to a read-only page" from "misaligned" from
      * "past the end of a mapping", and those want three different fixes. */
@@ -674,6 +681,8 @@ static LONG WINAPI win_crash_filter(EXCEPTION_POINTERS *ep)
         what = er->ExceptionInformation[0] == 0 ? " (read)"
              : er->ExceptionInformation[0] == 1 ? " (write)" : " (execute)";
     }
+    /* What the rings hold first, then each line of the report at once. */
+    recomp_log_end();
     exe_range(&lo, &hi);
     recomp_log("[CRASH] exception 0x%08lX%s, fault addr=0x%llX\n",
             (unsigned long)er->ExceptionCode, what, (unsigned long long)fault_addr);
@@ -750,6 +759,11 @@ static int host_main(void)
     /* The Developer menu's switches in place, before anything reads them,
      * and the log off if it was left off (port/developer.c). */
     { extern void developer_start(void); developer_start(); }
+    /* The log's own thread from here on: each line into its thread's ring,
+     * written by the logger, so no thread waits for the file
+     * (src/platform/recomp_log.h). After the switches, as
+     * RECOMP_LOG_DIRECT, which writes each line the old way, is one. */
+    recomp_log_start(sw_given(SW_RECOMP_LOG_DIRECT));
     /* The run's switches are what they are from here: nothing changes one
      * (switches_put) once the game's threads can read them. */
     switches_seal();
@@ -815,7 +829,7 @@ static int host_main(void)
     /* Whether the audio effects run, before the APU starts, and their row on
      * the Audio page (port/audio.c). */
     { extern void audio_start(void); audio_start(); }
-    printf("Loading XBE...\n");
+    recomp_log("Loading XBE...\n");
 
     /* Install VEH handler (first handler in chain) */
     /* Load symbols up front rather than from inside the handler: at fault
@@ -863,7 +877,7 @@ static int host_main(void)
                     "Place the game files in the 'game' subdirectory.");
         return 1;
     }
-    printf("XBE loaded: %zu bytes\n", xbe_size);
+    recomp_log("XBE loaded: %zu bytes\n", xbe_size);
 
     /* Only the standalone US disc's program fits the translated code
      * (xbe_check.c). Another build's would run until the first pointer into
@@ -880,17 +894,17 @@ static int host_main(void)
             } else {
                 recomp_log("[XBE] %s\n[XBE] %s\n", why, JSRF_XBE_OTHER_ADVICE);
                 recomp_log("  (%s)\n", jsrf_xbe_detail());
-                printf("Not the standalone US disc's default.xbe -- stopping (exit 3).\n");
+                recomp_log("Not the standalone US disc's default.xbe -- stopping (exit 3).\n");
                 free(xbe_data);
                 return 3;
             }
         } else {
-            printf("[XBE] the standalone US disc's program (section layout as built from)\n");
+            recomp_log("[XBE] the standalone US disc's program (section layout as built from)\n");
         }
     }
 
     /* Step 2: Initialize Xbox memory layout */
-    printf("Initializing Xbox memory layout...\n");
+    recomp_log("Initializing Xbox memory layout...\n");
     if (sw_given(SW_JSRF_RAM_MB)) {
         extern void xbox_SetTotalRam(size_t);
         extern void xbox_SetMapSize(size_t);
@@ -906,7 +920,7 @@ static int host_main(void)
     }
 
     g_xbox_mem_offset = xbox_GetMemoryOffset();
-    printf("Xbox memory mapped. Offset: 0x%llX\n", (unsigned long long)g_xbox_mem_offset);
+    recomp_log("Xbox memory mapped. Offset: 0x%llX\n", (unsigned long long)g_xbox_mem_offset);
 #if defined(_WIN32)
     /* The heap guard's faults, first, before anything sees them. */
     if (xbox_HeapGuardOn())
@@ -914,7 +928,7 @@ static int host_main(void)
 #endif
 
     /* Step 3: Initialize Xbox kernel */
-    printf("Initializing Xbox kernel replacement...\n");
+    recomp_log("Initializing Xbox kernel replacement...\n");
     xbox_kernel_init();
 
     /* Step 4: Set game directory for file I/O path translation */
@@ -937,15 +951,15 @@ static int host_main(void)
     }
 
     /* Step 5: Initialize kernel bridge (thunk table in Xbox memory) */
-    printf("Initializing kernel bridge...\n");
+    recomp_log("Initializing kernel bridge...\n");
     xbox_kernel_bridge_init();
 
     /* Step 6: Initialize stack */
     g_esp = XBOX_STACK_TOP;
 
-    printf("\n=== Initialization complete ===\n");
-    printf("Entry point: 0x%08X\n", JSRF_ENTRY_POINT);
-    printf("ESP: 0x%08X\n", g_esp);
+    recomp_log("\n=== Initialization complete ===\n");
+    recomp_log("Entry point: 0x%08X\n", JSRF_ENTRY_POINT);
+    recomp_log("ESP: 0x%08X\n", g_esp);
 
     /* Build the flat dispatch table before the guest runs.
      *
@@ -1030,7 +1044,7 @@ static int host_main(void)
     xbox_OhciInit();
 
     /* Step 7: Call the recompiled entry point */
-    printf("\nStarting game...\n");
+    recomp_log("\nStarting game...\n");
     fflush(stdout);
 
     /* The game runs on this thread from here: on the P cores, with
@@ -1040,7 +1054,7 @@ static int host_main(void)
     { extern void xbox_guest_lock_acquire(void); xbox_guest_lock_acquire(); }
     xbe_entry_point();
 
-    printf("\nGame returned. Cleaning up...\n");
+    recomp_log("\nGame returned. Cleaning up...\n");
 
     /* Cleanup */
     xbox_kernel_shutdown();
