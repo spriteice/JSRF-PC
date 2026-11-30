@@ -6,7 +6,7 @@
 
 /* main()'s arguments, which a restart starts the engine with again
  * (port/main.c keeps them). */
-extern char **g_argv;
+extern char **restart_argv;
 
 /* Starts the engine again, on this run's standard handles and nothing else
  * it has open, and ends this run. Returns only if the new run couldn't

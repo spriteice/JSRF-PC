@@ -21,7 +21,7 @@
  * cache, all of which are sized once at startup -- so the menu stores the
  * choice and comes back through here rather than tearing the renderer down
  * underneath a frame in flight. */
-char **g_argv;
+char **restart_argv;
 
 /* A restart hands the new run this run's standard handles -- the launchers'
  * log, or a console -- and nothing else it has open, which the new run would
@@ -83,7 +83,7 @@ static void restart_close_on_exec(void)
 void recomp_restart_self(void);
 void recomp_restart_self(void)
 {
-    if (!g_argv || !g_argv[0]) return;
+    if (!restart_argv || !restart_argv[0]) return;
     /* A recording or a play ends here, as the new run doesn't run this one's
      * exit (port/playback.c). */
     { extern void playback_restart(void); playback_restart(); }
@@ -125,7 +125,7 @@ void recomp_restart_self(void)
     }
 #else
     restart_close_on_exec();
-    execv(g_argv[0], g_argv);          /* only returns on failure */
+    execv(restart_argv[0], restart_argv);  /* only returns on failure */
     recomp_log("  [WIN] could not relaunch: %s\n", strerror(errno));
 #endif
 }

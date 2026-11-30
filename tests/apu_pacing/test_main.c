@@ -107,8 +107,8 @@ int main(int argc, char **argv)
     pthread_mutex_init(&d->lock, NULL);
     pthread_cond_init(&d->cond, NULL);
     if (!wall) {
-        g_active = 1;
-        if (pthread_create(&g_fake_thread, NULL, sa_fake_sink, NULL) != 0) return 2;
+        sa_active = 1;
+        if (pthread_create(&sa_fake_thread, NULL, sa_fake_sink, NULL) != 0) return 2;
     }
     if (hold && pthread_create(&holding, NULL, holder, d) != 0) return 2;
 
@@ -122,7 +122,7 @@ int main(int argc, char **argv)
         ran[n] = ran_us();
         overdue[n] = g_pull_overdue_ms;
         g_pull_overdue_ms = 0;
-        under[n] = atomic_load(&g_underruns);
+        under[n] = atomic_load(&sa_underruns);
         if (first < 0 && at[n] - t0 >= WARM_US) first = n;
         n++;
         if ((d->ep_frame_div + 1) % 8 == 0)

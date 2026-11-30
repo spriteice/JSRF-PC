@@ -32,23 +32,23 @@ static void sa_callback(void *user, Uint8 *stream, int len)
 {
     (void)user;
     sa_pull((int16_t (*)[SA_CHANNELS])stream,
-            (uint32_t)len / (uint32_t)sizeof g_ring[0]);
+            (uint32_t)len / (uint32_t)sizeof sa_ring[0]);
 }
 
 int xa2_init(void)
 {
     SDL_AudioSpec want, have;
 
-    if (g_active) return 1;
-    atomic_store(&g_wr, 0);
-    atomic_store(&g_rd, 0);
+    if (sa_active) return 1;
+    atomic_store(&sa_wr, 0);
+    atomic_store(&sa_rd, 0);
 
     if (sw_given(SW_RECOMP_APU_FAKE_SINK)) {
-        if (pthread_create(&g_fake_thread, NULL, sa_fake_sink, NULL) != 0) {
+        if (pthread_create(&sa_fake_thread, NULL, sa_fake_sink, NULL) != 0) {
             recomp_log("[APU] fake sink: no thread\n");
             return 0;
         }
-        g_active = 1;
+        sa_active = 1;
         recomp_log("[APU] RECOMP_APU_FAKE_SINK: a thread pulls %d frames every %.2f ms, "
                 "no device\n", SA_BUF_FRAMES, SA_BUF_FRAMES * 1000.0 / SA_RATE);
         return 1;
@@ -72,7 +72,7 @@ int xa2_init(void)
         return 0;
     }
     SDL_PauseAudioDevice(g_dev, 0);
-    g_active = 1;
+    sa_active = 1;
     recomp_log("[APU] SDL audio output (%s): %d Hz stereo, %d-frame pulls\n",
             SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?",
             SA_RATE, (int)have.samples);
@@ -96,14 +96,14 @@ int xa2_init(void)
 
 void xa2_shutdown(void)
 {
-    if (!g_active) return;
+    if (!sa_active) return;
     if (g_dev) {
         SDL_CloseAudioDevice(g_dev);
         g_dev = 0;
     }
-    g_active = 0;
+    sa_active = 0;
     recomp_log("[APU] SDL audio output stopped (%u underruns)\n",
-            (unsigned)atomic_load(&g_underruns));
+            (unsigned)atomic_load(&sa_underruns));
 }
 
-int xa2_is_active(void) { return g_active; }
+int xa2_is_active(void) { return sa_active; }

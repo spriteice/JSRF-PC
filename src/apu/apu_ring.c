@@ -18,11 +18,11 @@
 #include <pthread.h>
 #include "platform/recomp_log.h"
 
-int               g_active;
+int              sa_active;
 
-int16_t          g_ring[SA_RING_FRAMES][SA_CHANNELS];
-_Atomic uint32_t g_wr, g_rd;
-_Atomic uint32_t g_underruns;
+int16_t          sa_ring[SA_RING_FRAMES][SA_CHANNELS];
+_Atomic uint32_t sa_wr, sa_rd;
+_Atomic uint32_t sa_underruns;
 static _Atomic uint32_t g_drops;
 static _Atomic uint64_t g_last_pull_ms;
 static _Atomic int      g_muted;        /* Audio > Mute (xa2_set_mute) */
@@ -48,8 +48,8 @@ static uint64_t sa_now_us(void)
 /* One device pull: n frames out of the ring, silence for any it lacks. */
 void sa_pull(int16_t (*out)[SA_CHANNELS], uint32_t want)
 {
-    uint32_t rd = atomic_load_explicit(&g_rd, memory_order_relaxed);
-    uint32_t wr = atomic_load_explicit(&g_wr, memory_order_acquire);
+    uint32_t rd = atomic_load_explicit(&sa_rd, memory_order_relaxed);
+    uint32_t wr = atomic_load_explicit(&sa_wr, memory_order_acquire);
     uint32_t have = wr - rd;
     uint32_t i, n = have < want ? have : want;
 
@@ -60,23 +60,23 @@ void sa_pull(int16_t (*out)[SA_CHANNELS], uint32_t want)
             atomic_store_explicit(&g_pull_gap_us, now - last, memory_order_relaxed);
         atomic_fetch_add_explicit(&g_pulls, 1, memory_order_relaxed); }
     for (i = 0; i < n; i++)
-        memcpy(out[i], g_ring[(rd + i) & (SA_RING_FRAMES - 1)], sizeof g_ring[0]);
+        memcpy(out[i], sa_ring[(rd + i) & (SA_RING_FRAMES - 1)], sizeof sa_ring[0]);
     if (n < want) {
-        memset(out[n], 0, (want - n) * sizeof g_ring[0]);
-        atomic_fetch_add_explicit(&g_underruns, 1, memory_order_relaxed);
+        memset(out[n], 0, (want - n) * sizeof sa_ring[0]);
+        atomic_fetch_add_explicit(&sa_underruns, 1, memory_order_relaxed);
     }
     /* Muted: taken from the ring as ever, so the APU's pacing on the pulls
      * is the same, and silence played in its place. */
     if (atomic_load_explicit(&g_muted, memory_order_relaxed))
-        memset(out, 0, want * sizeof g_ring[0]);
-    atomic_store_explicit(&g_rd, rd + n, memory_order_release);
+        memset(out, 0, want * sizeof sa_ring[0]);
+    atomic_store_explicit(&sa_rd, rd + n, memory_order_release);
 }
 
 /* RECOMP_APU_FAKE_SINK=1 (test only): no audio device -- a thread pulls
  * SA_BUF_FRAMES from the ring every SA_BUF_FRAMES/48000 s and throws them
  * away, the way the device would. RECOMP_APU_SINK_RAW=<path> keeps what it
  * pulled (raw s16 stereo 48 kHz). */
-pthread_t g_fake_thread;
+pthread_t sa_fake_thread;
 void *sa_fake_sink(void *arg)
 {
     static int16_t scratch[SA_BUF_FRAMES][SA_CHANNELS];
@@ -105,15 +105,15 @@ int xa2_muted(void) { return atomic_load_explicit(&g_muted, memory_order_relaxed
 
 int xa2_ring_level(void)
 {
-    if (!g_active) return -1;
-    return (int)(atomic_load_explicit(&g_wr, memory_order_acquire)
-               - atomic_load_explicit(&g_rd, memory_order_acquire));
+    if (!sa_active) return -1;
+    return (int)(atomic_load_explicit(&sa_wr, memory_order_acquire)
+               - atomic_load_explicit(&sa_rd, memory_order_acquire));
 }
 
 int xa2_ms_since_pull(void)
 {
     uint64_t t;
-    if (!g_active) return -1;
+    if (!sa_active) return -1;
     t = atomic_load_explicit(&g_last_pull_ms, memory_order_relaxed);
     if (!t) return 1 << 30;
     return (int)(sa_now_ms() - t);
@@ -124,15 +124,15 @@ int xa2_submit_samples(const int16_t *samples, int num_samples)
     uint32_t wr, rd, space;
     int i;
 
-    if (!g_active || num_samples <= 0) return 0;
-    wr = atomic_load_explicit(&g_wr, memory_order_relaxed);
-    rd = atomic_load_explicit(&g_rd, memory_order_acquire);
+    if (!sa_active || num_samples <= 0) return 0;
+    wr = atomic_load_explicit(&sa_wr, memory_order_relaxed);
+    rd = atomic_load_explicit(&sa_rd, memory_order_acquire);
     space = SA_RING_FRAMES - (wr - rd);
     /* Full: the guest is ahead of real time. Drop the oldest audio, not the
      * newest, so the delay cannot grow without bound. */
     if ((uint32_t)num_samples > space) {
         uint32_t drop = (uint32_t)num_samples - space;
-        atomic_store_explicit(&g_rd, rd + drop, memory_order_release);
+        atomic_store_explicit(&sa_rd, rd + drop, memory_order_release);
         atomic_fetch_add_explicit(&g_drops, drop, memory_order_relaxed);
     }
     /* RECOMP_APU_STATS=1: how the ring is doing, once a second. */
@@ -141,7 +141,7 @@ int xa2_submit_samples(const int16_t *samples, int num_samples)
           uint64_t now = sa_now_ms();
           if (!last_ms) last_ms = now;
           if (now - last_ms >= 1000) {
-              uint32_t u = atomic_load(&g_underruns), dr = atomic_load(&g_drops);
+              uint32_t u = atomic_load(&sa_underruns), dr = atomic_load(&g_drops);
               recomp_log("  [APU] ring %u/%u frames (%.0f ms), "
                       "%u underruns/s, %u frames dropped/s\n",
                       wr - rd, (unsigned)SA_RING_FRAMES,
@@ -158,8 +158,8 @@ int xa2_submit_samples(const int16_t *samples, int num_samples)
           }
       } }
     for (i = 0; i < num_samples; i++)
-        memcpy(g_ring[(wr + (uint32_t)i) & (SA_RING_FRAMES - 1)],
-               &samples[i * SA_CHANNELS], sizeof g_ring[0]);
-    atomic_store_explicit(&g_wr, wr + (uint32_t)num_samples, memory_order_release);
+        memcpy(sa_ring[(wr + (uint32_t)i) & (SA_RING_FRAMES - 1)],
+               &samples[i * SA_CHANNELS], sizeof sa_ring[0]);
+    atomic_store_explicit(&sa_wr, wr + (uint32_t)num_samples, memory_order_release);
     return 1;
 }
