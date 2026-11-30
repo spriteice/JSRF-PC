@@ -88,8 +88,8 @@ files move between them, and what the PC has installed.
   (Playback runs). Anything else, or another version, is asked for first.
 - **One folder for everything:** my Claude folder,
   `E:\Games\Ports\jsrf\Claude`, is the only folder a thread names on the
-  PC, exactly as `list_devices` lists it: for folder access, for the
-  Filesystem tool and for its Remote Control session. It is approved for
+  PC, exactly as `list_devices` lists it: for folder access and for its
+  Remote Control session. It is approved for
   the project, so nothing is asked of me, and it reaches every folder
   under it: `Building\`, `building-on-pc\` and `Testing\` among them. A
   thread never names `Building\`, or any other folder under it, by itself.
@@ -199,7 +199,10 @@ itself. The Claude app pauses a thread's folder tools while its session
 runs, and sometimes they don't come back after it: the thread then asks
 the coordinator straight away for a worker thread with folder access,
 which does the file steps the thread has written out (the claims, the
-history entries, copying files), as the project instructions say.
+history entries, copying files), as the project instructions say. That is
+for tools that are paused, stuck or gone, never for a refusal: a step the
+folder link refuses is handled as a refused step on the PC is (On my PC, A
+step the permission check refuses), and goes on a card.
 
 A batch on the Ally X or the OptiPlex holds that device's own claim
 beside the PC's (Playback runs), from its send to its fetch. Its send and
@@ -1131,6 +1134,8 @@ every device's testing, and you read my answers from my Claude folder.
   there isn't one, and what catches the bug again instead.
 - **Overrides:** for each game function override or hook added or changed,
   why it isn't fixed at the source.
+- **Short-term steps:** each one the change takes, why now, and the row
+  that replaces it (project rules, Long term first), or none.
 - **Docs** updated in the change.
 - **New functions,** each with why no existing one does the job.
 - **Platform impact:** Linux and Windows, saying which were built or

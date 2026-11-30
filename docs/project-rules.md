@@ -38,8 +38,9 @@ from before 22 November 2026 say UTC, and stay as they were written.
 In order, with where each step is said in full:
 
 1. **Diagnose,** and write down the root cause and its model (Workflow 1).
-2. **Propose** the fix at the root, and wait for my go-ahead, or post it in
-   a pre-approved thread (Workflow 2).
+2. **Propose** the fix at the root, the long-term way (Long term first),
+   and wait for my go-ahead, or post it in a pre-approved thread
+   (Workflow 2).
 3. **Implement** it in the layer that owns it, with its regression test and
    the docs it changes (Where code goes, How it's written).
 4. **Test build and my testing,** for a change to what the game runs
@@ -87,7 +88,8 @@ pack"), then wait for my approval. A pre-approved thread doesn't wait
    as I agreed it (Workflow, 2) or, in a pre-approved thread, as posted,
    and its regression test (How it's written). For a feature: where it
    lives in the code, why that's the right place, and its tests (How it's
-   written).
+   written). For either, each short-term step it takes and the row that
+   replaces it, or none (Long term first).
 5. For any added or edited document (README, docs/, changelog, release
    notes): the whole document rendered as Markdown, not only its diff.
 6. CI passes for the commit, as the first row that fits it in the tables
@@ -121,6 +123,35 @@ pack"), then wait for my approval. A pre-approved thread doesn't wait
    that pushed runs the failed jobs again (GitHub's Re-run failed jobs, not
    the whole run) until the server is back, however long that takes, and
    nothing else is pushed until they pass.
+
+## Long term first
+
+Every choice, in the code, the tests, CI, the tools and scripts, and the
+shared folder's records, takes the option that is right for the project in
+the long run, not the one that is quickest today: the root and the model
+behind it, the layer that owns it, the general case, one mechanism where
+there would be two, and a declaration or a tool where there would be a
+hand-kept list. Where code goes and How it's written say what that means
+for code. This section says what happens when the long-term option is
+bigger than the work in hand.
+
+- **The row's own item, done the long-term way:** take it in the row, even
+  when the row grows: more commits, each one change (How it's written, 2),
+  another test build, or a later push. Say in a reply how much it grows,
+  and tell the threads whose order it changes (Workflow, Several items at
+  once).
+- **Larger than the row** (another subsystem, a redesign, data still to be
+  gathered, or work another row owns): don't take the cut silently. Do what
+  the row needs, and propose the long-term option as a new backlog row, on
+  a card, with its size, its order, and the short-term step it replaces. If
+  I decline the row, the short-term step stays, named in the row's file.
+- **A short-term step is never silent:** what it is, why it's taken now,
+  and what replaces it go in the row's file, the change report and the
+  review pack (Before every commit, 4). A player-facing bug that needs
+  something sooner is the same case (Workflow, 2).
+- **The item's edge still holds:** work beyond the row's item is proposed,
+  not done, as a new row, and in a pre-approved thread it waits for me
+  (docs/pre-approved-threads.md, What still needs me).
 
 ## Where code goes
 
@@ -326,7 +357,12 @@ build is made again and the steps they could affect are tested again. Each
 thread changes only its own rows in the backlog and known-bugs.md: its line
 in a table, and its row's own file where it has one. It changes each in
 place, by an exact match on its own text, and never by writing back a copy
-of the file it read earlier.
+of the file it read earlier. A new line in a shared table (a backlog row, a
+known bug, a release) is added by the project's coordinator, one at a time,
+from a draft the thread writes in its work's folder: the number, the line,
+the row's file, the roadmap item and its history entry together. A thread
+reads a shared table again about ten seconds after each change it makes to
+it, and makes the change again if it was lost.
 
 **Switching to `main`, and scratch clones.** A thread's sandbox starts on a
 branch its session makes. To commit, the thread may switch it to `main` and
@@ -446,6 +482,11 @@ rule docs that What still needs me lists (docs/pre-approved-threads.md).
   (docs/release-checklist.md, step 5), each with my approval as always.
 - **At once,** when work can't go on without one, or when I ask for a
   review of the rules themselves: say so, and I decide.
+- **The shared folder's standing pages** (release-prep/README.md,
+  release-prep/handoff-template.md, the rules at the top of
+  release-prep/PUSH-QUEUE.md, and building-on-pc/README.md) change only on
+  my card, as `Building\CLAUDE.md` does, and are made at once, not
+  gathered: they aren't in the repository.
 - **One commit a pass:** what one review of the rules changes goes in as
   one commit, not one for each finding, so the history isn't flooded
   with small docs commits.

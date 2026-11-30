@@ -56,6 +56,11 @@ The thread's first reply:
   already passed that it could affect (docs/build-and-test-reference.md,
   Test checklist, Order). A fix to a commit already pushed is a commit
   of its own, through the same tests.
+- **Long term first** (docs/project-rules.md): its own item done the
+  long-term way is part of its task, and the thread takes it without
+  asking, saying in a reply how much the task grows. A new row for a larger
+  long-term option is proposed on a card and waits for me, as work beyond
+  its task does (What still needs me).
 - **Other bugs it finds** go in known-bugs.md and are told to me. They
   aren't fixed in that thread unless I add them to its task. One that
   stops the task's own tests passing stops the thread (What still needs
@@ -117,7 +122,9 @@ the thread also:
   and nor are the backlog's phases by themselves: a phase orders the work,
   and only what the notes say waits for what (as b3's "rows 25 to 27 come
   before the baseline build, which waits for them") orders the commits.
-  Items the backlog doesn't order go in the queue's order.
+  Items the backlog doesn't order go in the queue's order. An order
+  threads agree between them is written in each of their rows' files, with
+  when and who, so a thread that takes the work over reads it.
 - **Checks for overlap once its fix is planned** (Workflow 2), against
   the items in progress in other threads (the backlogs' rows started and
   not yet pushed): whether either change could change what the other's

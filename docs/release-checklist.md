@@ -69,7 +69,9 @@ progressing, however rarely it happens.
    the project's rules. It looks for game files, generated code, or logs in
    the repo, session links in commit messages, a README a player reads
    changed outside a release's own commits, band-aid fixes, address
-   lists, sleeps, and docs that break the writing rules. It flags code that
+   lists, sleeps, a short-term step with no row to replace it
+   (docs/project-rules.md, Long term first), and docs that break the
+   writing rules. It flags code that
    makes up in one layer for a bug in another, and any mechanism that had a
    second fix with no review of it (docs/project-rules.md, Where code goes 2
    and 7). It also searches the code in `port/` for the game function
