@@ -565,7 +565,7 @@ volatile int g_hud_tenths = NV2A_HUD_TENTHS_DEFAULT;
 volatile int g_hud_off;
 volatile int g_hud_held;
 
-/* For the game side (port/recomp_manual.c): whether the HUD is drawn at
+/* For the game side (port/overrides/widescreen.c): whether the HUD is drawn at
  * another size than its own, or not at all, so that its pieces are marked
  * at 4:3 too (port/widescreen_hud.h). */
 int nv2a_hud_sized(void);
@@ -7784,9 +7784,9 @@ uint32_t nv2a_gl_flips(void) { return S.flips; }
  * game's thread: a figure a moment old at worst). */
 unsigned long long nv2a_gl_seethru_second(void) { return (unsigned long long)S.see_second; }
 
-/* Test hooks for the game side (recomp_manual.c): capture a burst of frames
- * (every surface, as RECOMP_GL_DUMP_FB does) starting now, and log every
- * pass of the next few frames. */
+/* Test hooks for the game side (port/overrides/input.c): capture a burst
+ * of frames (every surface, as RECOMP_GL_DUMP_FB does) starting now, and
+ * log every pass of the next few frames. */
 void nv2a_gl_dump_burst(int shots, int every)
 {
     g_dump_burst_every = every > 0 ? every : 1;

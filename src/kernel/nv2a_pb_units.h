@@ -139,7 +139,7 @@ void dump_surface_bmp(void);
  * D3D numbers the work it hands the GPU, and its fences write those numbers
  * back to one word. It waits for room in the push buffer by spinning on that
  * word until it holds the number it needs (JSRF's sub_00191440, in
- * port/recomp_manual.c), as the console's GPU gets there in microseconds.
+ * port/overrides/gpu.c), as the console's GPU gets there in microseconds.
  * Here the GPU is this walk, on a thread paced to the frame rate, and the
  * title queues a frame or more ahead of it: the spin lasted until the walk
  * came back from frame pacing's sleep. On the Ally X it was 55 to 71% of

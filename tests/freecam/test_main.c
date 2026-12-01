@@ -203,10 +203,10 @@ static int s_ahead;
 static float s_ahead_eye[3], s_ahead_at[3];
 
 /* The glide (freecam_view): one frame in the game's order, the follow
- * camera's hook as recomp_manual.c has it, the game's view from game_eye,
- * what it looks at tgt, then the post-update's end (freecam_ran,
- * freecam_ahead, freecam_shown). eye and at: the view the frame shows.
- * Returns what freecam_orbit did. */
+ * camera's hook as port/overrides/camera.c has it, the game's view
+ * from game_eye, what it looks at tgt, then the post-update's end
+ * (freecam_ran, freecam_ahead, freecam_shown). eye and at: the view
+ * the frame shows. Returns what freecam_orbit did. */
 static int gframe(short rx, short ry, const float game_eye[3], float eye[3], float at[3])
 {
     int placed;
@@ -835,8 +835,8 @@ int main(int argc, char **argv)
          * headed to (freecam_ahead), and the view shown at any other time
          * ("can the skater continue in the same direction the stick is
          * pushing? ... make the ramp in/out slightly faster"). Each frame in
-         * the game's order, the follow camera's hook as recomp_manual.c has
-         * it (gframe, gshot). */
+         * the game's order, the follow camera's hook as
+         * port/overrides/camera.c has it (gframe, gshot). */
         static const float spot[3] = { 0, 0, 8 }, shot_eye[3] = { 6, 3, 8 };
         float at[3], free_eye[3], last[3], turned[3];
         double want[3], want_at[3];

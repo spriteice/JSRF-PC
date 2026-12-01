@@ -115,17 +115,17 @@ cases["fence_wait_off"] = (None, "RECOMP_FENCE_WAIT=0\n", {},
 cases["dxt_off"] = (None, "RECOMP_GL_DXT=0\n", {},
                     ["[DEV] RECOMP_GL_DXT=0 from developer.cfg", "started:"], [])
 
-# The game's camera log, a switch in Logging that port/recomp_manual.c
+# The game's camera log, a switch in Logging that port/overrides/camera.c
 # reads: from developer.cfg into the environment like the others.
 cases["camera_log"] = (None, "JSRF_CAM_LOG=1\n", {},
                        ["[DEV] JSRF_CAM_LOG=1 from developer.cfg", "started:"], [])
 
 # The mission flow's log, each step a mission reaches, which
-# port/recomp_manual.c reads too.
+# port/overrides/flow.c reads too.
 cases["flow_log"] = (None, "JSRF_FLOW_LOG=1\n", {},
                      ["[DEV] JSRF_FLOW_LOG=1 from developer.cfg", "started:"], [])
 
-# Talks and the event manager's calls, read by port/recomp_manual.c too.
+# Talks and the event manager's calls, read by port/overrides/events.c too.
 cases["talk_log"] = (None, "JSRF_TALK_LOG=1\n", {},
                      ["[DEV] JSRF_TALK_LOG=1 from developer.cfg", "started:"], [])
 
@@ -135,7 +135,7 @@ cases["evt_log"] = (None, "JSRF_EVT_LOG=1\n", {},
                     ["[DEV] JSRF_EVT_LOG=0.2 from developer.cfg", "started:"], [])
 
 # The sound library's stream errors (port/adx_err.c), read by its hooks in
-# port/recomp_manual.c like the camera log.
+# port/overrides/sound.c like the camera log.
 cases["adx_err_log"] = (None, "JSRF_ADX_ERR_LOG=1\n", {},
                         ["[DEV] JSRF_ADX_ERR_LOG=1 from developer.cfg", "started:"], [])
 

@@ -7,20 +7,20 @@
  * line test and moves the eye across, or in, until nothing cuts across it,
  * and holds and eases what it moved so a wall going by does not shake the
  * view. It does so for the game's own eye, where the game's wall test put
- * it, in every mode but the game's own shots (camera_scenes.h), and for the eye the
- * free camera (freecam.h) places, whose own line it tests as well; for the
- * game's, the eye's line counts only when what it meets is wider than the
- * view, as a wall or a half pipe's curve the eye has gone behind is, where
- * the game's test runs only when the eye's move crosses a surface. Neither
- * eye is brought nearer the player than the game draws them whole, a
+ * it, in every mode but the game's own shots (camera_scenes.h), and for the
+ * eye the free camera (freecam.h) places, whose own line it tests as well;
+ * for the game's, the eye's line counts only when what it meets is wider
+ * than the view, as a wall or a half pipe's curve the eye has gone behind
+ * is, where the game's test runs only when the eye's move crosses a surface.
+ * Neither eye is brought nearer the player than the game draws them whole, a
  * distance of the game's own that its caller gives: nearer, the game fades
  * your skater out, and nearer still doesn't draw it, so a wall nearer than
  * that is seen through from there. An eye the game itself put nearer stays
  * there. Each is a setting (camwall_start): Default cam fix, on by default,
  * for the game's own eye, and No skater fade, off by default, for that hold,
  * of the free camera's eye and, while Default cam fix is on, the game's.
- * Off, an eye comes as near as its view allows. The hooks are in recomp_manual.c:
- * sub_000A6100, the follow camera's post-update. */
+ * Off, an eye comes as near as its view allows. The hooks are in
+ * port/overrides/camera.c: sub_000A6100, the follow camera's post-update. */
 #ifndef JSRF_CAMERA_WALLS_H
 #define JSRF_CAMERA_WALLS_H
 

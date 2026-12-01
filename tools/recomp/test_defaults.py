@@ -22,8 +22,16 @@ from tools.recomp import __main__ as recomp  # noqa: E402
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
-def test_manual_default_is_the_file():
-    assert os.path.isfile(os.path.join(ROOT, recomp.DEFAULT_MANUAL)), recomp.DEFAULT_MANUAL
+def test_manual_default_is_the_builds():
+    """The scan reads what port/CMakeLists.txt compiles: every .c file of the
+    folder its JSRF_OVERRIDE_SOURCES globs."""
+    assert os.path.isdir(os.path.join(ROOT, recomp.DEFAULT_MANUAL)), recomp.DEFAULT_MANUAL
+    with open(os.path.join(ROOT, "port", "CMakeLists.txt"), encoding="utf-8") as fh:
+        m = re.search(r'file\(GLOB JSRF_OVERRIDE_SOURCES CONFIGURE_DEPENDS '
+                      r'"\$\{CMAKE_CURRENT_SOURCE_DIR\}/([^"]+)/\*\.c"\)', fh.read())
+    assert m, "port/CMakeLists.txt no longer globs the overrides as this test reads it"
+    assert os.path.normpath(os.path.join(ROOT, recomp.DEFAULT_MANUAL)) == \
+        os.path.normpath(os.path.join(ROOT, "port", m.group(1)))
 
 
 def test_gen_dir_default_is_the_builds():
@@ -36,6 +44,6 @@ def test_gen_dir_default_is_the_builds():
 
 
 if __name__ == "__main__":
-    test_manual_default_is_the_file()
+    test_manual_default_is_the_builds()
     test_gen_dir_default_is_the_builds()
     print("all passed (2 checks)")

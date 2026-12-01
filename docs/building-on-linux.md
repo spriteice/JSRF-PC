@@ -6,7 +6,7 @@ The generated code, hundreds of thousands of lines of C translated from the
 game's program, is not in this repository and never will be: it is derived
 from SEGA's binary. You make it on your own machine with the pipeline in
 [`tools/recomp`](../tools/recomp). The steps below run it with the options this
-game needs: `--exclude-manual port/recomp_manual.c` tells it about the
+game needs: `--exclude-manual port/overrides` tells it about the
 hand-written overrides in [`port/`](../port), and `--back-edge-yield` lets a
 guest thread that is busy in a loop hand the CPU to the others. The
 [getting-started guide](GETTING_STARTED.md) explains the pipeline in more
@@ -58,7 +58,7 @@ a fresh Ubuntu 24.04; the dependency script also knows Debian, Arch, and Fedora.
    python3 -m tools.func_id game_files/default.xbe
    python3 -m tools.abi_analysis game_files/default.xbe
    python3 -m tools.recomp game_files/default.xbe --all --split 1000 --split-bytes 1000000 \
-       --back-edge-yield --exclude-manual port/recomp_manual.c --gen-dir port/recomp/gen
+       --back-edge-yield --exclude-manual port/overrides --gen-dir port/recomp/gen
    ```
 
    The last command should report `0 failed`. With `--jobs N` added, it

@@ -14,7 +14,7 @@
  * kept until the keys change). The camera turning, the free camera or the
  * game's own, doesn't change that way.
  *
- * Two places, both hooks in recomp_manual.c:
+ * Two places, both hooks in port/overrides/input.c:
  *
  * - At each pad read (sub_001C3E14, XInputGetState), the stick the keys
  *   make is replaced by one that points that way from the camera's look
@@ -37,12 +37,13 @@
  * Input's Behaviour submenu. */
 void kbmove_start(void);
 
-/* The pad a player manager names (its +0x8AC, recomp_manual.c's DRV_PAD) as
- * the port that pad is read on: 0 to 3 are ports, and 4 is the game's own
- * slot for the pad it was started with, whose port the game keeps at
- * 0x251F20 (main_port) and looks up each time, as sub_0004EBC0 and
- * sub_00067030 do. -1 for anything else: the manager's -1 (no pad), or a
- * main_port that isn't a port. */
+/* The pad a player manager names (its +0x8AC,
+ * port/overrides/overrides.h's DRV_PAD) as the port that pad is read on:
+ * 0 to 3 are ports, and 4 is the game's own slot for the pad it was
+ * started with, whose port the game keeps at 0x251F20 (main_port) and
+ * looks up each time, as sub_0004EBC0 and sub_00067030 do. -1 for
+ * anything else: the manager's -1 (no pad), or a main_port that isn't a
+ * port. */
 int kbmove_game_port(uint32_t pad, uint32_t main_port);
 
 /* Each camera update, for a camera whose skater the pad on `port` moves:

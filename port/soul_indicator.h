@@ -39,16 +39,16 @@
  * which is the soul awarded. An award with no progress to show before it
  * (Kibogaoka Hill's one high sheet, an op 1 touch) shows nothing.
  *
- * The hooks are in recomp_manual.c: the mission flow's step hands each flow
- * to soul_indicator_flow, which reads the mission once at its setup (state
- * 14); the gauge's draw, after the gauge's first draw in each pass of the
- * game's loop (soul_indicator_once), asks soul_indicator_frame for the quad,
- * and draws its vertices (soul_indicator_vertices) through the game's own
- * calls, as a HUD piece of its own (WIDE_HUD_SOUL), so widescreen takes it
- * to the left edge, Display > HUD scale sizes it, and Disable HUD hides
- * it. The reading, the state from frame to frame, the
- * quad and the [SOUL] log are here, plain C on guest memory, so a test
- * links them (tests/soul_indicator). */
+ * The hooks are in port/overrides/flow.c and hud.c: the mission flow's step
+ * hands each flow to soul_indicator_flow, which reads the mission once at
+ * its setup (state 14); the gauge's draw, after the gauge's first draw in
+ * each pass of the game's loop (soul_indicator_once), asks
+ * soul_indicator_frame for the quad, and draws its vertices
+ * (soul_indicator_vertices) through the game's own calls, as a HUD piece of
+ * its own (WIDE_HUD_SOUL), so widescreen takes it to the left edge, Display
+ * > HUD scale sizes it, and Disable HUD hides it. The reading, the state
+ * from frame to frame, the quad and the [SOUL] log are here, plain C on
+ * guest memory, so a test links them (tests/soul_indicator). */
 #ifndef JSRF_SOUL_INDICATOR_H
 #define JSRF_SOUL_INDICATOR_H
 

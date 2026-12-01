@@ -8,7 +8,7 @@
  * While its eye is in none of the map's areas, the areas drawn are the game's
  * own eye's (sub_0006A970), and your skater is drawn while in none itself
  * (sub_0006AC10). The hooks are in
- * recomp_manual.c: sub_000A6100 (the follow camera), sub_000A5070
+ * port/overrides/camera.c: sub_000A6100 (the follow camera), sub_000A5070
  * (the camera update, for graffiti and talking), sub_000A28B0 (the camera's
  * post-update), sub_001C3E14 (XInputGetState) and sub_00116E30 (once a game
  * frame). Photo mode (photo_mode.h) turns its own camera by the player's
@@ -119,19 +119,19 @@ void freecam_shown(uint32_t cam, const float eye[3], const float tgt[3]);
  * (playback_freecam_back). */
 int freecam_view(uint32_t cam, int shot, float eye[3], float tgt[3]);
 
-/* Each camera post-update (sub_000A28B0), as it ends, before
- * freecam_shown: 1, with the view cam's glide was headed to this frame (the
- * eye and what it looks at as freecam_view was given them: the graffiti
- * shot as the game frames it, as recordings that glided in play, or the
- * free camera's own view), while it glides; else 0. The heading the controls follow is taken from that view,
- * not the one the glide shows, so that to the game the glide is a cut, as
- * its own camera's is: as its camera cuts to a shot and back, the game
- * keeps the skater going the way it went while the stick stays where it
- * was (CAM_HOLDS in recomp_manual.c), and lets that go once the camera
- * faces within 20 degrees of where it did, which a glide from where the view
- * was did on its first frame (spriteice, 22 November 2026: "can the skater
- * continue in the same direction the stick is pushing?"). Not as a
- * recording made before plays (playback_freecam_back). */
+/* Each camera post-update (sub_000A28B0), as it ends, before freecam_shown:
+ * 1, with the view cam's glide was headed to this frame (the eye and what it
+ * looks at as freecam_view was given them: the graffiti shot as the game
+ * frames it, as recordings that glided in play, or the free camera's own
+ * view), while it glides; else 0. The heading the controls follow is taken
+ * from that view, not the one the glide shows, so that to the game the glide
+ * is a cut, as its own camera's is: as its camera cuts to a shot and back,
+ * the game keeps the skater going the way it went while the stick stays
+ * where it was (CAM_HOLDS in port/overrides/overrides.h), and lets that go
+ * once the camera faces within 20 degrees of where it did, which a glide
+ * from where the view was did on its first frame (spriteice, 22 November
+ * 2026: "can the skater continue in the same direction the stick is
+ * pushing?"). Not as a recording made before plays (playback_freecam_back). */
 int freecam_ahead(uint32_t cam, float eye[3], float tgt[3]);
 
 /* Each pad read, after input playback has recorded the pad or put the

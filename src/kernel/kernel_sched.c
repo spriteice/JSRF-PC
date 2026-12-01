@@ -314,8 +314,8 @@ static int g_guest_lock_enabled = -1;
  * file and decode work, and outside the lock it ran concurrently with the
  * threads CRI assumes it cannot preempt. The one thread the exemption was
  * made for, the `while (!exit) counter++` spinner at 0x0013B180, now runs
- * natively and marks itself idle explicitly (recomp_manual.c), so it no
- * longer depends on this. */
+ * natively and marks itself idle explicitly (port/overrides/runtime.c), so
+ * it no longer depends on this. */
 int xbox_guest_lock_idle_takes_lock(void)
 {
     return sw_int(SW_RECOMP_LOCK_IDLE) != 0;   /* on unless =0 */

@@ -5,7 +5,7 @@ Builds port/pad.c whole, as the engine builds it; test_main.c stands in for
 the input layer (src/input), the free camera, the keyboard's moves, input
 playback (port/playback.c, which tests/playback drives with pad.c), photo
 mode (port/photo_mode.c, which tests/photo_mode drives) and
-recomp_manual.c's test hooks, and lays the game's blocks out in a guest
+port/overrides/input.c's test hooks, and lays the game's blocks out in a guest
 memory of its own.
 
 The devices: XGetDevices seeds a gamepad's descriptor as the console has it

@@ -33,8 +33,8 @@
  * own list (PHOTO_GAME), so the camera goes through as the skater does.
  *
  * The HUD goes as Display > HUD > Disable HUD hides it (nv2a_hud_hold),
- * leaving that row as it is. The hooks are in recomp_manual.c; the state,
- * the flight and the [PHOTO] log are photo_mode.c's.
+ * leaving that row as it is. The hooks are in port/overrides/camera.c;
+ * the state, the flight and the [PHOTO] log are photo_mode.c's.
  *
  * The controls, read from every pad as the game would read it (the keyboard
  * merged over the first, as its layout has it), and the mouse:

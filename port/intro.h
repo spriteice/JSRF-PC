@@ -3,7 +3,7 @@
  *
  * Gameplay > Skips > Skip intro, kept as skipintro= in the settings file, leaves them
  * out: the game opens at the title screen's loading. Off (skipintro=0, the
- * default), they play as on the Xbox. The hook is in recomp_manual.c:
+ * default), they play as on the Xbox. The hook is in port/overrides/flow.c:
  * sub_0007E360, the cards' update. */
 #ifndef JSRF_INTRO_H
 #define JSRF_INTRO_H

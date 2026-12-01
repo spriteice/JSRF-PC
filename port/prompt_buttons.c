@@ -208,8 +208,9 @@ int prompt_buttons_place(const PromptButtonsWalk *w, float focal, float tall, co
     const float z = w->mid[2];
     if (!(w->r > 0.0f) || !(z > 0.0f) || !(focal > 0.0f)) return 0;
     if (!(tall > 0.0f)) tall = 1.0f;
-    /* As prompt_a_draw (recomp_manual.c) puts the skip prompt's A, the
-     * other way: from the viewport's middle, focal pixels at a depth of 1. */
+    /* As prompt_a_draw (port/overrides/prompts.c) puts the skip prompt's A,
+     * the other way: from the viewport's middle, focal pixels at a depth of
+     * 1. */
     *x = (float)view[0] + 0.5f * (float)view[2] + w->mid[0] * focal / z;
     *y = (float)view[1] + 0.5f * (float)view[3] - w->mid[1] * focal * tall / z;
     /* The Start's picture is fitted under its bubble's word, not grown. */

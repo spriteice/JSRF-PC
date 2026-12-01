@@ -188,7 +188,7 @@ static void write_nops(uint32_t from, uint32_t to)
     }
 }
 
-/* D3D's KickOff with the port's wrapper around it (port/recomp_manual.c).
+/* D3D's KickOff with the port's wrapper around it (port/overrides/gpu.c).
  * Returns how long the flush took to be answered, in ms. */
 static double kickoff(uint32_t put)
 {

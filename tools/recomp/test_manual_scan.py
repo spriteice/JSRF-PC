@@ -3,14 +3,14 @@ Self-check for manual_scan (the --exclude-manual source-of-truth scanner).
 
 Run: py -3 tools/recomp/test_manual_scan.py
 
---exclude-manual reads what recomp_manual.c defines by hand and skips generating
-those bodies, instead of maintaining a separate JSON list that drifts from the C.
-The whole point is that the C file IS the list, so the parsing has to agree with
-what the C compiler actually sees:
+--exclude-manual reads what port/overrides/ defines by hand and skips
+generating those bodies, instead of maintaining a separate JSON list that
+drifts from the C. The whole point is that the C files ARE the list, so the
+parsing has to agree with what the C compiler actually sees:
 
   - a definition (`void sub_X(void) {`) is skipped; a declaration (ends `;`) is
     not, or the generated body it needs would be dropped;
-  - a definition inside `#if 0` is not a definition -- recomp_manual.c keeps
+  - a definition inside `#if 0` is not a definition -- port/overrides/ keeps
     disabled overrides as documentation, and counting one makes the generator
     skip a function that then nothing defines (an unresolved external);
   - a sub_X_gen wrapper means the manual code defines sub_X AND calls the

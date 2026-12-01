@@ -154,22 +154,22 @@
  * New Game, or the object's making at start) or a slot's load ends a trip
  * left open, and so does a build of Load Game's.
  *
- * The hooks are in recomp_manual.c: the save menu's loading of a slot and
- * its writing of the file after a save to one tell random_graffiti_slot,
- * the builder's start hands its mode to
- * random_graffiti_build, the two functions the builder asks hand each call
- * to random_graffiti_design, its two writes of a stand-in after a failed read
- * ask random_graffiti_unread, its two sheets' writes ask random_graffiti_sheet
- * for the id to make a texture under, the mission flow's step asks
+ * The hooks are in port/overrides/graffiti.c: the save menu's loading of a
+ * slot and its writing of the file after a save to one tell
+ * random_graffiti_slot, the builder's start hands its mode to
+ * random_graffiti_build, the two functions the builder asks hand each call to
+ * random_graffiti_design, its two writes of a stand-in after a failed read ask
+ * random_graffiti_unread, its two sheets' writes ask random_graffiti_sheet for
+ * the id to make a texture under, the mission flow's step asks
  * random_graffiti_area whether it runs this pass, the sheet's textures'
  * letting go tells random_graffiti_let_go, a spot's mesh's draw asks
  * random_graffiti_spot for its draws, the marking of a soul's design tells
- * random_graffiti_soul, the holder's update runs random_graffiti_play, and
- * a trip's copy of the save's progress aside, the progress object's reset
- * and the copy back tell random_graffiti_trip.
- * The switch, the pool, the draw, the builds' order, the deal, a spot's
- * draws, the room and the [GRAFFITI] lines are here, plain C on guest
- * memory, so a test links them (tests/random_graffiti). */
+ * random_graffiti_soul, the holder's update runs random_graffiti_play, and a
+ * trip's copy of the save's progress aside, the progress object's reset and
+ * the copy back tell random_graffiti_trip. The switch, the pool, the draw, the
+ * builds' order, the deal, a spot's draws, the room and the [GRAFFITI] lines
+ * are here, plain C on guest memory, so a test links them
+ * (tests/random_graffiti). */
 #ifndef JSRF_RANDOM_GRAFFITI_H
 #define JSRF_RANDOM_GRAFFITI_H
 

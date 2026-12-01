@@ -10,8 +10,8 @@ from tools import override_ret as orr
 from tools.recomp.manual_scan import scan
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
-PORT = sorted((REPO / "port").glob("*.c"))
-MANUAL = REPO / "port" / "recomp_manual.c"
+PORT = sorted((REPO / "port").glob("*.c")) + sorted((REPO / "port" / "overrides").glob("*.c"))
+OVERRIDES = REPO / "port" / "overrides"
 
 # What the check can't follow in port/ today, each read by eye instead.
 # sub_00042EE0, random graffiti's draw of a spot, draws each of its passes
@@ -64,7 +64,7 @@ def test_every_override_in_port_does_its_ret(port_rows):
 
 
 def test_every_function_the_recompiler_leaves_to_port_is_read(port_rows):
-    skip, wrap, _ = scan(str(MANUAL))
+    skip, wrap, _ = scan(str(OVERRIDES))
     read = {int(name[4:], 16) for name, line, _, _ in port_rows if line}
     assert skip | wrap, "manual_scan found no overrides"
     assert (skip | wrap) <= read, sorted(f"{va:08X}" for va in (skip | wrap) - read)
@@ -79,15 +79,15 @@ def test_the_pad_entry_points_pop_their_arguments(port_rows):
 
 
 def test_bug_87s_held_path_without_its_ret_is_found(tmp_path):
-    """The negative control: port/recomp_manual.c with the one line known
-    bug 87's fix added (53f66fb) taken out again."""
-    text = MANUAL.read_text(encoding="utf-8")
+    """The negative control: port/overrides/prompts.c with the one line
+    known bug 87's fix added (53f66fb) taken out again."""
+    text = (OVERRIDES / "prompts.c").read_text(encoding="utf-8")
     start = text.index("\nvoid sub_00025740(void)\n")
     end = text.index("\n}\n", start)
     body = text[start:end]
     fix = "        g_esp += 4;   /* its `ret` */\n"
     assert body.count(fix) == 1, "sub_00025740's held path no longer reads as bug 87's fix left it"
-    broken = tmp_path / "recomp_manual.c"
+    broken = tmp_path / "prompts.c"
     broken.write_text(text[:start] + body.replace(fix, "") + text[end:], encoding="utf-8")
     rows = {name: (hows, wrong) for name, _, hows, wrong in rows_of([broken])}
     hows, wrong = rows["sub_00025740"]
@@ -362,6 +362,25 @@ void sub_00020000(void) { hidden(sub_00020000_gen); }
            for name, _, hows, wrong in rows[str(main)]}
     assert got == {"sub_0001F000": (BODY, []), "sub_00020000": ([], [NO_RET_END])}
     assert rows[str(other)] == []
+
+
+def test_a_wrap_one_file_declares_and_another_defines(tmp_path):
+    """A file can call the game's body of an override another file defines,
+    as photo mode draws the frame through sub_000131F0_gen and prompts.c
+    defines sub_000131F0 (port/overrides/): that override is the other
+    file's, not missing. One no file read defines is."""
+    caller = made_up(tmp_path, """
+extern void sub_00021000_gen(void);
+extern void sub_00022000_gen(void);
+void draw_again(void) { sub_00021000_gen(); sub_00022000_gen(); }
+""", "caller.c")
+    owner = made_up(tmp_path, """
+extern void sub_00021000_gen(void);
+void sub_00021000(void) { sub_00021000_gen(); }
+""", "owner.c")
+    rows = orr.check([caller, owner])
+    assert rows[str(caller)] == [("sub_00022000", 0, [], [(0, "manual_scan finds it, but not its definition")])]
+    assert [(name, hows, wrong) for name, _, hows, wrong in rows[str(owner)]] == [("sub_00021000", BODY, [])]
 
 
 def test_the_command_line(tmp_path, capsys):

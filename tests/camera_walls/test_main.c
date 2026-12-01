@@ -21,7 +21,7 @@ int nv_window_pref_num(const char *key, double *v) { (void)key; (void)v; abort()
 void nv_window_pref_set_num(const char *key, double v) { (void)key; (void)v; abort(); }
 void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count) { (void)items; (void)count; abort(); }
 
-/* The free camera's floor, as recomp_manual.c gives it: the game's own
+/* The free camera's floor, as port/overrides/camera.c gives it: the game's own
  * distance from which it draws your skater whole (CAM_SKATER_WHOLE, 15.0).
  * And the eye's distance in the cases that test it: the game's own in play,
  * as the logs give it. */
@@ -426,13 +426,13 @@ int main(int argc, char **argv)
         /* The free camera's floor (least): the game draws your skater whole
          * only from GAME_WHOLE units out, fades it nearer and hides it under
          * 3, so the free camera's eye never comes nearer than that, as
-         * recomp_manual.c's camera_walls gives it. The player at (0, 3, 0),
-         * the eye 38.2 units out (the game's own distance in play), the view
-         * starting 1 ahead of it, 1 by 0.57 either side. Before, each of
-         * these came in nearer, down to where the view starts (2.54), under
-         * which the game draws no player. With No skater fade off,
-         * camera_walls gives no floor (least 0), and the eye comes in so
-         * far again (least_hugging_off). */
+         * port/overrides/camera.c's camera_walls gives it. The player at (0,
+         * 3, 0), the eye 38.2 units out (the game's own distance in play),
+         * the view starting 1 ahead of it, 1 by 0.57 either side. Before,
+         * each of these came in nearer, down to where the view starts
+         * (2.54), under which the game draws no player. With No skater fade
+         * off, camera_walls gives no floor (least 0), and the eye comes in
+         * so far again (least_hugging_off). */
         const double whole = GAME_WHOLE / CAM_FAR;
         const float t3[3] = { 0, 3, 0 };
         float e3[3] = { 0, 3, -CAM_FAR };

@@ -91,7 +91,7 @@ This works out each function's calling convention, parameter count, return type 
 
 ```bash
 python3 -m tools.recomp game_files/default.xbe --all --split 1000 --back-edge-yield \
-    --exclude-manual port/recomp_manual.c --gen-dir port/recomp/gen
+    --exclude-manual port/overrides --gen-dir port/recomp/gen
 ```
 
 `--exclude-manual` leaves out the functions written by hand in `port/`, and `--back-edge-yield` lets a guest thread that is busy in a loop hand the CPU to the others. This is the big one: it can take several minutes, and should report `0 failed`. Output:

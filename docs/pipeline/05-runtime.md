@@ -228,10 +228,10 @@ JSRF links its own Direct3D 8, from the XDK, so it runs recompiled like the rest
 
 Not all translated functions work correctly. The runtime supports **manual overrides** -- hand-written C functions that replace specific translated functions. The toolkit's Burnout 3 port chose them by address, in a switch in `recomp_lookup_manual()`, with about 33 overrides.
 
-JSRF-PC does it by name instead. `port/recomp_manual.c` defines the function under its generated name, or wraps it, calling the generated body by the same name with `_gen` on the end:
+JSRF-PC does it by name instead. A file of `port/overrides/` defines the function under its generated name, or wraps it, calling the generated body by the same name with `_gen` on the end:
 
 ```c
-// port/recomp_manual.c
+// port/overrides/camera.c, say
 void sub_XXXXXXXX(void)           // replaces the generated function
 {
     ...
@@ -246,7 +246,7 @@ void sub_YYYYYYYY(void)           // wraps it: the generated body runs inside
 }
 ```
 
-The recompiler's `--exclude-manual port/recomp_manual.c` (tools/recomp/manual_scan.py) reads those definitions and leaves the generated bodies out, or names them `_gen` for a wrap, so the game's calls reach the hand-written function. `recomp_lookup_manual()` is still in recomp_manual.c, and `RECOMP_ICALL` still asks it before the dispatch table, and the kernel after it for a callback, but it returns NULL for every address.
+The recompiler's `--exclude-manual port/overrides` (tools/recomp/manual_scan.py) reads those definitions and leaves the generated bodies out, or names them `_gen` for a wrap, so the game's calls reach the hand-written function. `recomp_lookup_manual()` is still in recomp_manual.c, and `RECOMP_ICALL` still asks it before the dispatch table, and the kernel after it for a callback, but it returns NULL for every address.
 
 In JSRF-PC an override is the right place only when the game function's own logic is the cause ([project-rules.md](../project-rules.md), Where code goes 6). It reimplements that logic, and is named for what it does. It never stubs a function to get past a crash, and a trace while looking for a cause comes from `--trace-functions` (tools/recomp), not an override.
 

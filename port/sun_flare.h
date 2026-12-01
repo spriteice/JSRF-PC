@@ -11,16 +11,16 @@
  *
  * Developer > Experimental's Sun flare fix (JSRF_SUN_FIX=1, off by default)
  * tests each piece itself, from the corner where the line enters its box to
- * the one where it leaves, with the game's own line test. A line is one
- * point of the sun, so it flips between blocked and clear for a frame or two
- * as it passes an edge, and each flip starts the game's fade: the fix counts
- * its last SUN_FLARE_WINDOW results, and hides the glare only once
- * SUN_FLARE_HIDE of them are blocked, and shows it again once SUN_FLARE_SHOW
- * of them are clear, so only a solid surface the sun stays behind hides it.
- * And it hides the sprite the game draws in the glare's place while the sun is
- * blocked (spriteice at 8:57pm on 2026-11-25: "the outline is still there").
- * Developer > Logging's JSRF_SUN_LOG logs both lines' results side by side.
- * The hooks are in recomp_manual.c: sub_00044E80, the flare's test, and
+ * the one where it leaves, with the game's own line test. A line is one point
+ * of the sun, so it flips between blocked and clear for a frame or two as it
+ * passes an edge, and each flip starts the game's fade: the fix counts its
+ * last SUN_FLARE_WINDOW results, and hides the glare only once SUN_FLARE_HIDE
+ * of them are blocked, and shows it again once SUN_FLARE_SHOW of them are
+ * clear, so only a solid surface the sun stays behind hides it. And it hides
+ * the sprite the game draws in the glare's place while the sun is blocked
+ * (spriteice at 8:57pm on 2026-11-25: "the outline is still there"). Developer
+ * > Logging's JSRF_SUN_LOG logs both lines' results side by side. The hooks
+ * are in port/overrides/camera.c: sub_00044E80, the flare's test, and
  * sub_00044F00, its two sprites' colours. */
 #ifndef JSRF_SUN_FLARE_H
 #define JSRF_SUN_FLARE_H

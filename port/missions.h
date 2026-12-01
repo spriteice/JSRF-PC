@@ -31,7 +31,8 @@
  * to the folder "mission-saves" in the engine's save folder, so the player's
  * own save is never opened.
  *
- * The game flow's hook is in recomp_manual.c: sub_0007BDD0, its update. */
+ * The game flow's hook is in port/overrides/flow.c: sub_0007BDD0, its update.
+ */
 #ifndef JSRF_MISSIONS_H
 #define JSRF_MISSIONS_H
 

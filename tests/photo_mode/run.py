@@ -4,8 +4,9 @@ Builds port/photo_mode.c and port/freecam.c whole, as the engine builds them
 with its window (NV2A_GL_USE_SDL); test_main.c stands in for the pads, the
 HUD's hiding (nv2a_gl.c's nv2a_hud_hold), the settings file's numbers, the
 window's keys and mouse look, the controller layout's hotkey and input
-playback's hooks, and drives photo mode as recomp_manual.c's hooks do once
-a game frame, with a game camera looking along +z. Each case is its own run.
+playback's hooks, and drives photo mode as port/overrides/camera.c's
+hooks do once a game frame, with a game camera looking along +z. Each case
+is its own run.
 
 The start: JSRF_START_PHOTO=1 ticks it, anything else leaves it off and
 says so, and either way it is taken out of the environment. The wait: never

@@ -16,10 +16,10 @@
  * file, and the song is shown. Anything else (the title, the DJ's scenes, the
  * endings) shows nothing.
  *
- * The hooks are in recomp_manual.c, inside the two pause menus' draws: they
- * read the game's position and draw the lines with the game's own font call.
- * The setting, the reading of the sound manager, the song lookup, the lines'
- * layout and the [MUSIC] log are here. */
+ * The hooks are in port/overrides/menus.c, inside the two pause menus'
+ * draws: they read the game's position and draw the lines with the game's
+ * own font call. The setting, the reading of the sound manager, the song
+ * lookup, the lines' layout and the [MUSIC] log are here. */
 #ifndef JSRF_MUSIC_INFO_H
 #define JSRF_MUSIC_INFO_H
 

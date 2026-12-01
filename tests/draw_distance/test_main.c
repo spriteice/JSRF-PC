@@ -9,11 +9,11 @@
  *
  * The gates themselves are the game's code, which runs only in the game. What
  * they do with the step is what draw_distance_with does to the constants they
- * read, so two stand-ins here read theirs as the game's do (recomp_manual.c,
- * "draw distance"): a crowd's person, drawn to 400 and faded from 300 by 0.01,
- * and a prop, near to 400, faded to 500 by 1 - (d - 400) * 0.01. Their
- * answers at each step are what the game's gates give with the same
- * constants.
+ * read, so two stand-ins here read theirs as the game's do
+ * (port/overrides/camera.c, "draw distance"): a crowd's person, drawn to 400
+ * and faded from 300 by 0.01, and a prop, near to 400, faded to 500 by 1 - (d
+ * - 400) * 0.01. Their answers at each step are what the game's gates give
+ * with the same constants.
  *
  * Far buildings works on the map's areas, which are the game's data: a
  * made-up map here has their shape, a street that winds up one turn of a
@@ -86,7 +86,8 @@ void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count)
     s_rows += count;
 }
 
-/* The game's constants, as the gates read them (recomp_manual.c, DD_K...). */
+/* The game's constants, as the gates read them (port/overrides/camera.c,
+ * DD_K...). */
 static float k400 = 400.0f, k300 = 300.0f, k1_100 = 0.01f, k500 = 500.0f;
 
 /* A crowd's person at depth d, as sub_000C29C0 answers: 0 not drawn, 2 full,
@@ -298,8 +299,9 @@ static void check_reach(int step)
            (unsigned)k_from_bottom[step], (unsigned)k_from_top[step]);
 }
 
-/* The map's shadow passes (recomp_manual.c, sub_0006BA80): the game's memory
- * holds the widened set, and a pass reads it as the game's does. */
+/* The map's shadow passes (port/overrides/camera.c, sub_0006BA80):
+ * the game's memory holds the widened set, and a pass reads it as
+ * the game's does. */
 static uint32_t s_live[DRAW_SET_WORDS], s_seen[DRAW_SET_WORDS];
 static int s_passes;
 static void shadow_pass(void)
@@ -1206,10 +1208,10 @@ static void check_99th(void)
 }
 
 /* The whole map's set, for the free camera when its eye and the game's
- * camera's are both in no area (recomp_manual.c, area_set_from_game_eye;
- * known bug 61): every area some list names, as All has it, whatever Far
- * buildings' step, Off included; never the area no list names; added to
- * what the set holds; nothing for no map. */
+ * camera's are both in no area (port/overrides/camera.c,
+ * area_set_from_game_eye; known bug 61): every area some list names, as
+ * All has it, whatever Far buildings' step, Off included; never the area
+ * no list names; added to what the set holds; nothing for no map. */
 static void check_whole_map(void)
 {
     uint32_t set[DRAW_SET_WORDS];

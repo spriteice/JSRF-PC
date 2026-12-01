@@ -3,7 +3,7 @@
 
     python3 tools/override_ret.py [FILE ...] [--list]
 
-A hand-written override (`void sub_XXXXXXXX(void)` in port/recomp_manual.c)
+A hand-written override (`void sub_XXXXXXXX(void)` in port/overrides/)
 takes the place of the game's whole function. The recompiled caller pushes
 the return address and calls it through the manual table, and does nothing
 to the guest stack afterwards (tools/recomp/lifter.py, `_lift_call`). So on
@@ -1036,12 +1036,13 @@ def judge(exits):
 def check(paths):
     """{path: [(override, line, how its paths do their ret, [(line, what's
     wrong)])]}, for the overrides each file defines, the calls followed
-    through all of them."""
+    through all of them. One a file wraps (it declares the game's body,
+    sub_X_gen) and another defines is the other's."""
     code, out = Code(paths), {}
     for src in code.sources:
         rows = out.setdefault(str(src.path), [])
         for name, defs in src.overrides().items():
-            if not defs:
+            if not defs and not code.public.get(name):
                 rows.append((name, 0, [], [(0, "manual_scan finds it, but not its definition")]))
             for f in defs:
                 try:

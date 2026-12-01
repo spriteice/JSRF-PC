@@ -185,3 +185,118 @@ def test_what_it_cannot_split(here, change, says):
     with pytest.raises(SystemExit) as e:
         split(here, SPEC.replace(*change))
     assert says in str(e.value)
+
+
+# ---------------------------------------------------------------------------
+# What splitting port/recomp_manual.c (b3 row 9b) turned up
+
+MACROS = """\
+/* eng.c - a made-up engine file */
+
+#include <stdio.h>
+
+#define MAKE(n) int made_##n(void) { return n; }
+#define LIMIT 4
+int work_c(int x);
+
+/* Made by a macro, with no `;` after it. */
+MAKE(3)
+
+/* ---- the first unit's section: its banner stays with it */
+#define SHARED 5
+
+/* The second unit's work, which work_c helps. */
+static int helper(int x);
+int work_b(int x)
+{
+    return helper(x) + SHARED + LIMIT;
+}
+
+/* The first unit's work. */
+int work_a(int x)
+{
+    return x + SHARED + work_c(x) + made_3();
+}
+
+/* The help. */
+static int helper(int x)
+{
+    return x * 3;
+}
+
+int work_c(int x)
+{
+    return x * 2;
+}
+
+int main(void)
+{
+    printf("%d %d\\n", work_a(1), work_b(2));
+    return 0;
+}
+"""
+
+MACRO_SPEC = """\
+SRC = 'src/eng.c'
+HEADER = 'src/eng_units.h'
+HEADER_HEAD = '/* What eng.c and its units share. */'
+PRELUDE = (3, 3)
+UNITS = [
+    ('eng_a.c', '/* The first unit. Moved from eng.c as it was. */',
+     [(9, 13), ('work_a', 'work_a'), ('helper', 'helper')]),
+    ('eng_b.c', '/* The second unit. Moved from eng.c as it was. */', [(15, 'work_b'), ('work_c', 'work_c')]),
+]
+AUTO_DATA = True
+KEEP_LEAD = ['SHARED', 'helper']
+"""
+
+
+def split_macros(tmp_path):
+    (tmp_path / "src").mkdir(exist_ok=True)
+    (tmp_path / "src" / "eng.c").write_text(MACROS)
+    (tmp_path / "spec.py").write_text(MACRO_SPEC)
+    assert split_units.main(["split_units.py", str(tmp_path / "spec.py"), "--root", str(tmp_path)]) == 0
+    return [(tmp_path / "src" / n).read_text() for n in ("eng.c", "eng_a.c", "eng_b.c", "eng_units.h")]
+
+
+def test_a_macro_that_defines_with_no_semicolon_is_an_item_alone(here):
+    """MENU_NAV_WRAP(00069040) defines sub_00069040 with no `;` after it:
+    read as the start of the next item, the next item went with it."""
+    eng, a, b, units = split_macros(here)
+    assert "/* Made by a macro, with no `;` after it. */\nMAKE(3)\n" in a
+    assert "MAKE(3)" not in b + eng + units
+
+
+def test_keep_lead_keeps_a_header_items_comment_where_it_was(here):
+    """A #define more than one unit uses goes to the header; with KEEP_LEAD
+    the section's banner above it stays in the unit, once."""
+    eng, a, b, units = split_macros(here)
+    banner = "/* ---- the first unit's section: its banner stays with it */"
+    assert "#define SHARED 5" in units and "#define SHARED" not in a + b + eng
+    assert (a + b + eng + units).count(banner) == 1 and banner in a
+
+
+def test_keep_lead_keeps_a_prototypes_comment_where_it_was(here):
+    """A prototype the header takes over, with KEEP_LEAD, leaves the comment
+    above it where it was: there it says what the next function does (in
+    port/recomp_manual.c, "Sheet 0 written", over rg_sheet's prototype)."""
+    eng, a, b, units = split_macros(here)
+    assert "int helper(int x);" in units and "static int helper(int x);" not in a + b + eng
+    comment = "/* The second unit's work, which work_c helps. */"
+    assert (a + b + eng + units).count(comment) == 1
+    assert comment + "\nint work_b(int x)\n" in b
+
+
+@pytest.mark.skipif(shutil.which("gcc") is None, reason="no gcc")
+def test_the_macros_units_build_and_do_what_the_file_did(here, tmp_path):
+    whole = tmp_path / "whole"
+    (tmp_path / "eng_whole.c").write_text(MACROS)
+    subprocess.run(["gcc", "-Wall", "-Werror", str(tmp_path / "eng_whole.c"), "-o", str(whole)], check=True)
+    split_macros(here)
+    src = here / "src"
+    prog = tmp_path / "split"
+    subprocess.run(["gcc", "-Wall", "-Werror", "-I", str(src), str(src / "eng.c"), str(src / "eng_a.c"),
+                    str(src / "eng_b.c"), "-o", str(prog)], check=True)
+    before = subprocess.run([str(whole)], capture_output=True, text=True, check=True).stdout
+    after = subprocess.run([str(prog)], capture_output=True, text=True, check=True).stdout
+    assert after == before == "11 15\n"

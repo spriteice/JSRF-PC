@@ -2,17 +2,16 @@
  *
  * Photo mode without the game: port/photo_mode.c as it is, with
  * port/freecam.c for the player's look settings and the turn's maths, driven
- * the way recomp_manual.c's hooks drive it once a game frame -- the main
- * loop's pass (photo_mode_frame), the follow camera (photo_mode_followed),
- * the camera's draw (photo_mode_place) and the area set (photo_mode_area) --
- * with a game whose camera looks along +z from (0 5 -10). Stood in for: the
- * pads (pad_read), the HUD's hiding (nv2a_hud_hold), the settings file's
- * numbers, the window's keys and mouse look, the controller layout's hotkey
- * and input playback's hooks for the free camera; the map's portals are the
- * case's. Each case is its own run,
- * as the start variable and the settings are read once; run.py sets the
- * environment and checks the log. A "FAIL:" line for each check that
- * fails. */
+ * the way port/overrides/camera.c's hooks drive it once a game frame -- the
+ * main loop's pass (photo_mode_frame), the follow camera
+ * (photo_mode_followed), the camera's draw (photo_mode_place) and the area
+ * set (photo_mode_area) -- with a game whose camera looks along +z from (0 5
+ * -10). Stood in for: the pads (pad_read), the HUD's hiding (nv2a_hud_hold),
+ * the settings file's numbers, the window's keys and mouse look, the
+ * controller layout's hotkey and input playback's hooks for the free camera;
+ * the map's portals are the case's. Each case is its own run, as the start
+ * variable and the settings are read once; run.py sets the environment and
+ * checks the log. A "FAIL:" line for each check that fails. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -59,7 +59,7 @@ uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
 #endif
 
 /* The recompiled code's dispatch: the generated table and
- * port/recomp_manual.c. */
+ * port/overrides/recomp_manual.c. */
 #ifdef STAND_IN_RECOMP_LOOKUP
 recomp_func_t recomp_lookup(uint32_t xbox_va)
 {

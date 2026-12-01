@@ -10,7 +10,7 @@
  * skater fade; unticked, the camera update never switches to it, and the
  * camera follows the player as anywhere else, the free camera and Default
  * cam fix with it. The level exit's shot is no tick's: it plays as the game
- * has it, always. The hooks are in recomp_manual.c: sub_000A5070, the
+ * has it, always. The hooks are in port/overrides/camera.c: sub_000A5070, the
  * camera update, and sub_000A6100, the follow camera's post-update. */
 #ifndef JSRF_CAMERA_SCENES_H
 #define JSRF_CAMERA_SCENES_H

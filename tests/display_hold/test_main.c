@@ -1,6 +1,6 @@
 /* Run with: python tests/display_hold/run.py
  *
- * port/recomp_manual.c's sub_00025740 (verbatim, with disp_loading,
+ * port/overrides/prompts.c's sub_00025740 (verbatim, with disp_loading,
  * disp_let_go_held and guest_call_cdecl): the skip prompt's A holds back
  * the game's letting go of its display set (group 10) while the holder
  * loads it, and does it once the load is over. Called as the game's code

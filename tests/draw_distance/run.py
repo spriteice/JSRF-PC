@@ -6,9 +6,9 @@ nv2a_wide.c and nv2a_scale.c, for the widescreen shapes it reads), as
 tests/intro does; test_main.c stands in for the menu. Each case gets its own
 settings file, passed as JSRF_SETTINGS_FILE, and its own run, since the
 setting is read once. The gates are the game's code: test_main.c's stand-ins
-read their constants as the game's do (recomp_manual.c, "draw distance");
-the areas are a made-up map's, and the shadow passes' set is checked as the
-game's memory would hold it.
+read their constants as the game's do (port/overrides/camera.c, "draw
+distance"); the areas are a made-up map's, and the shadow passes' set is
+checked as the game's memory would hold it.
 Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
 """

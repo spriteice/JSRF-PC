@@ -4,7 +4,7 @@
 
 KEPT and NEW are two folders of generated code (port/recomp/gen), made from
 the same default.xbe by two versions of the pipeline: the kept copy, and
-the one a change to tools/ or port/recomp_manual.c made. Each function is
+the one a change to tools/ or port/overrides/ made. Each function is
 found by its definition in any file of the folder (they move between the
 split files as their number changes), and compared by its code, with its
 comments and spacing left out. The report is counts and addresses only:
@@ -30,7 +30,7 @@ and the _XXXXXXXX a name from func_id gets when it clashes), else by its
 banner's "Original: 0x..." line, else by its entry in the dispatch table; one
 with none of them is counted, never named. A function found under another
 name at the same address, as sub_XXXXXXXX becomes sub_XXXXXXXX_gen when
-port/recomp_manual.c wraps it, is renamed, not removed and added: its code
+port/overrides/ wraps it, is renamed, not removed and added: its code
 is compared without its name, and if that differs too it counts as code
 changed. Standard library only. The exit status is 0 whether or not anything
 changed, and 2 for a folder that can't be read.

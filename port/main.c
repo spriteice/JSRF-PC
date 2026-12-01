@@ -580,7 +580,8 @@ static int host_main(void)
      * power state: the [RUN] and [HOST] lines (src/platform/host_info.h). */
     host_info_start();
     /* Whether this processor's own RCPSS and RSQRTSS give the Xbox's answers,
-     * which the runtime works out either way (port/recomp_manual.c). */
+     * which the runtime works out either way
+     * (port/overrides/recomp_manual.c). */
     { extern void recomp_sse_approx_log(void); recomp_sse_approx_log(); }
     /* And whether this process's float modes are the Xbox's; each thread gets
      * them where it enters the game's code (src/kernel/kernel_float.c). */

@@ -6,7 +6,7 @@
  * piece is drawn by one game function, which draws all of it while it runs:
  * its 2D through a quad batch of its own, filled and drawn there, and its 3D
  * model, if it has one, the same way. So the override of that function
- * (recomp_manual.c) marks the start and the end of its draws in the command
+ * (in port/overrides/) marks the start and the end of its draws in the command
  * stream, with the piece's side of the screen, and the renderer moves what
  * is drawn between the marks to that side's edge (nv2a_wide.h,
  * NV2A_WIDE_HUD_METHOD). The marks go in as D3D's own methods do, at its

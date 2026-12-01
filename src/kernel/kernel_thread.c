@@ -288,7 +288,7 @@ NTSTATUS __stdcall xbox_NtYieldExecution(void)
  *
  * CRI's spinner runs natively and reaches no checkpoint, so it carries on
  * through CRI's holds, sleeping 2 ms a turn and counting a counter nothing
- * reads (port/recomp_manual.c). It did that on Linux all along. On Linux
+ * reads (port/overrides/runtime.c). It did that on Linux all along. On Linux
  * RECOMP_SUSPEND_REAL=1 stops the thread where it is, by a signal
  * (src/platform/win32_compat.c); Windows has no way back to its own
  * SuspendThread for another thread.

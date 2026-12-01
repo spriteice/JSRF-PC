@@ -1,6 +1,6 @@
 """The boost's heat haze, widened with the camera (known bug 2), without the game.
 
-Cut by text: from port/recomp_manual.c, which doesn't link on its own:
+Cut by text: from port/overrides/widescreen.c, which doesn't link on its own:
 wide_haze_corners and its two constants, verbatim, built with the warnings
 CI counts against stand-ins for the guest memory and the widening
 (test_main.c), which play the game's part: placing the quad's corners, and
@@ -19,7 +19,7 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-manual = (root / "port/recomp_manual.c").read_text(encoding="utf-8")
+manual = (root / "port/overrides/widescreen.c").read_text(encoding="utf-8")
 here = root / "tests/boost_haze"
 
 
@@ -40,7 +40,7 @@ static int wide_proj(void) { return s_wide_on; }
 static float nv2a_wide_squeeze(void) { return s_squeeze; }
 static double pad_now(void) { s_logged++; return 0.0; }
 static uint32_t nv2a_gl_flips(void) { return 0; }
-""" + cut(manual, "#define HAZE_VERTS", "/* ---- a graffiti mesh's draw")
+""" + cut(manual, "#define HAZE_VERTS", "/* ---- the HUD at the screen's edges")
     + (here / "test_main.c").read_text(encoding="utf-8"))
 
 with tempfile.TemporaryDirectory(prefix="boost_haze-") as directory:

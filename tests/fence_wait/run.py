@@ -1,17 +1,19 @@
 """Compile the game thread's wait for a fence and drive it without the game.
 
-Cut by text: from port/recomp_manual.c, with its GARG, unchanged, for the
-second program: recomp_manual.c doesn't link on its own.
+Cut by text: from port/overrides/ (gpu.c and runtime.c), with overrides.h's
+GARG and D3D_DEVICE, unchanged, for the second program: none links on its
+own.
 
 Links the push buffer's fences, src/kernel/nv2a_pb_fence.c, with
 src/platform/win32_compat.c's events (and src/platform/host_info.c's clock,
 which the long waits' note reads), against a GPU thread that writes fences
 the way the executor does (test_main.c, which is also the rest of the
 engine the unit calls). Run once as it ships and once with
-RECOMP_FENCE_WAIT=0. Then port/recomp_manual.c's sub_00191440 and
-guest_call with guest_call_cdecl, verbatim, against stand-ins for the game
-functions it calls (test_wrapper.c), the long wait's timing among them.
-POSIX only (win32_compat.c is the Linux side); requires GCC on PATH.
+RECOMP_FENCE_WAIT=0. Then port/overrides/'s sub_00191440 (gpu.c) and
+guest_call with guest_call_cdecl (runtime.c), verbatim, against stand-ins
+for the game functions it calls (test_wrapper.c), the long wait's timing
+among them. POSIX only (win32_compat.c is the Linux side); requires GCC on
+PATH.
 CC, when set, is the compiler instead of gcc.
 Runs on: Linux
 Runs alone: threads, timing
@@ -30,7 +32,10 @@ if os.name == "nt":
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-manual = (root / "port/recomp_manual.c").read_text(encoding="utf-8")
+overrides = root / "port/overrides"
+header = (overrides / "overrides.h").read_text(encoding="utf-8")
+runtime = (overrides / "runtime.c").read_text(encoding="utf-8")
+gpu = (overrides / "gpu.c").read_text(encoding="utf-8")
 here = root / "tests/fence_wait"
 
 
@@ -38,7 +43,8 @@ def cut(text, start, end):
     return text[text.index(start):text.index(end, text.index(start))]
 
 
-garg = re.search(r"^#define GARG\(n\).*$", manual, re.M).group(0)
+garg = re.search(r"^#define GARG\(n\).*$", header, re.M).group(0)
+d3d_device = re.search(r"^#define D3D_DEVICE\b.*$", header, re.M).group(0)
 wrapper_source = ("""
 #include <stddef.h>
 #include <stdint.h>
@@ -56,9 +62,9 @@ static double g_fp_stack[8];
 #define FENCE 0x00300000u
 #define STACK 0x003F0000u
 void sub_001910E0(void);
-""" + garg + "\n"
-    + cut(manual, "/* A call of the game's code as its own code makes one", "extern void sub_000681C0(void);")
-    + cut(manual, "/* ---- sub_00191440: D3D's wait", "/* ---- sub_00013A80")
+""" + garg + "\n" + d3d_device + "\n"
+    + cut(runtime, "/* A call of the game's code as its own code makes one", "/* ---- sub_00013A80")
+    + gpu[gpu.index("/* ---- sub_00191440: D3D's wait"):]
     + (here / "test_wrapper.c").read_text(encoding="utf-8"))
 
 with tempfile.TemporaryDirectory(prefix="fence_wait-") as directory:

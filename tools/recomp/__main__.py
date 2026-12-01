@@ -30,11 +30,11 @@ from .output import write_summary, print_stats, generate_header
 from .workers import Workers, write_share
 
 # Where this repository keeps the generated code and the functions written by
-# hand: port/CMakeLists.txt's JSRF_GEN_DIR, and port/recomp_manual.c (from
+# hand: port/CMakeLists.txt's JSRF_GEN_DIR, and port/overrides/ (from
 # the repository's root, where docs/building-on-linux.md runs the pipeline).
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_GEN_DIR = os.path.join(_ROOT, "port", "recomp", "gen")
-DEFAULT_MANUAL = "port/recomp_manual.c"
+DEFAULT_MANUAL = "port/overrides"
 
 
 def find_data_files(disasm_dir=None, func_id_dir=None, abi_dir=None, overrides=None):
@@ -97,7 +97,7 @@ def _load_addrs(path):
 def _wrap_generated_bodies(batch, funcs, manual, wrapped):
     """Emit each wrapped body as sub_X_gen and keep sub_X for its callers.
 
-    recomp_manual.c defines sub_X and calls the generated body as sub_X_gen,
+    port/overrides/ defines sub_X and calls the generated body as sub_X_gen,
     so that body must be translated even when --category, --max-funcs or the
     --manual-functions list would leave it out.
     """
@@ -278,8 +278,8 @@ def main():
                              "hand. Their bodies are not generated, so the "
                              "hand-written definition links instead")
     parser.add_argument("--exclude-manual", metavar="PATH", nargs="*",
-                        help="Scan C files (default port/recomp_manual.c; a "
-                             "folder is every .c file in it) for the "
+                        help="Scan C files (default port/overrides; a "
+                             "folder is every .c and .h file in it) for the "
                              "functions they define by hand and skip generating "
                              "their bodies -- the same effect as listing them in "
                              "--manual-functions, but read straight from the "

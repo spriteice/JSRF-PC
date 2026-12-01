@@ -133,7 +133,7 @@ int mcpx_apu_irq_pending(MCPXAPUState *d)
 /* The music watchdog's highest count in the last ten seconds, for the line
  * below (row 12b's check 10, the log check's L5): the sound library's
  * watchdog count at +0x68 of each ADX handle, which stops the music at 300
- * (known bug 6), given by port/recomp_manual.c's hook each time the check
+ * (known bug 6), given by port/overrides/sound.c's hook each time the check
  * runs. Kept by the second in ten slots, so whichever report prints the line
  * gets the last ten seconds. A slot's second starts far in the past, so
  * one never filled is never in the last ten. */

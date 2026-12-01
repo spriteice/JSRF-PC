@@ -1,6 +1,6 @@
 """
-What the hand-written overrides define: a C file, or every .c file of a
-folder, or several of either (port/recomp_manual.c by default).
+What the hand-written overrides define: a C file, or every .c and .h file
+of a folder, or several of either (port/overrides by default).
 
 Single source of truth, deliberately. Both the recompiler (deciding what NOT to
 generate) and gen_dangling_stubs.py (deciding what still needs a stub) have to
@@ -19,7 +19,7 @@ import sys
 # ends in ';' and must not match.
 DEF_RE = re.compile(r"^void (\w*?(?:sub_)?([0-9A-Fa-f]{8}))\(void\)\s*(?:\{|$)", re.M)
 _SUB_DEF_RE = re.compile(r"^void (sub_([0-9A-Fa-f]{8}))\(void\)\s*(?:\{|$)", re.M)
-# recomp_manual.c wraps rather than replaces some functions: it defines sub_X
+# port/overrides/ wraps rather than replaces some functions: it defines sub_X
 # itself and calls the generated body as sub_X_gen.
 _WRAP_RE = re.compile(r"^extern void (sub_([0-9A-Fa-f]{8}))_gen\(void\);", re.M)
 
@@ -27,7 +27,7 @@ _WRAP_RE = re.compile(r"^extern void (sub_([0-9A-Fa-f]{8}))_gen\(void\);", re.M)
 def strip_disabled(src):
     """Remove '#if 0 ... #endif' regions.
 
-    recomp_manual.c keeps disabled overrides around as documentation. A
+    port/overrides/ keeps disabled overrides around as documentation. A
     definition inside one is not a definition; counting it makes the
     recompiler skip a function that then nothing defines.
     """
@@ -47,7 +47,9 @@ def strip_disabled(src):
 
 def sources(paths):
     """The C files `paths` names, in order: a file as itself, a folder as the
-    .c files directly in it, by name. `paths` is one path or a list of them.
+    .c and .h files directly in it, by name (a header for what it declares
+    and mentions, which its .c files compile). `paths` is one path or a
+    list of them.
     """
     if isinstance(paths, (str, os.PathLike)):
         paths = [paths]
@@ -55,7 +57,7 @@ def sources(paths):
     for path in paths:
         if os.path.isdir(path):
             files.extend(sorted(os.path.join(path, name) for name in os.listdir(path)
-                                if name.endswith(".c")))
+                                if name.endswith((".c", ".h"))))
         else:
             files.append(path)
     return files
@@ -95,7 +97,7 @@ def scan(paths):
     wrap:       manual calls the generated body as sub_X_gen -- gen must still
                 emit it, renamed.
     referenced: every sub_XXXXXXXX the hand-written code mentions at all. Those
-                must keep the sub_ name in the generated output: recomp_manual.c
+                must keep the sub_ name in the generated output: port/overrides/
                 declares and calls sub_00350C10, so if a naming pass renamed it
                 to SwapCopy_D3D_..., gen defines that and nothing defines
                 sub_00350C10. Correctness beats a prettier name.

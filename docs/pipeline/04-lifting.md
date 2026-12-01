@@ -467,12 +467,12 @@ The generated files are used as they come out, and never patched
 change the toolkit once made by hand to them has its place:
 
 - A function written by hand goes in `port/` (Where code goes 6), and
-  `--exclude-manual port/recomp_manual.c` leaves its generated body out.
+  `--exclude-manual port/overrides` leaves its generated body out.
 - A trace on a function's entry comes from `--trace-functions`.
 - A jump table the lifter got wrong, or any other wrong code, is fixed in the
   lifter, and the code is made again.
 - Hand-written code reads the game's globals through the memory macros, at
-  named addresses (as `MEM32(D3D_DEVICE)` in port/recomp_manual.c), so
+  named addresses (as `MEM32(D3D_DEVICE)` in port/overrides/), so
   nothing is declared in the generated files.
 
 ## Limitations

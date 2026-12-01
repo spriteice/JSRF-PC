@@ -6,18 +6,16 @@
  * hook then keeps that eye's view out of walls, and, with No skater fade on
  * (off by default; camera_walls.h), the eye no nearer the player than the
  * game draws them whole, as the game fades your skater out when its camera's
- * eye comes nearer. While
- * that eye is in none of the map's areas, the areas drawn are the game's own
- * eye's, and your skater is drawn while in none itself (recomp_manual.c,
- * sub_0006A970 and sub_0006AC10). Two angles say where:
- * yaw, the way the view faces, and pitch, how far the eye is above (or
- * below) the target.
- * They start from the game's own view each time freecam takes over, and again
- * whenever the game puts its camera back behind the player (the L trigger).
- * A camera the game does not post-update -- paused, the task manager runs
- * none of its tasks' post-updates -- keeps them; one the game post-updates in
- * a mode of its own, for a scene, starts them again when it follows the
- * player once more.
+ * eye comes nearer. While that eye is in none of the map's areas, the areas
+ * drawn are the game's own eye's, and your skater is drawn while in none
+ * itself (port/overrides/camera.c, sub_0006A970 and sub_0006AC10). Two angles
+ * say where: yaw, the way the view faces, and pitch, how far the eye is above
+ * (or below) the target. They start from the game's own view each time
+ * freecam takes over, and again whenever the game puts its camera back behind
+ * the player (the L trigger). A camera the game does not post-update --
+ * paused, the task manager runs none of its tasks' post-updates -- keeps
+ * them; one the game post-updates in a mode of its own, for a scene, starts
+ * them again when it follows the player once more.
  *
  * Not kept: the follow camera's lift, up to 30 units on the eye's height,
  * which the game raises when the ground falls away ahead of the way its own

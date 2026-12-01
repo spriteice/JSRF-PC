@@ -77,7 +77,8 @@ int playback_pad(uint32_t port, XBOX_INPUT_STATE *st, int connected)
     return 1;
 }
 
-/* recomp_manual.c's test hooks: a pad of their own on port 0 when set. */
+/* port/overrides/input.c's test hooks: a pad of their own on port 0 when set.
+ */
 static int g_hooks_on;
 void pad_test_start(void) { g_starts++; }
 int pad_test_inputs(uint32_t port, XBOX_INPUT_STATE *st)

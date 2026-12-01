@@ -61,12 +61,12 @@
  * Photo mode's camera (photo_mode.h) is the eye all of it goes from while
  * photo mode holds the world: the game's set is made from it, and Far
  * buildings, Far shadows and Draw distance go from there. In no area, the set
- * is made from the last point its eye was in one (recomp_manual.c,
+ * is made from the last point its eye was in one (port/overrides/camera.c,
  * area_set_from_photo).
  *
- * The hooks are in recomp_manual.c, under "draw distance"; the steps' maths,
- * the settings, the areas added, the shadows' set and the [DRAW] log are
- * here. */
+ * The hooks are in port/overrides/camera.c, under "draw distance"; the
+ * steps' maths, the settings, the areas added, the shadows' set and the
+ * [DRAW] log are here. */
 #ifndef JSRF_DRAW_DISTANCE_H
 #define JSRF_DRAW_DISTANCE_H
 
@@ -183,7 +183,7 @@ void draw_buildings_widen(const DrawArea *areas, int n, uint32_t set[DRAW_SET_WO
 /* Adds to set every area some list names, as Far buildings' All has it,
  * whatever Far buildings' own step, and says how many set then holds. For
  * the free camera when its eye and the game's camera's are both in no area,
- * where the game's set is empty (known bug 61: recomp_manual.c,
+ * where the game's set is empty (known bug 61: port/overrides/camera.c,
  * area_set_from_game_eye), and for photo mode's camera when its eye and the
  * last point it was in an area give none (area_set_from_photo). The map's
  * rules (draw_buildings_stage) aren't
@@ -240,7 +240,7 @@ int draw_set_whole_map(const DrawArea *areas, int n, uint32_t set[DRAW_SET_WORDS
 void draw_buildings_stage(uint32_t stage);
 
 /* The game's scene playing now, as its mission's command 227 numbers it, or
- * DRAW_SCENE_NONE: from the game's set's hook (recomp_manual.c,
+ * DRAW_SCENE_NONE: from the game's set's hook (port/overrides/camera.c,
  * sub_0006A970) each time it makes the set, before draw_buildings_widen, for
  * the map's rules for one scene (draw_buildings_stage). The [DRAW] log has a
  * line as a scene one of them is for starts and ends. */
@@ -264,7 +264,7 @@ void draw_buildings_scene(uint32_t scene);
 void draw_buildings_shadows(uint32_t set[DRAW_SET_WORDS], const uint32_t game[DRAW_SET_WORDS],
                             void (*run)(void));
 
-/* The Misc group's objects (recomp_manual.c, "draw distance"), the best
+/* The Misc group's objects (port/overrides/camera.c), the best
  * candidate for the birds: one model drawn at many places, in one area. With
  * Far buildings on, each draw of one, for the log: the object, its model, the
  * area it is in and the places it is drawn at. The log names each model once
@@ -285,7 +285,7 @@ void draw_misc_drawn(uint32_t object, uint32_t model, uint32_t area, uint32_t pl
  * shown, which is still drawn where the game's own set has it; a new map
  * starts again at none. Game's backdrop depth draws the backdrop with the
  * depth writes the game sets, not off as Far buildings sets them: nonzero
- * while ticked, for recomp_manual.c's backdrop hook.
+ * while ticked, for the backdrop's hook (port/overrides/camera.c).
  * While Far buildings is on, each [DRAW] line also says the eye's area (the
  * area that makes the game's set: the game doesn't keep its own number for
  * it), the areas it was in since the line before, what Far buildings adds
@@ -305,14 +305,14 @@ int draw_far_test_backdrop(void);
  *   adds 120.0 in view (9.0 areas) and 35.0 out of it (14.0 areas), the
  *   shadow passes 80.0, the rest 300.0; the see-through fix's second draws 12.0
  *
- * The map's four passes (recomp_manual.c) draw an area's pieces one at a
- * time: a piece's draws are its area's, the game's own when the set the game
+ * The map's four passes (port/overrides/camera.c) draw an area's pieces one at
+ * a time: a piece's draws are its area's, the game's own when the set the game
  * made has the area, and Far buildings' when only the widened set does. An
  * added area is in view when its box (round the six points of its volume)
  * passes the game's own test of a sphere against the view, as the matrix at
  * the top of the game's stack has it when the area's first piece starts. The
- * rest is everything outside the passes: the characters, the objects (the
- * line above counts those past the game's distance), the backdrop, the HUD. */
+ * rest is everything outside the passes: the characters, the objects (the line
+ * above counts those past the game's distance), the backdrop, the HUD. */
 enum { DRAW_FROM_OWN, DRAW_FROM_ADDED_IN, DRAW_FROM_ADDED_OUT, DRAW_FROM_SHADOWS, DRAW_FROM_REST,
        DRAW_FROMS };
 

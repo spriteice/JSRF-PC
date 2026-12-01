@@ -4,17 +4,17 @@
  * Every scene a mission plays (its events' command 227) is one object, the
  * scene (class 0x1C4BA8), made only by sub_00024240. Its update
  * (sub_00023790) plays it frame by frame, and at its last frame calls its
- * end, sub_0001E8C0: the scene is marked seen, the fade back to play
- * starts, its actors, sound and resources are let go, and the scene and its
- * holder are removed, so the mission carries on. The game's own skip, for a
- * scene the save has seen before, calls the same end at a press of A or
- * Start. With Skip cutscenes on, a first press of A while a scene plays shows
- * a prompt, "Press A again to skip", and a second press while it shows calls
- * that end, right after the scene's own update (recomp_manual.c). That is
+ * end, sub_0001E8C0: the scene is marked seen, the fade back to play starts,
+ * its actors, sound and resources are let go, and the scene and its holder
+ * are removed, so the mission carries on. The game's own skip, for a scene
+ * the save has seen before, calls the same end at a press of A or Start. With
+ * Skip cutscenes on, a first press of A while a scene plays shows a prompt,
+ * "Press A again to skip", and a second press while it shows calls that end,
+ * right after the scene's own update (port/overrides/cutscenes.c). That is
  * then the one way out, for a scene seen before too: the game's own skip at
- * one press is left out while the option is on, and is the game's again
- * when it's off. Nothing in the story's flags or the mission is written:
- * the end is the game's.
+ * one press is left out while the option is on, and is the game's again when
+ * it's off. Nothing in the story's flags or the mission is written: the end
+ * is the game's.
  *
  * A rival's preview (the camera following a rival skater to their place, as
  * Poison Jam's in Shibuya Terminal or Beat's in Dogenzaka Hill) isn't a
@@ -22,17 +22,18 @@
  * gives it a recorded run (76), puts the bars on (206) and waits on its
  * arrival: its trigger 27 [slot] holds once the rival's run is over. The
  * rival replays the run's records, pad input, one after another, and stops
- * at the last one's end; the mission then plays the arrival its own way
- * (the rival removed, the bars off, the preview's seen bit, a scene where it
- * has one, then its end). With Skip cutscenes on, the same two presses, with
- * the same prompt, end a preview while its rival is still on its run: at
- * the second press the run jumps to its last record with one frame of it
- * left, so the rival ends it its own way at its next update and the mission
- * goes on from the arrival, as if the run had played out (recomp_manual.c,
- * after the events scan). That is the one way out of every preview, one seen
- * before too: the game's own skip of a preview seen before (its command 249,
- * at one press of A or Start) is left out while the option is on, as for
- * scenes, and is the game's again when it's off.
+ * at the last one's end; the mission then plays the arrival its own way (the
+ * rival removed, the bars off, the preview's seen bit, a scene where it has
+ * one, then its end). With Skip cutscenes on, the same two presses, with the
+ * same prompt, end a preview while its rival is still on its run: at the
+ * second press the run jumps to its last record with one frame of it left,
+ * so the rival ends it its own way at its next update and the mission goes
+ * on from the arrival, as if the run had played out
+ * (port/overrides/cutscenes.c, after the events scan). That is the one way
+ * out of every preview, one seen before too: the game's own skip of a
+ * preview seen before (its command 249, at one press of A or Start) is left
+ * out while the option is on, as for scenes, and is the game's again when
+ * it's off.
  *
  * The prompt is shown for CUTSCENE_SKIP_WINDOW seconds from the first press.
  * It fades in over CUTSCENE_SKIP_FADE while shrinking from
@@ -80,17 +81,17 @@ int cutscene_skip_frame(uint32_t scene, int pressed, double now);
 int cutscene_skip_prompt(double now, float *alpha, float *size);
 
 /* A try of the prompt with no scene, for a test run (JSRF_SKIP_PROMPT_AT,
- * recomp_manual.c): it shows at now as at a first press, on or off, for
- * its whole while, and a press ends nothing. */
+ * port/overrides/prompts.c): it shows at now as at a first press, on or
+ * off, for its whole while, and a press ends nothing. */
 void cutscene_skip_try(double now);
 
 /* The prompt's line, in its four pieces, each drawn with the game's font:
- * "Press ", the cap (the font's filled circle), the A on the cap, then
- * " again to skip". In the cap's place the game draws its own green A
+ * "Press ", the cap (the font's filled circle), the A on the cap, then "
+ * again to skip". In the cap's place the game draws its own green A
  * button, the one its message boxes show, from the set the game loads it
  * in, which the prompt asks the game to load where it has let it go
- * (recomp_manual.c): the font's cap and A are for where the game has no
- * such set to give. */
+ * (port/overrides/prompts.c): the font's cap and A are for where the game
+ * has no such set to give. */
 enum {
     CUTSCENE_SKIP_PRESS,
     CUTSCENE_SKIP_CAP,
@@ -120,12 +121,13 @@ typedef struct {
 void cutscene_skip_place(float size, const float width[CUTSCENE_SKIP_PIECES],
                          CutsceneSkipPlace place[CUTSCENE_SKIP_PIECES]);
 
-/* The rivals a mission waits on, for a preview's skip (recomp_manual.c):
- * of its trigger list, n entries of CUTSCENE_SKIP_EVENT bytes at list in mem
- * (the guest's memory, addresses as offsets into it), the slots of its
- * entries with command CUTSCENE_SKIP_ARRIVED (their first word), each once,
- * in the list's order. Up to max go in slots[]; returns how many. At most
- * CUTSCENE_SKIP_EVENTS entries are looked at. */
+/* The rivals a mission waits on, for a preview's skip
+ * (port/overrides/cutscenes.c): of its trigger list, n entries of
+ * CUTSCENE_SKIP_EVENT bytes at list in mem (the guest's memory, addresses as
+ * offsets into it), the slots of its entries with command
+ * CUTSCENE_SKIP_ARRIVED (their first word), each once, in the list's order.
+ * Up to max go in slots[]; returns how many. At most CUTSCENE_SKIP_EVENTS
+ * entries are looked at. */
 #define CUTSCENE_SKIP_EVENT          0x54u /* conditions and count, flags and count, command, its words */
 #define CUTSCENE_SKIP_EVENT_COMMAND  0x10u /* where an entry's command is, a word */
 #define CUTSCENE_SKIP_EVENT_WORD     0x14u /* the command's first word */

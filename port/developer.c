@@ -81,11 +81,11 @@ extern void nv_window_file_set(const char *file, const char *key, int val);
 typedef struct { RecompSwitch id; const char *on; } DevSwitch;
 static const DevSwitch k_logging[] = {
     { SW_JSRF_ADX_ERR_LOG, "1" },           /* the sound library's stream errors (port/adx_err.c) */
-    { SW_JSRF_CAM_LOG, "1" },               /* the game's camera (port/recomp_manual.c) */
-    { SW_JSRF_EVT_LOG, "0.2" },             /* where skaters are posed, every 0.2 s (port/recomp_manual.c) */
-    { SW_JSRF_FLOW_LOG, "1" },              /* each step a mission's flow reaches (port/recomp_manual.c) */
+    { SW_JSRF_CAM_LOG, "1" },               /* the game's camera (port/overrides/camera.c) */
+    { SW_JSRF_EVT_LOG, "0.2" },             /* where skaters are posed, every 0.2 s (port/overrides/poser.c) */
+    { SW_JSRF_FLOW_LOG, "1" },              /* each step a mission's flow reaches (port/overrides/flow.c) */
     { SW_JSRF_SUN_LOG, "1" },               /* the sun flare's line test, the game's and the real line's (port/sun_flare.h) */
-    { SW_JSRF_TALK_LOG, "1" },              /* talks and the event manager's calls (port/recomp_manual.c) */
+    { SW_JSRF_TALK_LOG, "1" },              /* talks and the event manager's calls (port/overrides/events.c) */
     { SW_RECOMP_APU_CHANNELS, "1" },
     { SW_RECOMP_APU_STATS, "1" },
     { SW_RECOMP_APU_WATCH, "1" },           /* the sound post-mortem's watch: voices' loop words, line B's end (src/apu/apu_vp.c) */

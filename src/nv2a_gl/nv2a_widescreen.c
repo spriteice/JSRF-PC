@@ -6,7 +6,7 @@
 /* ---- widescreen ---------------------------------------------------------
  *
  * The title only ever draws 4:3. In widescreen mode the port widens its
- * camera (jsrf-recomp recomp_manual.c: m00 = s, 0.75 at 16:9, for every
+ * camera (port/overrides/widescreen.c: m00 = s, 0.75 at 16:9, for every
  * perspective projection, culling widened to match), so the 640x480 frame
  * holds a wider view squeezed horizontally. Its raster is as much wider
  * (nv2a_wide_raster: 1707x960 at 2x and 16:9), so the window shows it at its
@@ -85,12 +85,12 @@ static volatile int g_wide_scene = 1;
 void nv2a_set_wide_scene(int on) { g_wide_scene = on ? 1 : 0; }
 int nv2a_wide_scene(void) { return nv2a_widescreen() && g_wide_scene; }
 /* The shape a widened scene is shown at, width over height: the wide
- * shape's (nv2a_wide_shape). The camera and its culling (recomp_manual.c),
- * the 2D squeeze and the framed-3D move below and the presenter all follow
- * it, through s, how much the 640x480 frame squeezes the wider view:
- * (4/3) / aspect, 0.75 at 16:9 -- exactly, so that the 16:9 picture is what
- * it always was. 4:3 at the least, and as wide as it is otherwise
- * (nv2a_wide_clamp). */
+ * shape's (nv2a_wide_shape). The camera and its culling
+ * (port/overrides/widescreen.c), the 2D squeeze and the framed-3D move
+ * below and the presenter all follow it, through s, how much the 640x480
+ * frame squeezes the wider view: (4/3) / aspect, 0.75 at 16:9 -- exactly,
+ * so that the 16:9 picture is what it always was. 4:3 at the least, and as
+ * wide as it is otherwise (nv2a_wide_clamp). */
 volatile float g_wide_aspect = 16.0f / 9.0f, g_wide_s = 0.75f;
 void  nv2a_set_wide_aspect(float a);
 float nv2a_wide_aspect(void);

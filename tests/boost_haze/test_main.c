@@ -1,11 +1,11 @@
 /* Run with: python tests/boost_haze/run.py
  *
- * wide_haze_corners (port/recomp_manual.c), cut by text, against a guest
- * memory that holds the haze's four vertices where the game keeps them. The
- * game's part is played here: put() is the game placing the corners (as
- * sub_000A2960 does on a boost's first frame, and sub_000A4D80 when the
- * camera is made), and each call of wide_haze_corners is the end of one of
- * those functions.
+ * wide_haze_corners (port/overrides/widescreen.c), cut by text, against a
+ * guest memory that holds the haze's four vertices where the game keeps
+ * them. The game's part is played here: put() is the game placing the
+ * corners (as sub_000A2960 does on a boost's first frame, and sub_000A4D80
+ * when the camera is made), and each call of wide_haze_corners is the end
+ * of one of those functions.
  *
  *   1. In 4:3 nothing changes, and nothing is logged.
  *   2. Widened, the corners' x is divided by the squeeze; y, z and the

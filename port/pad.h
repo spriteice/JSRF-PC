@@ -4,11 +4,12 @@
  * The XDK's pad API sits on a USB stack that talks to the OHCI controllers
  * through MMIO; nothing answers those registers here, so XGetDevices never
  * reported a pad and the title sat on its attract loop for ever. The eight
- * entry points the game calls are replaced in recomp_manual.c, the file the
- * pipeline reads for what is written by hand (tools/recomp/manual_scan.py),
- * and each calls this file with the guest memory and its arguments. On the
- * host the pad is whatever xbox_input has (SDL2's controllers, with the
- * keyboard merged over the first, src/input/xinput_device.c).
+ * entry points the game calls are replaced in port/overrides/input.c, in
+ * the folder the pipeline reads for what is written by hand
+ * (tools/recomp/manual_scan.py), and each calls this file with the guest
+ * memory and its arguments. On the host the pad is whatever xbox_input has
+ * (SDL2's controllers, with the keyboard merged over the first,
+ * src/input/xinput_device.c).
  *
  *   0x001BD5FF  XGetDevices(type)                        pad_get_devices
  *   0x001BD621  XGetDeviceChanges(type, &ins, &rem)      pad_get_device_changes
@@ -20,9 +21,9 @@
  *   0x001C3EBD  XInputPoll(h)                            (nothing to do)
  *
  * Each returns what the game's function returns in eax. The test hooks that
- * press buttons in unattended runs (JSRF_PAD_SCRIPT, the autopilot) stay in
- * recomp_manual.c, beside the camera hook whose state they share, and come
- * in through pad_test_start and pad_test_inputs. Input playback
+ * press buttons in unattended runs (JSRF_PAD_SCRIPT, the autopilot) are in
+ * port/overrides/input.c too, and come in through pad_test_start and
+ * pad_test_inputs. Input playback
  * (port/playback.c) records what XInputGetState hands the game, or hands it
  * a recording's. */
 #ifndef JSRF_PAD_H
@@ -37,7 +38,7 @@
 #define XPP_HANDLE_BASE  0x58580000u
 
 /* Seconds since the first call: the clock the pad's log and the test hooks
- * in recomp_manual.c share. */
+ * in port/overrides/ share. */
 double pad_now(void);
 
 /* The host's pad state for a port, as the game will read it: the test
@@ -53,9 +54,10 @@ uint32_t pad_get_capabilities(uint8_t *mem, uint32_t h, uint32_t caps);
 uint32_t pad_get_state(uint8_t *mem, uint32_t h, uint32_t state);
 uint32_t pad_set_state(uint8_t *mem, uint32_t h, uint32_t feedback);
 
-/* Defined by recomp_manual.c: the test hooks' part of the pad. At the first
- * read, pad_test_start loads their scripts; at every read, pad_test_inputs
- * fills *st and returns 1 while they drive the pad on that port, else 0. */
+/* Defined by port/overrides/input.c: the test hooks' part of the pad. At
+ * the first read, pad_test_start loads their scripts; at every read,
+ * pad_test_inputs fills *st and returns 1 while they drive the pad on that
+ * port, else 0. */
 void pad_test_start(void);
 int pad_test_inputs(uint32_t port, XBOX_INPUT_STATE *st);
 

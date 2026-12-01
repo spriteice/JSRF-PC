@@ -16,7 +16,7 @@
  * Every line goes through one of the game's two font calls: sub_0003D5D0,
  * which queues it for the font's draw late in the frame, or sub_0003D610,
  * which draws it at once (x, y, depth, colour, x scale, y scale, text;
- * cdecl). Their overrides (recomp_manual.c) hand each text here first
+ * cdecl). Their overrides (port/overrides/prompts.c) hand each text here first
  * (prompt_text_match). A line is known by its content, compared with the
  * game's own bytes at the line's address in the table below: the message
  * box's are formats (sprintf's, with %d and %s), so its text is a copy
@@ -98,7 +98,7 @@
  * centred.
  *
  * Nothing in the game's code is wrong: it is a feature's hook
- * (port/README.md), in the font calls, which recomp_manual.c already
+ * (port/README.md), in the font calls, which port/overrides/prompts.c already
  * overrides for widescreen. Plain C on guest memory, so a test links it
  * (tests/prompt_text). The game's thread. */
 #ifndef JSRF_PROMPT_TEXT_H

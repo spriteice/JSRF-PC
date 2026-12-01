@@ -20,9 +20,9 @@
  * waits. The same pass in the recording and its plays, so nothing the game
  * waits on there moves. Outside them, as the game has it.
  *
- * Nothing here reads the guest: recomp_manual.c hands each pass's slots in
- * and asks for the count the slot step sees, as tests/playback's stand-in
- * sound does. The game's thread only.
+ * Nothing here reads the guest: port/overrides/sound.c hands each pass's
+ * slots in and asks for the count the slot step sees, as tests/playback's
+ * stand-in sound does. The game's thread only.
  */
 #ifndef SOUND_KEEP_H
 #define SOUND_KEEP_H

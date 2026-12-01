@@ -132,7 +132,7 @@ when the game destroys the character, before it frees the character's
 memory. Reading a character after it's freed crashed the game, as at the
 end of the police fight that opens Pharaoh Park: the game can give the
 memory back, and then it can't be read. The hooks are in
-port/recomp_manual.c, on the game's call that plays a sound (sub_00119540),
+port/overrides/sound.c, on the game's call that plays a sound (sub_00119540),
 on the call that ends the sound manager's update (sub_001185B0), and on the
 characters' destructor (sub_0007E830).
 

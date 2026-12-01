@@ -135,6 +135,7 @@ def parse(path):
     ctx = []          # stack of conditional directive line numbers (1-based)
     ctxs = {}
     pending_start = None
+    fmacros = set()   # function-like macros defined so far
     while i < n:
         ln = i + 1
         st = s[i].strip()
@@ -155,6 +156,8 @@ def parse(path):
                 mm = re.match(r'define\s+(\w+)', d)
                 it.names = [mm.group(1)] if mm else []
                 it.kind = 'macro'
+                if re.match(r'define\s+\w+\(', d):
+                    fmacros.add(mm.group(1))
             elif dname in ('if', 'ifdef', 'ifndef'):
                 it.kind = 'if'
             elif dname in ('else', 'elif'):
@@ -181,6 +184,16 @@ def parse(path):
         if pending_start is None:
             pending_start = ln
             pending_ctx = tuple(ctx)
+        mc = re.fullmatch(r'(\w+)\s*\(([^()]*)\)', st)
+        if depth == 0 and pending_start == ln and mc and mc.group(1) in fmacros:
+            # a function-like macro used as a definition, with no `;`
+            # (MENU_NAV_WRAP(00069040) defines sub_00069040): an item alone
+            it = Item(); it.a = it.b = ln; it.ctx = pending_ctx; it.pp = None
+            it.stext = s[i]; it.kind = 'assert'; it.names = []
+            it.static = False; it.inline = False; it.isdef = False; it.tls = False
+            items.append(it)
+            pending_start = None
+            i += 1; continue
         for ch in s[i]:
             if ch == '{': depth += 1
             elif ch == '}': depth -= 1
@@ -712,7 +725,7 @@ def emit(spec, R, write=True):
                         psl = first_static_line(p)
                         repl[psl] = [drop_static(raw[psl-1])]
                     header.add(p); hdr_unit[id(p)] = it.unit
-                    for ln in range(lead(p), p.b + 1):
+                    for ln in range(hlead(p), p.b + 1):
                         drop.add(ln)
                     break
                 # other protos stay (static removed)
@@ -925,8 +938,8 @@ def emit(spec, R, write=True):
     hlines = []
     for it in hs:
         if pa <= it.a <= pb: continue
-        hlines.append((it.a, open_at[it.a], raw[lead(it)-1:it.a-1] + [repl.get(ln, [raw[ln-1]])[0] if ln in repl else raw[ln-1] for ln in range(it.a, it.b + 1)],
-                       lead(it), it.b))
+        hlines.append((it.a, open_at[it.a], raw[hlead(it)-1:it.a-1] + [repl.get(ln, [raw[ln-1]])[0] if ln in repl else raw[ln-1] for ln in range(it.a, it.b + 1)],
+                       hlead(it), it.b))
     for a, (it, body, la) in hdr_extra.items():
         hlines.append((a, open_at[a], raw[la-1:it.a-1] + body, la, it.b))
     hlines.sort(key=lambda x: x[0])

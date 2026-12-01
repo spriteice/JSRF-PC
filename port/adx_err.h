@@ -5,11 +5,12 @@
  * and clears the code again. The game checks its streams' codes every frame,
  * on the main thread, and raises the "disc can't be read" error for one that
  * isn't 0. On the console the main thread can't run while the recovery does;
- * these lines say whether it can here. The hooks are in recomp_manual.c:
- * sub_0013A6B0 and sub_0013D250 (the recoveries), sub_00116E30 (the sound
- * manager's update, where the game checks), sub_0006F730 (the error the
- * check raises), and sub_0013B0A0 and sub_0013B0E0 (CRI's lock and unlock,
- * which keep every other thread out on the console). */
+ * these lines say whether it can here. The hooks are in
+ * port/overrides/sound.c: sub_0013A6B0 and sub_0013D250 (the recoveries),
+ * sub_00116E30 (the sound manager's update, where the game checks),
+ * sub_0006F730 (the error the check raises), and sub_0013B0A0 and sub_0013B0E0
+ * (CRI's lock and unlock, which keep every other thread out on the console).
+ */
 #ifndef JSRF_ADX_ERR_H
 #define JSRF_ADX_ERR_H
 

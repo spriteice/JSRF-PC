@@ -425,8 +425,8 @@ changed:
   checked by its SHA-256 every time it is used;
 - the generated code, tagged with default.xbe's SHA-256 and one hash of
   what makes it: every tracked file in `tools/`, `templates/runtime/` and
-  `port/recomp_manual.c` (`git ls-files -s -- tools templates/runtime
-  port/recomp_manual.c`), and the versions of Python and capstone that ran
+  `port/overrides/` (`git ls-files -s -- tools templates/runtime
+  port/overrides`), and the versions of Python and capstone that ran
   the pipeline (docs/building-on-linux.md installs capstone 5.0.9, the
   version CI tests the tools with). It is used only when both match, and
   made again otherwise. `templates/runtime/` is in it because the pipeline
@@ -447,7 +447,7 @@ changed, compare it with the kept copy the change's base used:
 `python3 tools/gen_diff.py <kept> <new>` (tools/README.md). It
 counts the functions that are the same, changed, changed only in their
 comments, renamed (as `sub_XXXXXXXX` becomes `sub_XXXXXXXX_gen` when
-`port/recomp_manual.c` wraps it), added and removed, and lists the
+`port/overrides/` wraps it), added and removed, and lists the
 addresses of those changed, renamed, added and removed, never their code
 or names, so its report goes in
 TESTING.md (Test checklist, Built from). Each function it lists is
@@ -789,7 +789,7 @@ Every object and static library is compared by SHA-256, and every one must
 be the same. A linked program isn't compared, as its link's timestamp
 differs on every build. No build here has the generated code, so a change
 to what makes it (the parts of `tools/` the pipeline runs,
-`port/recomp_manual.c`, and `templates/runtime/`, which it compiles
+`port/overrides/`, and `templates/runtime/`, which it compiles
 against) can't be shown this way. The shared folder's
 rules-review/code-quality-2026-11-05/ci/masks/evidence/engine-objects-before-and-after.txt
 is an example.

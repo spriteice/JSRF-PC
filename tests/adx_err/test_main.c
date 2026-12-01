@@ -1,10 +1,11 @@
 /* Run with: python tests/adx_err/run.py
  *
- * Drives port/adx_err.c as its hooks in recomp_manual.c do, without the game:
- * the thread ids come from GetCurrentThreadId, the Win32 shim's on Linux,
- * which this file stands in for, and the hand-overs from the function the
- * runtime is given (xbox_guest_lock_on_handover). The output is the [ADXREC]
- * and [ADXLOCK] lines, which run.py reads. The argument picks the case.
+ * Drives port/adx_err.c as its hooks in port/overrides/sound.c do, without
+ * the game: the thread ids come from GetCurrentThreadId, the Win32 shim's on
+ * Linux, which this file stands in for, and the hand-overs from the function
+ * the runtime is given (xbox_guest_lock_on_handover). The output is the
+ * [ADXREC] and [ADXLOCK] lines, which run.py reads. The argument picks the
+ * case.
  */
 #include <stdint.h>
 #include <stdio.h>

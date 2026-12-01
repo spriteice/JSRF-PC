@@ -433,7 +433,7 @@ void playback_freecam_took(double *yaw, double *pitch);
  * (port/playback_mark.h): what a play came to, for its colour. */
 enum { PLAYBACK_MARK_FINISHED, PLAYBACK_MARK_OFF_ROUTE, PLAYBACK_MARK_TAKEN };
 
-/* Each draw from the game's random generator (port/recomp_manual.c, as
+/* Each draw from the game's random generator (port/overrides/flow.c, as
  * sub_0014C2B0 and sub_0014C2D0 are called): on the game's own thread, the
  * main loop's, or not, and the address it returns to. Counted for the next
  * check, on any thread. */

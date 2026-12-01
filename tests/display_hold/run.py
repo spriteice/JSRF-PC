@@ -1,12 +1,13 @@
 """Compile the skip prompt's hold on the game's letting go of its display set,
 and drive it without the game.
 
-Cut by text: from port/recomp_manual.c, which doesn't link on its own:
-GARG, guest_call with guest_call_cdecl, the names the sections share
-(GAME_MANAGER to FLAG_VALUE: the game manager, the device and its slots),
-the display set's own (VIEW_NOW to BOX_ZERO_RA), s_let_go_held with
-disp_holder, and disp_loading to sub_00025740 (with disp_let_go_held),
-unchanged.
+Cut by text: from port/overrides/, whose files don't link on their own:
+from overrides.h, GARG and the names the files share (GAME_MANAGER to
+FLAG_VALUE: the game manager, the device and its slots); from runtime.c,
+guest_call with guest_call_cdecl; and from prompts.c, the display set's
+own names (VIEW_NOW to BOX_ZERO_RA, less the holder's, which are in
+overrides.h), s_let_go_held with disp_holder, and disp_loading to
+sub_00025740 (with disp_let_go_held), unchanged.
 
 test_main.c calls the hook as the game's code does (the group and word
 pushed, the return address, the call, then the caller takes the two off),
@@ -25,15 +26,23 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-manual = (root / "port/recomp_manual.c").read_text(encoding="utf-8")
+overrides = root / "port/overrides"
+header = (overrides / "overrides.h").read_text(encoding="utf-8")
+runtime = (overrides / "runtime.c").read_text(encoding="utf-8")
+prompts = (overrides / "prompts.c").read_text(encoding="utf-8")
 here = root / "tests/display_hold"
 
 
-def cut(start, end):
-    return manual[manual.index(start):manual.index(end, manual.index(start))]
+def cut(text, start, end):
+    return text[text.index(start):text.index(end, text.index(start))]
 
 
-garg = re.search(r"^#define GARG\(n\).*$", manual, re.M).group(0)
+def through(text, start, last):
+    """From start to the end of the line that holds last."""
+    return text[text.index(start):text.index("\n", text.index(last, text.index(start))) + 1]
+
+
+garg = re.search(r"^#define GARG\(n\).*$", header, re.M).group(0)
 source = ("""
 #include <stddef.h>
 #include <stdint.h>
@@ -48,11 +57,12 @@ static double g_fp_stack[8];
 #define MEM32(a) (*(uint32_t *)((uint8_t *)g_xbox_mem_offset + (uint32_t)(a)))
 static double jsrf_now(void) { return 1.0; }
 """ + garg + "\n"
-    + cut("/* A call of the game's code as its own code makes one", "extern void sub_000681C0(void);")
-    + cut("#define GAME_MANAGER ", "/* ======")
-    + cut("#define VIEW_NOW ", "extern void sub_001BAA00(void);")
-    + cut("static int s_let_go_held;", "static uint32_t disp_models(void)\n{")
-    + cut("static int disp_loading(uint32_t holder)", "/* The display set's A")
+    + cut(runtime, "/* A call of the game's code as its own code makes one", "/* ---- sub_00013A80")
+    + through(header, "#define GAME_MANAGER ", "#define FLAG_VALUE(c)")
+    + through(header, "#define DISP_ACTOR ", "#define DISP_SERVING ")
+    + cut(prompts, "#define VIEW_NOW ", "extern void sub_001BAA00(void);")
+    + cut(prompts, "static int s_let_go_held;", "uint32_t disp_models(void)\n{")
+    + cut(prompts, "static int disp_loading(uint32_t holder)", "/* The display set's A")
     + (here / "test_main.c").read_text(encoding="utf-8"))
 
 with tempfile.TemporaryDirectory(prefix="display_hold-") as directory:

@@ -37,7 +37,7 @@
 #include <unistd.h>
 #include "nv2a_pb_units.h"
 
-/* Port/recomp_manual.c's declaration of the wait, the one caller's. */
+/* Port/overrides/gpu.c's declaration of the wait, the one caller's. */
 extern int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time);
 
 /* What nv2a_pb_fence.c calls of the rest of the engine. */

@@ -62,7 +62,7 @@ which is always what was asked, as SDL converts (`apu_sdl.c`). SDL 2 doesn't
 give the device's period, so the pulls below are how it shows. In the
 10-second `[APU]` status line, the music's watchdog: the highest count in the
 last ten seconds at +0x68 of the sound library's stream handles, which stops
-the music at 300 (`apu_core.c`, from port/recomp_manual.c's hook on the
+the music at 300 (`apu_core.c`, from port/overrides/sound.c's hook on the
 check). Once, when the title registers the DSP's doorbell, the doorbell
 against the first page of the table GPSADDR points at, plus 0x810: whether
 the device could find it itself (`apu_dsp.c`).

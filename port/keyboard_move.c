@@ -2,13 +2,13 @@
  * Camera (the default) or 1 Skater.
  *
  * Which way the stick points, and which way the game goes for it, are as
- * recomp_manual.c's autopilot finds them (auto_step): up on the stick is the
- * camera's look on the ground, from its eye (+0x44) to its target (+0x5C),
- * and right on it is that look turned a quarter to the right, (z, -x). The
- * skater faces the way sub_000A32B0 puts the camera back behind it: its turn
- * on the ground (+0xCC0, 0x10000 a turn) carries +z to (sin, cos). The game's
- * angles are atan2(x, z) in the same units (sub_0004A7A0), so a turn is a
- * heading too.
+ * port/overrides/input.c's autopilot finds them (auto_step): up on the stick
+ * is the camera's look on the ground, from its eye (+0x44) to its target
+ * (+0x5C), and right on it is that look turned a quarter to the right, (z,
+ * -x). The skater faces the way sub_000A32B0 puts the camera back behind it:
+ * its turn on the ground (+0xCC0, 0x10000 a turn) carries +z to (sin, cos).
+ * The game's angles are atan2(x, z) in the same units (sub_0004A7A0), so a
+ * turn is a heading too.
  *
  * The player manager's pad case (sub_000A76E0, 0x000A7940 to 0x000A7B16)
  * goes the way of the stick's angle from the heading the camera's controls

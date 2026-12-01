@@ -10,7 +10,7 @@
  * angle it comes from one side. With Audio > Audio effects
  * (RECOMP_APU_GPFX) on, every line played at its speaker is moved the same
  * way, once a game frame, until it ends. Off, nothing changes.
- * The hooks in port/recomp_manual.c make the game's calls. */
+ * The hooks in port/overrides/sound.c make the game's calls. */
 #ifndef JSRF_VOICE_FOLLOW_H
 #define JSRF_VOICE_FOLLOW_H
 

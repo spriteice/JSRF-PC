@@ -8,7 +8,7 @@ turned into placeholders that build_engine.py fills on the player's PC:
   {kit}       this kit
   {root}      the package's folder (the launcher's)
   {gen}       the generated code's folder (a folder named recomp/gen)
-  {gen_root}  the folder two above it, which recomp_manual.c's include needs
+  {gen_root}  the folder two above it, which port/overrides/' include needs
   {gen_objs}  the generated code's objects, in name order
   {out}       the engine being written
 
@@ -35,7 +35,7 @@ PIPELINE_COMMANDS = [
     ["tools.func_id", "{xbe}"],
     ["tools.abi_analysis", "{xbe}"],
     ["tools.recomp", "{xbe}", "--all", "--split", "1000", "--split-bytes", "1000000",
-     "--back-edge-yield", "--exclude-manual", "port/recomp_manual.c", "--gen-dir", "{gen}",
+     "--back-edge-yield", "--exclude-manual", "port/overrides", "--gen-dir", "{gen}",
      "--jobs", "{jobs}"],
 ]
 
@@ -214,7 +214,7 @@ def main():
         os.remove(stub)
         print("kit_json: libGL.so.1 stub with %d functions" % len(gl))
 
-    # ---- the pipeline: tools/ less its tests and outputs, and recomp_manual.c.
+    # ---- the pipeline: tools/ less its tests and outputs, and port/overrides/.
     pipe = os.path.join(kit, "pipeline")
     for name in PIPELINE:
         src = os.path.join(repo, "tools", name)
@@ -223,8 +223,7 @@ def main():
     for f in os.listdir(os.path.join(repo, "tools")):
         if f.endswith(".py") and not f.startswith("test_"):
             shutil.copy2(os.path.join(repo, "tools", f), os.path.join(pipe, "tools", f))
-    os.makedirs(os.path.join(pipe, "port"))
-    shutil.copy2(os.path.join(repo, "port", "recomp_manual.c"), os.path.join(pipe, "port", "recomp_manual.c"))
+    shutil.copytree(os.path.join(repo, "port", "overrides"), os.path.join(pipe, "port", "overrides"))
     # The runtime's register model, where tools.recomp takes it from (its
     # ../../templates/runtime), to write it beside the generated code as in
     # the repository.

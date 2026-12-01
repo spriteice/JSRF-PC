@@ -85,7 +85,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
              "${_jsrf_types_copy}" "${_jsrf_types_header}")
 unset(_jsrf_copy)
 unset(_jsrf_header)
-# recomp_manual.c includes "recomp/gen/recomp_types.h": the folder two
+# port/overrides/ includes "recomp/gen/recomp_types.h": the folder two
 # levels above the generated code goes on the include path.
 get_filename_component(JSRF_GEN_ROOT "${JSRF_GEN_DIR}/../.." ABSOLUTE)
 
@@ -111,11 +111,15 @@ message(STATUS "JSRF-PC version: ${JSRF_VERSION}")
 add_subdirectory("${JSRF_REPO}" "${CMAKE_BINARY_DIR}/xboxrecomp")
 
 file(GLOB JSRF_GEN_SOURCES CONFIGURE_DEPENDS "${JSRF_GEN_DIR}/*.c")
+# The overrides: every .c file of port/overrides/, which the pipeline's
+# scan reads with the folder's headers (tools/recomp/manual_scan.py), so
+# the two can't differ.
+file(GLOB JSRF_OVERRIDE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/overrides/*.c")
 
 set(JSRF_SOURCES
     main.c
     restart.c
-    recomp_manual.c
+    ${JSRF_OVERRIDE_SOURCES}
     pad.c
     playback.c
     freecam.c

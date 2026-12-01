@@ -195,7 +195,7 @@ py -3 -m tools.recomp game_files/default.xbe --all --split 1000
 | `--split-bytes BYTES` | With `--split`, a file also ends once its code reaches BYTES, so the files are alike in size and a compile on every core ends sooner (JSRF-PC: `1000000`) |
 | `--jobs N` | With `--split`, translate on N processes, each loading the data itself (about 0.7 GB each for a whole game); the files are the same for any N. Default 1 |
 | `--gen-dir DIR` | Where the split files go (JSRF-PC: `port/recomp/gen`) |
-| `--exclude-manual PATH...` | Leave out the functions the C files define by hand, a folder standing for each `.c` file in it (JSRF-PC: `port/recomp_manual.c`, the default when no PATH is given) |
+| `--exclude-manual PATH...` | Leave out the functions the C files define by hand, a folder standing for each `.c` file in it (JSRF-PC: `port/overrides`, the default when no PATH is given) |
 | `--back-edge-yield` | Let a guest thread busy in a loop hand the CPU to the others |
 | `-f` / `--function ADDR` | Recompile a single function (hex address) |
 | `-o` / `--output-dir DIR` | Where the run's summary goes (default: `tools/recomp/output/`) |
@@ -261,7 +261,7 @@ The generated code is intentionally verbose and mechanical — it's not meant to
 The generated files are never edited by hand
 ([docs/project-rules.md](../docs/project-rules.md), Where code goes 3), so
 making them again loses nothing. A function written by hand lives in `port/`
-(Where code goes 6), and `--exclude-manual port/recomp_manual.c` tells the
+(Where code goes 6), and `--exclude-manual port/overrides` tells the
 recompiler which functions those are, so it leaves their bodies out. A bug in
 the generated code is fixed in the recompiler, and the code is made again.
 
@@ -417,7 +417,7 @@ the b3.1 plan proposes it.
 
 `tools/gen_diff.py` compares two folders of generated code made from
 the same default.xbe, the kept copy and the one a change to `tools/` or
-`port/recomp_manual.c` made, function by function:
+`port/overrides/` made, function by function:
 
 ```bash
 python3 tools/gen_diff.py KEPT NEW
@@ -433,7 +433,7 @@ declarations and tables outside the functions differ, by file. A function
 is known by the address in its name, its banner's `Original:` line, or its
 dispatch-table entry, and one with none of those is counted but never
 listed. One found under another name at the same address, as
-`sub_XXXXXXXX` becomes `sub_XXXXXXXX_gen` when `port/recomp_manual.c` wraps
+`sub_XXXXXXXX` becomes `sub_XXXXXXXX_gen` when `port/overrides/` wraps
 it, is renamed, not removed and added; if its code changed too, apart from
 its name, it counts as changed.
 docs/build-and-test-reference.md (What is kept between builds) says when it

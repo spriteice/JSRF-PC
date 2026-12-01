@@ -26,7 +26,7 @@
  * when it loaded, so a mission file written over shows where, and handed to
  * Far buildings, whose rules for one map know it by its stage
  * (port/draw_distance.h, draw_buildings_stage).
- * The hooks in port/recomp_manual.c call these. */
+ * The hooks in port/overrides/flow.c call these. */
 #ifndef JSRF_RESOURCE_LOAD_H
 #define JSRF_RESOURCE_LOAD_H
 

@@ -1,6 +1,6 @@
 /* Run with: python tests/fence_wait/run.py
  *
- * port/recomp_manual.c's sub_00191440 (verbatim, with guest_call_cdecl), the
+ * port/overrides/gpu.c's sub_00191440 (verbatim, with guest_call_cdecl), the
  * game's side of the wait, against stand-ins for the game functions it calls.
  * Where the game's code would spin, it must make the game's own calls in the
  * game's order, with the same registers and return addresses, then wait for

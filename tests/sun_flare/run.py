@@ -1,8 +1,8 @@
 """Compile the sun flare's fix and its log, and drive them without the game.
 
 Takes port/sun_flare.c as it is; test_main.c stands in for the hooks in
-port/recomp_manual.c, with made-up pieces, tests and results. Each case is its own
-run, as the switches are read once.
+port/overrides/camera.c, with made-up pieces, tests and results. Each case
+is its own run, as the switches are read once.
 Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
 """

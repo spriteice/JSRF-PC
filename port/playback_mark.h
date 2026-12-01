@@ -10,7 +10,7 @@
  *
  * It comes in, fading while shrinking to its size, the first time it is
  * drawn after the play starts, so a play that starts with a load shows it
- * coming in once the HUD is up. The draw is the hooks' (port/recomp_manual.c,
+ * coming in once the HUD is up. The draw is the hooks' (port/overrides/hud.c,
  * after the soul badge's, in the gauge's override, as a HUD piece of its own,
  * WIDE_HUD_MARK, so widescreen takes it to the left edge, Display > HUD scale
  * sizes it, and Disable HUD hides it): this is the state from frame to frame

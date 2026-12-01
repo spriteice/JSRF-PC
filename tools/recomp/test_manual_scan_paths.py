@@ -1,9 +1,10 @@
-"""--exclude-manual reads several C files, and a folder as every .c file in it.
+"""--exclude-manual reads several C files, and a folder as every .c and .h
+file in it.
 
-The overrides are to leave port/recomp_manual.c for a file each subsystem
-(b3 row 9b). The recompiler's scan has to see all of them, as the build
-compiles all of them: an override the scan misses is generated too and
-linked twice, and one it invents is skipped and linked never.
+The overrides are a file for each subsystem in port/overrides/ (b3 row
+9b). The recompiler's scan has to see all of them, as the build compiles
+all of them: an override the scan misses is generated too and linked
+twice, and one it invents is skipped and linked never.
 """
 import os
 import tempfile
@@ -30,6 +31,14 @@ void sub_00066000(void) { }
 #endif
 """
 
+# The folder's header: a wrap it declares, a function its comment names,
+# and a declaration, which is not a definition.
+HEADER = """
+extern void sub_000AA000_gen(void);
+void sub_000CC000(void);
+/* sub_000BB000 draws it */
+"""
+
 NOT_C = "void sub_00077000(void) { }\n"
 
 
@@ -38,7 +47,7 @@ def _tree():
     folder = os.path.join(root, "overrides")
     os.mkdir(folder)
     for name, text in (("sound.c", SOUND), ("camera.c", CAMERA),
-                       ("overrides.h", NOT_C), ("notes.txt", NOT_C)):
+                       ("overrides.h", HEADER), ("notes.txt", NOT_C)):
         with open(os.path.join(folder, name), "w", encoding="utf-8") as fh:
             fh.write(text)
     single = os.path.join(root, "manual.c")
@@ -47,9 +56,10 @@ def _tree():
     return root, folder, single
 
 
-def test_a_folder_is_its_c_files_by_name():
+def test_a_folder_is_its_c_and_h_files_by_name():
     _, folder, single = _tree()
     assert sources(folder) == [os.path.join(folder, "camera.c"),
+                               os.path.join(folder, "overrides.h"),
                                os.path.join(folder, "sound.c")]
     assert sources([single, folder]) == [single] + sources(folder)
     assert sources(single) == [single]
@@ -59,10 +69,11 @@ def test_a_folder_scans_as_its_files_together():
     _, folder, _ = _tree()
     skip, wrap, referenced = scan(folder)
     assert skip == {0x00011000, 0x00022000, 0x00033000}
-    assert wrap == {0x00022000}
-    assert {0x00011000, 0x00022000, 0x00033000, 0x00044000} <= referenced
+    assert wrap == {0x00022000, 0x000AA000}
+    assert {0x00011000, 0x00022000, 0x00033000, 0x00044000, 0x000BB000} <= referenced
     assert 0x00066000 not in skip      # inside a closed `#if 0`
-    assert 0x00077000 not in skip      # a .h and a .txt are not read
+    assert 0x000CC000 not in skip      # the header declares it, which defines nothing
+    assert 0x00077000 not in referenced  # a .txt is not read
 
 
 def test_a_file_and_a_folder_together():

@@ -6,18 +6,18 @@
  * size key pulses them at the game's frame. Each node's rest pose tilts
  * them, which the animation doesn't key (the test build prompts2's log,
  * button-prompts/logs/LOG-3 in the shared folder). Skip cutscenes' prompt
- * draws model 0x69 the same way (recomp_manual.c, "The prompt's A").
+ * draws model 0x69 the same way (port/overrides/prompts.c, "The prompt's A").
  * Another set's A and B, fetched from the display set by their ids, are
- * drawn flat too (recomp_manual.c, "The menus' 3D A and B").
+ * drawn flat too (port/overrides/menus.c, "The menus' 3D A and B").
  *
  * In the game's own art (src/input/input_prompts.h: the Default style) they
  * are left as the game draws them. In any other, Xbox and Auto included,
- * the models' draw (sub_00047690, which every 3D model goes through;
- * its override in recomp_manual.c) still poses the button, but none of its
- * nodes is drawn: each node function (the table at 0x1FA1B0, called with
- * the node's matrix on top of the game's matrix stack) hands its node here
- * instead (prompt_buttons_node). Each node's bounding sphere is taken as
- * the game's own test of it takes it (sub_0005BCE0): its middle, +0x54,
+ * the models' draw (sub_00047690, which every 3D model goes through; its
+ * override in port/overrides/menus.c) still poses the button, but none of
+ * its nodes is drawn: each node function (the table at 0x1FA1B0, called
+ * with the node's matrix on top of the game's matrix stack) hands its node
+ * here instead (prompt_buttons_node). Each node's bounding sphere is taken
+ * as the game's own test of it takes it (sub_0005BCE0): its middle, +0x54,
  * moved by +0x14, through that matrix, and its radius, +0x60, times the
  * matrix's scale. The largest is where the button is and how big, with the
  * pulse and without the turn. It is projected to the title's 640 x 480
@@ -73,10 +73,10 @@
  *
  * Nothing in the game's code is wrong: it is a feature's hook
  * (port/README.md), in the models' draw and the node functions, which
- * recomp_manual.c already overrides for the widescreen menus. The buttons
- * are told apart by their address in the display set's table of models, so
- * whatever draws them is covered. Plain C on guest memory, so a test links
- * it (tests/prompt_buttons). The game's thread. */
+ * port/overrides/menus.c already overrides for the widescreen menus. The
+ * buttons are told apart by their address in the display set's table of
+ * models, so whatever draws them is covered. Plain C on guest memory, so a
+ * test links it (tests/prompt_buttons). The game's thread. */
 #ifndef JSRF_PROMPT_BUTTONS_H
 #define JSRF_PROMPT_BUTTONS_H
 
@@ -161,7 +161,7 @@ int prompt_buttons_takes(const PromptButtonsWalk *w);
  * (its own radius, and where it is), and the game draws it. */
 void prompt_buttons_pass(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top, uint32_t node);
 
-/* A node function stood in for while a walk is open (recomp_manual.c's
+/* A node function stood in for while a walk is open (port/overrides/menus.c's
  * model_node): called with the guest's esp as the node function finds it
  * (its return address at esp, its node at esp + 8), it hands the node to
  * prompt_buttons_node and gives the esp to leave, esp + 4, as the node

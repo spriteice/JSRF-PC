@@ -120,10 +120,10 @@ static void walk(PromptButtonsWalk *w)
     for (i = 0; i < 3; i++) prompt_buttons_node(w, mem, TOP, NODES + i * NODE_SIZE);
 }
 
-/* The models' draw of n nodes from the first-th on, as recomp_manual.c's
- * model_node hands them to an open walk: a node that is the button's taken
- * and its `ret` done, any other counted and left to the game. Returns the
- * nodes the game drew, a bit each. */
+/* The models' draw of n nodes from the first-th on, as
+ * port/overrides/menus.c's model_node hands them to an open walk: a node
+ * that is the button's taken and its `ret` done, any other counted and
+ * left to the game. Returns the nodes the game drew, a bit each. */
 static unsigned draw_nodes(PromptButtonsWalk *w, uint32_t first, uint32_t n)
 {
     unsigned drawn = 0;
@@ -279,7 +279,7 @@ int main(void)
     CHECK(!prompt_buttons_begin(&w, mem, TOP, TOP - 8u, MODEL_A, PROMPT_ART_NINTENDO, 1));
     /* The set's 0x6B is the menus' bands, no button (prompts7 drew it as a
      * B across the whole menu): never begun. The A and the B by their ids
-     * from any set (the getter's note, recomp_manual.c). */
+     * from any set (the getter's note, port/overrides/menus.c). */
     CHECK(!prompt_buttons_begin(&w, mem, TOP, MODELS, MODEL_BANDS, PROMPT_ART_XBOX, 0) && w.button == -1);
     CHECK(prompt_buttons_open(&w, OTHER, PROMPT_BUTTONS_A, PROMPT_ART_NINTENDO, 0));
     CHECK(w.button == 0 && w.model == OTHER && w.id == PROMPT_BUTTONS_A && w.nodes == 0);

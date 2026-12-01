@@ -11,8 +11,12 @@ Future* and nothing else, and these two files are its core.
   and where to find its files. Starting itself again, for File > Restart, is
   `restart.c`, apart from it so that tests/restart links it.
 
-- **`recomp_manual.c`** — hand-written overrides for individual recompiled
-  functions, by guest address. Most are instrumentation that answers a
+- **`overrides/`** — hand-written overrides for individual recompiled
+  functions, by guest address, a file for each subsystem (`camera.c`,
+  `flow.c`, `sound.c` and the others, each saying at its top what it
+  holds), with what they share in `overrides.h` and the runtime's own hooks
+  (the indirect calls' lookup and their logs) in `recomp_manual.c`.
+  Most are instrumentation that answers a
   specific question about a specific fault, kept because the question tends
   to come back. The comments say which fault each one was written for. A new
   one goes here only when the game function's own logic is the cause
@@ -30,13 +34,13 @@ Future* and nothing else, and these two files are its core.
 
 The other files here are the port's own features, each with a comment at
 its top saying what it does and where it reaches the game. `pad.c` is the
-game's pad API answered from the host's pads: `recomp_manual.c` keeps the
-eight entry points the game calls, as the pipeline reads that file for what
-is written by hand, and each calls `pad.c`. `playback.c` is input
+game's pad API answered from the host's pads: `overrides/input.c` keeps the
+eight entry points the game calls, as the pipeline reads that folder for
+what is written by hand, and each calls `pad.c`. `playback.c` is input
 playback (Developer > Playback): the pad as the game read it, the free
 camera's switch and tuning, and the Camera ticks for the game's shots
 (`camera_scenes.c`), recorded by the game's own frame and played
-back, from `pad.c`, from `freecam.c` and from hooks in `recomp_manual.c` on
+back, from `pad.c`, from `freecam.c` and from hooks in `overrides/` on
 the game's main loop, its loads, its cutscenes, its camera (the view's
 heading, and the free camera's angles as it takes over) and its random
 numbers (each draw counted, by thread, for the checks); the settings that
@@ -44,29 +48,29 @@ change how a run plays are recorded and set for a play through their
 modules' own setters (`draw_distance.c`, `intro.c`, `cutscene_skip.c`,
 `camera_walls.c`), and the mark that a recording plays
 (`playback_mark.c`) is drawn after the soul badge, in the gauge's override
-in `recomp_manual.c`, as a HUD piece of its own; a run started
+in `overrides/hud.c`, as a HUD piece of its own; a run started
 from Developer > Missions is recorded with where it started
 (`missions_started`), and played from there again; a run's folder adds its
 steps, run at each flip by the renderer's hook (`playback_flip`), but a
 wait for a plain menu, which the game's own thread runs as each pass starts,
-told of each plain menu's draw by its override in `recomp_manual.c`
+told of each plain menu's draw by its override in `overrides/prompts.c`
 (`playback_menu_drew`), and with
 `--play` a copy of its profile the play runs on; and while a run is recorded
 or played, the sound manager's slots are ready a fixed number of the game's
 passes after they start loading (`sound_keep.c`, from the sound manager's
-update and the sample count its slot step asks, in `recomp_manual.c`), so
+update and the sample count its slot step asks, in `overrides/sound.c`), so
 what the game waits on there comes on the same frame. Developer >
 Missions, for one, is `missions.c`, which starts the game at a story mission
-through the game flow's update in `recomp_manual.c`, and `missions_menu.c`,
+through the game flow's update in `overrides/flow.c`, and `missions_menu.c`,
 its rows in the in-game menu, made from the game's own mission files as the
 engine starts. Missions' Photo mode row is `photo_mode.c`: the world held
 with the game's own hold, the HUD hidden and a camera that flies, through
-the map's portals as a skater goes, from hooks in `recomp_manual.c` on the
+the map's portals as a skater goes, from hooks in `overrides/` on the
 game's main loop (which reads the portals from the game's own list), its
 frame's draw, its camera's draw and the set of areas it draws. The message
 boxes' A and B and the graffiti save point's Start, drawn flat in the
 button prompts' styles, are `prompt_buttons.c`, from the models' draw's and
-the node functions' overrides in `recomp_manual.c`: it marks where each
+the node functions' overrides in `overrides/menus.c`: it marks where each
 button is, and the renderer draws the style's picture there
 (`src/nv2a_gl/nv2a_prompts.h`). The Start's model is the whole speech
 bubble, so only its ball's node is taken, and the rest drawn as the game
