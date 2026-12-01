@@ -2,10 +2,10 @@
  *
  * The window's side of the menu (src/menu/menu_sdl.cpp), with no window,
  * GPU or SDL: xbox_MenuFrame builds a frame, xbox_MenuDraw draws the last
- * one built, and xbox_MenuBusy puts a box up while the game waits. run.py
- * takes them from that file as they are (cut by text), with set_open and
- * the state they share, into menu_sdl_cut.inc; SDL and Dear ImGui's SDL and
- * OpenGL backends are stood in for below. They are driven as nv2a_present.c's
+ * one built, and xbox_MenuBusy puts a box up while the game waits. The file
+ * is built whole, as it is (included below, for set_open and the state they
+ * share), against stand-ins for SDL and Dear ImGui's SDL and OpenGL
+ * backends (tests/menu/sdl). They are driven as nv2a_present.c's
  * sdl_show drives them: the frame drawn and swapped (xbox_MenuDraw), then
  * the events read and the next frame built (xbox_MenuFrame).
  *
@@ -39,61 +39,18 @@
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
 
-/* SDL: one thread here, so the mutex is only counted; the pointer shown. */
-typedef struct SDL_mutex SDL_mutex;
-static int s_held;
-static int SDL_LockMutex(SDL_mutex *)   { s_held++; return 0; }
-static int SDL_UnlockMutex(SDL_mutex *) { s_held--; return 0; }
-#define SDL_QUERY   (-1)
-#define SDL_DISABLE 0
-static int SDL_ShowCursor(int)          { return 1; }
+/* src/menu/menu_sdl.cpp whole, as it is, with SDL and Dear ImGui's SDL and
+ * OpenGL backends stood in for (run.py's include path: sdl/SDL.h and
+ * sdl/backends), which count the mutex held, the events handed to ImGui and
+ * the draws, with what each drew. */
+#include "menu_sdl.cpp"
 
-/* Its events, the fields xbox_MenuEvent reads, with SDL's numbers for the
- * buttons, axes and keys (SDL_gamecontroller.h, SDL_scancode.h, SDL_mouse.h). */
-enum { SDL_KEYDOWN = 0x300, SDL_KEYUP, SDL_TEXTINPUT = 0x303, SDL_MOUSEBUTTONDOWN = 0x401, SDL_MOUSEBUTTONUP,
-       SDL_MOUSEWHEEL, SDL_CONTROLLERAXISMOTION = 0x650, SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLERBUTTONUP };
-enum { SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_BACK = 4,
-       SDL_CONTROLLER_BUTTON_GUIDE, SDL_CONTROLLER_BUTTON_MAX = 21 };
-enum { SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_TRIGGERLEFT = 4, SDL_CONTROLLER_AXIS_TRIGGERRIGHT };
-enum { SDL_SCANCODE_J = 13, SDL_SCANCODE_W = 26, SDL_SCANCODE_ESCAPE = 41, SDL_SCANCODE_SPACE = 44,
-       SDL_SCANCODE_F1 = 58, SDL_SCANCODE_F9 = 66, SDL_NUM_SCANCODES = 512 };
-enum { SDL_BUTTON_LEFT = 1, SDL_BUTTON_RIGHT = 3 };
-typedef struct { unsigned type; unsigned char repeat; struct { int scancode; } keysym; } SDL_KeyboardEvent;
-typedef struct { unsigned type; int which; unsigned char button; } SDL_ControllerButtonEvent;
-typedef struct { unsigned type; int which; unsigned char axis; short value; } SDL_ControllerAxisEvent;
-typedef struct { unsigned type; unsigned char button; } SDL_MouseButtonEvent;
-typedef union SDL_Event {
-    unsigned                  type;
-    SDL_KeyboardEvent         key;
-    SDL_ControllerButtonEvent cbutton;
-    SDL_ControllerAxisEvent   caxis;
-    SDL_MouseButtonEvent      button;
-} SDL_Event;
-
-/* Dear ImGui's SDL backend: the null one's frame (1920 x 1080, 1/60 s), and
- * the events handed to it, counted. */
-enum ImGui_ImplSDL2_GamepadMode { ImGui_ImplSDL2_GamepadMode_AutoAll };
-static void ImGui_ImplSDL2_SetGamepadMode(ImGui_ImplSDL2_GamepadMode) { }
-static void ImGui_ImplSDL2_NewFrame(void) { ImGui_ImplNull_NewFrame(); }
-static int s_to_imgui;
-static bool ImGui_ImplSDL2_ProcessEvent(const SDL_Event *) { s_to_imgui++; return true; }
-
-/* Its OpenGL backend: each draw counted, with what it drew. */
-static int s_draws, s_drew_busy, s_drew_bar, s_drew_box;
-static void ImGui_ImplOpenGL3_NewFrame(void) { }
-static void ImGui_ImplOpenGL3_RenderDrawData(ImDrawData *dd)
-{
-    s_draws++;
-    s_drew_busy = s_drew_bar = s_drew_box = 0;
-    for (int i = 0; i < dd->CmdLists.Size; i++) {
-        const char *owner = dd->CmdLists[i]->_OwnerName;
-        if (owner && !strcmp(owner, "##busy")) s_drew_busy = 1;
-        if (owner && !strcmp(owner, "##MainMenuBar")) s_drew_bar = 1;
-        if (owner && !strcmp(owner, "Resolution###box")) s_drew_box = 1;
-    }
-}
-
-#include "menu_sdl_cut.inc"
+/* File's rows' calls to the window and the port: not made here (test_file.cpp
+ * makes them), but File's rows are built into the menu. */
+extern "C" const char *recomp_version(void) { return "test"; }
+extern "C" void recomp_restart_self(void) { }
+extern "C" void nv_window_restart(void) { }
+extern "C" void nv_window_reset(void) { }
 
 /* One frame as sdl_show: 1 if it drew. */
 static int show(void)

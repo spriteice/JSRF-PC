@@ -1,14 +1,12 @@
 """Compile the Developer menu's start-up and restart steps, and drive them without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c,
-unchanged. nv2a_settings.c doesn't link on its own: the renderer's header
-it takes needs SDL's and GL's.
-
-Takes port/developer.c as it is, and the settings file code from
-src/nv2a_gl/nv2a_settings.c verbatim, as tests/freecam does. Each case gets
-its own folder with a settings file, passed as JSRF_SETTINGS_FILE, and developer.cfg
-beside it, and its own run, with its output going to a log file as the
-launchers' does. Requires GCC on PATH, including MinGW on Windows.
+Takes port/developer.c as it is, and the settings file,
+src/nv2a_gl/nv2a_settings.c, linked as it is (with nv2a_wide.c and
+nv2a_scale.c, for the widescreen shapes it reads), as tests/freecam does.
+Each case gets its own folder with a settings file, passed as
+JSRF_SETTINGS_FILE, and developer.cfg beside it, and its own run, with its
+output going to a log file as the launchers' does. Requires GCC on PATH,
+including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
 """
 import os
@@ -20,21 +18,14 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
-settings = settings_c[settings_c.index("void sdl_cfg_path(char *buf, size_t n)"):
-                       settings_c.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 source = """
 #include <stdio.h>
 #include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include "platform/switches.h"
-#if defined(_WIN32)
-#  include <direct.h>
-#  define mkdir(path, mode) _mkdir(path)
-#endif
-""" + settings + (root / "tests/developer/test_main.c").read_text(encoding="utf-8")
+#include "nv2a_gl/nv2a_settings.h"
+""" + (root / "tests/developer/test_main.c").read_text(encoding="utf-8")
 
 # case: (settings file, developer.cfg, environment, lines the log must have,
 # lines it must not)
@@ -180,11 +171,11 @@ with tempfile.TemporaryDirectory(prefix="developer-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
     menu_exe = str(work / "menu.exe")
-    # -Wno-unused-function: the settings code has helpers only the rest of
-    # the renderer calls.
-    command = cc + ["-std=c11", "-Wall", "-Wextra", "-Wno-unused-function", "-DNV2A_GL_USE_SDL=1",
-               "-pthread", "-Isrc", "-x", "c", "-", "src/platform/recomp_log.c", "port/developer.c", "-x", "none",
-               "port/cpuprof.c", "port/pcores.c", "src/platform/switches.c"]
+    command = cc + ["-std=c11", "-Wall", "-Wextra", "-DNV2A_GL_USE_SDL=1",
+               "-pthread", "-Isrc", "-x", "c", "-",
+               "src/nv2a_gl/nv2a_settings.c", "src/nv2a_gl/nv2a_wide.c", "src/nv2a_gl/nv2a_scale.c",
+               "src/platform/recomp_log.c", "port/developer.c", "-x", "none",
+               "port/cpuprof.c", "port/pcores.c", "src/platform/switches.c", "-lm"]
     subprocess.run([*command, "-o", exe], cwd=root, input=source, text=True, check=True)
     subprocess.run([*command, "-DXBOXRECOMP_MENU=1", "-Isrc/menu", "-o", menu_exe],
                    cwd=root, input=source, text=True, check=True)

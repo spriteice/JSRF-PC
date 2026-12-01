@@ -1,10 +1,11 @@
 """Compile File > Presets > Reset's start, and drive it without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c, unchanged,
-with nv_window_settings_reset in it, and the start that calls it
-(sdl_reset_env and nv_window_reset_at_start, src/nv2a_gl/nv2a_window.c);
-neither links on its own: the renderer's header they take needs SDL's and
-GL's.
+Cut by text: the start that calls nv_window_settings_reset (sdl_reset_env
+and nv_window_reset_at_start, src/nv2a_gl/nv2a_window.c), unchanged.
+nv2a_window.c doesn't link on its own: the renderer's header it takes needs
+SDL's and GL's. The settings file, src/nv2a_gl/nv2a_settings.c, with
+nv_window_settings_reset in it, is linked as it is, with the widescreen
+shapes it reads (nv2a_wide.c, nv2a_scale.c).
 
 Each case gets its own folder with a settings file, passed as
 JSRF_SETTINGS_FILE, and files beside it, and its own run, told to reset
@@ -43,8 +44,6 @@ def cut(text, start, end):
     return text[at:text.index(end, at)]
 
 
-settings = cut(settings_c, "void sdl_cfg_path(char *buf, size_t n)",
-               "/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")
 start = (cut(window_c, "#define SDL_RESET_ENV", "void nv_window_reset(void);")
          + cut(window_c, "void nv_window_reset_at_start(void);", "\n}\n") + "\n}\n")
 source = """
@@ -52,13 +51,9 @@ source = """
 #include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include "platform/switches.h"
-#if defined(_WIN32)
-#  include <direct.h>
-#  define mkdir(path, mode) _mkdir(path)
-#endif
-""" + settings + start + (root / "tests/settings_reset/test_main.c").read_text(encoding="utf-8")
+#include "nv2a_gl/nv2a_settings.h"
+""" + start + (root / "tests/settings_reset/test_main.c").read_text(encoding="utf-8")
 
 # By text: port/main.c resets first in host_main, before the Developer
 # menu's switches and everything else it starts.
@@ -120,11 +115,11 @@ cases = {
 with tempfile.TemporaryDirectory(prefix="settings_reset-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
-    # -Wno-unused-function: the settings code has helpers only the rest of
-    # the renderer calls. setenv is POSIX's.
-    command = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+    # setenv is POSIX's.
+    command = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror",
                     "-DNV2A_GL_USE_SDL=1", "-pthread", "-Isrc", "-x", "c", "-",
-                    "src/platform/recomp_log.c", "src/platform/switches.c", "-o", exe]
+                    "src/nv2a_gl/nv2a_settings.c", "src/nv2a_gl/nv2a_wide.c", "src/nv2a_gl/nv2a_scale.c",
+                    "src/platform/recomp_log.c", "src/platform/switches.c", "-lm", "-o", exe]
     if sys.platform != "win32":
         command.insert(1, "-D_POSIX_C_SOURCE=200809L")
     subprocess.run(command, cwd=root, input=source, text=True, check=True)

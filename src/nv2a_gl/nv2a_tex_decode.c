@@ -1,7 +1,13 @@
 /* The textures' formats, and their decode to RGBA. Moved from nv2a_gl.c as it
  * was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_tex_decode.h"
+#include "d3d8_swizzle.h"          /* swizzle + DXT helpers, header-only */
+#include "platform/switches.h"
+#include "platform/recomp_log.h"
+
+#include <stddef.h>
+#include <string.h>
 
 /* ---- textures ----------------------------------------------------------- */
 

@@ -51,8 +51,12 @@ int imm_method(uint32_t method, uint32_t param)
     float f;
     uint32_t a, part;
     /* Every other method, the index words among them, leaves here, not after
-     * each of the tests below. */
+     * each of the tests below. tests/attr_method builds this without it too
+     * (-DIMM_WITHOUT_ATTR_METHOD; the engine never sets it), to see that it
+     * turns away only methods the tests below would. */
+#ifndef IMM_WITHOUT_ATTR_METHOD
     if (!attr_method(method)) return 0;
+#endif
     memcpy(&f, &param, 4);
     if (method >= 0x1500 && method < 0x150C) {            /* SET_VERTEX3F */
         part = (method - 0x1500) / 4;

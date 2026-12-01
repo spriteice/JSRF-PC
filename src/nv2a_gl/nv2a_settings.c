@@ -1,7 +1,19 @@
 /* The settings file: the renderer's keys in it, read and written. Moved from
  * nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_settings.h"
+#include "platform/switches.h"
+#include "platform/recomp_log.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#if defined(_WIN32)
+/* Windows' mkdir takes no mode. */
+#  include <direct.h>
+#  define mkdir(path, mode) _mkdir(path)
+#endif
 
 #if defined(NV2A_GL_USE_SDL)
 /* $XDG_CONFIG_HOME/jsrf-pc/settings (or JSRF_SETTINGS_FILE): lines of
@@ -135,7 +147,6 @@ void sdl_cfg_set(const char *key, int val)
 /* A number kept in the same file, for the game's own keys -- the in-game
  * menu's pages (src/menu/menu.h), which save what they change here, as a
  * hotkey does. nv_window_pref_num reads it back. */
-void nv_window_pref_set_num(const char *key, double v);
 void nv_window_pref_set_num(const char *key, double v)
 {
     char s[32];
@@ -149,7 +160,6 @@ void nv_window_pref_set_num(const char *key, double v)
  * without its line end, when it has one; 0 when there is no such key. And
  * keeping one, val NULL deleting the key's line, as a layout does for a
  * control back at its default. */
-int nv_window_file_str(const char *file, const char *key, char *buf, size_t n);
 int nv_window_file_str(const char *file, const char *key, char *buf, size_t n)
 {
     char path[1024], line[1200];
@@ -167,7 +177,6 @@ int nv_window_file_str(const char *file, const char *key, char *buf, size_t n)
     fclose(f);
     return r;
 }
-void nv_window_file_set_str(const char *file, const char *key, const char *val);
 void nv_window_file_set_str(const char *file, const char *key, const char *val)
 {
     char path[1024];
@@ -177,14 +186,12 @@ void nv_window_file_set_str(const char *file, const char *key, const char *val)
 
 /* A number kept in a file beside the settings file (sdl_cfg_beside): its
  * value, def when it is not there; and setting one. */
-int nv_window_file_get(const char *file, const char *key, int def);
 int nv_window_file_get(const char *file, const char *key, int def)
 {
     char path[1024];
     sdl_cfg_beside(path, sizeof path, file);
     return sdl_cfg_read(path, key, def);
 }
-void nv_window_file_set(const char *file, const char *key, int val);
 void nv_window_file_set(const char *file, const char *key, int val)
 {
     char path[1024], v[16];
@@ -196,7 +203,6 @@ void nv_window_file_set(const char *file, const char *key, int val)
 /* The path of a file named `file` beside the settings file (sdl_cfg_beside),
  * for a port's own file that isn't key=value: port/missions.c's
  * start-states.txt. "" when there is no settings file. */
-void nv_window_file_path(const char *file, char *buf, size_t n);
 void nv_window_file_path(const char *file, char *buf, size_t n)
 {
     sdl_cfg_beside(buf, n, file);

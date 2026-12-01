@@ -1,9 +1,10 @@
 /* Run with: python3 tests/menu/run.py
  *
- * File's rows (src/menu/menu_sdl.cpp), with no window, GPU or SDL: run.py
- * takes the File section from that file as it is (cut by text), into
- * menu_file_cut.inc, and SDL is stood in for below, as are the window's
- * File > Restart and File > Presets > Reset (nv2a_window.c), counted.
+ * File's rows (src/menu/menu_sdl.cpp), with no window, GPU or SDL: the file
+ * is built whole, as it is (included below, for its File section's own
+ * names), against stand-ins for SDL and Dear ImGui's SDL and OpenGL backends
+ * (tests/menu/sdl); the window's File > Restart and File > Presets > Reset
+ * (nv2a_window.c) are stood in for below, counted.
  *
  * Checks the rows in order: About, a line, Presets, a submenu, then
  * Restart and Exit after a line; in Presets, a row for each preset: Xbox
@@ -28,21 +29,10 @@
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
 
-/* SDL: what File > About asks, and File > Exit's event, counted. */
-typedef unsigned char Uint8;
-typedef struct { Uint8 major, minor, patch; } SDL_version;
-#define SDL_VERSION(v) ((v)->major = 2, (v)->minor = 30, (v)->patch = 12)
-static void SDL_GetVersion(SDL_version *v) { SDL_VERSION(v); }
-static const char *SDL_GetPlatform(void) { return "Linux"; }
-static const char *SDL_GetCurrentVideoDriver(void) { return "x11"; }
-enum { SDL_QUIT = 0x100 };
-typedef union SDL_Event { unsigned type; Uint8 padding[56]; } SDL_Event;
-#define SDL_zero(x) memset(&(x), 0, sizeof(x))
-static int s_quits;
-static int SDL_PushEvent(SDL_Event *e) { s_quits += e->type == SDL_QUIT; return 1; }
-static const char *g_about_gpu, *g_about_gl;
-
-#include "menu_file_cut.inc"
+/* src/menu/menu_sdl.cpp whole, as it is, with SDL and Dear ImGui's SDL and
+ * OpenGL backends stood in for (run.py's include path: sdl/SDL.h and
+ * sdl/backends), which count File > Exit's SDL_QUIT. */
+#include "menu_sdl.cpp"
 
 /* The port's and the window's: the version, and the restarts, counted. */
 extern "C" const char *recomp_version(void) { return "test"; }

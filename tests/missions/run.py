@@ -1,10 +1,9 @@
 """Compile Developer > Missions (port/missions.c, port/missions_menu.c), and
 drive it without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c,
-unchanged, as tests/developer does (nv2a_settings.c doesn't link on its
-own, as the renderer's header it takes needs SDL's and GL's): developer.cfg
-and start-states.txt are read beside the case's settings file.
+Links the settings file, src/nv2a_gl/nv2a_settings.c, as it is, as
+tests/developer does: developer.cfg and start-states.txt are read beside
+the case's settings file.
 
 Takes port/missions.c as it is and runs it on made-up guest memory, one case
 to a run, since the switches are read once (test_main.c); the path layer's
@@ -90,21 +89,14 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
-settings = settings_c[settings_c.index("void sdl_cfg_path(char *buf, size_t n)"):
-                       settings_c.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 preamble = """
 #include <stdio.h>
 #include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include "platform/switches.h"
-#if defined(_WIN32)
-#  include <direct.h>
-#  define mkdir(path, mode) _mkdir(path)
-#endif
-""" + settings
+#include "nv2a_gl/nv2a_settings.h"
+"""
 
 STARTING = "[MISSION] starting at 0110: chapter 1, mission 10{skater}; "
 NO_STATE = (STARTING.format(skater="") + "no JSRF_START_STATE or line in start-states.txt,"
@@ -453,13 +445,12 @@ with tempfile.TemporaryDirectory(prefix="missions-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
     menu_exe = str(work / "menu.exe")
-    # -Wno-unused-function: the settings code has helpers only the rest of
-    # the renderer calls.
-    flags = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-DNV2A_GL_USE_SDL=1",
+    flags = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-DNV2A_GL_USE_SDL=1",
                   "-pthread", "-Iport", "-Isrc", "-Isrc/kernel"]
-    # Each program's own file, with the settings code in front, named apart,
-    # and port/missions.c, the switch registry and the log built once and
-    # linked into both, as the engine builds them: built with line counts
+    # Each program's own file, named apart, and port/missions.c, the
+    # settings file (src/nv2a_gl/nv2a_settings.c, with the widescreen shapes
+    # it reads, nv2a_wide.c and nv2a_scale.c), the switch registry and the
+    # log built once and linked into both, as the engine builds them: built with line counts
     # (tests/run_all.py --coverage), two sources read from standard input,
     # or a second build of either, would share one counts file with another
     # stamp, and the second program's run would say so in the log this
@@ -476,10 +467,15 @@ with tempfile.TemporaryDirectory(prefix="missions-") as directory:
                     check=True)
     subprocess.run([*flags, "-c", "src/platform/recomp_log.c", "-o", log_o], cwd=root,
                     check=True)
-    subprocess.run([*flags, str(main_c), missions_o, switches_o, log_o, "-o", exe], cwd=root,
-                    check=True)
+    units = []
+    for unit in ("nv2a_settings", "nv2a_wide", "nv2a_scale"):
+        units.append(str(work / (unit + ".o")))
+        subprocess.run([*flags, "-c", f"src/nv2a_gl/{unit}.c", "-o", units[-1]], cwd=root, check=True)
+    subprocess.run([*flags, str(main_c), missions_o, switches_o, log_o, *units, "-o", exe, "-lm"],
+                   cwd=root, check=True)
     subprocess.run([*flags, "-DXBOXRECOMP_MENU=1", "-Isrc/menu", "-Isrc/input", str(menu_c), missions_o,
-                    switches_o, log_o, "port/missions_menu.c", "-o", menu_exe], cwd=root, check=True)
+                    switches_o, log_o, *units, "port/missions_menu.c", "-o", menu_exe, "-lm"],
+                   cwd=root, check=True)
 
     def run(name, exe, arg, extra, lines, dev):
         folder = work / name

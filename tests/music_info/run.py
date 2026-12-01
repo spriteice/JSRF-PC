@@ -1,15 +1,11 @@
 """Compile music info in pause's setting, its reading of the sound manager, its song lookup and lines, and the settings file code, and drive them without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c,
-unchanged. nv2a_settings.c doesn't link on its own: the renderer's header
-it takes needs SDL's and GL's.
-
 Takes port/music_info.c as it is, built with the in-game menu, included in
 test_main.c so its cases can walk the table of the street mixes, and the
-settings file code from src/nv2a_gl/nv2a_settings.c verbatim (sdl_cfg_path
-through sdl_cfg_set, with nv_window_pref_num between them), as tests/intro
-does; test_main.c stands in for the menu, and for the game's memory with
-one of its own. Each case gets its own settings file, passed as
+settings file, src/nv2a_gl/nv2a_settings.c, linked as it is (with
+nv2a_wide.c and nv2a_scale.c, for the widescreen shapes it reads), as
+tests/intro does; test_main.c stands in for the menu, and for the game's
+memory with one of its own. Each case gets its own settings file, passed as
 JSRF_SETTINGS_FILE, and its own run, since the setting is read once. The
 hooks that read the game's play position and draw the lines with its font
 need the game: the test build's steps.
@@ -24,21 +20,14 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
-settings = settings_c[settings_c.index("void sdl_cfg_path(char *buf, size_t n)"):
-                       settings_c.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 source = """
 #include <stdio.h>
 #include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include "platform/switches.h"
-#if defined(_WIN32)
-#  include <direct.h>
-#  define mkdir(path, mode) _mkdir(path)
-#endif
-""" + settings + (root / "tests/music_info/test_main.c").read_text(encoding="utf-8")
+#include "nv2a_gl/nv2a_settings.h"
+""" + (root / "tests/music_info/test_main.c").read_text(encoding="utf-8")
 
 # Each check the game's case makes fail, once: the place and what it says.
 CHECKS = [
@@ -82,6 +71,7 @@ with tempfile.TemporaryDirectory(prefix="music_info-") as directory:
     exe = str(work / "test.exe")
     command = cc + ["-std=gnu11", "-O2", "-DNDEBUG", "-DNV2A_GL_USE_SDL=1", "-DXBOXRECOMP_MENU=1",
                     "-Iport", "-Isrc", "-Isrc/menu", "-pthread", "-x", "c", "-",
+                    "src/nv2a_gl/nv2a_settings.c", "src/nv2a_gl/nv2a_wide.c", "src/nv2a_gl/nv2a_scale.c",
                     "src/platform/recomp_log.c", "src/platform/switches.c", "-lm", "-o", exe]
     subprocess.run(command, cwd=root, input=source, text=True, check=True)
     for name, (text, logs) in cases.items():

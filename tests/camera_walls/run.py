@@ -1,9 +1,6 @@
 """Compile the follow camera's view kept out of walls (port/camera_walls.c),
 its setting and the settings file code, and drive them without the game.
 
-Cut by text: the settings file code from src/nv2a_gl/nv2a_settings.c,
-unchanged, for the setting's cases. nv2a_settings.c doesn't link on its
-own, as the renderer's header it takes needs SDL's and GL's;
 port/camera_walls.c is built whole, once, as the engine builds it (with the
 settings file and the in-game menu), and linked into both programs: under
 run_all.py --coverage a second build of it would replace the first's counts.
@@ -35,22 +32,21 @@ way out once the camera starts again (camwall_reset). camwall_for: each
 camera's own, started again when its key changes, the one seen longest ago
 given up for a new one.
 Default cam fix (dcamfix=) and No skater fade (noskaterfade=):
-the same port/camera_walls.c, with the settings file code from
-src/nv2a_gl/nv2a_settings.c verbatim (sdl_cfg_path through sdl_cfg_set, with
-nv_window_pref_num between them), as tests/intro does; test_setting.c
-stands in for the menu, to see that the file adds no row: the two are
-the first ticks of Input > Behaviour > Camera, port/camera_scenes.c's row
-(tests/camera_scenes). Default cam fix: off with no dcamfix= and with
-dcamfix=0, on with dcamfix=1, and its tick (camwall_flip) turning it off
-at once and keeping dcamfix=0. No skater fade: off with no noskaterfade=
-and with noskaterfade=0, on with noskaterfade=1, and its tick
-(camwall_whole_flip) turning it on at once, off again and on, keeping
-noskaterfade=1 with dcamfix= as it was. The hold the two give
-(camwall_least): the free camera's eye and the game's with both on, the
-free camera's alone with Default cam fix off, neither with No skater fade
-off, each as its tick turns it. Each case
-gets its own settings file, passed as JSRF_SETTINGS_FILE, and its own run,
-since the settings are read once.
+the same port/camera_walls.c, with the settings file,
+src/nv2a_gl/nv2a_settings.c, linked as it is (with nv2a_wide.c and
+nv2a_scale.c, for the widescreen shapes it reads), as tests/intro does;
+test_setting.c stands in for the menu, to see that the file adds no row: the
+two are the first ticks of Input > Behaviour > Camera,
+port/camera_scenes.c's row (tests/camera_scenes). Default cam fix: off with
+no dcamfix= and with dcamfix=0, on with dcamfix=1, and its tick
+(camwall_flip) turning it off at once and keeping dcamfix=0. No skater fade:
+off with no noskaterfade= and with noskaterfade=0, on with noskaterfade=1,
+and its tick (camwall_whole_flip) turning it on at once, off again and on,
+keeping noskaterfade=1 with dcamfix= as it was. The hold the two give
+(camwall_least): the free camera's eye and the game's with both on, the free
+camera's alone with Default cam fix off, neither with No skater fade off,
+each as its tick turns it. Each case gets its own settings file, passed as
+JSRF_SETTINGS_FILE, and its own run, since the settings are read once.
 Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
 """
@@ -62,21 +58,14 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
-settings = settings_c[settings_c.index("void sdl_cfg_path(char *buf, size_t n)"):
-                       settings_c.index("/* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */")]
 setting_source = """
 #include <stdio.h>
 #include "platform/recomp_log.h"
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include "platform/switches.h"
-#if defined(_WIN32)
-#  include <direct.h>
-#  define mkdir(path, mode) _mkdir(path)
-#endif
-""" + settings + (root / "tests/camera_walls/test_setting.c").read_text(encoding="utf-8")
+#include "nv2a_gl/nv2a_settings.h"
+""" + (root / "tests/camera_walls/test_setting.c").read_text(encoding="utf-8")
 
 # case: log lines it must print. camwall_clear's by: 0 nothing, 1 the eye's
 # line, 2 coming in, 3 no room, 4 moving across, 5 as near as it goes
@@ -169,10 +158,10 @@ with tempfile.TemporaryDirectory(prefix="camera_walls-") as directory:
                 raise SystemExit(f"{name}: no '{line}' in the log:\n{run.stderr}")
         print(run.stdout.strip())
     exe = str(work / "setting.exe")
-    # The settings file code cut from nv2a_settings.c has functions no case calls.
-    subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Wno-unused-function",
+    subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra",
                          "-DNV2A_GL_USE_SDL=1", "-DXBOXRECOMP_MENU=1",
                          "-pthread", "-Iport", "-Isrc", "-Isrc/menu", "-x", "c", "-",
+                         "src/nv2a_gl/nv2a_settings.c", "src/nv2a_gl/nv2a_wide.c", "src/nv2a_gl/nv2a_scale.c",
                          "src/platform/switches.c", "src/platform/recomp_log.c",
                          "-x", "none", walls, "-o", exe, "-lm"],
                    cwd=root, input=setting_source, text=True, check=True)

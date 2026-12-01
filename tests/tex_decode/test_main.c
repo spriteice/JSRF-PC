@@ -7,7 +7,15 @@
  * bump source's bias and without, comes out byte for byte as one texel at a
  * time gives it. DXT1, 3 and 5 are checked against d3d8_dxt_decode_texel. It
  * says how long each way takes too, which is not checked.
+ *
+ * src/nv2a_gl/nv2a_tex_decode.c is built whole, as it is: decode_texel, the
+ * one texel at a time the loops are checked against, is its own (static).
  */
+#include "nv2a_tex_decode.c"
+
+#include <stdio.h>
+#include <stdlib.h>
+
 static int fails;
 
 /* Before: one texel at a time, as decode_level did. */

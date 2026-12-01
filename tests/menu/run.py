@@ -1,21 +1,19 @@
 """The in-game menu, without a window, GPU or SDL.
 
-Cut by text: the window's side of the menu from src/menu/menu_sdl.cpp,
-unchanged, as that file needs SDL, a window and OpenGL.
-
 1. The menu's own drawing (src/menu/menu.cpp, with its look,
    menu_style.cpp), driven with a pad: compiled with Dear ImGui's core and
    its null backends (third_party/imgui) as the engine builds them -- no
    exceptions, no RTTI -- and test_main.cpp.
 2. The window's side (xbox_MenuFrame, xbox_MenuDraw and xbox_MenuBusy, with
    set_open and the state they share, and xbox_MenuEvent with what finds a
-   bind row's press in SDL's events, from src/menu/menu_sdl.cpp), with the
-   same and test_window.cpp, which stands in for SDL and the backends.
+   bind row's press in SDL's events): src/menu/menu_sdl.cpp built whole, as
+   it is, with the same and test_window.cpp, against stand-ins for SDL and
+   Dear ImGui's SDL and OpenGL backends (sdl/, first on the include path).
 3. The input layer's gate (src/input/menu_gate.c, as it is), linked with
    test_gate.c.
-5. File's rows (src/menu/menu_sdl.cpp's File section, unchanged), with the
-   same and test_file.cpp, which stands in for SDL and the window's
-   restarts: the rows in order, Presets' five with a line after Modern, its
+5. File's rows (src/menu/menu_sdl.cpp's File section): the file built
+   whole, as for 2, with the same and test_file.cpp, which stands in for the
+   window's restarts: the rows in order, Presets' five with a line after Modern, its
    line and Reset, the presets chosen by their paths, and Xbox (Restart) and
    Modern (Restart) by their OK.
 4. The window's submenus (src/nv2a_gl/nv2a_window.c, sdl_menu_display), by
@@ -61,12 +59,6 @@ if found != [("XBOX_MENU_DISPLAY", "XBOX_GROUP_ENHANCEMENTS", ", .last = 1"),
 if groups.count("{ .menu") != len(found):
     sys.exit("menu: the window's submenus hold a row that isn't a submenu")
 
-window = (root / "src/menu/menu_sdl.cpp").read_text(encoding="utf-8")
-file_cut = cut(window, "/* ---- File:", "/* ---- opening and closing")
-window_cut = (cut(window, "#define OV_GAME_LINES", "/* ---- File:")
-              + cut(window, "/* With g_mu held. */", "/* ---- the calls from the window")
-              + cut(window, "/* ---- a bind row's press", "static void scale_to_window(void)")
-              + cut(window, "static void scale_to_window(void)", 'extern "C" int xbox_MenuIsOpen(void)'))
 
 with tempfile.TemporaryDirectory(prefix="menu-") as tmp:
     tmp = pathlib.Path(tmp)
@@ -131,15 +123,16 @@ with tempfile.TemporaryDirectory(prefix="menu-") as tmp:
         if line in run.stderr:
             sys.exit(f"menu: {line!r} is in the log")
 
-    (tmp / "menu_sdl_cut.inc").write_text(window_cut, encoding="utf-8")
+    # The window's side and File's: menu_sdl.cpp whole, its SDL and its
+    # backends the stand-ins in sdl/, found before third_party/imgui's.
+    stand_ins = ["-I" + str(here / "sdl")]
     window_exe = tmp / "window_test"
-    subprocess.run(cxx + flags + ["-I" + str(tmp), "-o", str(window_exe), str(here / "test_window.cpp")]
+    subprocess.run(cxx + stand_ins + flags + ["-o", str(window_exe), str(here / "test_window.cpp")]
                    + objects + threads, check=True)
     subprocess.run([str(window_exe)], check=True, timeout=60)
 
-    (tmp / "menu_file_cut.inc").write_text(file_cut, encoding="utf-8")
     file_exe = tmp / "file_test"
-    subprocess.run(cxx + flags + ["-I" + str(tmp), "-o", str(file_exe), str(here / "test_file.cpp")]
+    subprocess.run(cxx + stand_ins + flags + ["-o", str(file_exe), str(here / "test_file.cpp")]
                    + objects + threads, check=True)
     run = subprocess.run([str(file_exe)], timeout=60, capture_output=True, text=True)
     sys.stderr.write(run.stderr)

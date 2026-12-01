@@ -2,7 +2,9 @@
  * window, the presenter, the frame pacing, the surfaces, the programs, the
  * textures' decode and cache, the vertex cache, the profile, the immediate-
  * mode vertices, the widescreen frame, the button prompts' drawing and the
- * diagnostics. Moved as it was. */
+ * diagnostics. Moved as it was. The settings file and the textures' decode
+ * take nothing of the rest, and have headers of their own, which this
+ * takes: nv2a_settings.h and nv2a_tex_decode.h. */
 
 #ifndef NV2A_GL_UNITS_H
 #define NV2A_GL_UNITS_H
@@ -24,6 +26,8 @@
 #include "nv2a_psh_consts.h"
 #include "nv2a_latency.h"
 #include "nv2a_prompts.h"
+#include "nv2a_settings.h"
+#include "nv2a_tex_decode.h"
 #include "platform/host_info.h"
 
 /*
@@ -119,16 +123,6 @@ typedef struct {
     uint32_t raw;       /* the format word exactly as the title wrote it */
     uint8_t  seen;      /* whether it ever wrote one at all */
 } Attr;
-
-typedef struct {
-    uint32_t offset, format, addr, control0, control1, filter, image_rect;
-    uint32_t width, height, pitch, color, levels;
-    int      enabled;
-    /* NV097_SET_TEXTURE_SET_BUMP_ENV_MAT/_SCALE/_OFFSET, in this stage's own
-     * block: the 2x2 matrix a BUMPENVMAP stage applies to the (du, dv) it
-     * reads from its source stage, and the luminance scale and offset. */
-    float    bump_mat[4], bump_scale, bump_off;
-} TexStage;
 
 struct Nv2aRegs {
     /* surface */
@@ -638,7 +632,6 @@ enum { UP_SAID_VERDICT = 1, UP_SAID_NOT_2D = 2, UP_SAID_3D = 4, UP_SAID_3D_DEPTH
 #if defined(NV2A_GL_USE_SDL)
 void pres_start(void);        /* the presenter, below */
 
-int  sdl_cfg_get(const char *key, int def); /* the settings file, below */
 /* Full screen until the player chooses, and fullscreen= keeps their choice. */
 #define SDL_CFG_FULLSCREEN_DEFAULT 1
 #endif
@@ -655,24 +648,6 @@ void sdl_show_minimized(void);  /* --minimized's window, below */
 void nv2a_set_widescreen(int on);
 
 void nv2a_set_wide_shape(int shape);
-
-/* A number from the same file, for the game's own keys (port/freecam.c):
- * 1 and *v when the key's last line holds one, -1 when it holds something
- * else, 0 when there is no such key -- which sdl_cfg_get's atoi cannot tell
- * apart, nor read 0.05. */
-int nv_window_pref_num(const char *key, double *v);
-
-void nv_window_settings_reset(void);
-
-/* And this, for the shape it is on at: aspect='s last line as a wide shape
- * (nv2a_wide_shape_parse). With none, 16:9 when widescreen= is there, so a
- * settings file from before aspect= reads as it did, and Match screen when
- * neither is: so widescreen is on at Match screen until the player chooses.
- * widescreen= stays whether it is on, so a build from before aspect= still
- * finds it. */
-#define SDL_CFG_ASPECT "aspect"
-#define SDL_CFG_SHAPE_DEFAULT NV2A_WIDE_SHAPE_MATCH
-int nv_window_pref_shape(void);
 
 /* The keyboard and the mouse as a gamepad: which keys, by their place
  * (scancodes, so W A S D on QWERTY is Z Q S D on AZERTY), and which mouse
@@ -916,10 +891,6 @@ uint32_t nv2a_gl_resolve(uint32_t off);
 const uint8_t *nv2a_gl_guest(uint32_t va);
 uint32_t nv2a_gl_fnv(const void *p, size_t n);
 #if defined(NV2A_GL_USE_SDL)
-void sdl_cfg_path(char *buf, size_t n);
-void sdl_cfg_put(const char *key, const char *val);
-void sdl_cfg_set(const char *key, int val);
-int nv_window_pref_widescreen(void);
 extern volatile double g_sdl_pump_at;
 extern volatile double g_sdl_pump_before;
 void sdl_key(SDL_Scancode sc, int down);
@@ -971,15 +942,6 @@ uint32_t psh_hash(void);
 void psh_consts_send(int slot);
 int sc_state_emit(uint32_t kind, const unsigned char *st, uint32_t len, char *v, char *f);
 int program_for_current(void);
-int fmt_is_dxt(uint32_t f);
-int fmt_is_swz(uint32_t f);
-uint32_t linear_bpp(uint32_t f);
-uint32_t swz_to_linear(uint32_t f);
-int fmt_opaque(uint32_t f);
-void tex_alpha_census(const uint8_t *rgba, uint32_t w, uint32_t h, uint32_t fmt, int is_dxt);
-extern int g_upload_bias_bg;
-int decode_level(uint32_t color, const uint8_t *src, uint32_t w, uint32_t h, uint32_t pitch, uint8_t *rgba);
-uint32_t tex_title_levels(const TexStage *t, uint32_t w, uint32_t h);
 uint32_t surface_texture_for(const TexStage *t, float *sx, float *sy, int *slot_out);
 extern int g_tex_slot;
 extern Nv2aSampler g_tex_smp;
