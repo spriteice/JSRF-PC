@@ -26,7 +26,8 @@ from . import config as _config
 from .disasm import Disassembler
 from .lifter import (Lifter, lift_basic_block, detect_seh_helpers,
                      _RESULT_SNAPSHOT_SETTERS, _as_addr_set,
-                     detect_setjmp_helpers, _func_ident, _operand_width)
+                     detect_setjmp_helpers, detect_stack_probes,
+                     _func_ident, _operand_width)
 
 
 # Float compares snapshot at the compare as well, and their conditions read
@@ -3350,6 +3351,8 @@ class BatchTranslator:
 
         setjmp_fn, longjmp_fn = detect_setjmp_helpers(
             helper_func_db, self.xbe_data, verbose=True)
+        stack_probes = detect_stack_probes(
+            helper_func_db, self.xbe_data, verbose=True)
 
         seh_prologs = frozenset(seh_prologs)
         self.translator.lifter.SEH_PROLOGS = seh_prologs
@@ -3357,6 +3360,7 @@ class BatchTranslator:
         self.translator.lifter.SEH_EPILOG = seh_epilog
         self.translator.lifter.SEH_HELPERS = seh_prologs | (
             {seh_epilog} if seh_epilog is not None else set())
+        self.translator.lifter.STACK_PROBES = frozenset(stack_probes)
         self.translator.lifter.SETJMP_FN = setjmp_fn
         self.translator.lifter.LONGJMP_FN = longjmp_fn
         if not coalesce_json_paths:

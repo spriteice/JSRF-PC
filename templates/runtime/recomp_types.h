@@ -1465,24 +1465,14 @@ extern uint64_t g_recomp_abi_repairs;
  * esp delta looks nothing like the longjmp the existing guard was written to
  * exclude.
  *
- * These are addresses in one title's copy of the MSVC CRT, so they are named
- * here rather than derived: the lifter finds the same two by pattern (see
- * tools.recomp --seh-prolog/--seh-epilog) and a mismatch between the two is
- * worth noticing loudly rather than silently agreeing.
- *
- *   0x0017D1F8  __SEH_prolog    pushes ebx/esi/edi FOR the caller, allocates
- *                               locals; returns with esp below entry, so the
- *                               existing esp guard already excluded it.
- *   0x0017D231  __SEH_epilog    pops them back; the bug above.
- *   0x0017CAB0  _alloca/chkstk  xchg esp, eax -- moves the stack by design.
- *
- * The test is on a compile-time constant at every generated call site, so it
- * folds away entirely; nothing is added to the hot path.
+ * So those calls never reach this macro: the lifter finds the frame helpers
+ * in the binary (__SEH_prolog and __SEH_epilog by their fs:[0] handling,
+ * the stack probe by its esp move) and emits their calls as plain calls
+ * (tools/recomp/lifter.py, Lifter.frame_helper). No title's addresses are
+ * named here.
  */
-#define RECOMP_ABI_FRAME_HELPER(va) \
-    ((va) == 0x0017D1F8u || (va) == 0x0017D231u || (va) == 0x0017CAB0u)
 #define RECOMP_ABI_CALL(va, fn) do { \
-    if (RECOMP_UNLIKELY(g_recomp_abi_check != 0) && !RECOMP_ABI_FRAME_HELPER(va)) { \
+    if (RECOMP_UNLIKELY(g_recomp_abi_check != 0)) { \
         uint32_t _ab = g_ebx, _as = g_esi, _ad = g_edi, _ap = g_esp; \
         (fn)(); \
         if (g_ebx != _ab || g_esi != _as || g_edi != _ad || g_esp < _ap + 4) { \

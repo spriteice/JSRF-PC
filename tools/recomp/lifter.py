@@ -1330,6 +1330,60 @@ def detect_setjmp_helpers(func_db, xbe_data, verbose=False):
     return found.get("setjmp"), found.get("longjmp")
 
 
+# The CRT's stack probe, called with a size in eax: it moves esp down by that
+# much and returns there, so its caller's esp after the call is below where it
+# was, by design. Two forms:
+#
+#   the XDK's _alloca_probe   neg eax; add eax, esp; add eax, 4; xchg esp, eax
+#                             F7 D8 03 C4 83 C0 04 94
+#   MSVC's _chkstk            push ecx; cmp eax, 1000h  ...  mov esp, ecx
+#                             51 3D 00 10 00 00              8B E1
+#
+# Each form is a set of markers that must all be in a body no bigger than the
+# bound: the probe is a dozen instructions, and a large body holding the same
+# bytes is something else.
+_STACK_PROBE_FORMS = (
+    (bytes.fromhex("f7d803c483c00494"),),
+    (bytes.fromhex("513d00100000"), bytes.fromhex("8be1")),
+)
+_STACK_PROBE_MAX_SIZE = 64
+
+
+def detect_stack_probes(func_db, xbe_data, verbose=False):
+    """Locate the CRT's stack probe (_alloca_probe or _chkstk).
+
+    Returns a tuple of addresses, empty if none was found, which is normal
+    for a title that never allocates a frame bigger than a page.
+    """
+    from .config import va_to_file_offset
+
+    found = []
+    if xbe_data:
+        for addr in sorted(func_db):
+            end = func_db[addr].get("end")
+            if isinstance(end, str):
+                try:
+                    end = int(end, 16)
+                except ValueError:
+                    continue
+            size = (end - addr) if isinstance(end, int) else 0
+            if size <= 0 or size > _STACK_PROBE_MAX_SIZE:
+                continue
+            offset = va_to_file_offset(addr)
+            if offset is None or offset + size > len(xbe_data):
+                continue
+            body = xbe_data[offset:offset + size]
+            if any(all(m in body for m in form) for form in _STACK_PROBE_FORMS):
+                found.append(addr)
+
+    if verbose:
+        import sys
+        names = ", ".join(f"0x{a:08X}" for a in found) if found else "not found"
+        print(f"  Stack probe: {names}", file=sys.stderr)
+
+    return tuple(found)
+
+
 def normalise_zero_test(mnemonic, ops):
     """`test X, X` is `cmp X, 0`, and saying so keeps a branch alive.
 
@@ -1412,6 +1466,8 @@ class Lifter:
         # this function": all the prologs, plus the epilog.
         self.SEH_HELPERS = self.SEH_PROLOGS | (
             {seh_epilog} if seh_epilog is not None else set())
+        self.STACK_PROBES = frozenset(
+            detect_stack_probes(self.func_db, xbe_data) if self.func_db else ())
         self.SETJMP_FN = setjmp_fn
         self.LONGJMP_FN = longjmp_fn
         self.jump_table_targets = {}
@@ -2471,9 +2527,28 @@ class Lifter:
     SEH_HELPERS = frozenset()
     SEH_EPILOG = None
 
+    # The CRT's stack probe, detected by detect_stack_probes(). With the SEH
+    # helpers, the calls that move the frame by design (frame_helper below).
+    STACK_PROBES = frozenset()
+
     # The CRT's setjmp/longjmp, detected by detect_setjmp_helpers().
     SETJMP_FN = None
     LONGJMP_FN = None
+
+    def frame_helper(self, target):
+        """True for a call whose job is to move the frame: the SEH helpers
+        and the stack probe.
+
+        The ABI check (RECOMP_ABI_CALL, -DRECOMP_ABI_CHECK) holds a callee to
+        giving back ebx, esi, edi and esp as it found them, and these don't,
+        by design: __SEH_prolog pushes ebx/esi/edi for its caller and returns
+        with esp below where it started, __SEH_epilog pops them back for the
+        caller's caller, and the stack probe moves esp by the size asked for.
+        Their calls are emitted without the check, so neither a report nor a
+        repair (RECOMP_ABI_RESTORE) is made of what they are for. They are
+        found in the binary, so no title's addresses are written anywhere.
+        """
+        return target in self.SEH_HELPERS or target in self.STACK_PROBES
 
     def _lift_call(self, insn, ops):
         caller_cleans = insn.address in self.caller_cleanup_sites
@@ -2543,6 +2618,12 @@ class Lifter:
                     f"{safe_macro}(0x{insn.call_target:08X}u, "
                     "_icall_esp); "
                     f"/* manual call 0x{insn.call_target:08X} */")
+            elif self.frame_helper(insn.call_target):
+                # Moves the frame by design, so the ABI check isn't asked
+                # (frame_helper).
+                lines.append(
+                    f"PUSH32(esp, 0x{ret_va:08X}u); {name}(); "
+                    f"/* call 0x{insn.call_target:08X}, frame helper */")
             else:
                 # Routed through RECOMP_ABI_CALL so -DRECOMP_ABI_CHECK covers
                 # direct calls too. Without it the check sees only indirect
@@ -2600,7 +2681,8 @@ class Lifter:
             if recorded and 0 < len(recorded) <= 4 and len(guards) == len(recorded):
                 arms = " else ".join(
                     f"if (_icall_target == 0x{t:08X}u) {{ RECOMP_ICALL_GUARD_HIT(); "
-                    f"RECOMP_ABI_CALL(0x{t:08X}u, {self._call_target_name(t)}); }}"
+                    + (f"{self._call_target_name(t)}(); }}" if self.frame_helper(t) else
+                       f"RECOMP_ABI_CALL(0x{t:08X}u, {self._call_target_name(t)}); }}")
                     for t in sorted(set(guards)))
                 return [head + arms + " else { RECOMP_ICALL_GUARD_MISS(); "
                         + fallback + " }"
