@@ -1196,6 +1196,39 @@ check both ways and its answer (docs/pre-approved-threads.md, Alongside
 other threads), and what ran again on the new tree. GitHub's run
 on the push is added when it ends.
 
+## A row's files in the shared folder
+
+The shared folder holds 50,000 entries at most, files and folders counted
+together, so a row keeps there only what is read again.
+
+- **Packed as it's made:** output a run writes more than about 100 files
+  at a time (`tools/compare_engines.py`'s `--out` folder, a batch's
+  per-play files) reaches the shared folder as one `.tar.gz` beside its
+  summary, never as loose files.
+- **Cleared after the row's last push:** once GitHub's run on the row's
+  last push has passed (or the row is dropped or moved), its thread clears
+  the row's work folder, keeping only:
+  - every log: `.log` files, and a run's console output (`.out`, `.err`,
+    `*-out.txt`);
+  - the summaries: every `.md` (the plan, findings, briefs, review packs,
+    results, handoffs) and results tables;
+  - the diffs the review packs name, and any diff of work not committed;
+  - what an open row, an open known bug or these docs name.
+
+  Everything else goes: packages and their parts, engine comparisons and
+  their archives, per-play check files, repeated runs' outputs, SHA-256
+  lists, stamps, source snapshots and bundles of pushed commits, and
+  copies of scripts.
+- **Said in the review pack:** what was cleared (files, folders and size)
+  is added to the row's last review pack, with GitHub's run.
+- **Batches that aren't a row's** (the nightly batch, the OptiPlex's)
+  clear their files the same way once their results are read and written
+  up.
+- **Never cleared this way:** `test-builds/` (its record stays: Delivery
+  package), `release-prep/`, `known-bugs/`, and the standing folders
+  (`building-on-pc/`, `standing-scripts/`'s scripts, `input-playback/`,
+  `test-lists/`, `cloud-builds/`).
+
 ## Optional habit
 
 Keep a local, untracked BRINGUP.md in the sandbox listing the commands run

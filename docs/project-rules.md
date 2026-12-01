@@ -434,7 +434,9 @@ pre-approved or not, takes its turn in the shared folder's
   push has passed. A failure there is fixed on the same turn, and a job that
   failed because a server was down is run again until the server is back
   (Before every commit, 6). Then the thread takes its row out, notes the push
-  in the file, and tells the thread whose turn is next.
+  in the file, and tells the thread whose turn is next. After its row's last
+  push, it clears the row's files in the shared folder
+  (docs/build-and-test-reference.md, A row's files in the shared folder).
 - **A thread that stops** for me before it has pushed takes its row out,
   and adds it again at the end when it goes on. Once it has pushed, it
   keeps its turn until GitHub's run passes, as nothing else is pushed

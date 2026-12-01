@@ -204,6 +204,9 @@ Kept as the usual rules keep them, and:
   say whether it goes first; one for each push, with its commits, review
   packs and GitHub's run; and one each time the thread stops. Progress
   in between goes on the thread's checklist, not in replies.
+- **The row's files:** cleared after its last push, as
+  docs/build-and-test-reference.md's "A row's files in the shared folder"
+  says, with what was cleared added to its last review pack.
 
 ## When it ends
 
