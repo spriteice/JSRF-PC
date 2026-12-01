@@ -21,6 +21,7 @@ set(NV2A_GL_SOURCES
     nv2a_prompts_draw.c         # the button prompts drawn: their copies, flat and upright
     nv2a_widescreen.c           # widescreen's frame: the widened scene, the squeeze, the sides filled
     nv2a_vc.c                   # the vertex cache
+    nv2a_vc_debug.c             # the vertex cache's debugging switches: those that turn it off
     nv2a_diag.c                 # the draw ring and log, the dumps, the per-draw notes, the GL error check
     nv2a_pace.c                 # the frame pacing
     nv2a_pace_lock.c            # the frame pacing in step with the display: the next frame's deadline

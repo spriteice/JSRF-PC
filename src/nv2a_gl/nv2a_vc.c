@@ -2,6 +2,7 @@
  * nv2a_gl.c as it was. */
 
 #include "nv2a_gl_units.h"
+#include "nv2a_vc_debug.h"
 
 /* One vertex, from the console's formats into four floats an attribute. */
 void vtx_convert(const VtxLive *live, int nlive, uint32_t src_i, float *dst)
@@ -151,56 +152,6 @@ static uint64_t vc_mix(uint64_t h, uint64_t v)
     return h * VC_MIX_PRIME;
 }
 
-/* The debugging switches that read a draw's converted vertices back. All
- * of them are RECOMP_GL_*; these are the RECOMP_GL_* that are not. */
-#if defined(_WIN32)
-#  define VC_ENVIRON _environ
-#else
-extern char **environ;
-#  define VC_ENVIRON environ
-#endif
-static const char *vc_debug_switch(void)
-{
-    static const char *const fine[] = {
-        "SCALE", "READBACK", "CURTAIN", "PRESENTER", "PROFILE", "VCACHE",
-        "VCACHE_MB", "VCACHE_VERIFY", "ANISO", "MIPMAP", "DEPTHCLAMP",
-        "TEXHASH_FULL", "HEAP_FIRST",
-        /* a method count, textures */
-        "UNHANDLED", "DXT",
-        /* the stencil buffer drawn in place of the batches sent a vertex at a
-         * time (imm_draw), which never use the cache */
-        "STENCILVIS",
-        /* GL errors after every draw (gl_error_check): reads nothing back */
-        "ERRORS_PER_DRAW",
-        /* the frame dumps: taken at the flip, from the picture */
-        "DUMP_FB", "DUMP_AFTER", "DUMP_EVERY", "DUMP_3D", "DUMP_TRIS",
-        "DUMP_CHARS", "DUMP_DEPTH",
-        /* the timeline probe: a draw's number, slot and vertex count */
-        "TIMELINE",
-        /* the see-through fix's census, and its see-through pixels drawn in
-         * place (nv2a_seethru.h): a draw's state and order */
-        "SEETHRU_LOG", "SEETHRU_HOLD",
-        /* 2D upscaling's census: a texture's verdict, from its cache entry */
-        "UPSCALE_LOG", NULL
-    };
-    static char name[64];
-    char **e;
-    for (e = VC_ENVIRON; e && *e; e++) {
-        const char *s = *e, *eq;
-        size_t n;
-        int k, ok = 0;
-        if (strncmp(s, "RECOMP_GL_", 10)) continue;
-        eq = strchr(s, '=');
-        n = eq ? (size_t)(eq - s) : strlen(s);
-        for (k = 0; fine[k]; k++)
-            if (strlen(fine[k]) == n - 10 && !strncmp(s + 10, fine[k], n - 10)) { ok = 1; break; }
-        if (ok) continue;
-        snprintf(name, sizeof name, "%.*s", (int)n, s);
-        return name;
-    }
-    return NULL;
-}
-
 int vc_on(void)
 {
     const char *v, *mb, *why = NULL;
@@ -210,7 +161,7 @@ int vc_on(void)
     mb = sw_text(SW_RECOMP_GL_VCACHE_MB);
     g_vc_on = (v ? atoi(v) != 0 : 1)
            && G->vbuf_new && G->vbuf_free && G->vbuf_fill && G->vbuf_bind && G->draw_indexed;
-    if (g_vc_on && !v && (why = vc_debug_switch()) != NULL) g_vc_on = 0;
+    if (g_vc_on && !v && (why = nv2a_vc_debug_switch()) != NULL) g_vc_on = 0;
     g_vc_budget = (uint64_t)(mb && atoi(mb) > 0 ? atoi(mb) : 128) << 20;
     if (g_vc_on) {
         nv2a_vc = (VcEntry *)calloc(VC_MAX, sizeof *nv2a_vc);

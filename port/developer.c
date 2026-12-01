@@ -69,7 +69,7 @@ extern void nv_window_file_set(const char *file, const char *key, int val);
  * CPU profile is Linux's and Windows' only for now (port/cpuprof.c), and Use P
  * cores (port/pcores.c) and display pacing (nv2a_display_clock.c) Linux's.
  * A RECOMP_GL_ switch that never reads converted vertices back goes on the
- * vertex cache's list too (vc_debug_switch in nv2a_gl.c), or setting it turns
+ * vertex cache's list too (src/nv2a_gl/nv2a_vc_debug.c), or setting it turns
  * the cache off as well.
  *
  * Logging's and Engine switches' are in alphabetical order by name, as their
