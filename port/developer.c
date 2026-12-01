@@ -95,7 +95,6 @@ static const DevSwitch k_logging[] = {
     { SW_RECOMP_GL_ERRORS_PER_DRAW, "1" },
     { SW_RECOMP_GL_PROFILE, "1" },
     { SW_RECOMP_GL_SEETHRU_LOG, "1" },      /* the see-through fix's census, one frame in 600 */
-    { SW_RECOMP_GL_TIMELINE, "1" },         /* a frame's surfaces and skinned draws, every 5 s */
     { SW_RECOMP_GL_UNHANDLED, "1" },
     { SW_RECOMP_GL_UPSCALE_LOG, "1" },      /* 2D, 3D and graffiti upscaling's census: what their rules take (nv2a_upscale.h) */
     { SW_RECOMP_GL_VERBOSE, "1" },

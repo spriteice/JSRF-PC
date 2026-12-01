@@ -139,10 +139,10 @@ cases["evt_log"] = (None, "JSRF_EVT_LOG=1\n", {},
 cases["adx_err_log"] = (None, "JSRF_ADX_ERR_LOG=1\n", {},
                         ["[DEV] JSRF_ADX_ERR_LOG=1 from developer.cfg", "started:"], [])
 
-# The renderer's timeline probe, off unless its switch in Logging asks for it
-# (tests/timeline tests the probe).
-cases["timeline"] = (None, "RECOMP_GL_TIMELINE=1\n", {},
-                     ["[DEV] RECOMP_GL_TIMELINE=1 from developer.cfg", "started:"], [])
+# The renderer's timeline probe was Logging's, until it was retired with its
+# switch. A developer.cfg from then keeps RECOMP_GL_TIMELINE=1, which no
+# longer goes into the environment.
+cases["timeline_retired"] = (None, "RECOMP_GL_TIMELINE=1\n", {}, ["started:"], ["[DEV]"])
 
 # The sun flare's log, read by port/sun_flare.c, and the fix, Experimental's
 # last row: the last switch, at an int's last bit on Linux (the 32nd there,
@@ -265,7 +265,7 @@ with tempfile.TemporaryDirectory(prefix="developer-") as directory:
                         "RECOMP_FENCE_WAIT", "RECOMP_GL_DXT")):
         raise SystemExit(f"menu: Engine switches' rows are {pages['Engine switches']}")
     if any(row not in pages["Logging"]
-           for row in ("RECOMP_GL_TIMELINE (Restart)", "JSRF_ADX_ERR_LOG (Restart)",
+           for row in ("JSRF_ADX_ERR_LOG (Restart)",
                        "JSRF_EVT_LOG=0.2 (Restart)", "JSRF_FLOW_LOG (Restart)",
                        "JSRF_TALK_LOG (Restart)", "JSRF_SUN_LOG (Restart)")):
         raise SystemExit(f"menu: Logging's rows are {pages['Logging']}")

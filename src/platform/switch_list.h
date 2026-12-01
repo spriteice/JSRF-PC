@@ -227,7 +227,6 @@ SWITCH(RECOMP_GL_TEXCHECK_KB,      TEXT, NULL,  "how much of the texture cache i
 SWITCH(RECOMP_GL_TEXGENLOG,        TEXT, NULL,  "the batches that generate texture coordinates, every s seconds")
 SWITCH(RECOMP_GL_TEXHASH_FULL,     FLAG, NULL,  "every byte of a texture hashed, for stale ones")
 SWITCH(RECOMP_GL_TEXLOG_SEC,       TEXT, NULL,  "every texture uploaded from s seconds on")
-SWITCH(RECOMP_GL_TIMELINE,         NUM,  NULL,  "a frame's surfaces and skinned draws, every 5 s")
 SWITCH(RECOMP_GL_TINTCLIP,         FLAG, NULL,  "the draws whose depth leaves the clip range, tinted")
 SWITCH(RECOMP_GL_TINT_GEQUAL,      FLAG, NULL,  "the draws with the inverted depth test, painted red")
 SWITCH(RECOMP_GL_TINT_XF,          TEXT, NULL,  "the programmable geometry, tinted")

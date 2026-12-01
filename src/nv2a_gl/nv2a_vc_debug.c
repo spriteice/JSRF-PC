@@ -31,8 +31,6 @@ const char *nv2a_vc_debug_switch(void)
         /* the frame dumps: taken at the flip, from the picture */
         "DUMP_FB", "DUMP_AFTER", "DUMP_EVERY", "DUMP_3D", "DUMP_TRIS",
         "DUMP_CHARS", "DUMP_DEPTH",
-        /* the timeline probe: a draw's number, slot and vertex count */
-        "TIMELINE",
         /* the see-through fix's census, and its see-through pixels drawn in
          * place (nv2a_seethru.h): a draw's state and order */
         "SEETHRU_LOG", "SEETHRU_HOLD",

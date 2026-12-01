@@ -3996,64 +3996,6 @@ static void do_draw_body(void)
           }
       }
 
-      /* [TIMELINE] -- the order things happen inside one frame.
-       *
-       * The characters' pixels are written, opaque, nearer than what is
-       * already there, and passing the depth test -- and still never reach
-       * the screen. That leaves what happens AFTER the draw, and the first
-       * thing to rule in or out is the obvious one. This title builds its
-       * scene in surface 00084000 and composites it into the display buffer
-       * 001B2000 with a full-screen quad. If the skinned batches are
-       * submitted after that composite has already run, their pixels land in
-       * a surface nobody reads again -- which looks exactly like this, and
-       * would explain why the scenery around them is perfectly fine.
-       *
-       * One frame every five seconds, printed as it happens: every surface
-       * the frame switches to, every skinned batch, and every small quad
-       * (six vertices or fewer), which is what a composite looks like.
-       * Off unless RECOMP_GL_TIMELINE=1: up to 200 lines from this thread
-       * every 5 s were nearly half of every log. */
-      { static double last_tl; static uint32_t tl_frame = 0xFFFFFFFFu;
-        static uint32_t tl_surf; static int tl_events;
-        static uint32_t tl_seen = 0xFFFFFFFFu; static int tl_arm;
-        const int tl_on = sw_int(SW_RECOMP_GL_TIMELINE);
-        double now_tl = g_probe_now;
-        /* Arming in the middle of a frame shows only its tail, which is
-         * exactly the part that cannot answer the question. Wait for the
-         * frame to turn over, then record that whole frame. */
-        if (tl_on && tl_frame == 0xFFFFFFFFu && !tl_arm && now_tl - last_tl > 5.0)
-            tl_arm = 1;
-        if (tl_arm && S.frames != tl_seen) {
-            tl_arm = 0; last_tl = now_tl; tl_frame = S.frames;
-            tl_surf = 0xFFFFFFFFu; tl_events = 0;
-            recomp_log("  [TIMELINE] ---- frame %u ----\n", S.frames);
-        }
-        tl_seen = S.frames;
-        if (tl_frame != 0xFFFFFFFFu) {
-            if (S.frames != tl_frame || tl_events >= 200) {
-                if (tl_frame != 0xFFFFFFFFu && S.frames != tl_frame)
-                    recomp_log("  [TIMELINE] frame ends at draw %u\n",
-                            S.draws);
-                tl_frame = 0xFFFFFFFFu;
-            } else {
-                if (S.color_offset != tl_surf) {
-                    tl_surf = S.color_offset;
-                    recomp_log("  [TIMELINE]   draw %6u: now drawing into"
-                            " surface %08X\n", S.draws, S.color_offset);
-                    tl_events++;
-                }
-                if (is_mover) {
-                    recomp_log("  [TIMELINE]   draw %6u: SKINNED slot %d,"
-                            " %u verts\n", S.draws, slot, out_n);
-                    tl_events++;
-                } else if (out_n <= 6) {
-                    recomp_log("  [TIMELINE]   draw %6u: quad, slot %d,"
-                            " %u verts\n", S.draws, slot, out_n);
-                    tl_events++;
-                }
-            }
-        } }
-
       /* The x-ray itself: draw the skinned batches a second time with every
        * per-fragment reject removed, so the picture on screen says the same
        * thing the counter above says. Off by default now that the counter
