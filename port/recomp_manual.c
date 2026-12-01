@@ -332,68 +332,31 @@ void recomp_unimpl(const char *text, uint32_t va)
 }
 
 
-/* ---- Heap tracing wrappers (bring-up) ---------------------------------- */
+/* ---- the game's heap: a block freed twice ----------------------------------
+ * The block freed last, freed again with nothing handed out between, is a
+ * double free: said once, with the caller, and the game's own RtlFreeHeap
+ * then runs, as it would on the console. A check, not a stop: the game goes
+ * on (src/platform/recomp_check.h). An allocation that hands the block out
+ * again ends the watch on it. */
 #define GARG(n) (*(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp + 4 * (n)))
 static uint32_t g_last_freed;
-static int heap_trace_on(void) { return sw_given(SW_JSRF_HEAP_TRACE); }
-extern void sub_00149407_gen(void);
 extern void sub_001497DC_gen(void);
 extern void sub_00149F5E_gen(void);
 extern void sub_0014A12E_gen(void);
-void sub_00149407(void) { /* RtlCreateHeap */
-    uint32_t f=GARG(1), base=GARG(2), res=GARG(3), com=GARG(4);
-    sub_00149407_gen();
-    if (heap_trace_on()) recomp_log("[HEAPX] RtlCreateHeap(flags=%X base=%08X reserve=%X commit=%X) = %08X\n", f, base, res, com, g_eax);
-}
 void sub_001497DC(void) { /* RtlAllocateHeap(heap, flags, size) */
-    uint32_t h=GARG(1), f=GARG(2), sz=GARG(3), ra=GARG(0);
     sub_001497DC_gen();
     if (g_eax == g_last_freed) g_last_freed = 0;
-    if (heap_trace_on()) recomp_log("[HEAPX]   (alloc from %08X)\n", ra);
-    if (heap_trace_on()) recomp_log("[HEAPX] alloc(h=%08X f=%X size=%X) = %08X\n", h, f, sz, g_eax);
 }
-/* The block freed last, freed again with nothing handed out between, is a
- * double free: said once, with the caller, and the game's own RtlFreeHeap
- * then runs, as it would on the console. A check, not a stop: the game goes
- * on (src/platform/recomp_check.h). */
 void sub_00149F5E(void) { /* RtlFreeHeap(heap, flags, ptr) */
-    uint32_t h=GARG(1), f=GARG(2), p=GARG(3);
-    if (heap_trace_on()) recomp_log("[HEAPX] free(h=%08X f=%X ptr=%08X) from %08X\n", h, f, p, GARG(0));
+    uint32_t p = GARG(3);
     RECOMP_CHECK(!p || p != g_last_freed, "the block at %08X freed again, from %08X", p, GARG(0));
     g_last_freed = p;
     sub_00149F5E_gen();
 }
 void sub_0014A12E(void) { /* RtlReAllocateHeap(heap, flags, ptr, size) */
-    uint32_t h=GARG(1), f=GARG(2), p=GARG(3), sz=GARG(4);
     sub_0014A12E_gen();
     if (g_eax == g_last_freed) g_last_freed = 0;   /* handed out again */
-    if (heap_trace_on()) recomp_log("[HEAPX] realloc(h=%08X f=%X ptr=%08X size=%X) = %08X\n", h, f, p, sz, g_eax);
 }
-
-/* ---- CRT memcpy (sub_0017CEC0): JSRF_MEMCPY_WATCH --------------------------
- * The game's own, generated: MSVC's memcpy.asm, which is memmove (it checks
- * for overlap and copies down when it must). Its tail copies dispatch through
- * tables indexed from slot 1 and from the last slot, which the lifter reads
- * (tools/recomp/lifter.py, _analyze_switch_table). The watch reports the
- * large copies over the game's data, with the callers on the guest stack,
- * and then runs it. cdecl: (dst, src, n), returns dst. */
-#include <string.h>
-extern void sub_0017CEC0_gen(void);
-void sub_0017CEC0(void)
-{
-    if (sw_given(SW_JSRF_MEMCPY_WATCH)) {
-        uint32_t dst = GARG(1), src = GARG(2), n = GARG(3);
-        uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
-        if (n >= 1024 && ((dst < 0x27E074 && dst + n > 0x1EB760) || dst >= 0x04000000)) {
-            recomp_log("[MEMCPY] dst=%08X src=%08X n=%u from %08X -- guest stack:\n", dst, src, n, GARG(0));
-            const uint32_t *sp = (const uint32_t *)(mem + g_esp);
-            for (int i = 0; i < 120; i++)
-                if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]);
-        }
-    }
-    sub_0017CEC0_gen();
-}
-
 /* ---- sub_0013B180: JSRF's spin thread --------------------------------------
  * `while (!g_exit) g_counter++;` at raised priority: it never blocks and calls
  * nothing, so under the guest scheduler lock it would hold the CPU forever.
@@ -452,189 +415,17 @@ void sub_0006F730(void)
     sub_0006F730_gen();
 }
 
-/* ---- sub_001403B0: JSRF cvFs device ReqRd(handle, nsct, buf) diagnostic */
-extern void sub_001403B0_gen(void);
-void sub_001403B0(void)
-{
-    uint32_t h = GARG(1), nsct = GARG(2), buf = GARG(3);
-    uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    if (h)
-        recomp_log("[CVFS] ReqRd h=%08X state=%u nsct=%d buf=%08X sctsz=%u total=%u pos=%u\n",
-                h, m[h + 1], (int)nsct, buf, *(uint32_t *)(m + h + 0xc),
-                *(uint32_t *)(m + h + 0x14), *(uint32_t *)(m + h + 0x18));
-    sub_001403B0_gen();
-    if (h) recomp_log("[CVFS]   -> %d (state now %u)\n", (int)g_eax, m[h + 1]);
-}
-/* ---- the cvFs read pipeline, for the stalled tutorial music.
- * sub_001407E0(h): issues ReadFileEx for the pending request (+0x140 offset,
- * +0x144 bytes) with completion routine sub_001401B0, which clears the
- * in-flight flag +0x14C; sub_00140BA0(h), the per-handle server, SleepEx(0,
- * TRUE)s while +0x14C is set, then accounts the bytes and sets state 1. */
-static void cvfs_line(const char *what, uint32_t h, int extra)
-{
-    static int lines;
-    uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    if (!h || h + 0x150 >= (64u << 20) || lines >= 3000) return;
-    lines++;
-    recomp_log("[CVFS2] t=%.2f tid %lu %s h=%08X state=%u pend148=%u inflight14c=%u off=%u bytes=%u pos=%u total=%u %d\n",
-            jsrf_now(), (unsigned long)GetCurrentThreadId(), what, h, m[h + 1],
-            *(uint32_t *)(m + h + 0x148), *(uint32_t *)(m + h + 0x14c),
-            *(uint32_t *)(m + h + 0x140), *(uint32_t *)(m + h + 0x144),
-            *(uint32_t *)(m + h + 0x18), *(uint32_t *)(m + h + 0x14), extra);
-}
-extern void sub_001407E0_gen(void);
-void sub_001407E0(void)
-{
-    uint32_t h = GARG(1);
-    cvfs_line("issue>", h, 0);
-    sub_001407E0_gen();
-    cvfs_line("issue<", h, (int)g_eax);
-}
-extern void sub_001401B0_gen(void);
-void sub_001401B0(void)
-{
-    uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t err = GARG(1), bytes = GARG(2), ov = GARG(3);
-    uint32_t h = (ov && ov + 0x14 < (64u << 20)) ? *(uint32_t *)(m + ov + 0x10) : 0;
-    cvfs_line("done>", h, (int)bytes);
-    (void)err;
-    sub_001401B0_gen();
-    cvfs_line("done<", h, (int)err);
-}
-extern void sub_00140BA0_gen(void);
-void sub_00140BA0(void)
-{
-    /* Only the interesting calls: a request pending or in flight. */
-    uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t h = GARG(1);
-    int busy = h && h + 0x150 < (64u << 20) && m[h + 1] == 2;
-    static unsigned quiet;
-    if (busy && (quiet++ % 64) == 0) cvfs_line("serve>", h, (int)quiet);
-    sub_00140BA0_gen();
-    if (busy && m[h + 1] != 2) cvfs_line("serve< completed", h, 0);
-}
-
-/* ---- sub_001402F0: cvFs device Seek(handle, pos) */
-extern void sub_001402F0_gen(void);
-void sub_001402F0(void)
-{
-    uint32_t h = GARG(1), pos = GARG(2);
-    recomp_log("[CVFS] Seek h=%08X pos=%d\n", h, (int)pos);
-    sub_001402F0_gen();
-}
-
-/* ---- sub_0013D300: ADXT trap/watchdog check -- print the handle's counters */
+/* ---- sub_0013D300: the sound library's watchdog check -----------------------
+ * The watchdog's count at +0x68 of the stream handle, for the always-on
+ * [APU] line's highest in the last ten seconds (src/apu/apu_core.c). */
 extern void sub_0013D300_gen(void);
 extern void mcpx_apu_music_watchdog(int count);
 void sub_0013D300(void)
 {
     uint32_t h = GARG(1);
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    /* The watchdog's count at +0x68, for the always-on [APU] line's highest
-     * in the last ten seconds (src/apu/apu_core.c), for the whole run: the
-     * [ADXT] lines below stop at 2000. */
     if (h && h + 0x80 < (64u << 20))
         mcpx_apu_music_watchdog(*(int16_t *)(m + h + 0x68));
-    /* Print a handle's line when any of its fields change (and every 5 s),
-     * for the whole run -- the old first-60 cap spent itself on the title
-     * and said nothing about the tutorial's stream. On a new stream handle,
-     * dump its first words once so the cvFs handle it reads through shows. */
-    {
-        static struct { uint32_t h, sig[6]; double t; uint32_t stm; } seen[8];
-        static int lines;
-        if (h && h + 0x80 < (64u << 20) && lines < 2000) {
-            uint32_t sig[6];
-            int i, slot = -1, changed;
-            double now = jsrf_now();
-            sig[0] = (uint8_t)m[h + 1]; sig[1] = *(uint16_t *)(m + h + 0x60);
-            sig[2] = *(uint16_t *)(m + h + 0x68); sig[3] = *(uint16_t *)(m + h + 0x6a);
-            sig[4] = m[h + 0x6d]; sig[5] = *(uint32_t *)(m + h + 0x14);
-            for (i = 0; i < 8; i++) if (seen[i].h == h) { slot = i; break; }
-            if (slot < 0) for (i = 0; i < 8; i++) if (!seen[i].h) { slot = i; seen[i].h = h; break; }
-            if (slot >= 0) {
-                changed = memcmp(seen[slot].sig, sig, sizeof sig) != 0;
-                if (changed || now - seen[slot].t >= 5.0) {
-                    lines++;
-                    recomp_log("[ADXT] t=%.1f h=%08X state=%d thresh[0x38]=%d err[0x60]=%d cnt68=%d cnt6a=%d mode6d=%d stm=%08X%s\n",
-                            now, h, (int8_t)m[h + 1], *(int32_t *)(m + h + 0x38), *(int16_t *)(m + h + 0x60),
-                            *(int16_t *)(m + h + 0x68), *(int16_t *)(m + h + 0x6a), m[h + 0x6d], sig[5],
-                            changed ? "  <- changed" : "");
-                    if (sig[5] && sig[5] != seen[slot].stm && sig[5] + 0x40 < (64u << 20)) {
-                        const uint32_t *w = (const uint32_t *)(m + sig[5]);
-                        recomp_log("[ADXT]   stm %08X: %08X %08X %08X %08X %08X %08X %08X %08X  %08X %08X %08X %08X %08X %08X %08X %08X\n",
-                                sig[5], w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7],
-                                w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15]);
-                        seen[slot].stm = sig[5];
-                    }
-                    memcpy(seen[slot].sig, sig, sizeof sig);
-                    seen[slot].t = now;
-                }
-            }
-        }
-    }
-    /*
-     * JSRF_ADX_RATE=1: how often the ADXT server runs, against how often it
-     * decides to decode.
-     *
-     * The voice consumes 44,100 samples a second and the title supplies
-     * 1,152 to 4,608 of them, so the music plays as correct fragments in the
-     * wrong order. Two quite different faults produce that. If this watchdog
-     * runs 38 times a second and decodes 3, the library believes the buffer
-     * is full and the play position it reads is wrong. If it runs 3 times a
-     * second, nothing is wrong with the library and its thread is starved.
-     */
-    { static int runs; static uint64_t last_ms;
-      if (sw_given(SW_JSRF_ADX_RATE)) {
-          struct timespec ts; uint64_t now;
-          clock_gettime(CLOCK_MONOTONIC, &ts);
-          now = (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
-          runs++;
-          if (!last_ms) last_ms = now;
-          if (now - last_ms >= 1000) {
-              recomp_log("[ADXSERV] watchdog ran %d times/s on tid %lu\n",
-                      runs, (unsigned long)GetCurrentThreadId());
-              runs = 0; last_ms = now;
-          }
-      } }
-    /* JSRF_ADX_STALL=1: while an ADXT handle sits in state 1 (preparing)
-     * past a second, dump its stream (+0x14) and the cvFs handle the stream
-     * reads through -- what the stream is waiting for. */
-    { static int dumps;
-      if (sw_given(SW_JSRF_ADX_STALL) && h && h + 0x80 < (64u << 20) && dumps < 12) {
-          uint8_t *mm = (uint8_t *)g_xbox_mem_offset;
-          int8_t st = (int8_t)mm[h + 1];
-          int16_t c6a = *(int16_t *)(mm + h + 0x6a);
-          uint32_t stm = *(uint32_t *)(mm + h + 0x14);
-          if (st == 1 && c6a > 0 && (c6a % 90) == 60 && stm && stm + 0x100 < (64u << 20)) {
-              const uint32_t *w = (const uint32_t *)(mm + stm);
-              const uint32_t *hw = (const uint32_t *)(mm + h);
-              int i;
-              dumps++;
-              recomp_log("[ADXSTALL] t=%.1f h=%08X cnt6a=%d\n[ADXSTALL]  adxt:", jsrf_now(), h, c6a);
-              for (i = 0; i < 32; i++) recomp_log(" %08X", hw[i]);
-              recomp_log("\n[ADXSTALL]  sj %08X:", stm);
-              for (i = 0; i < 16; i++) recomp_log(" %08X", w[i]);
-              recomp_log("\n");
-              /* +8 is the ADXSTM (the stream), +4 the decoder, +0xC the
-               * sound output (CRI ADX_TALK layout); dump each object. */
-              { int f; static const int offs[3] = { 8, 4, 0xC };
-                for (f = 0; f < 3; f++) {
-                    uint32_t o = hw[offs[f] / 4];
-                    if (o && o + 0x80 < (64u << 20)) {
-                        const uint32_t *ow = (const uint32_t *)(mm + o);
-                        recomp_log("[ADXSTALL]  +%02X -> %08X:", offs[f], o);
-                        for (i = 0; i < 32; i++) recomp_log(" %08X", ow[i]);
-                        recomp_log("\n");
-                    }
-                } }
-              { uint32_t fs = 0x00273780u; const uint8_t *f = mm + fs;
-                recomp_log("[ADXSTALL]  cvfs %08X: inuse %u state %u off %u bytes %u pend %u inflight %u\n",
-                        fs, f[0], f[1], *(const uint32_t *)(f + 0x140), *(const uint32_t *)(f + 0x144),
-                        *(const uint32_t *)(f + 0x148), *(const uint32_t *)(f + 0x14c)); }
-              /* CRI's Xbox file layer formats its last error here (wxCi*). */
-              recomp_log("[ADXSTALL]  wxci last error: '%.160s'\n", (const char *)(mm + 0x00273640u));
-          }
-      } }
     sub_0013D300_gen();
 }
 
@@ -650,7 +441,7 @@ void sub_0013D300(void)
 #define ADXT_ERR_CODE    0x60u         /* int16: -1 no input, -2 decoding stuck */
 #define ADXT_STREAM      0x08u         /* the handle's file stream (ADXSTM) */
 #define ADXSTM_CVFS      0x08u         /* the stream's cvFs handle */
-#define CVFS_DEVICE      0x04u         /* the cvFs handle's device handle, the [CVFS] lines' h= */
+#define CVFS_DEVICE      0x04u         /* the cvFs handle's device handle */
 #define CVFS_DEV_SECTORS 0x14u         /* the device handle's file size, in sectors */
 #define ADXCRS_DEPTH     0x0025EFECu   /* how deep CRI's lock is held (sub_0013C460 counts it) */
 static uint32_t adx_word(uint32_t va)
@@ -704,30 +495,10 @@ void sub_0013B0E0(void)
     if (on) adx_err_crs_unlock_end(jsrf_now(), (int)adx_word(ADXM_LOCK_DEPTH));
 }
 
-/* ---- sub_00011070: scene-graph walk -- validate node pointers first, so
- * the holder of a corrupted link is named before the walk dereferences it. */
+/* ---- sub_00011070: the frame's walk of the task tree -----------------------
+ * A guest address that can be a node: in RAM and dword aligned. */
 extern void sub_00011070_gen(void);
 static int jsrf_node_ok(uint32_t p) { return p >= 0x10000 && p < 0x04000000 && (p & 3) == 0; }
-static void jsrf_check_tree(uint32_t node, int depth, uint32_t holder, const char *field)
-{
-    uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    int guard = 0;
-    while (node) {
-        if (!jsrf_node_ok(node)) {
-            recomp_log("[TREE] bad node %08X held at %08X (%s) depth %d -- guest stack:\n", node, holder, field, depth);
-            { const uint32_t *sp = (const uint32_t *)(m + g_esp);
-              for (int i = 0; i < 200; i++)
-                  if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]); }
-            recomp_log_end();
-            abort();
-        }
-        if (depth < 64 && *(uint32_t *)(m + node + 0x28))
-            jsrf_check_tree(*(uint32_t *)(m + node + 0x28), depth + 1, node + 0x28, "child");
-        holder = node + 0x30; field = "sibling";
-        node = *(uint32_t *)(m + node + 0x30);
-        if (++guard > 100000) break;
-    }
-}
 /* JSRF_TASK_DUMP="t1,t2,..." (test only): at each time, one [TASK] line per
  * node of the task tree the frame walks -- depth, address, vtable, its update
  * and draw entries, and the words at +4 (flags: bit 31 set = not updated),
@@ -750,11 +521,10 @@ static void jsrf_dump_tree(uint32_t node, int depth)
 }
 void sub_00011070(void)
 {
-    static int check = -1, depth;
+    static int depth;
     static double dump_t[16]; static int ndump = -1, idump;
-    if (check < 0) {
+    if (ndump < 0) {
         const char *e = sw_text(SW_JSRF_TASK_DUMP);
-        check = sw_given(SW_JSRF_TREE_CHECK);
         ndump = 0;
         while (e && *e && ndump < 16) {
             char *end; double v = strtod(e, &end);
@@ -763,7 +533,6 @@ void sub_00011070(void)
             e = (*end == ',') ? end + 1 : end;
         }
     }
-    if (check && g_ecx) jsrf_check_tree(g_ecx, 0, 0, "root");
     if (depth == 0 && idump < ndump && g_ecx && pad_now() >= dump_t[idump]) {
         idump++;
         recomp_log("[TASK] ---- t=%.1f root %08X ----\n", pad_now(), g_ecx);
@@ -774,352 +543,10 @@ void sub_00011070(void)
     depth--;
 }
 
-/* ---- sub_000128C0: game-manager object table lookup -- flag garbage slots */
-extern void sub_000128C0_gen(void);
-void sub_000128C0(void)
-{
-    uint32_t idx = GARG(1), gm = g_ecx;
-    sub_000128C0_gen();
-    if (g_eax && !jsrf_node_ok(g_eax) && sw_given(SW_JSRF_TREE_CHECK)) {
-        uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-        recomp_log("[OBJTAB] slot %d at %08X holds garbage %08X (gm=%08X) -- guest stack:\n",
-                (int)idx, gm + 0x98 + idx * 4, g_eax, gm);
-        const uint32_t *sp = (const uint32_t *)(m + g_esp);
-        for (int i = 0; i < 200; i++)
-            if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]);
-        recomp_log_end();
-        abort();
-    }
-}
-
-/* ---- corruption hunt: poll the sound manager's buffer-pointer array on every
- * traced function entry (JSRF_WATCH_SNDMGR=<va of manager>)
- *
- * The hook below is on the entry of every recompiled function, so the runtime
- * only calls it when something has asked for it -- see RECOMP_TRACE_ENTER.
- * These three switches are what "asked for it" means here, and the
- * constructor tells the runtime so before the first guest function runs. */
-__attribute__((constructor))
-static void jsrf_hook_switch(void)
-{
-    extern void recomp_trace_enable_hooks(void);
-    if (sw_given(SW_JSRF_WATCH_SNDMGR) || sw_text(SW_JSRF_DEEP_ESP)
-     || sw_given(SW_JSRF_BONE_CHECK) || sw_text(SW_JSRF_CRI_CALLS)
-     || sw_given(SW_JSRF_ROBO_LOG))
-        recomp_trace_enable_hooks();
-}
-
-/* JSRF_CRI_CALLS=1 (test only): which functions of the CRI library
- * (0x138000-0x145000) the game calls, and from where. Every 10 s, the pairs
- * called since the last report, with counts. */
-static void cri_census(uint32_t va)
-{
-    const int on = sw_given(SW_JSRF_CRI_CALLS);
-    static struct { uint32_t va, ra; unsigned n, shown; } tab[768];
-    static int ntab; static double next;
-    uint32_t ra; int i;
-    if (!on || va < 0x00138000u || va >= 0x00145000u) return;
-    ra = *(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp);
-    if (ra >= 0x00138000u && ra < 0x00145000u) return;
-    for (i = 0; i < ntab; i++) if (tab[i].va == va && tab[i].ra == ra) { tab[i].n++; break; }
-    if (i == ntab && ntab < 768) { tab[i].va = va; tab[i].ra = ra; tab[i].n = 1; tab[i].shown = 0; ntab++; }
-    if (pad_now() >= next) {
-        next = pad_now() + 10.0;
-        recomp_log("[CRI] t=%.1f calls since the last report:\n", pad_now());
-        for (i = 0; i < ntab; i++)
-            if (tab[i].n != tab[i].shown) {
-                recomp_log("[CRI]   sub_%08X <- %08X x%u\n", tab[i].va, tab[i].ra, tab[i].n - tab[i].shown);
-                tab[i].shown = tab[i].n;
-            }
-    }
-}
-
-/* JSRF_ROBO_LOG=<seconds> (test only): the Rokkaku robots built on
- * Media/Enemy/Robo. Enemy type 27 (made by sub_000ECF50; per-frame update
- * sub_000ECDB0, state at +0x128) is the Terror Drone of the Urban Battle at
- * the future site of the Expo Stadium; type 12 (made by sub_000EAC20; its
- * brain's update is sub_000EA6A0, state at +8) is the other robot. One line
- * per robot whenever its state changes, every that many seconds otherwise,
- * and every few frames while it attacks (states 2 and 3); with the player's
- * position, the robot's grind rails (its component at +0xBC keeps their
- * handles in the rail table at 0x0022FCE8, see sub_000179B0; each rail's
- * bounds at +0x10/+0x1C, its points at +4, how many at +0x28) and its four
- * graffiti spots (+0x174, 16 bytes each). One line too for each enemy a
- * mission creates (sub_000C0B30), with its type.
- * JSRF_ROBO_RIDE=<seconds>[:<rail>[:<point>]][,...] (with the log): at each
- * of those times (up to 8), put the player 40 units above a point of that
- * rail of the drone (rail 0 by default; the point by its index, or -1 for
- * the lowest, the default, -2 for the highest) -- to see whether landing on
- * it starts a grind -- and log the player's position every 0.2 s for 5 s
- * after. */
+/* The player's character and its position, as the camera's update last saw
+ * them (below), for the graffiti spots' log. */
 static float s_player_pos[3];
 static uint32_t s_player_va;
-static uint32_t robo_rail(const uint8_t *m, uint32_t h)
-{
-    uint32_t p;
-    int guard;
-    if (h == 0xFFFFFFFFu) return 0;
-    p = *(const uint32_t *)(m + 0x0022FCE8u + 0x890u + (h & 0xFFu) * 4u);
-    for (guard = 0; p >= 0x10000u && p < (64u << 20) && guard < 256; guard++) {
-        if (*(const uint32_t *)(m + p + 0x38) == h) return p;
-        p = *(const uint32_t *)(m + p + 0x94);
-    }
-    return 0;
-}
-static void jsrf_robo_log(uint32_t va)
-{
-    static double period = -1, ride_t[8], ride_until = -1, ride_next;
-    static int ride_rail[8], ride_pt[8], ride_n, ride_cur;
-    static struct { uint32_t obj, state, calls; double next; } r[16];
-    const uint8_t *m;
-    const uint32_t *w;
-    const float *f;
-    const uint32_t *cw;
-    const float *cf;
-    uint32_t obj, st, comp;
-    int i, k, fine, t27, nrails;
-    double now;
-    if (va != 0x000ECDB0u && va != 0x000EA6A0u && va != 0x000C0B30u) return;
-    if (period < 0) {
-        const char *e = sw_text(SW_JSRF_ROBO_LOG);
-        period = e ? atof(e) : 0;
-        e = sw_text(SW_JSRF_ROBO_RIDE);
-        while (e && *e && ride_n < 8) {
-            char *x;
-            ride_t[ride_n] = strtod(e, &x);
-            if (x == e) break;
-            ride_rail[ride_n] = *x == ':' ? (int)strtol(x + 1, &x, 10) : 0;
-            ride_pt[ride_n] = *x == ':' ? (int)strtol(x + 1, &x, 10) : -1;
-            ride_n++;
-            e = *x == ',' ? x + 1 : x;
-        }
-    }
-    if (period <= 0) return;
-    m = (const uint8_t *)g_xbox_mem_offset;
-    now = pad_now();
-    if (va == 0x000C0B30u) {
-        uint32_t desc = GARG(2);
-        recomp_log("[ROBO] t=%.1f enemy created: type %d (args %08X %08X)\n", now,
-                desc >= 0x10000u && desc < (64u << 20) ? (int)*(const uint32_t *)(m + desc) : -1,
-                GARG(1), desc);
-        return;
-    }
-    obj = g_ecx;
-    if (obj < 0x10000u || obj >= (64u << 20)) return;
-    w = (const uint32_t *)(m + obj);
-    f = (const float *)(m + obj);
-    st = va == 0x000ECDB0u ? w[0x128 / 4] : w[0x8 / 4];
-    for (i = 0; i < 16 && r[i].obj && r[i].obj != obj; i++)
-        ;
-    if (i == 16) return;
-    if (!r[i].obj) { r[i].obj = obj; r[i].state = 0xFFFFFFFFu; r[i].next = 0; r[i].calls = 0; }
-    r[i].calls++;
-    t27 = va == 0x000ECDB0u;
-    comp = obj + (t27 ? 0xBCu : 0x30u);       /* the rails-and-spots component, sub_000EB830 */
-    nrails = t27 ? 2 : 5;
-    cw = (const uint32_t *)(m + comp);
-    cf = (const float *)(m + comp);
-    if (ride_cur < ride_n && now >= ride_t[ride_cur] && s_player_va) {
-        int rr = ride_rail[ride_cur], rp = ride_pt[ride_cur];
-        uint32_t rl = rr >= 0 && rr < nrails ? robo_rail(m, cw[1 + rr]) : 0;
-        ride_cur++;
-        if (rl) {
-            uint32_t pts = *(const uint32_t *)(m + rl + 4), n = *(const uint32_t *)(m + rl + 0x28), lo = 0;
-            if (pts >= 0x10000u && pts < (64u << 20) && n && n < 64) {
-                const float *P = (const float *)(m + pts);
-                float *pl = (float *)((uint8_t *)g_xbox_mem_offset + s_player_va + 0xCA4);
-                if (rp >= 0) lo = (uint32_t)(rp < (int)n ? rp : (int)n - 1);
-                else
-                    for (k = 1; k < (int)n; k++)
-                        if (rp == -2 ? P[k * 6 + 1] > P[lo * 6 + 1] : P[k * 6 + 1] < P[lo * 6 + 1]) lo = (uint32_t)k;
-                recomp_log("[ROBO] t=%.1f ride: player (%.1f %.1f %.1f) -> 40 above point %u of rail %d"
-                        " (%.1f %.1f %.1f) of the type-%d robot\n", now, pl[0], pl[1], pl[2], lo, rr,
-                        P[lo * 6], P[lo * 6 + 1], P[lo * 6 + 2], t27 ? 27 : 12);
-                pl[0] = P[lo * 6]; pl[1] = P[lo * 6 + 1] + 40.0f; pl[2] = P[lo * 6 + 2];
-                ride_until = now + 5.0; ride_next = now;
-            }
-        } else
-            recomp_log("[ROBO] t=%.1f ride: the robot has no rail %d\n", now, rr);
-    }
-    if (now < ride_until && now >= ride_next) {
-        recomp_log("[ROBO] t=%.2f riding? player at (%.1f %.1f %.1f)\n", now,
-                s_player_pos[0], s_player_pos[1], s_player_pos[2]);
-        ride_next = now + 0.2;
-    }
-    fine = t27 && (st == 2 || st == 3) && r[i].calls % 6 == 0;
-    if (st == r[i].state && now < r[i].next && !fine) return;
-    if (t27)
-        recomp_log("[ROBO] t=%.2f type27 %08X state %u%s count %u idx %u shot %u flags %08X"
-                " motion %08X@%.2f %08X@%.2f at (%.1f %.1f %.1f) ground %.1f dist %.1f player (%.1f %.1f %.1f)\n",
-                now, obj, st, st != r[i].state ? " (new)" : "", w[0x12C / 4], w[0x134 / 4],
-                w[0x138 / 4], w[0x90 / 4], w[0x148 / 4], f[0x154 / 4], w[0x14C / 4], f[0x158 / 4],
-                f[0x48 / 4], f[0x4C / 4], f[0x50 / 4], f[0x88 / 4], f[0x74 / 4],
-                s_player_pos[0], s_player_pos[1], s_player_pos[2]);
-    else {
-        uint32_t ent = w[4 / 4];
-        const float *ef = ent >= 0x10000u && ent < (64u << 20) ? (const float *)(m + ent + 0x44) : 0;
-        recomp_log("[ROBO] t=%.1f type12 %08X state %u%s +10 %08X +144 %08X at (%.1f %.1f %.1f) ground %.1f"
-                " entity %08X at (%.1f %.1f %.1f) flags %08X player (%.1f %.1f %.1f)\n", now, obj, st,
-                st != r[i].state ? " (new)" : "", w[0x10 / 4], w[0x144 / 4], f[0x14 / 4], f[0x18 / 4],
-                f[0x1C / 4], f[0x2C / 4], ent, ef ? ef[0] : 0.0f, ef ? ef[1] : 0.0f, ef ? ef[2] : 0.0f,
-                ef ? *(const uint32_t *)(m + ent + 0xA4) : 0u, s_player_pos[0], s_player_pos[1], s_player_pos[2]);
-    }
-    if (now >= r[i].next) {
-        for (k = 0; k < nrails; k++) {
-            uint32_t h = cw[1 + k], rl = robo_rail(m, h);
-            if (!rl) { recomp_log("[ROBO]   rail %d: handle %08X, none\n", k, h); continue; }
-            {
-                const float *R = (const float *)(m + rl);
-                recomp_log("[ROBO]   rail %d: handle %08X, %u points, (%.1f %.1f %.1f) .. (%.1f %.1f %.1f)\n",
-                        k, h, *(const uint32_t *)(m + rl + 0x28), R[0x10 / 4], R[0x14 / 4], R[0x18 / 4],
-                        R[0x1C / 4], R[0x20 / 4], R[0x24 / 4]);
-            }
-        }
-        recomp_log("[ROBO]   graffiti: handles %08X %08X %08X %08X progress %.2f %.2f %.2f %.2f\n",
-                cw[0x3C / 4], cw[0x40 / 4], cw[0x44 / 4], cw[0x48 / 4], cf[0x4C / 4], cf[0x50 / 4],
-                cf[0x54 / 4], cf[0x58 / 4]);
-    }
-    if (st != r[i].state || now >= r[i].next) r[i].next = now + period;
-    r[i].state = st;
-}
-
-void recomp_trace_user_hook(const char *name, uint32_t va)
-{
-    cri_census(va);
-    jsrf_robo_log(va);
-    static const char *last_name; static uint32_t last_va;
-    const char *sm = sw_text(SW_JSRF_WATCH_SNDMGR);
-    const uint32_t mgr = sm ? (uint32_t)strtoul(sm, 0, 0) : 0;
-    if (mgr) {
-        uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-        uint32_t n = *(uint32_t *)(m + mgr + 0x3f18);
-        if (n < 64) {
-            for (uint32_t i = 0; i < n; i++) {
-                uint32_t p = *(uint32_t *)(m + mgr + 0x3f1c + i * 4);
-                if (p && !jsrf_node_ok(p)) {
-                    recomp_log("[SNDWATCH] entry %u = %08X (n=%u) seen entering %s; previous entry was %s (0x%08X)\n",
-                            i, p, n, name, last_name ? last_name : "?", last_va);
-                    { const uint32_t *sp = (const uint32_t *)(m + g_esp);
-                      for (int k = 0; k < 120; k++)
-                          if (sp[k] > 0x11000 && sp[k] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", k*4, sp[k]); }
-                    recomp_log_end();
-                    abort();
-                }
-            }
-        }
-    }
-    last_name = name; last_va = va;
-    /* Deep-stack snapshot: the first time the main thread's esp goes below
-     * JSRF_DEEP_ESP, print who is on the stack. */
-    {
-        static int done;
-        extern uint32_t xbox_current_thread_stack_top(void);
-        const char *e = sw_text(SW_JSRF_DEEP_ESP);
-        const uint32_t limit = e ? (uint32_t)strtoul(e, 0, 0) : 0;
-        if (limit && !done && g_esp < limit && xbox_current_thread_stack_top() == 0) {
-            uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-            done = 1;
-            recomp_log("[DEEP] esp=%08X entering %s -- guest stack code refs (sparse):\n", g_esp, name);
-            const uint32_t *sp = (const uint32_t *)(m + g_esp);
-            int shown = 0;
-            for (uint32_t i = 0; i < (0x00F80000 - g_esp) / 4 && shown < 400; i++)
-                if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) { recomp_log("    [esp+%06X] %08X\n", i*4, sp[i]); shown++; }
-        }
-    }
-    /* JSRF_BONE_CHECK: the node hierarchy sub_00048190 is about to measure.
-     *
-     * It counts the tree at arg3 by walking child (+0x60) and sibling (+0x64),
-     * multiplies by 0x6c and allocates that. A corrupt link therefore shows up
-     * as a 3 GB allocation and a wild pointer several frames later, with
-     * nothing left to say which node was bad. Walk it here, where the tree is
-     * still intact enough to name the offender.
-     */
-    if (va == 0x00048190) {
-        const int on = sw_given(SW_JSRF_BONE_CHECK); static int shown;
-        if (on) {
-            uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-            uint32_t root = GARG(3), stack[512]; int sp = 0; long n = 0; int bad = 0;
-            uint32_t node = root;
-            if (shown < 8) {
-                recomp_log("[BONE] sub_00048190 this=%08X a1=%08X a2=%08X a3=%08X from=%08X\n"
-                        "       D3D globals: 251d64=%08X 251d68=%08X 251d6c=%08X 251d70=%08X 251d74=%08X 251d78=%08X\n",
-                        g_ecx, GARG(1), GARG(2), GARG(3), GARG(0),
-                        *(uint32_t *)(m + 0x251d64), *(uint32_t *)(m + 0x251d68),
-                        *(uint32_t *)(m + 0x251d6c), *(uint32_t *)(m + 0x251d70),
-                        *(uint32_t *)(m + 0x251d74), *(uint32_t *)(m + 0x251d78));
-                { uint32_t dev = *(uint32_t *)(m + 0x251d6c);
-                  uint32_t vt = dev ? *(uint32_t *)(m + dev) : 0;
-                  recomp_log("       device %08X vtable=%08X  [0x00]=%08X [0xf4]=%08X [0x148]=%08X\n",
-                          dev, vt,
-                          vt ? *(uint32_t *)(m + vt) : 0,
-                          vt ? *(uint32_t *)(m + vt + 0xf4) : 0,
-                          vt ? *(uint32_t *)(m + vt + 0x148) : 0); }
-                shown++;
-            }
-            while (node || sp) {
-                if (!node) { node = stack[--sp]; continue; }
-                if (!jsrf_node_ok(node) || ++n > 200000) { bad = 1; break; }
-                { uint32_t c = *(uint32_t *)(m + node + 0x60);
-                  if (c && sp < 512) stack[sp++] = c; }
-                node = *(uint32_t *)(m + node + 0x64);
-            }
-            if (bad) {
-                recomp_log("[BONE] tree at %08X is corrupt after %ld nodes"
-                        " (stopped at %08X, depth %d)\n", root, n, node, sp);
-                for (uint32_t p = root; p && p < root + 0x300; p += 0x80) {
-                    recomp_log("  node %08X:", p);
-                    for (int k = 0; k < 8; k++)
-                        recomp_log(" %08X", *(uint32_t *)(m + p + 0x60 - 0x20 + k * 4));
-                    recomp_log("  (that is +40..+5C, then +60 child=%08X sib=%08X)\n",
-                            *(uint32_t *)(m + p + 0x60), *(uint32_t *)(m + p + 0x64));
-                }
-            }
-        }
-    }
-    /* JSRF_SHADOW=<esp limit>: keep a shadow call stack of the main thread
-     * (entry esp per traced function) and print the live chain, with the
-     * stack each frame owns, the first time esp drops below the limit. */
-    {
-        static int done;
-        static struct { const char *name; uint32_t va, esp; } sh[8192]; static int top;
-        extern uint32_t xbox_current_thread_stack_top(void);
-        const char *e = sw_text(SW_JSRF_SHADOW);
-        const uint32_t limit = e ? (uint32_t)strtoul(e, 0, 0) : 0;
-        static struct { const char *name; uint32_t esp, ret; } ring[64]; static unsigned rn;
-        if (limit && !done && xbox_current_thread_stack_top() == 0) {
-            ring[rn & 63].name = name; ring[rn & 63].esp = g_esp; ring[rn & 63].ret = *(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp); rn++;
-            { static uint32_t last_e, last_r; static int nn;
-              if (va == 0x00080BD0) {
-                  uint32_t r = ring[(rn - 1) & 63].ret;
-                  if (last_e && last_e - g_esp == 64 && nn++ < 6)
-                      recomp_log("[SH64] sub_00080BD0 esp=%08X ret=%08X (prev esp=%08X ret=%08X) prev-entry=%s ecx=%08X\n", g_esp, r, last_e, last_r, ring[(rn - 2) & 63].name, g_ecx);
-                  last_e = g_esp; last_r = r;
-              } }
-            while (top > 0 && sh[top - 1].esp <= g_esp) top--;
-            if (top < 8192) { sh[top].name = name; sh[top].va = va; sh[top].esp = g_esp; top++; }
-            if (g_esp < limit) {
-                done = 1;
-                recomp_log("[SHADOW] esp=%08X depth=%d entering %s\n", g_esp, top, name);
-                for (unsigned i = 0; i < 64 && i < rn; i++) { unsigned k = (rn - 64 + i) & 63; recomp_log("    ring %s esp=%08X ret=%08X\n", ring[k].name, ring[k].esp, ring[k].ret); }
-                for (int i = top - 1; i >= 0 && i >= top - 400; i--)
-                    recomp_log("    #%-4d %s (0x%08X) esp=%08X frame=%u\n", top - 1 - i, sh[i].name, sh[i].va, sh[i].esp,
-                            i > 0 ? sh[i - 1].esp - sh[i].esp : 0);
-            }
-        }
-    }
-    /* JSRF_ESP_WATCH=<va>: print the guest esp at every entry to that function
-     * (main thread only), to see whether the frame loop leaks stack. */
-    {
-        static uint32_t last_esp; static int n;
-        extern uint32_t xbox_current_thread_stack_top(void);
-        const char *e = sw_text(SW_JSRF_ESP_WATCH);
-        const uint32_t wva = e ? (uint32_t)strtoul(e, 0, 0) : 0;
-        if (wva && va == wva && xbox_current_thread_stack_top() == 0) {
-            if (g_esp != last_esp && n++ < 400) { recomp_log("[ESPW] %s esp=%08X (%+d)\n", name, g_esp, (int)(g_esp - last_esp)); }
-            last_esp = g_esp;
-        }
-    }
-}
 
 /* ---- ADX decoders: report the output buffer they are about to write */
 static void jsrf_adx_dec_report(const char *who)
@@ -1157,90 +584,13 @@ void sub_00144F60(void)
         recomp_log("[ADXCORE] src=%08X a2=%08X outL=%08X a4=%08X outR=%08X a6=%08X a7=%08X a8=%08X esp=%08X\n",
                 GARG(1), GARG(2), a3, GARG(4), a5, GARG(6), GARG(7), GARG(8), g_esp);
     RECOMP_CHECK(!in_data, "an output in .data, outL=%08X outR=%08X, from %08X", a3, a5, GARG(0));
-    /*
-     * JSRF_ADX_DUMP=<prefix>: the encoded blocks this call is given and the
-     * PCM it produces from them, for the first few calls.
-     *
-     * The title's own ADX decoder is recompiled x86, and whether it decodes
-     * correctly is the one question that separates "the emulated APU plays
-     * the music wrongly" from "the music never was the music". Its arguments
-     * already name the answer: a7 and a8 are 0x1CA6 and 0xF32D, which are
-     * 7334 and -3283 -- exactly the predictor coefficients CRI's formula
-     * gives for a 44.1 kHz stream with a 500 Hz highpass. So the same blocks
-     * can be decoded here and compared sample for sample.
-     *
-     * src advances 0x510 = 1296 bytes a call: 72 blocks of 18 bytes, which
-     * for a stereo stream is 36 per channel, 1152 samples each.
-     */
-    /*
-     * JSRF_ADX_RATE=1: how fast the title is decoding, against how fast the
-     * APU is consuming.
-     *
-     * The voice plays a 16384-sample ring that the title refills as it goes,
-     * and the music comes out as correct fragments in the wrong order: 100 ms
-     * of our output matches a reference decode at 0.998, 250 ms at 0.94, a
-     * second at 0.35. Fragments that good cannot be a decode fault; an order
-     * that bad is a producer and a consumer running at different speeds.
-     *
-     * Count the samples, not the calls. The first version of this multiplied
-     * calls by 1152 because the first few calls carried 72 blocks, and read
-     * 59 calls a second as 68,000 samples a second -- a 1.5x over-supply that
-     * would have been a second bug to chase. The block count is an argument;
-     * a caller topping up a ring passes whatever will fit, so it varies by
-     * design. GARG(2) is that count, two blocks (one per channel) giving 32
-     * samples.
-     */
-    { const int on = sw_given(SW_JSRF_ADX_RATE); static int calls; static long long samples;
-      static long long blocks; static uint64_t last_ms;
-      if (on) {
-          struct timespec ts; uint64_t now;
-          uint32_t cnt = GARG(2);
-          clock_gettime(CLOCK_MONOTONIC, &ts);
-          now = (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
-          calls++; blocks += cnt; samples += (long long)(cnt / 2u) * 32;
-          if (!last_ms) last_ms = now;
-          if (now - last_ms >= 1000) {
-              recomp_log("[ADXRATE] %d decode calls/s, %lld blocks "
-                      "(%.1f per call) = %lld samples/s (44100 wanted)\n",
-                      calls, blocks, calls ? (double)blocks / calls : 0.0,
-                      samples);
-              calls = 0; blocks = 0; samples = 0; last_ms = now;
-          }
-      } }
-
-    { static int n; const char *pfx = sw_text(SW_JSRF_ADX_DUMP);
-      if (pfx && n < 4) {
-          uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-          uint32_t src = GARG(1), cnt = GARG(2), outL = GARG(3), outR = GARG(5);
-          char nm[256]; FILE *f;
-          uint32_t src_bytes = cnt * 18u;
-          uint32_t out_samples = (cnt / 2u) * 32u;
-          sub_00144F60_gen();                      /* decode first */
-          snprintf(nm, sizeof nm, "%s_%d_src.bin", pfx, n);
-          f = fopen(nm, "wb");
-          if (f) { fwrite(m + src, 1, src_bytes, f); fclose(f); }
-          snprintf(nm, sizeof nm, "%s_%d_outL.bin", pfx, n);
-          f = fopen(nm, "wb");
-          if (f) { fwrite(m + outL, 2, out_samples, f); fclose(f); }
-          snprintf(nm, sizeof nm, "%s_%d_outR.bin", pfx, n);
-          f = fopen(nm, "wb");
-          if (f) { fwrite(m + outR, 2, out_samples, f); fclose(f); }
-          recomp_log("[ADXDUMP] call %d: %u blocks from %08X -> %u samples "
-                  "at %08X/%08X (coefs %d %d)\n", n, cnt, src, out_samples,
-                  outL, outR, (int)(int16_t)GARG(7), (int)(int16_t)GARG(8));
-          n++;
-          return;
-      } }
     sub_00144F60_gen();
 }
 
-/* arm the .data write trap when the title music file is opened */
+/* ---- each file the game opens (the kernel's hook) --------------------------- */
 static unsigned s_game_frames;   /* sound-manager updates: one per game frame */
 void xbox_file_open_hook(const char *path)
 {
-    extern void jsrf_protect_data_arm(void);
-    const char *t = sw_text(SW_JSRF_PROTECT_AT);
-    if (t && strstr(path, t)) jsrf_protect_data_arm();
     /* When each ADX stream is opened, on the wall clock and the game's own
      * frame count: a cutscene timed in frames drifts from its voice track
      * whenever the game runs below 60 fps, and this is how that shows. */
@@ -1410,24 +760,19 @@ static void teleport_step(float *chw)
  * (char +0xFA0; sub_0007FC90 checks it against the boost cost, sub_0007FC60
  * takes the cost away). Test-only: the boost dash needs ten.
  * Every frame: log the boost timer (char +0xE60, set from the character's
- * parameters when B starts a boost, sub_0009C6A5) starting and ending, and
- * with JSRF_BOOST_DUMP="shots,every,frames" capture a burst of frames and a
- * per-pass log when the first boost starts. */
+ * parameters when B starts a boost, sub_0009C6A5) starting and ending. */
 extern void nv2a_gl_dump_burst(int shots, int every);
 extern void nv2a_gl_trace_frames(int n);
 extern uint32_t nv2a_gl_flips(void);
 static void test_hooks_step(uint8_t *ch)
 {
     static int cans_state = -1; static double cans_t; static int cans_n;
-    static int dump_state = -1; static int d_shots, d_every, d_frames;
-    static uint32_t last_timer; static int boosts;
+    static uint32_t last_timer;
     uint32_t *cw = (uint32_t *)ch;
     uint32_t timer;
     if (cans_state < 0) {
         const char *s = sw_text(SW_JSRF_CANS);
         cans_state = (s && sscanf(s, "%lf:%d", &cans_t, &cans_n) == 2) ? 1 : 0;
-        s = sw_text(SW_JSRF_BOOST_DUMP);
-        dump_state = (s && sscanf(s, "%d,%d,%d", &d_shots, &d_every, &d_frames) == 3) ? 1 : 0;
     }
     if (cans_state == 1 && pad_now() >= cans_t) {
         cans_state = 2;
@@ -1435,17 +780,10 @@ static void test_hooks_step(uint8_t *ch)
         cw[0xFA0 / 4] = (uint32_t)cans_n;
     }
     timer = cw[0xE60 / 4];
-    if (timer != last_timer && (timer == 0 || last_timer == 0)) {
-        if (timer) boosts++;
+    if (timer != last_timer && (timer == 0 || last_timer == 0))
         recomp_log("[BOOST] t=%.2f flip %u boost %s: timer %u cans %d\n",
                 pad_now(), nv2a_gl_flips(), timer ? "starts" : "ends", timer,
                 (int)cw[0xFA0 / 4]);
-        if (timer && dump_state == 1) {
-            dump_state = 2;
-            nv2a_gl_dump_burst(d_shots, d_every);
-            nv2a_gl_trace_frames(d_frames);
-        }
-    }
     last_timer = timer;
 }
 /* ---- missions -------------------------------------------------------------
@@ -1651,39 +989,6 @@ static void wide_reapply_step(void)
         recomp_log("[WIDE] t=%.1f camera re-set for 4:3\n", pad_now());
 }
 
-/* JSRF_FIND_PROJ=<t> (test only): at time t, scan guest RAM for projection
- * matrices -- [a 0 0 0; 0 b 0 0; 0 0 c d; 0 0 e f] with b/a = 4/3 -- in
- * both the row-major and the transposed layout, to find where the title
- * keeps the one it draws the world with. */
-static void find_proj_step(void)
-{
-    static int state = -1; static double t;
-    const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
-    uint32_t a, n = 0;
-    if (state < 0) {
-        const char *e = sw_text(SW_JSRF_FIND_PROJ);
-        state = (e && sscanf(e, "%lf", &t) == 1) ? 1 : 0;
-    }
-    if (state != 1 || pad_now() < t) return;
-    state = 2;
-    for (a = 0x10000; a + 64 <= (64u << 20) && n < 64; a += 4) {
-        const float *f = (const float *)(m + a);
-        float x = f[0], y;
-        if (!(x > 0.2f && x < 8.0f)) continue;
-        /* row-major: m00 at 0, m11 at 5 */
-        y = f[5];
-        if (y > 0.0f && fabsf(y / x - 4.0f / 3.0f) < 2e-3f
-            && f[1] == 0 && f[2] == 0 && f[3] == 0 && f[4] == 0 && f[6] == 0 && f[7] == 0
-            && f[8] == 0 && f[9] == 0 && f[12] == 0 && f[13] == 0) {
-            recomp_log("[PROJ] t=%.1f %08X: %.5f %.5f %.5f %.5f | %.5f %.5f %.5f %.5f | %.5f %.5f %.5f %.5f | %.5f %.5f %.5f %.5f\n",
-                    pad_now(), a, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7],
-                    f[8], f[9], f[10], f[11], f[12], f[13], f[14], f[15]);
-            n++;
-        }
-    }
-    recomp_log("[PROJ] t=%.1f scan done, %u found\n", pad_now(), n);
-}
-
 static void save_menu_open_step(void)
 {
     static int state = -1; static double t; static int mode;
@@ -1792,14 +1097,12 @@ void sub_0007E830(void)
  * port, and the active port's copy at 0x251EE0; +4 held buttons (d-pad
  * 0xF000), +0x14/+0x18 stick X/Y. The skater reads angle and magnitude
  * (+0x34/+0x38), which are left alone. Only the menus that read both inputs
- * are wrapped; RECOMP_MENU_STICK_BOTH=1 turns it off. */
+ * are wrapped. */
 static void menu_stick_mute(uint32_t saved[5][2], int *mask)
 {
-    const int off = sw_given(SW_RECOMP_MENU_STICK_BOTH);
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     int i;
     *mask = 0;
-    if (off) return;
     for (i = 0; i < 5; i++) {
         uint32_t b = 0x00251DE0u + 0x40u * (uint32_t)i;
         if (*(uint32_t *)(m + b + 4) & 0xF000u) {
@@ -2146,34 +1449,6 @@ void sub_0007BDD0(void)
     sub_0007BDD0_gen();
 }
 
-/* ---- sub_0018E584: D3D's DAC gamma-ramp upload (CMiniport, runs in the
- * vblank DPC via sub_00193D10 when a SetGammaRamp is pending): writes the
- * 256-entry red, green and blue tables (768 bytes at the argument) to the
- * VGA DAC ports 0x6813C8/9 -- which on the console the display applies at
- * scan-out. JSRF_GAMMA_LOG=1: log each ramp (identity or not, samples). */
-extern void sub_0018E584_gen(void);
-void sub_0018E584(void)
-{
-    const int on = sw_given(SW_JSRF_GAMMA_LOG);
-    if (on) {
-        uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-        uint32_t p = GARG(1);
-        if (p >= 0x10000u && p + 0x300u < (64u << 20)) {
-            const uint8_t *r = m + p;
-            int i, c, ident = 1;
-            for (c = 0; c < 3; c++) for (i = 0; i < 256; i++) if (r[c * 256 + i] != i) ident = 0;
-            recomp_log("[GAMMA] t=%.2f ramp at %08X from %08X: %s |", pad_now(), p, GARG(0), ident ? "identity" : "NOT identity");
-            for (c = 0; c < 3; c++) {
-                static const int at[] = { 0, 16, 32, 64, 96, 128, 160, 192, 224, 255 };
-                recomp_log(" %c:", "RGB"[c]);
-                for (i = 0; i < 10; i++) recomp_log(" %u", r[c * 256 + at[i]]);
-            }
-            recomp_log("\n");
-        }
-    }
-    sub_0018E584_gen();
-}
-
 /* ---- the player spawner (test only) --------------------------------------
  *
  * Task 0x1CD5C8's update (sub_000A8370) makes the players: for each of 32
@@ -2250,25 +1525,8 @@ void sub_000A6110(void)
 
 /* ---- sub_00116E30: the sound manager's per-frame update; counts frames,
  * and hands its slots to sound_keep.h before its slot step (sub_00116C30,
- * its first call) runs.
- *
- * JSRF_VOICE_LOG=1 (test only): the speech slots, frame by frame. The
- * sound manager (task 5) keeps two ADXTs for speech: +0x6C with its state
- * at +0xC4 and +0x70 with +0xC0 (1 loading, 2 ready or playing, 0 done).
- * The talk boxes use +0x70 alone (sub_00117140). An event alternates the
- * two (sub_00117280): it loads the next line paused into one slot while
- * the other plays, and unpauses it when the playing line ends -- the DJ K
- * scene's seventeen lines run back to back that way. The ADXT's status is
- * the byte at +1 (3 playing, 4 decoded, 5 ended), its pause flag +0x72.
- * [VOICE] lines give the time, the game frame and the present count for
- * every change, so a line's real start and end can be set against the
- * frames captured while it plays. */
+ * its first call) runs. */
 extern void sub_0013A9A0_gen(void);
-static int voice_log_on(void)
-{
-    return sw_given(SW_JSRF_VOICE_LOG);
-}
-static uint32_t s_sndmgr;   /* the sound manager (task 5), seen by its update */
 
 /* The sound manager's words that sound_slots reads. A slot's state is 1
  * while it loads. */
@@ -2316,44 +1574,11 @@ static void sound_slots(uint32_t o)
 extern void sub_00116E30_gen(void);
 void sub_00116E30(void)
 {
-    /* two voice slots: +0x6C with its state at +0xC4, +0x70 with +0xC0 */
-    static const uint32_t hoff[2] = { 0x6C, 0x70 }, soff[2] = { 0xC4, 0xC0 };
-    static uint32_t last[2][4];
-    static double next_level[2];
-    static int init;
-    uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t o = g_ecx;
-    int k;
     s_game_frames++;
     freecam_frame();
     if (adx_err_on()) adx_err_sound_update();
-    sound_slots(o);
+    sound_slots(g_ecx);
     sub_00116E30_gen();
-    if (!voice_log_on() || o < 0x10000u || o + 0x200u >= (64u << 20)) return;
-    s_sndmgr = o;
-    if (!init) { init = 1; memset(last, 0xFF, sizeof last); }
-    for (k = 0; k < 2; k++) {
-        uint32_t vs = *(uint32_t *)(m + o + soff[k]);
-        uint32_t h = *(uint32_t *)(m + o + hoff[k]);
-        uint32_t st, pz, f70;
-        if (h < 0x10000u || h + 0x100u >= (64u << 20)) continue;
-        st = (uint32_t)(int32_t)(int8_t)m[h + 1];
-        pz = m[h + 0x72];
-        f70 = m[h + 0x70] | (m[h + 0x6C] << 8);
-        if (vs != last[k][0] || st != last[k][1] || pz != last[k][2] || f70 != last[k][3]) {
-            recomp_log("[VOICE] t=%.3f frame %u flip %u slot %X: state %u adxt %08X status %d pause %u flags %04X\n",
-                    pad_now(), s_game_frames, nv2a_gl_flips(), hoff[k], vs, h, (int)st, pz, f70);
-            last[k][0] = vs; last[k][1] = st; last[k][2] = pz; last[k][3] = f70;
-        }
-        /* how full the decoded-sample buffer is, twice a second while the
-         * line is live: rising means the output is not taking samples */
-        if ((int)st >= 1 && (int)st <= 4 && pad_now() >= next_level[k]) {
-            uint32_t a[2]; a[0] = h; a[1] = 0;
-            next_level[k] = pad_now() + 0.5;
-            recomp_log("[VOICE] t=%.3f slot %X obuf %u samples\n", pad_now(), hoff[k],
-                    guest_call_cdecl(sub_0013A9A0_gen, 0x00116C5Cu, 2, a));
-        }
-    }
 }
 
 /* ---- sub_0013A9A0: a track's samples decoded (its ADXT's), which only the
@@ -2399,46 +1624,6 @@ void sub_0013A9A0(void)
         io.ctx = &c;
         g_eax = sound_keep_count(slot, &io);
     }
-}
-
-/* ---- speech: sub_00117140 plays a line for the talk boxes, sub_00117280
- * one for an event (arg 1 the slot, arg 2 the line), sub_00116810 stops
- * the voice, sub_0013AA80 is ADXT_Pause. Logged with JSRF_VOICE_LOG=1. */
-extern void sub_00117140_gen(void);
-void sub_00117140(void)
-{
-    if (voice_log_on())
-        recomp_log("[VOICE] t=%.3f frame %u flip %u play id %u from %08X\n",
-                pad_now(), s_game_frames, nv2a_gl_flips(), GARG(1), GARG(0));
-    sub_00117140_gen();
-}
-extern void sub_00117280_gen(void);
-void sub_00117280(void)
-{
-    if (voice_log_on())
-        recomp_log("[VOICE] t=%.3f frame %u flip %u event play slot %u line %u from %08X\n",
-                pad_now(), s_game_frames, nv2a_gl_flips(), GARG(1), GARG(2), GARG(0));
-    sub_00117280_gen();
-}
-extern void sub_00116810_gen(void);
-void sub_00116810(void)
-{
-    if (voice_log_on())
-        recomp_log("[VOICE] t=%.3f frame %u flip %u stop from %08X\n",
-                pad_now(), s_game_frames, nv2a_gl_flips(), GARG(0));
-    sub_00116810_gen();
-}
-extern void sub_0013AA80_gen(void);
-void sub_0013AA80(void)
-{
-    if (voice_log_on() && s_sndmgr) {
-        uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-        uint32_t h = GARG(1);
-        if (h == *(uint32_t *)(m + s_sndmgr + 0x6C) || h == *(uint32_t *)(m + s_sndmgr + 0x70))
-            recomp_log("[VOICE] t=%.3f frame %u pause %08X %u from %08X\n",
-                    pad_now(), s_game_frames, h, GARG(2), GARG(0));
-    }
-    sub_0013AA80_gen();
 }
 
 /* ---- sub_001912A0: D3D's KickOff -------------------------------------------
@@ -2966,10 +2151,6 @@ uint32_t recomp_atomic_cas32_unaligned(void *p, uint32_t cmp, uint32_t val)
  * dialogue close-up goes through here -- sub_00048DB0 calls it via
  * sub_00047970 just before it builds the skinning palette.
  *
- * JSRF_POSE_CENSUS=<flip>  For every call during that frame and the next,
- *     print the arguments and how far each bone's up axis leans from bone
- *     0's. A spine folded backwards is a large number on a low bone.
- *
  * JSRF_SNAP=<flip>[:<k>]   On the k-th call (default 1) during the first frame
  * JSRF_SNAP_DIR=<dir>      at or after <flip>, write guest RAM and the CPU
  *     state to <dir>/snap_in.bin as the call begins and <dir>/snap_out.bin as
@@ -3031,50 +2212,6 @@ static void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
         if (bad) recomp_log("[SNAP] %s: %zu unreadable page(s) written as zeros\n", name, bad);
     }
     fclose(f);
-}
-
-static void jsrf_pose_census(uint32_t flip, uint32_t idx, uint32_t obj,
-                             uint32_t model, uint32_t motion, uint32_t fbits,
-                             uint32_t from)
-{
-    const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
-    const uint32_t lim = 64u << 20;
-    uint32_t nb, mats;
-    float fr;
-    char line[2048];
-    int n = 0, i;
-    memcpy(&fr, &fbits, 4);
-    if (obj < 0x10000u || obj >= lim) return;
-    nb = *(const uint32_t *)(m + obj + 0x1c);
-    mats = *(const uint32_t *)(m + obj + 0x20);
-    recomp_log("[POSE] flip %u #%u obj=%08X model=%08X motion=%08X frame=%.3f"
-            " bones=%u mats=%08X from=%08X", flip, idx, obj, model, motion, fr,
-            nb, mats, from);
-    if (motion >= 0x10000u && motion < lim)
-        recomp_log(" mhdr=%08X %08X %08X", *(const uint32_t *)(m + motion),
-                *(const uint32_t *)(m + motion + 4), *(const uint32_t *)(m + motion + 8));
-    recomp_log("\n");
-    if (nb == 0 || nb > 128 || mats < 0x10000u || mats + nb * 64u > lim) return;
-    {
-        const float *b0 = (const float *)(m + mats);
-        float ux = b0[4], uy = b0[5], uz = b0[6];
-        float ul = sqrtf(ux * ux + uy * uy + uz * uz);
-        n += snprintf(line + n, sizeof line - n, "[POSE]   lean from bone0 (deg):");
-        for (i = 1; i < (int)nb && n < (int)sizeof line - 16; i++) {
-            const float *b = (const float *)(m + mats + 64u * (uint32_t)i);
-            float vx = b[4], vy = b[5], vz = b[6];
-            float vl = sqrtf(vx * vx + vy * vy + vz * vz);
-            float c = (ul > 0 && vl > 0) ? (ux * vx + uy * vy + uz * vz) / (ul * vl) : 1.0f;
-            if (c > 1) c = 1;
-            if (c < -1) c = -1;
-            n += snprintf(line + n, sizeof line - n, " %d", (int)lrintf(acosf(c) * 57.29578f));
-        }
-        recomp_log("%s\n", line);
-        recomp_log("[POSE]   bone0 at (%.2f %.2f %.2f) up (%.3f %.3f %.3f)"
-                " bone1 at (%.2f %.2f %.2f)\n", b0[12], b0[13], b0[14], ux, uy, uz,
-                nb > 1 ? b0[16 + 12] : 0.f, nb > 1 ? b0[16 + 13] : 0.f,
-                nb > 1 ? b0[16 + 14] : 0.f);
-    }
 }
 
 static double jsrf_t0;
@@ -3157,37 +2294,6 @@ static void jsrf_snap_end(uint32_t va)
 }
 
 static void jsrf_cam_counts(void);
-/* ---- where the rudies are ---------------------------------------------------
- *
- * JSRF_WHERE=<seconds>: every that many seconds, one line per 20-bone skeleton
- * posed in world space (the pass whose root has an exactly vertical up axis --
- * the other pass is camera space and tilts with the camera), giving its world
- * position. Enough to steer a scripted run towards a character. */
-static void jsrf_where(uint32_t fl, uint32_t obj)
-{
-    static double period = -1, next_at;
-    static uint32_t where_flip;
-    const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
-    uint32_t nb, mats;
-    const float *b0;
-    if (period < 0) {
-        const char *e = sw_text(SW_JSRF_WHERE);
-        period = e ? atof(e) : 0;
-        next_at = period;
-    }
-    if (period <= 0) return;
-    if (jsrf_now() >= next_at) { where_flip = fl + 1; next_at = jsrf_now() + period; }
-    if (fl != where_flip) return;
-    if (obj < 0x10000u || obj >= (64u << 20)) return;
-    nb = *(const uint32_t *)(m + obj + 0x1c);
-    mats = *(const uint32_t *)(m + obj + 0x20);
-    if (nb != 20 || mats < 0x10000u || mats + 64u * 20u > (64u << 20)) return;
-    b0 = (const float *)(m + mats);
-    if (fabsf(b0[5] - 1.0f) > 1e-3f || fabsf(b0[6]) > 1e-3f) return;
-    recomp_log("[WHERE] t=%.1f flip %u obj=%08X at (%.1f %.1f %.1f)\n",
-            jsrf_now(), fl, obj, b0[12], b0[13], b0[14]);
-}
-
 /* ---- where a skater is posed: JSRF_EVT_LOG=<seconds> ------------------------
  *
  * The character select's preview skaters were drawn into the floor and under
@@ -3279,21 +2385,11 @@ static void jsrf_evt_char(uint32_t self)
             self, p[0], p[1], p[2]);
 }
 
-/* ---- the poser: census + snapshot ---------------------------------------- */
+/* ---- the poser: where a skater is posed, the snapshot, the camera's counts */
 extern void sub_0005F0F0_gen(void);
 void sub_0005F0F0(void)
 {
-    static int init;
-    static uint32_t census_flip, cur_flip = 0xFFFFFFFFu, idx;
-    static double census_sec = -1;
-    uint32_t fl, from, obj, model, motion, fr;
     int snap;
-    if (!init) {
-        const char *c = sw_text(SW_JSRF_POSE_CENSUS);
-        if (c && *c == '@') census_sec = atof(c + 1);
-        else census_flip = c ? (uint32_t)strtoul(c, 0, 0) : 0;
-        init = 1;
-    }
     /* Called through sub_00047970: its caller's return address sits above
      * sub_00047970's saved ebx, at GARG(7). */
     if (evt_on() && GARG(0) == 0x0004798Du) {
@@ -3303,189 +2399,27 @@ void sub_0005F0F0(void)
         return;
     }
     snap = jsrf_snap_begin(0x0005F0F0u);
-    if (!census_flip && census_sec < 0) {
-        uint32_t o = GARG(1);
-        sub_0005F0F0_gen();
-        if (snap) jsrf_snap_end(0x0005F0F0u);
-        jsrf_where(nv2a_gl_flips(), o);
-        jsrf_cam_counts();
-        return;
-    }
-    fl = nv2a_gl_flips();
-    if (census_sec >= 0 && jsrf_now() >= census_sec) {
-        census_flip = fl + 1; census_sec = -1;
-        recomp_log("[POSE] census armed for flip %u\n", census_flip);
-    }
-    if (fl != cur_flip) { cur_flip = fl; idx = 0; }
-    idx++;
-    from = GARG(0); obj = GARG(1); model = GARG(2); motion = GARG(3); fr = GARG(4);
     sub_0005F0F0_gen();
     if (snap) jsrf_snap_end(0x0005F0F0u);
-    if (census_flip && (fl == census_flip || fl == census_flip + 1))
-        jsrf_pose_census(fl, idx, obj, model, motion, fr, from);
-    jsrf_where(fl, obj);
+    jsrf_cam_counts();
 }
 
-/* ---- the pose sampler: sub_0005E7B0 ----------------------------------------
- *
- * Samples a source motion at a (fractional) frame into a one-key motion --
- * the kind every rudie in a dialogue is posed from. JSRF_SAMPLE_LOG=1 prints
- * each call: the source motion and frame, the floor/ceil the original would
- * take, and the first joints' angles it produced.                         */
-static void jsrf_motion_brief(const char *tag, uint32_t mo)
-{
-    const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
-    uint32_t ch, n, i;
-    if (mo < 0x10000u || mo >= (64u << 20)) { recomp_log(" %s=%08X", tag, mo); return; }
-    ch = *(const uint32_t *)(m + mo + 4);
-    n = (*(const uint32_t *)(m + mo) >> 8) & 0xFF;
-    recomp_log(" %s=%08X[type %02X nodes %u frames %d]", tag, mo, m[mo],
-            n, *(const int16_t *)(m + mo + 2));
-    if (ch < 0x10000u || ch >= (64u << 20)) return;
-    for (i = 1; i < n && i < 5; i++) {
-        uint32_t c = ch + 16u * i, fl = *(const uint32_t *)(m + c);
-        uint32_t ap = *(const uint32_t *)(m + c + 8);
-        if ((fl & 0x10) && ap >= 0x10000u && ap < (64u << 20))
-            recomp_log(" n%u(%d %d %d)", i, *(const int16_t *)(m + ap),
-                    *(const int16_t *)(m + ap + 2), *(const int16_t *)(m + ap + 4));
-    }
-}
-
-
-/* ---- where the rudies' folded pose first appears ---------------------------
- * JSRF_FOLD_TRACE=1: in the sampler and the blender, note a destination pose
- * whose joint 1 and joint 3 pitch are both strongly negative (the folded
- * dialogue pose starts n1 x=-6792, n3 x=-10084) where it was not before the
- * call, and print every input with its own joint angles -- the first such
- * line names the computation that produced the fold. */
-static int jsrf_node_ang(uint32_t mo, uint32_t node, uint32_t key, int16_t out[3])
-{
-    const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
-    uint32_t ch, c, fl, ap;
-    if (mo < 0x10000u || mo >= (64u << 20)) return 0;
-    ch = *(const uint32_t *)(m + mo + 4);
-    if (ch < 0x10000u || ch >= (64u << 20)) return 0;
-    c = ch + 16u * node;
-    fl = *(const uint32_t *)(m + c);
-    ap = *(const uint32_t *)(m + c + 8);
-    if (!(fl & 0x10) || ap < 0x10000u || ap >= (64u << 20)) return 0;
-    ap += 6u * key;
-    out[0] = *(const int16_t *)(m + ap); out[1] = *(const int16_t *)(m + ap + 2);
-    out[2] = *(const int16_t *)(m + ap + 4);
-    return 1;
-}
-static int jsrf_is_folded(uint32_t mo)
-{
-    int16_t a1[3], a3[3];
-    if (!jsrf_node_ang(mo, 1, 0, a1) || !jsrf_node_ang(mo, 3, 0, a3)) return 0;
-    return a1[0] < -4000 && a3[0] < -8000;
-}
-static int jsrf_fold_on(void)
-{
-    return sw_given(SW_JSRF_FOLD_TRACE);
-}
-static void jsrf_fold_report(const char *who, uint32_t dst, const uint32_t *a, int na,
-                             int was)
-{
-    static int shown;
-    int i;
-    if (shown >= 60) return;
-    shown++;
-    recomp_log("[FOLD] %s made dst %08X folded (was %s) at flip %u t=%.2f from=%08X:",
-            who, dst, was ? "folded" : "normal", nv2a_gl_flips(), jsrf_now(), a[0]);
-    for (i = 1; i < na; i++) recomp_log(" %08X", a[i]);
-    recomp_log("\n");
-    for (i = 1; i < na; i++) {
-        uint32_t mo = a[i];
-        int16_t q[3];
-        uint32_t n;
-        if (mo < 0x10000u || mo >= (64u << 20)) continue;
-        if ((*(const uint32_t *)((const uint8_t *)g_xbox_mem_offset + mo) & 0xFF) != 0x11
-         && (*(const uint32_t *)((const uint8_t *)g_xbox_mem_offset + mo) & 0xFF) != 0x15) continue;
-        recomp_log("[FOLD]   arg%d", i);
-        jsrf_motion_brief("", mo);
-        recomp_log(" folded=%d", jsrf_is_folded(mo));
-        for (n = 5; n < 8; n++)
-            if (jsrf_node_ang(mo, n, 0, q)) recomp_log(" n%u(%d %d %d)", n, q[0], q[1], q[2]);
-        recomp_log("\n");
-    }
-}
+/* ---- the pose sampler (sub_0005E7B0) and the motion blender (sub_0005EC20),
+ * which write the poses the rudies are drawn with: wrapped for the snapshot
+ * (JSRF_SNAP_VA=0x5E7B0 or 0x5EC20). */
 extern void sub_0005E7B0_gen(void);
 void sub_0005E7B0(void)
 {
-    /* JSRF_SAMPLE_LOG=1 or =@<sec> (from that many seconds on);
-     * JSRF_SAMPLE_DST=<lo>:<hi> keeps only samples into that address range. */
-    static int on = -1, shown;
-    static double from_sec;
-    static uint32_t dlo, dhi = 0xFFFFFFFFu;
-    uint32_t a[6], i;
-    float fr;
     int snap = jsrf_snap_begin(0x0005E7B0u);
-    if (on < 0) {
-        const char *e = sw_text(SW_JSRF_SAMPLE_LOG), *d = sw_text(SW_JSRF_SAMPLE_DST);
-        on = e ? 1 : 0;
-        from_sec = (e && *e == '@') ? atof(e + 1) : 0;
-        if (d) { char *x; dlo = (uint32_t)strtoul(d, &x, 0); if (*x == ':') dhi = (uint32_t)strtoul(x + 1, 0, 0); }
-    }
-    for (i = 0; i < 6; i++) a[i] = GARG(i);
-    { int was = jsrf_fold_on() ? jsrf_is_folded(a[2]) : 0;
-      sub_0005E7B0_gen();
-      if (jsrf_fold_on() && !was && jsrf_is_folded(a[2]))
-          jsrf_fold_report("sample(sub_0005E7B0)", a[2], a, 6, was); }
+    sub_0005E7B0_gen();
     if (snap) jsrf_snap_end(0x0005E7B0u);
-    if (on && shown < 600 && a[2] >= dlo && a[2] <= dhi
-        && (from_sec <= 0 || jsrf_now() >= from_sec)) {
-        shown++;
-        memcpy(&fr, &a[5], 4);
-        recomp_log("[SAMPLE] flip %u t=%.1f from=%08X a1=%08X a3=%08X frame=%.4f"
-                " (floor %.0f ceil %.0f)", nv2a_gl_flips(), jsrf_now(), a[0], a[1],
-                a[3], fr, floor(fr), ceil(fr));
-        jsrf_motion_brief("src", a[4]);
-        jsrf_motion_brief("dst", a[2]);
-        recomp_log("\n");
-    }
 }
-
-/* ---- the motion blender: sub_0005EC20(tree, dst, ?, motionA, frameA,
- * motionB, frameB, weight) -------------------------------------------------
- * Writes the pose a rudie is actually drawn with (the store watch on Corn's
- * pose buffer names sub_0005E480, called from here, as its only steady
- * writer). JSRF_BLEND_LOG=@<sec> with JSRF_SAMPLE_DST=<lo>:<hi> prints each
- * call into that range: both motions, both frames, the weight, and the
- * first joints it produced. */
 extern void sub_0005EC20_gen(void);
 void sub_0005EC20(void)
 {
-    static int on = -1, shown;
-    static double from_sec;
-    static uint32_t dlo, dhi = 0xFFFFFFFFu;
-    uint32_t a[9], i;
     int snap = jsrf_snap_begin(0x0005EC20u);
-    if (on < 0) {
-        const char *e = sw_text(SW_JSRF_BLEND_LOG), *d = sw_text(SW_JSRF_SAMPLE_DST);
-        on = e ? 1 : 0;
-        from_sec = (e && *e == '@') ? atof(e + 1) : 0;
-        if (d) { char *x; dlo = (uint32_t)strtoul(d, &x, 0); if (*x == ':') dhi = (uint32_t)strtoul(x + 1, 0, 0); }
-    }
-    for (i = 0; i < 9; i++) a[i] = GARG(i);
-    { int was = jsrf_fold_on() ? jsrf_is_folded(a[2]) : 0;
-      sub_0005EC20_gen();
-      if (jsrf_fold_on() && !was && jsrf_is_folded(a[2]))
-          jsrf_fold_report("blend(sub_0005EC20)", a[2], a, 9, was); }
+    sub_0005EC20_gen();
     if (snap) jsrf_snap_end(0x0005EC20u);
-    if (on && shown < 400 && a[2] >= dlo && a[2] <= dhi
-        && (from_sec <= 0 || jsrf_now() >= from_sec)) {
-        float fa, fb, w;
-        shown++;
-        memcpy(&fa, &a[5], 4); memcpy(&fb, &a[7], 4); memcpy(&w, &a[8], 4);
-        recomp_log("[BLEND] flip %u t=%.1f from=%08X tree=%08X a3=%08X frameA=%.4f"
-                " frameB=%.4f w=%.4f", nv2a_gl_flips(), jsrf_now(), a[0], a[1], a[3],
-                fa, fb, w);
-        jsrf_motion_brief("A", a[4]);
-        jsrf_motion_brief("B", a[6]);
-        jsrf_motion_brief("dst", a[2]);
-        recomp_log("\n");
-    }
 }
 
 /* ---- DirectSound: a voice-done notification for a voice nobody owns ---------
@@ -4151,11 +3085,9 @@ static int wide_log(void)
 {
     return sw_given(SW_JSRF_WIDE_LOG);
 }
-/* JSRF_WIDE_NOPROJ=1 (test only): leave the 3D projection and culling 4:3,
- * so a widescreen run differs from a 4:3 one only by the 2D squeeze. */
 static int wide_proj(void)
 {
-    return !sw_given(SW_JSRF_WIDE_NOPROJ) && nv2a_wide_scene();
+    return nv2a_wide_scene();
 }
 
 extern void sub_00153EC0_gen(void);
@@ -4346,9 +3278,6 @@ void sub_00042EE0(void)
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     const uint32_t lim = 64u << 20;
     uint32_t mesh = g_ecx;
-    const int skip = sw_given(SW_JSRF_GRF_SKIP);
-    if (skip) { g_esp += 4; return; }   /* A/B: which NV2A draw is the graffiti
-                                         * (the callee's `ret` pops the return address) */
     {
         RANDOM_GRAFFITI_DRAW draw;
         const uint32_t spot = g_esi;
@@ -5913,10 +4842,7 @@ static int s_prompt_logged, s_prompt_no_font;
  * device's +0x134 and +0x130). Then all of it is put back: the depth
  * states, the depth offset, the viewport and the projection. The model
  * fades with no opacity of its own: it shows while the prompt is half in
- * or more. JSRF_SKIP_A_MODEL (a number) draws another of the set's models
- * instead, and JSRF_SKIP_A_SIZE (a factor) another size, for trying them
- * on the PC without a new build. In a button prompts' style other than the
- * game's own art, the models' draw draws it as a flat picture, as the boxes' A
+ * or more. In a button prompts' style other than the game's own art, the models' draw draws it as a flat picture, as the boxes' A
  * (prompt_buttons.h).
  *
  * The set (D:\Media\Disp\SprNorm.bin, or SprNorm1 to 4 by sub_00043700's
@@ -6006,19 +4932,12 @@ static int prompt_device(uint32_t dev, uint32_t slot, uint32_t ra, int nargs, co
     guest_call_cdecl(fn, ra, nargs, args);
     return 1;
 }
-static uint32_t prompt_env(RecompSwitch s, uint32_t fallback)
-{
-    const char *e = sw_text(s);
-    return e && *e ? (uint32_t)strtoul(e, NULL, 0) : fallback;
-}
 enum { A_NONE, A_THERE, A_WAITING };
 static float s_a_frame;
 static int s_a_logged;
 static double s_a_since = -1.0;    /* when this showing of the prompt found no set; -1 not */
 static double s_a_asked = -1.0;    /* when the game took the ask, for the set's line; -1 not */
 static int s_a_gave_up;            /* this showing's line said */
-static uint32_t s_want_model = 0xFFFFFFFFu;
-static float s_want_size;
 static int s_let_go_held;          /* the game let the set go while it loaded */
 static uint32_t disp_holder(void)
 {
@@ -6079,7 +4998,7 @@ void sub_00025740(void)
     }
     sub_00025740_gen();
 }
-/* The display set's A (JSRF_SKIP_A_MODEL's model, 0x69 by default) and its
+/* The display set's A (its model A_MODEL) and its
  * animation, asking the game for the set where it isn't loaded, as its
  * flow asks. A_THERE when there; A_WAITING while the set is asked for, up
  * to A_WAIT seconds into this showing; A_NONE when there is none to have. */
@@ -6090,12 +5009,7 @@ static int prompt_a_find(double now, uint32_t *model, uint32_t *anim)
     const uint32_t models = set ? MEM32(set + DISP_MODELS) : 0;
     const uint32_t anims = set ? MEM32(set + DISP_ANIMS) : 0;
     static int s_no_model;
-    if (s_want_model == 0xFFFFFFFFu) {
-        s_want_model = prompt_env(SW_JSRF_SKIP_A_MODEL, A_MODEL);
-        s_want_size = sw_text(SW_JSRF_SKIP_A_SIZE) ? (float)atof(sw_text(SW_JSRF_SKIP_A_SIZE)) : 1.0f;
-        if (!(s_want_size > 0.0f)) s_want_size = 1.0f;
-    }
-    *model = models && s_want_model < 0x400u ? MEM32(models + s_want_model * 4u) : 0;
+    *model = models ? MEM32(models + A_MODEL * 4u) : 0;
     *anim = anims ? MEM32(anims + A_ANIM * 4u) : 0;
     if (*model) {
         if (s_a_asked >= 0.0)
@@ -6107,7 +5021,7 @@ static int prompt_a_find(double now, uint32_t *model, uint32_t *anim)
     if (!holder || set) {
         if (!s_no_model++)
             recomp_log("[SKIP] t=%.2f the game's A not drawn: no model %X in the display set (holder "
-                    "%08X, set %08X): the font's cap instead\n", now, s_want_model, holder, set);
+                    "%08X, set %08X): the font's cap instead\n", now, A_MODEL, holder, set);
         return A_NONE;
     }
     /* No set: the flow's ask (sub_000256A0 answers 0 while the holder is
@@ -6177,7 +5091,7 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
     focal = bits_f32(MEM32(dev + DEV_FOCAL));
     tall = bits_f32(MEM32(dev + DEV_TALL));
     if (!(tall > 0.5f && tall < 2.0f)) tall = 1.0f;
-    depth = A_DEPTH / (CUTSCENE_SKIP_SCALE * size * s_want_size);
+    depth = A_DEPTH / (CUTSCENE_SKIP_SCALE * size);
     if (ok && focal > 0.0f) {
         x = (cx - 320.0f) * depth / focal;
         y = (240.0f - cy) * depth / (focal * tall);
@@ -6194,7 +5108,7 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
         guest_call_cdecl(sub_001BAA50, BOX_POP_RA, 0, NULL);
         if (!s_a_logged++)
             recomp_log("[SKIP] t=%.2f the game's A drawn: model %X at %08X, animation %08X (%d frames), "
-                    "its middle at %.1f, %.1f, %.0f deep (focal %.1f, height %.3f)\n", now, s_want_model, model,
+                    "its middle at %.1f, %.1f, %.0f deep (focal %.1f, height %.3f)\n", now, A_MODEL, model,
                     anim, anim ? (int)(int16_t)MEM16(anim + 2u) : 0, cx, cy, depth, focal, tall);
     } else if (!s_a_logged++) {
         recomp_log("[SKIP] t=%.2f the game's A not drawn: the device's calls aren't the game's code\n", now);
@@ -7654,7 +6568,7 @@ void sub_000A5070(void)
     }
     if (cam >= 0x10000u && cam + 0x240u < lim)
         s_cam_mode_now = ((const uint32_t *)(m + cam))[0x208 / 4];
-    { if ((sw_given(SW_JSRF_CANS) || sw_given(SW_JSRF_BOOST_DUMP)) && cam >= 0x10000u && cam + 0x240u < lim) {
+    { if (sw_given(SW_JSRF_CANS) && cam >= 0x10000u && cam + 0x240u < lim) {
           uint32_t who = ((const uint32_t *)(m + cam))[0x24 / 4];
           if (who >= 0x10000u && who + 0x1000u < lim)
               test_hooks_step((uint8_t *)(uintptr_t)(m + who));
@@ -7670,7 +6584,6 @@ void sub_000A5070(void)
     }
     save_menu_open_step();
     mission_at_step();
-    find_proj_step();
     wide_reapply_step();
     if (cam >= 0x10000u && cam + 0x240u < lim) {
         uint32_t who = ((const uint32_t *)(m + cam))[0x24 / 4];

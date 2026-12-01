@@ -3,7 +3,7 @@
  * The switch registry, src/platform/switches.c, as a run has it. run.py
  * starts this with RECOMP_VBLANK_HZ=75, JSRF_CAM_LOG=0 and
  * JSRF_SETTINGS_FILE=/a/settings.cfg in the environment, and without
- * RECOMP_ACK_SLEEP_US, RECOMP_APU_XTLK_GAIN and JSRF_BLEND_LOG:
+ * RECOMP_ACK_SLEEP_US, RECOMP_APU_XTLK_GAIN and JSRF_TASK_DUMP:
  *
  *   1. Eight threads reading at once, as the first reads of a run: each
  *      gets what the environment gave, and the table is read once (the
@@ -93,16 +93,16 @@ int main(void)
           "a NUM's default");
     check(!sw_given(SW_RECOMP_APU_XTLK_GAIN) && fabs(sw_num(SW_RECOMP_APU_XTLK_GAIN) - 0.35) < 1e-9
           && sw_int(SW_RECOMP_APU_XTLK_GAIN) == 0, "a NUM's default, not a whole number");
-    check(!sw_given(SW_JSRF_BLEND_LOG) && !sw_text(SW_JSRF_BLEND_LOG), "a TEXT not given");
+    check(!sw_given(SW_JSRF_TASK_DUMP) && !sw_text(SW_JSRF_TASK_DUMP), "a TEXT not given");
 
     /* 3 */
     file = sw_text(SW_JSRF_SETTINGS_FILE);
     env_set("JSRF_SETTINGS_FILE", "/b/settings.cfg");
-    env_set("JSRF_BLEND_LOG", "1");
+    env_set("JSRF_TASK_DUMP", "1");
     env_set("RECOMP_VBLANK_HZ", "50");
     check(sw_text(SW_JSRF_SETTINGS_FILE) == file && same(file, "/a/settings.cfg"),
           "a TEXT, after the environment changed");
-    check(!sw_given(SW_JSRF_BLEND_LOG) && sw_int(SW_RECOMP_VBLANK_HZ) == 75,
+    check(!sw_given(SW_JSRF_TASK_DUMP) && sw_int(SW_RECOMP_VBLANK_HZ) == 75,
           "the others, after the environment changed");
     switches_load();
     check(sw_int(SW_RECOMP_VBLANK_HZ) == 75, "switches_load again");

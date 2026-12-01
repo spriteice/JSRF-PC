@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory(prefix="switches-") as directory:
                          "src/platform/recomp_log.c", "-lm", "-o", exe],
                    cwd=root, check=True)
     env = {k: v for k, v in os.environ.items()
-           if k not in ("RECOMP_ACK_SLEEP_US", "RECOMP_APU_XTLK_GAIN", "JSRF_BLEND_LOG")}
+           if k not in ("RECOMP_ACK_SLEEP_US", "RECOMP_APU_XTLK_GAIN", "JSRF_TASK_DUMP")}
     env.update(RECOMP_VBLANK_HZ="75", JSRF_CAM_LOG="0", JSRF_SETTINGS_FILE="/a/settings.cfg")
     try:
         run = subprocess.run([exe], env=env, capture_output=True, text=True, timeout=60)

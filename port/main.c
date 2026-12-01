@@ -232,55 +232,6 @@ static void term_handler(int sig)
     _exit(0);
 }
 
-/* JSRF_PROTECT_DATA=1: write-protect the XBE's .data while the title music
- * starts, so the first write into it is caught with a backtrace. Armed by
- * jsrf_protect_data_arm() (called from a file-open hook); each fault logs,
- * unprotects that page and resumes. POSIX only: on Windows the switch says
- * so and does nothing. */
-#if defined(_WIN32)
-void jsrf_protect_data_arm(void)
-{
-    static int said;
-    if (sw_given(SW_JSRF_PROTECT_DATA) && !said++)
-        recomp_log("[PROTECT] JSRF_PROTECT_DATA is not available on Windows\n");
-}
-#else
-#include <sys/mman.h>
-#include <dlfcn.h>
-static int g_protect_data_armed;
-#define JSRF_DATA_LO 0x001EC000u
-#define JSRF_DATA_HI 0x0027E000u
-/* Pages to trap, through every alias of RAM (primary, the 28 mirrors at
- * 64 MB steps, the tiled aperture at 0xF0000000). */
-static const uint32_t k_trap_pages[] = { 0x0025E000u, 0x0022D000u };
-static int jsrf_trap_page_of(uint32_t va, uint32_t *alias_base)
-{
-    uint32_t off = va % 0x04000000u;
-    for (size_t i = 0; i < sizeof k_trap_pages / sizeof k_trap_pages[0]; i++)
-        if (off >= k_trap_pages[i] && off < k_trap_pages[i] + 0x1000) { *alias_base = va - off; return 1; }
-    if (va >= 0xF0000000u) {
-        off = va - 0xF0000000u;
-        for (size_t i = 0; i < sizeof k_trap_pages / sizeof k_trap_pages[0]; i++)
-            if (off >= k_trap_pages[i] && off < k_trap_pages[i] + 0x1000) { *alias_base = 0xF0000000u; return 1; }
-    }
-    return 0;
-}
-void jsrf_protect_data_arm(void)
-{
-    if (g_protect_data_armed || !sw_given(SW_JSRF_PROTECT_DATA)) return;
-    g_protect_data_armed = 1;
-    for (size_t i = 0; i < sizeof k_trap_pages / sizeof k_trap_pages[0]; i++) {
-        for (uint32_t k = 0; k < 29; k++) {
-            uint32_t va = k * 0x04000000u + k_trap_pages[i];
-            mprotect((void *)((uintptr_t)va + g_xbox_mem_offset), 0x1000, PROT_READ);
-        }
-        mprotect((void *)((uintptr_t)0xF0000000u + k_trap_pages[i] + g_xbox_mem_offset), 0x1000, PROT_READ);
-    }
-    recomp_log("[PROTECT] trap pages armed through all aliases\n");
-}
-#endif /* !_WIN32 */
-
-
 /* Where the bad pointer was stored (shared by the POSIX and the Windows
  * crash handlers). */
 static void report_bad_pointer(uintptr_t fault_addr)
@@ -409,29 +360,6 @@ static void segv_handler(int sig, siginfo_t *si, void *ctx)
             snprintf(where, sizeof where, "native %p", (void *)rip);
         if (xbox_HeapGuardFault(fault_addr, access, where))
             return;
-    }
-    if (g_protect_data_armed && ctx) {
-        uint32_t va = (uint32_t)(fault_addr - (uintptr_t)g_xbox_mem_offset);
-        uint32_t alias_base;
-        if (jsrf_trap_page_of(va, &alias_base)) {
-            static int shown;
-            uintptr_t rip, rsp_unused;
-            Dl_info di;
-            host_fault_regs(ctx, &rip, &rsp_unused);
-            if (shown++ < 40) {
-                recomp_log("[PROTECT] write via VA 0x%08X (alias base 0x%08X) from native %s+0x%lx (guest esp=%08X eax=%08X ecx=%08X edx=%08X esi=%08X edi=%08X)\n",
-                        va, alias_base, (dladdr((void *)rip, &di) && di.dli_sname) ? di.dli_sname : "?",
-                        (di.dli_saddr ? (unsigned long)(rip - (uintptr_t)di.dli_saddr) : 0ul), g_esp, g_eax, g_ecx, g_edx, g_esi, g_edi);
-                print_guest_context();
-            }
-            /* Whole host pages, whatever their size: rounding to 4 KB on a
-             * host with larger pages would leave the faulting address still
-             * unwritable and the handler in a loop on it. */
-            { size_t ps = (size_t)sysconf(_SC_PAGESIZE);
-              uintptr_t pg = (uintptr_t)fault_addr & ~(uintptr_t)(ps - 1);
-              mprotect((void *)pg, ps, PROT_READ | PROT_WRITE); }
-            return;
-        }
     }
     /* A crash: what the rings hold is written first, then each line of the
      * report at once (src/platform/recomp_log.h). */

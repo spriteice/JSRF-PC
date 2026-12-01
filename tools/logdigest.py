@@ -125,15 +125,13 @@ ERRORS = (
     ("A recording or playback not started (Developer > Playback, --play)",
      r"^\[PLAYBACK\] (?:(?:Record|Play): the game couldn't restart|can't (?:write|read) )"),
     ("An indirect call not resolved", r"^\[ICALL\] Failed to resolve "),
-    ("The sound library's errors", r"^\[(?:ADXERR|ADXTRAP|ADXSTALL)\] |^\[ADXREC\] t="),
-    ("A model's tree or bones corrupt", r"^\[TREE\] bad node |^\[BONE\] .* corrupt"),
+    ("The sound library's errors", r"^\[(?:ADXERR|ADXTRAP)\] |^\[ADXREC\] t="),
     ("Vertices that differ", r"^\[ZYX\] .* BAD |^\[VCVERIFY\] (?!\d+ draws checked, 0 differed)"),
     ("A record not written", r"^\[SNAP\] cannot write |^\[icall-feedback\] cannot write "),
     ("Random graffiti's kept tags not written", r"^\[GRAFFITI\] .*its kept tags couldn't be written"),
     ("An own design the builder couldn't read (random graffiti)",
      r"^\[GRAFFITI\] .*the player's own design in slot \d+ .*couldn't be read"),
     ("A callee-saved register changed", r"^\[ABI\] "),
-    ("A protected page written", r"^\[PROTECT\] write via "),
     ("The program not loaded", r"^Cannot open XBE|^Failed to (?:load|initialize) "),
     # Not the engine's: the loader's own (on the Ally X, Steam's overlay
     # library can't be preloaded into the 64-bit engine, which is harmless).
@@ -151,7 +149,6 @@ NOT_ERRORS = (
     ("A reservation clamped to what the heap holds", r"^\[KERNEL\] NtAllocateVirtualMemory: reserve .* cannot back "),
     ("A buffer too small, which the call reports as asked", r"^\[KERNEL\] NtQuerySymbolicLinkObject: .* cannot hold "),
     ("A vertex check's detail", r"^batch uses source indices "),
-    ("[ADXT]'s register named err", r"^\[ADXT\] .* err\["),
     ("Random graffiti's count of own designs left out, each said when it happened",
      r"^\[GRAFFITI\] .*the player's own designs: .* left out as the builder couldn't read them"),
 )
