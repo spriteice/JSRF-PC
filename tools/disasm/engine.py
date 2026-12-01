@@ -334,19 +334,24 @@ class DisasmEngine:
                 continue
             lo = home.virtual_addr
             hi = lo + home.virtual_size
-            entries = 0
-            while entries < max_entries:
-                # MSVC's two-level switch parks the byte index table straight
-                # after the dword table. Its first bytes, small arm numbers
-                # such as `00 02 02 00`, read as a dword are an address low
-                # in the section, so the walk would take them as one more
-                # arm. A `movzx` names that byte table; stop in front of it.
-                if tbl + entries * 4 in self.byte_tables:
-                    break
-                target = self.image.read_u32_at_va(tbl + entries * 4)
-                if target is None or not (lo <= target < hi):
-                    break
-                entries += 1
+            entries = self._slots_from(tbl, lo, hi, max_entries)
+            # Nor need the displacement be a slot at all. MSVC's memcpy
+            # aligns its destination through `jmp [eax*4 + TABLE]` with eax
+            # the destination's low two bits, on a path where they are never
+            # 0, so it never reads slot 0 and parks the table's three real
+            # slots one on: slot 0 is the last bytes of the jmp in front and
+            # a nop, which is no address. Measured from the displacement that
+            # is a table of none, dropped, and the sweep decoded the three
+            # slots as instructions. When slot 0 is no address, measure from
+            # slot 1.
+            from_slot_one = False
+            if not entries:
+                ahead = self._slots_from(tbl + 4, lo, hi, max_entries)
+                if ahead >= min_entries:
+                    self._jt_base[tbl] = tbl + 4
+                    tbl += 4
+                    entries = ahead
+                    from_slot_one = True
             # The displacement need not be the first slot. MSVC's memmove
             # dispatches its backward tail through `jmp [ecx*4 + LAST]`, the
             # table's last entry, with the index counting down from there --
@@ -367,9 +372,13 @@ class DisasmEngine:
             # that can over-read into a following byte-index table, whose
             # `00 01 02 00` is itself an in-section address, and a window that
             # wide let HL2's `leave; ret 4` in as a slot.
+            #
+            # A table measured from slot 1 has nothing below it: slot 0 is
+            # already known not to be a slot.
             ARM_WINDOW = 0x400
             sites = self._jt_sites.get(tbl, ())
-            anchor = self.image.read_u32_at_va(tbl) if entries else None
+            anchor = (self.image.read_u32_at_va(tbl)
+                      if entries and not from_slot_one else None)
             back = 0
             while anchor is not None and entries + back < max_entries:
                 slot = tbl - (back + 1) * 4
@@ -402,6 +411,24 @@ class DisasmEngine:
             resynced += 1
 
         return resynced
+
+    def _slots_from(self, start: int, lo: int, hi: int, limit: int) -> int:
+        """How many dwords from `start` on are addresses in [lo, hi), up to
+        `limit`: a jump table's slots, measured forward."""
+        slots = 0
+        while slots < limit:
+            # MSVC's two-level switch parks the byte index table straight
+            # after the dword table. Its first bytes, small arm numbers such
+            # as `00 02 02 00`, read as a dword are an address low in the
+            # section, so the walk would take them as one more arm. A `movzx`
+            # names that byte table; stop in front of it.
+            if start + slots * 4 in self.byte_tables:
+                break
+            target = self.image.read_u32_at_va(start + slots * 4)
+            if target is None or not (lo <= target < hi):
+                break
+            slots += 1
+        return slots
 
     def index_table_length(self, table: int) -> Optional[int]:
         """Entries in the byte index table at `table`, read from the bound
