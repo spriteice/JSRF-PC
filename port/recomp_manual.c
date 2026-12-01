@@ -370,27 +370,28 @@ void sub_0014A12E(void) { /* RtlReAllocateHeap(heap, flags, ptr, size) */
     if (heap_trace_on()) recomp_log("[HEAPX] realloc(h=%08X f=%X ptr=%08X size=%X) = %08X\n", h, f, p, sz, g_eax);
 }
 
-/* ---- CRT memcpy (sub_0017CEC0) ------------------------------------------
- * MSVC's memcpy.asm dispatches its tail copies through jump tables indexed
- * from base+4 and, on the overlap path, with a negated index -- neither of
- * which the disassembler recovers, so the lifted body loses every tail copy.
- * The semantics are memmove's; implement it natively. cdecl: (dst, src, n),
- * returns dst. */
+/* ---- CRT memcpy (sub_0017CEC0): JSRF_MEMCPY_WATCH --------------------------
+ * The game's own, generated: MSVC's memcpy.asm, which is memmove (it checks
+ * for overlap and copies down when it must). Its tail copies dispatch through
+ * tables indexed from slot 1 and from the last slot, which the lifter reads
+ * (tools/recomp/lifter.py, _analyze_switch_table). The watch reports the
+ * large copies over the game's data, with the callers on the guest stack,
+ * and then runs it. cdecl: (dst, src, n), returns dst. */
 #include <string.h>
+extern void sub_0017CEC0_gen(void);
 void sub_0017CEC0(void)
 {
-    uint32_t dst = GARG(1), src = GARG(2), n = GARG(3);
-    uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
-    if (sw_given(SW_JSRF_MEMCPY_WATCH) && n >= 1024 &&
-        ((dst < 0x27E074 && dst + n > 0x1EB760) || dst >= 0x04000000)) {
-        recomp_log("[MEMCPY] dst=%08X src=%08X n=%u from %08X -- guest stack:\n", dst, src, n, GARG(0));
-        const uint32_t *sp = (const uint32_t *)(mem + g_esp);
-        for (int i = 0; i < 120; i++)
-            if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]);
+    if (sw_given(SW_JSRF_MEMCPY_WATCH)) {
+        uint32_t dst = GARG(1), src = GARG(2), n = GARG(3);
+        uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
+        if (n >= 1024 && ((dst < 0x27E074 && dst + n > 0x1EB760) || dst >= 0x04000000)) {
+            recomp_log("[MEMCPY] dst=%08X src=%08X n=%u from %08X -- guest stack:\n", dst, src, n, GARG(0));
+            const uint32_t *sp = (const uint32_t *)(mem + g_esp);
+            for (int i = 0; i < 120; i++)
+                if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]);
+        }
     }
-    if (n) memmove(mem + dst, mem + src, n);
-    g_eax = dst;
-    g_esp += 4;   /* ret: pop the return address */
+    sub_0017CEC0_gen();
 }
 
 /* ---- sub_0013B180: JSRF's spin thread --------------------------------------
