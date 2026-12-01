@@ -74,6 +74,7 @@ typedef void (*recomp_func_t)(void);
 /* ── Register state (defined in xbox_memory_layout.c) ──────── */
 
 #include "recomp/gen/recomp_types.h"
+#include "guest_callers.h"
 extern ptrdiff_t g_xbox_mem_offset;
 
 /* ── Manual function overrides ─────────────────────────────── */
@@ -271,17 +272,8 @@ void recomp_icall_not_code_log(uint32_t va)
                         k * 4, o[k], o[k+1], o[k+2], o[k+3]);
         }
         if (g_xbox_mem_offset && g_esp) {
-            const uint32_t *sp = (const uint32_t *)
-                                 ((uintptr_t)g_xbox_mem_offset + g_esp);
-            int shown = 0, k;
             recomp_log("  [ICALL] guest stack (return addresses):\n");
-            for (k = 0; k < 256 && shown < 16; k++) {
-                uint32_t v = sp[k];
-                if (v > g_xbox_code_lo && v < g_xbox_code_hi) {
-                    recomp_log("    [esp+%-4d] 0x%08X\n", k * 4, v);
-                    shown++;
-                }
-            }
+            xbox_log_guest_callers(g_esp, 256, 16);
         }
     }
 }
@@ -387,10 +379,8 @@ void sub_0013B180(void)
 extern void sub_00012770_gen(void);
 void sub_00012770(void)
 {
-    const uint32_t *sp = (const uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp);
-    recomp_log("[FATALX] sub_00012770 reached, ecx=%08X -- guest stack code refs:\n", g_ecx);
-    for (int i = 0; i < 400; i++)
-        if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]);
+    recomp_log("[FATALX] sub_00012770 reached, ecx=%08X -- guest callers on its stack:\n", g_ecx);
+    xbox_log_guest_callers(g_esp, 400, 400);
     sub_00012770_gen();
 }
 
@@ -606,9 +596,7 @@ void sub_0017CAB0(void)
     if (g_eax > 0x10000 && n++ < 10) {
         uint8_t *m = (uint8_t *)g_xbox_mem_offset;
         recomp_log("[CHKSTK] size=0x%X esp=%08X ret=%08X\n", g_eax, g_esp, *(uint32_t *)(m + g_esp));
-        const uint32_t *sp = (const uint32_t *)(m + g_esp);
-        for (int i = 0; i < 60; i++)
-            if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) recomp_log("    [esp+%03X] %08X\n", i*4, sp[i]);
+        xbox_log_guest_callers(g_esp, 60, 60);
     }
     sub_0017CAB0_gen();
 }
@@ -851,13 +839,13 @@ static void mission_hook(const char *what)
     }
     for (i = 0; i < nsaid; i++) if (said[i] == (id ^ (what[0] << 24))) seen = 1;
     if (!seen && nsaid < 32) {
-        const uint32_t *sp = (const uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp);
-        int k, shown = 0;
+        uint32_t caller[64];
+        int k, shown = 0, n = xbox_guest_callers(g_esp, 0, 64, caller, NULL, 64);
         said[nsaid++] = id ^ (what[0] << 24);
         recomp_log("[MISSION] t=%.1f %s request mssn%02u%02u (id %08X) mgr %08X from",
                 pad_now(), what, id >> 16, id & 0xFFFF, id, g_ecx);
-        for (k = 0; k < 64 && shown < 8; k++)
-            if (sp[k] > 0x11000u && sp[k] < 0x138000u) { recomp_log(" %08X", sp[k]); shown++; }
+        for (k = 0; k < n && shown < 8; k++)
+            if (caller[k] < 0x138000u) { recomp_log(" %08X", caller[k]); shown++; }
         recomp_log("\n");
     }
     if (what[0] == '.' && what[1] == 'b') s_mission_mgr = g_ecx;
@@ -1473,12 +1461,11 @@ void sub_000127C0(void)
     if (player_log_on()) {
         uint32_t idx = GARG(1);
         if (idx >= 0x6D && idx <= 0x70) {
-            uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-            const uint32_t *sp = (const uint32_t *)(m + g_esp);
-            int i, n = 0;
+            uint32_t caller[157];
+            int i, shown = 0, n = xbox_guest_callers(g_esp, 3, 157, caller, NULL, 157);
             recomp_log("[PLAYER] t=%.2f set var %03X = %08X from %08X; stack:", pad_now(), idx, GARG(2), GARG(0));
-            for (i = 3; i < 160 && n < 10; i++)
-                if (sp[i] > 0x11000 && sp[i] < 0x18CB40) { recomp_log(" %08X", sp[i]); n++; }
+            for (i = 0; i < n && shown < 10; i++)
+                if (caller[i] < 0x18CB40) { recomp_log(" %08X", caller[i]); shown++; }
             recomp_log("\n");
         }
     }

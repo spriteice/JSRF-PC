@@ -15,6 +15,7 @@
 #include "platform/switches.h"
 /* RECOMP_TLS, and the guest stack pointer the contention report walks. */
 #include "xbox_memory_layout.h"
+#include "guest_callers.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <stddef.h>
@@ -246,33 +247,22 @@ static CRITICAL_SECTION* xbox_cs_shadow(PRTL_CRITICAL_SECTION guest)
 extern ptrdiff_t g_xbox_mem_offset;
 
 extern RECOMP_TLS uint32_t g_esp;
-extern uint32_t g_xbox_code_lo, g_xbox_code_hi;
 
 /* A guest backtrace, printed where the guest is standing.
  *
  * This runs on the guest thread -- g_esp is thread-local and therefore real
- * here, which it is not in the watchdog or any sampling thread. Lifted calls
- * push their guest return address before jumping, so scanning the stack for
- * words that land in the code range recovers the chain. Approximate by
- * construction: a stale value from an earlier call can look like a frame. It
- * is still the difference between knowing two threads are deadlocked and
+ * here, which it is not in the watchdog or any sampling thread. The callers
+ * are guest_callers.c's scan of the stack, approximate by construction: a
+ * stale return address from an earlier call can look like a frame. It is
+ * still the difference between knowing two threads are deadlocked and
  * knowing which two paths did it. */
 static void xbox_guest_backtrace(int depth)
 {
-    uint32_t sp = g_esp;
-    int shown = 0;
-    int i;
+    uint32_t caller[16];
+    int n = xbox_guest_callers(g_esp, 0, 256, caller, NULL, depth < 16 ? depth : 16), i;
 
-    if (!sp || !g_xbox_code_hi)
-        return;
-    for (i = 0; i < 256 && shown < depth; i++) {
-        uint32_t word = *(const uint32_t *)((uintptr_t)(sp + i * 4)
-                                            + g_xbox_mem_offset);
-        if (word >= g_xbox_code_lo && word < g_xbox_code_hi) {
-            recomp_log("  [CS]     guest 0x%08X\n", word);
-            shown++;
-        }
-    }
+    for (i = 0; i < n; i++)
+        recomp_log("  [CS]     guest 0x%08X\n", caller[i]);
 }
 
 static LONG g_cs_contention_reports;

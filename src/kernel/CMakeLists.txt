@@ -33,6 +33,7 @@ set(KERNEL_SOURCES
     xbox_heap.c
     icall_feedback.c
     recomp_trace.c
+    guest_callers.c
     nv2a_pb_scan.c
     nv2a_pb_exec.c
     nv2a_pb_raster.c

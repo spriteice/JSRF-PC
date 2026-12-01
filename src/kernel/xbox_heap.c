@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xbox_memory_layout.h"
+#include "guest_callers.h"
 #include "kernel_bridge.h"
 #include "platform/recomp_log.h"
 
@@ -299,15 +300,14 @@ static void guard_pages(uint32_t addr, uint32_t size, DWORD protect)
     if (lo < hi) VirtualProtect(HEAP_HOST(lo), hi - lo, protect, &old);
 }
 
-/* This thread's guest return addresses, innermost first: the words from
- * esp - 4 (where a kernel call's own return address is, the dispatcher
- * having taken it off) that fall in the game's code. A scan, as
- * print_guest_context's in port/main.c is, so it can name a caller that has
- * returned already; a host thread with no guest stack has none. */
+/* This thread's guest return addresses, innermost first, from esp - 4
+ * (where a kernel call's own return address is, the dispatcher having taken
+ * it off): guest_callers.c's scan, so it can name a caller that has returned
+ * already; a host thread with no guest stack has none. */
 static void guard_chain(uint32_t chain[HEAP_GUARD_CHAIN])
 {
     uint32_t from = g_esp - 4, to = from + 4 * HEAP_GUARD_STACK_WORDS;
-    int n = 0, k, a, b;
+    int a, b;
 
     memset(chain, 0, HEAP_GUARD_CHAIN * sizeof chain[0]);
     if (g_esp < 8 || !g_xbox_mem_offset || g_xbox_code_hi <= g_xbox_code_lo ||
@@ -320,11 +320,7 @@ static void guard_chain(uint32_t chain[HEAP_GUARD_CHAIN])
     if ((a >= 0 && g_heap_blocks[a].state == HEAP_HELD) ||
         (b >= 0 && g_heap_blocks[b].state == HEAP_HELD))
         return;
-    for (k = 0; k < HEAP_GUARD_STACK_WORDS && n < HEAP_GUARD_CHAIN; k++) {
-        uint32_t v;
-        memcpy(&v, HEAP_HOST(from + 4u * (uint32_t)k), sizeof v);
-        if (v > g_xbox_code_lo && v < g_xbox_code_hi) chain[n++] = v;
-    }
+    xbox_guest_callers(g_esp, -1, HEAP_GUARD_STACK_WORDS, chain, NULL, HEAP_GUARD_CHAIN);
 }
 
 /* "at 0002D8D0 0002E000", or that there was none. */
@@ -825,16 +821,9 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
          * question nobody asked. What is wanted is who asked for it, so scan
          * the caller's stack for code addresses and name the callers. */
         if (size > (XBOX_HEAP_TOP - XBOX_HEAP_BASE)) {
-            const uint32_t *sp = (const uint32_t *)((uint8_t *)g_xbox_mem_offset
-                                                    + g_esp);
-            int i, shown = 0;
             recomp_log("  request exceeds the whole heap: corrupt size."
                             " Guest callers:\n");
-            for (i = 0; i < 400 && shown < 24; i++)
-                if (sp[i] > 0x11000 && sp[i] < 0x1C4000) {
-                    recomp_log("    [esp+%03X] %08X\n", i * 4, sp[i]);
-                    shown++;
-                }
+            xbox_log_guest_callers(g_esp, 400, 24);
         }
         /* Who ate the heap? Group live blocks by size -- an exhausted heap is
          * nearly always one request size repeated, and the count names it. */

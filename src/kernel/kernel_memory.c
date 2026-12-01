@@ -23,6 +23,7 @@
 #include "platform/switches.h"
 #include <stdio.h>
 #include "platform/recomp_log.h"
+#include "guest_callers.h"
 #include "kernel_bridge.h"
 
 /* ============================================================================
@@ -204,18 +205,17 @@ NTSTATUS __stdcall xbox_NtQueryVirtualMemory(
 }
 
 /* RECOMP_CONTIG_LOG=1: every contiguous allocation and free, with the guest
- * code addresses found on the stack -- which title component owns a block. */
+ * callers found on the stack (guest_callers.c) -- which title component owns
+ * a block. */
 static void contig_trace(const char *what, uint32_t va, uint32_t size)
 {
-    char buf[256]; int len = 0, shown = 0, k;
+    char buf[256]; int len = 0, n, k;
+    uint32_t caller[5];
     if (!sw_given(SW_RECOMP_CONTIG_LOG)) return;
     len += snprintf(buf + len, sizeof buf - len, "[CONTIGLOG] %s %08X %u |", what, va, size);
-    for (k = -1; k < 24 && shown < 5; k++) {
-        uint32_t w = BRIDGE_MEM32(g_esp + (uint32_t)(k * 4));
-        if (w > 0x11000u && w < 0x1C4000u) {
-            len += snprintf(buf + len, sizeof buf - len, " %08X", w); shown++;
-        }
-    }
+    n = xbox_guest_callers(g_esp, -1, 25, caller, NULL, 5);
+    for (k = 0; k < n; k++)
+        len += snprintf(buf + len, sizeof buf - len, " %08X", caller[k]);
     recomp_log("%s\n", buf);
 }
 

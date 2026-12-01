@@ -61,6 +61,7 @@
 /* xboxrecomp runtime headers */
 #include "kernel.h"
 #include "xbox_memory_layout.h"
+#include "guest_callers.h"
 #include "ohci.h"
 #include "platform/host_info.h"
 #include "platform/switches.h"
@@ -165,7 +166,8 @@ extern void xbe_entry_point(void);
  *
  *   - every lifted call pushes its guest return address onto the guest stack
  *     before jumping, so the stack still holds the chain. Scanning up from esp
- *     for values inside the code sections recovers it.
+ *     for return addresses recovers it (src/kernel/guest_callers.c, which says
+ *     what counts as one).
  *
  * ponytail: the stack scan is a scan, not a frame walk -- these are FPO frames
  * with no reliable ebp chain, so there is nothing to walk. It over-reports,
@@ -177,16 +179,8 @@ extern void xbe_entry_point(void);
 static void print_guest_context(void)
 {
     if (g_xbox_mem_offset && g_esp) {
-        const uint32_t *sp = (const uint32_t *)((uintptr_t)g_xbox_mem_offset + g_esp);
-        int shown = 0, i;
         recomp_log("  guest stack (return addresses, innermost first):\n");
-        for (i = 0; i < 256 && shown < 24; i++) {
-            uint32_t v = sp[i];
-            if (v > g_xbox_code_lo && v < g_xbox_code_hi) {
-                recomp_log("    [esp+%-4d] 0x%08X\n", i * 4, v);
-                shown++;
-            }
-        }
+        xbox_log_guest_callers(g_esp, 256, 24);
     }
 }
 

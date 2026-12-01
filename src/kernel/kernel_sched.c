@@ -17,6 +17,7 @@
 #include "platform/switches.h"
 #include <string.h>
 #include "xbox_memory_layout.h"
+#include "guest_callers.h"
 #include "kernel_bridge.h"
 #include "recomp_icall_feedback.h"
 #include "platform/host_info.h"
@@ -981,17 +982,17 @@ uint32_t waitlog_grandparent(ULONG ordinal)
      * shape it looks like in one listing, and the first attempt at this read
      * back 0x18 and 0x24 -- structure offsets, not code. These are FPO frames
      * with no ebp chain to walk, so the honest thing is what the crash handler
-     * already does: look up the stack for the first value that lies inside the
-     * title's own code, skipping the call site this bridge was reached from.
+     * already does: look up the stack for the first return address
+     * (guest_callers.c), skipping the call site this bridge was reached from.
      */
-    uint32_t i;
+    uint32_t caller[11];
+    int n, i;
     if (ordinal != 277 && ordinal != 294 && ordinal != 160 && ordinal != 161)
         return 0;
-    for (i = 1; i < 12; i++) {
-        uint32_t v = (uint32_t)BRIDGE_MEM32(g_esp + i * 4);
-        if (v > g_xbox_code_lo && v < g_xbox_code_hi && v != g_xbox_kernel_caller)
-            return v;
-    }
+    n = xbox_guest_callers(g_esp, 1, 11, caller, NULL, 11);
+    for (i = 0; i < n; i++)
+        if (caller[i] != g_xbox_kernel_caller)
+            return caller[i];
     return 0;
 }
 

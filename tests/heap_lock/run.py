@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="heap_lock-") as directory:
                                  "-c", "src/kernel/xbox_heap.c", "-o", heap],
                    cwd=root, check=True)
     subprocess.run(cc + flags + ["tests/heap_lock/test_main.c", "src/platform/win32_compat.c", "src/platform/recomp_log.c",
-                                 "src/platform/switches.c", heap, "-lm", "-o", exe],
+                                 "src/platform/switches.c", "src/kernel/guest_callers.c", heap, "-lm", "-o", exe],
                    cwd=root, check=True)
     # (name, argument, the guard on)
     runs = [("with the lock", "locked", False), ("without it", "unlocked", False),

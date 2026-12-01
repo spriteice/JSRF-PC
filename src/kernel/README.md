@@ -60,6 +60,7 @@ Linux, src/platform's `win32_compat.c` gives the same calls on POSIX.
 | `nv2a_pb_units.h` | What `nv2a_pb_exec.c` and the two files split from it share |
 | `icall_feedback.c`, `recomp_icall_feedback.h` | The indirect-call targets the game reaches, kept for the next run of the pipeline |
 | `recomp_trace.c` | Function tracing, for the recompiler's `--trace-functions` (a diagnosis only: project-rules.md, Never do) |
+| `guest_callers.c`, `.h` | The guest's callers, read from its stack: what the crash report, the checks, the heap's and the locks' reports name |
 
 ## Memory Layout
 

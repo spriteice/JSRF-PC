@@ -21,7 +21,8 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-sources = ["tests/heap_guard/test_main.c", "src/platform/recomp_log.c", "src/kernel/xbox_heap.c", "src/platform/switches.c"]
+sources = ["tests/heap_guard/test_main.c", "src/platform/recomp_log.c", "src/kernel/xbox_heap.c", "src/kernel/guest_callers.c",
+           "src/platform/switches.c"]
 if os.name == "nt":
     flags = ["-pthread"]   # switches.c's pthread_once
 else:

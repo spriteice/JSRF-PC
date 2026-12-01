@@ -29,7 +29,7 @@
  * the lines.
  *
  * The "game's code" is a guest stack the test writes, with return addresses
- * between g_xbox_code_lo and g_xbox_code_hi.
+ * between g_xbox_code_lo and g_xbox_code_hi, each after a call.
  */
 #if !defined(_WIN32)
 #define _GNU_SOURCE 1   /* REG_ERR */
@@ -69,13 +69,16 @@ static void fail(const char *what)
 static uint8_t *host(uint32_t va) { return (uint8_t *)((uintptr_t)va + g_xbox_mem_offset); }
 
 /* The kernel call's caller: its return address where the dispatcher leaves
- * it (esp - 4), its caller's above. */
+ * it (esp - 4), its caller's above, each just after a call (E8 and its
+ * offset) in the game's code, as a return address is. */
 static void from(uint32_t ret, uint32_t caller)
 {
     g_esp = STACK;
     memset(host(STACK - 4), 0, 64 * 4);
     memcpy(host(STACK - 4), &ret, 4);
     memcpy(host(STACK + 8), &caller, 4);
+    *host(ret - 5) = 0xE8;
+    *host(caller - 5) = 0xE8;
 }
 
 /* port/main.c's handlers, for the test. */

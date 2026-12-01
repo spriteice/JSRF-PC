@@ -22,7 +22,8 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 sources = ["tests/suspend_other/test_main.c", "src/platform/recomp_log.c", "src/kernel/kernel_thread.c",
-           "src/kernel/xbox_heap.c", "src/platform/switches.c", "tests/common/kernel_stand_ins.c"]
+           "src/kernel/xbox_heap.c", "src/kernel/guest_callers.c", "src/platform/switches.c",
+           "tests/common/kernel_stand_ins.c"]
 # What kernel_thread.c's bridges name of the units this test does not link.
 stand_ins = ["-DSTAND_IN_XBOX_MEMORY_LAYOUT", "-DSTAND_IN_RECOMP_LOOKUP", "-DSTAND_IN_KERNEL_BRIDGE",
              "-DSTAND_IN_KERNEL_SCHED", "-DSTAND_IN_KERNEL_HANDLE", "-DSTAND_IN_KERNEL_APC"]
