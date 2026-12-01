@@ -322,7 +322,6 @@ SWITCH(RECOMP_SLICE_MS,            TEXT, NULL,  "how long a guest thread runs be
 SWITCH(RECOMP_SLICE_RAISED_MS,     TEXT, NULL,  "the same at raised IRQL, in ms (50)")
 SWITCH(RECOMP_STUB_LOG,            TEXT, NULL,  "each unresolved stub, the first time it runs")
 SWITCH(RECOMP_SUSPEND_REAL,        FLAG, NULL,  "a suspend aimed at another thread really stops it")
-SWITCH(RECOMP_TABLE_WATCH,         TEXT, NULL,  "a table of pointers watched for one that stops making sense, base,len,stride")
 SWITCH(RECOMP_TEX_DUMP,            TEXT, NULL,  "file prefix: the software rasteriser's textures")
 SWITCH(RECOMP_TEX_STATE,           FLAG, NULL,  "the textures' state, in the executor's report")
 SWITCH(RECOMP_TRACE_AFTER_VA,      TEXT, NULL,  "the function trace, silent until this function is entered")
