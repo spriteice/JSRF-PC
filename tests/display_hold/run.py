@@ -2,10 +2,11 @@
 and drive it without the game.
 
 Cut by text: from port/recomp_manual.c, which doesn't link on its own:
-GARG, guest_call_cdecl, the names the sections share (GAME_MANAGER to
-FLAG_VALUE: the game manager, the device and its slots), the display set's
-own (VIEW_NOW to BOX_ZERO_RA), s_let_go_held with disp_holder, and
-disp_loading to sub_00025740 (with disp_let_go_held), unchanged.
+GARG, guest_call with guest_call_cdecl, the names the sections share
+(GAME_MANAGER to FLAG_VALUE: the game manager, the device and its slots),
+the display set's own (VIEW_NOW to BOX_ZERO_RA), s_let_go_held with
+disp_holder, and disp_loading to sub_00025740 (with disp_let_go_held),
+unchanged.
 
 test_main.c calls the hook as the game's code does (the group and word
 pushed, the return address, the call, then the caller takes the two off),
@@ -43,10 +44,11 @@ source = ("""
 static ptrdiff_t g_xbox_mem_offset;
 static uint32_t g_eax, g_ecx, g_edx, g_ebx, g_esp, g_ebp, g_esi, g_edi;
 static int g_fp_top;
+static double g_fp_stack[8];
 #define MEM32(a) (*(uint32_t *)((uint8_t *)g_xbox_mem_offset + (uint32_t)(a)))
 static double jsrf_now(void) { return 1.0; }
 """ + garg + "\n"
-    + cut("static uint32_t guest_call_cdecl(", "extern void sub_000681C0(void);")
+    + cut("/* A call of the game's code as its own code makes one", "extern void sub_000681C0(void);")
     + cut("#define GAME_MANAGER ", "/* ======")
     + cut("#define VIEW_NOW ", "extern void sub_001BAA00(void);")
     + cut("static int s_let_go_held;", "static uint32_t disp_models(void)\n{")

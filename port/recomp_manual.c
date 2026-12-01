@@ -662,8 +662,7 @@ void sub_0017CAB0(void)
 #define PAD_FLAGS        0x38u        /* a word of flags (the save menu's log shows its port's) */
 #define PAD_PRESSED      0x00251EE8u  /* the buttons pressed this frame, the main pad's entry's, as the scene's own skip reads them */
 #define GAME_PROGRESS    0x001EFFB0u  /* the progress object: the story flags, and the graffiti designs that are the player's */
-#define FLAG_BANKS       4u           /* its flags: four banks of FLAG_BANK_BITS, at these offsets */
-#define FLAG_BANK_OFFSETS { 0x6A14u, 0x18u, 0x58u, 0x98u }
+#define FLAG_BANKS       4u           /* its flags: four banks of FLAG_BANK_BITS (flag_bank has where) */
 #define FLAG_BANK_BITS   0x200u
 #define FLAG_BANK(c)     ((c) & 7u)              /* a condition word (sub_00039B50 tests one, sub_00039BE0 */
 #define FLAG_INDEX(c)    (((c) >> 3) & 0xFFFFu)  /* sets one): its bank, its flag, and the value it tests */
@@ -975,7 +974,11 @@ void sub_00046FD0(void)
  * JSRF_OPEN_SAVE=t opens it (save mode) at t seconds, from the camera update,
  * so a test can reach it without playing to the garage. [SAVEMENU] logs every
  * change of what the menu is doing. */
-static uint32_t guest_call_cdecl(void (*fn)(void), uint32_t ra, int nargs, const uint32_t *args)
+/* A call of the game's code as its own code makes one (cdecl: the arguments
+ * pushed last first, then the return address ra), with the registers and
+ * the x87 stack's top put back after: what it left in eax, and in *st0, when
+ * given, the float it left on top of the x87 stack. */
+static uint32_t guest_call(void (*fn)(void), uint32_t ra, int nargs, const uint32_t *args, double *st0)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t sv[8], ret;
@@ -986,10 +989,15 @@ static uint32_t guest_call_cdecl(void (*fn)(void), uint32_t ra, int nargs, const
     g_esp -= 4; *(uint32_t *)(m + g_esp) = ra;
     fn();
     ret = g_eax;
+    if (st0) *st0 = g_fp_stack[g_fp_top & 7];
     g_eax = sv[0]; g_ecx = sv[1]; g_edx = sv[2]; g_ebx = sv[3];
     g_esp = sv[4]; g_ebp = sv[5]; g_esi = sv[6]; g_edi = sv[7];
     g_fp_top = top;
     return ret;
+}
+static uint32_t guest_call_cdecl(void (*fn)(void), uint32_t ra, int nargs, const uint32_t *args)
+{
+    return guest_call(fn, ra, nargs, args, NULL);
 }
 extern void sub_000681C0(void);
 extern void sub_00030490(void);
@@ -1275,20 +1283,33 @@ MENU_NAV_WRAP(0007DAE0)
 #define TRIGGER_TESTS_MOST 16u
 #define MSCRIPT_MOST      400u     /* commands or triggers listed */
 #define GMVAR_SPEC        256      /* JSRF_GMVAR_SET's list, kept */
+/* The story flags: where a bank of them is in the progress object, the word
+ * and bit a condition word names (0 when it names no flag in the guest's
+ * memory), and whether the condition holds now (-1 when it names none). */
+static uint32_t flag_bank(uint32_t progress, uint32_t bank)
+{
+    static const uint32_t at[FLAG_BANKS] = { 0x6A14u, 0x18u, 0x58u, 0x98u };
+    return progress + at[bank];
+}
+static int flag_word(uint32_t progress, uint32_t cond, uint32_t *addr, uint32_t *bit)
+{
+    uint32_t bank = FLAG_BANK(cond), idx = FLAG_INDEX(cond);
+    if (bank >= FLAG_BANKS || idx >= FLAG_BANK_BITS) return 0;
+    *addr = flag_bank(progress, bank) + (idx >> 5) * 4u;
+    *bit = idx & 31u;
+    return xbox_guest_span(*addr, 4);
+}
+static int flag_holds(uint32_t cond)
+{
+    uint32_t addr, bit;
+    if (!flag_word(GAME_PROGRESS, cond, &addr, &bit)) return -1;
+    return ((MEM32(addr) >> bit) & 1u) == FLAG_VALUE(cond);
+}
 /* JSRF_MSCRIPT_DUMP=<mission id> (test only): when that mission's flow first
  * reaches FLOW_SETUP and again at the first FLOW_PLAYING after a
  * FLOW_EVENT_DONE, list the setup commands and the per-frame triggers (MS_),
  * each a TRIGGER_SIZE entry. Each condition is shown with whether it holds
  * now (GAME_PROGRESS's flags). */
-static int mscript_cond(uint32_t c)
-{
-    static const uint32_t bank_off[FLAG_BANKS] = FLAG_BANK_OFFSETS;
-    uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t bank = FLAG_BANK(c), bit = FLAG_INDEX(c), want = FLAG_VALUE(c), w;
-    if (bank >= FLAG_BANKS || bit >= FLAG_BANK_BITS) return -1;
-    w = *(uint32_t *)(m + GAME_PROGRESS + bank_off[bank] + (bit >> 5) * 4);
-    return ((w >> (bit & 31)) & 1) == want;
-}
 static void mscript_list(const char *what, uint32_t base, uint32_t n)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
@@ -1303,7 +1324,7 @@ static void mscript_list(const char *what, uint32_t base, uint32_t n)
         if (c[1] <= TRIGGER_TESTS_MOST && xbox_guest_span(c[0], 4 * c[1]))
             for (k = 0; k < c[1]; k++) {
                 uint32_t cv = *(uint32_t *)(m + c[0] + 4 * k);
-                int r = mscript_cond(cv);
+                int r = flag_holds(cv);
                 if (r != 1) all = 0;
                 recomp_log(" %u:%03X=%u(%s)", FLAG_BANK(cv), FLAG_INDEX(cv), FLAG_VALUE(cv), r == 1 ? "y" : r == 0 ? "n" : "?");
             }
@@ -1325,9 +1346,10 @@ static void mscript_dump(uint32_t flow, uint32_t state)
             pad_now(), *(uint32_t *)(m + flow + FLOW_MISSION), state, *(uint32_t *)(m + ms + MS_SETUP_COUNT),
             *(uint32_t *)(m + flow + FLOW_PC), *(uint32_t *)(m + ms + MS_TRIGGER_COUNT));
     for (b = 0; b < FLAG_BANKS; b++) {
-        static const uint32_t bank_off[FLAG_BANKS] = FLAG_BANK_OFFSETS;
-        const uint32_t *w = (const uint32_t *)(m + GAME_PROGRESS + bank_off[b]);
+        uint32_t at = flag_bank(GAME_PROGRESS, b);
+        const uint32_t *w = (const uint32_t *)(m + at);
         int k;
+        if (!xbox_guest_span(at, FLAG_BANK_BITS / 8)) continue;
         recomp_log("[MSCRIPT] flags bank %u:", b);
         for (k = 0; k < (int)(FLAG_BANK_BITS / 32); k++) recomp_log(" %08X", w[k]);
         recomp_log("\n");
@@ -2800,21 +2822,12 @@ void sub_0005B3F0(void)
  * index): if all of the entry's conditions hold and the event manager is
  * idle, its opcode becomes an event command. JSRF_TALK_LOG=1 logs every flag
  * that changes (with the code that changed it) and every trigger that fires. */
-static uint32_t jsrf_flag_word(uint32_t fm, uint32_t cond, uint32_t *addr, uint32_t *bit)
-{
-    static const uint32_t bank_off[FLAG_BANKS] = FLAG_BANK_OFFSETS;
-    uint32_t bank = FLAG_BANK(cond), idx = FLAG_INDEX(cond);
-    if (bank >= FLAG_BANKS || idx >= FLAG_BANK_BITS || !xbox_guest_span(fm + bank_off[bank] + (idx >> 5) * 4u, 4)) return 0;
-    *addr = fm + bank_off[bank] + (idx >> 5) * 4u;
-    *bit = idx & 31u;
-    return 1;
-}
 extern void sub_00039BE0_gen(void);
 void sub_00039BE0(void)
 {
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t fm = g_ecx, cond = GARG(1), from = GARG(0), a = 0, b = 0, was = 0, now;
-    int ok = ev_log_on() && fm >= XBOX_GUEST_LOW && jsrf_flag_word(fm, cond, &a, &b);
+    int ok = ev_log_on() && fm >= XBOX_GUEST_LOW && flag_word(fm, cond, &a, &b);
     if (ok) was = (*(const uint32_t *)(m + a) >> b) & 1u;
     sub_00039BE0_gen();
     if (ok) {
@@ -2826,6 +2839,26 @@ void sub_00039BE0(void)
     }
 }
 #define TRIGGER_SEEN     1024u        /* the triggers remembered, a power of two */
+/* A trigger entry's conditions and the flags it sets, added to a log line:
+ * "; conds" and "; sets", each with up to TRIGGER_TESTS_SHOWN of its words
+ * as [bank flag =value]. */
+static int trigger_flags_text(char *line, int len, int size, const uint32_t *e)
+{
+    static const char *const part[2] = { "; conds", "; sets" };
+    uint32_t k;
+    int p;
+    for (p = 0; p < 2; p++) {
+        uint32_t at = e[2 * p], n = e[2 * p + 1];
+        if (len < size) len += snprintf(line + len, (size_t)(size - len), "%s", part[p]);
+        for (k = 0; k < n && k < TRIGGER_TESTS_SHOWN && xbox_guest_span(at, (k + 1) * 4u); k++) {
+            uint32_t c = MEM32(at + k * 4u);
+            if (len < size)
+                len += snprintf(line + len, (size_t)(size - len), " [b%u f%u =%u]",
+                                FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
+        }
+    }
+    return len;
+}
 extern void sub_000585E0_gen(void);
 void sub_000585E0(void)
 {
@@ -2838,14 +2871,9 @@ void sub_000585E0(void)
     if (on && xbox_guest_span(list, (idx + 1) * TRIGGER_SIZE)) {
         static struct { uint32_t list, idx; int held; } seen[TRIGGER_SEEN];
         const uint32_t *e = (const uint32_t *)(m + list + idx * TRIGGER_SIZE);
-        uint32_t k, a, b, h, ok = 1;
-        for (k = 0; k < e[1] && k < TRIGGER_TESTS_MOST; k++) {
-            uint32_t c;
-            if (!xbox_guest_span(e[0], (k + 1) * 4u)) { ok = 0; break; }
-            c = *(const uint32_t *)(m + e[0] + k * 4u);
-            if (!jsrf_flag_word(GAME_PROGRESS, c, &a, &b)) { ok = 0; break; }
-            if (((*(const uint32_t *)(m + a) >> b) & 1u) != FLAG_VALUE(c)) { ok = 0; break; }
-        }
+        uint32_t k, h, ok = 1;
+        for (k = 0; k < e[1] && k < TRIGGER_TESTS_MOST; k++)
+            if (!xbox_guest_span(e[0], (k + 1) * 4u) || flag_holds(MEM32(e[0] + k * 4u)) != 1) { ok = 0; break; }
         h = (list * HASH_GOLDEN32 ^ idx * HASH_PRIME) & (TRIGGER_SEEN - 1);
         for (k = 0; k < TRIGGER_SEEN; k++) {
             uint32_t j = (h + k) & (TRIGGER_SEEN - 1);
@@ -2855,19 +2883,9 @@ void sub_000585E0(void)
         if (ok && !seen[h].held) {
             char line[640]; int len = 0;
             len += snprintf(line + len, sizeof line - len,
-                            "[ENTRY] t=%.2f flip %u list %08X #%u op %u (0x%X) args %08X %08X %08X %08X %08X %08X; conds",
+                            "[ENTRY] t=%.2f flip %u list %08X #%u op %u (0x%X) args %08X %08X %08X %08X %08X %08X",
                             jsrf_now(), nv2a_gl_flips(), list, idx, e[4], e[4], e[5], e[6], e[7], e[8], e[9], e[10]);
-            for (k = 0; k < e[1] && k < TRIGGER_TESTS_SHOWN; k++) {
-                uint32_t c = *(const uint32_t *)(m + e[0] + k * 4u);
-                len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]",
-                                FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
-            }
-            len += snprintf(line + len, sizeof line - len, "; sets");
-            for (k = 0; k < e[3] && k < TRIGGER_TESTS_SHOWN && xbox_guest_span(e[2], (k + 1) * 4u); k++) {
-                uint32_t c = *(const uint32_t *)(m + e[2] + k * 4u);
-                len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]",
-                                FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
-            }
+            trigger_flags_text(line, len, (int)sizeof line, e);
             recomp_log("%s\n", line);
         }
         seen[h].held = (int)ok;
@@ -2877,21 +2895,11 @@ void sub_000585E0(void)
     busy1 = *(const uint32_t *)(m + self + EVM_BUSY);
     if (!busy0 && busy1 && xbox_guest_span(list, (idx + 1) * TRIGGER_SIZE)) {
         const uint32_t *e = (const uint32_t *)(m + list + idx * TRIGGER_SIZE);
-        char line[640]; int len = 0; uint32_t k;
-        len += snprintf(line + len, sizeof line - len,
-                        "[TRIGGER] t=%.2f flip %u list %08X entry #%u op %u (0x%X) arg %u (0x%X) fired; conds",
-                        jsrf_now(), nv2a_gl_flips(), list, idx, e[4], e[4], e[5], e[5]);
-        for (k = 0; k < e[1] && k < TRIGGER_TESTS_SHOWN && xbox_guest_span(e[0], (k + 1) * 4u); k++) {
-            uint32_t c = *(const uint32_t *)(m + e[0] + k * 4u);
-            len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]",
-                            FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
-        }
-        len += snprintf(line + len, sizeof line - len, "; sets");
-        for (k = 0; k < e[3] && k < TRIGGER_TESTS_SHOWN && xbox_guest_span(e[2], (k + 1) * 4u); k++) {
-            uint32_t c = *(const uint32_t *)(m + e[2] + k * 4u);
-            len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]",
-                            FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
-        }
+        char line[640]; int len;
+        len = snprintf(line, sizeof line,
+                       "[TRIGGER] t=%.2f flip %u list %08X entry #%u op %u (0x%X) arg %u (0x%X) fired",
+                       jsrf_now(), nv2a_gl_flips(), list, idx, e[4], e[4], e[5], e[5]);
+        trigger_flags_text(line, len, (int)sizeof line, e);
         recomp_log("%s\n", line);
     }
 }
@@ -2976,22 +2984,14 @@ void sub_00052780(void)
 static void jsrf_dump_entries(const char *what, uint32_t ents, uint32_t n)
 {
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
-    uint32_t i, k;
+    uint32_t i;
     recomp_log("[LIST] %s: %u entries at %08X\n", what, n, ents);
     for (i = 0; i < n && i < LIST_DUMP_MOST && xbox_guest_span(ents, (i + 1) * TRIGGER_SIZE); i++) {
         const uint32_t *e = (const uint32_t *)(m + ents + i * TRIGGER_SIZE);
-        char line[768]; int len = 0;
-        len += snprintf(line + len, sizeof line - len, "[LIST]   %s #%-3u op 0x%02X args %08X %08X %08X %08X %08X %08X; conds",
-                        what, i, e[4], e[5], e[6], e[7], e[8], e[9], e[10]);
-        for (k = 0; k < e[1] && k < TRIGGER_TESTS_SHOWN && xbox_guest_span(e[0], (k + 1) * 4u); k++) {
-            uint32_t c = *(const uint32_t *)(m + e[0] + k * 4u);
-            len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]", FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
-        }
-        len += snprintf(line + len, sizeof line - len, "; sets");
-        for (k = 0; k < e[3] && k < TRIGGER_TESTS_SHOWN && xbox_guest_span(e[2], (k + 1) * 4u); k++) {
-            uint32_t c = *(const uint32_t *)(m + e[2] + k * 4u);
-            len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]", FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
-        }
+        char line[768]; int len;
+        len = snprintf(line, sizeof line, "[LIST]   %s #%-3u op 0x%02X args %08X %08X %08X %08X %08X %08X",
+                       what, i, e[4], e[5], e[6], e[7], e[8], e[9], e[10]);
+        trigger_flags_text(line, len, (int)sizeof line, e);
         recomp_log("%s\n", line);
     }
 }
@@ -3891,10 +3891,70 @@ static void soul_stage_ops(uint32_t dev, uint32_t at, int *ok)
     soul_vcall(DEV_STAGE_OPS, SOUL_STAGE_OPS_RET, 3, a, ok);
 }
 
-static void soul_draw(uint32_t pass)
+/* The states a HUD piece drawn as the gauge is draws with, each set only
+ * when the game's cache differs: alpha testing off, blending on, tex on
+ * stage 0 (HUD_NO_TEXTURE for none) and none on stage 1, then stage 0's
+ * ops (hud_stage_ops, which keeps them as they were the first time).
+ * hud_states_end puts back the ops and the blending, and alpha testing on,
+ * as the gauge puts its back. ops is guest scratch for the six. */
+typedef struct { uint32_t dev, ops, blend, kept[D3D_STAGE_OPS]; int kept_yet; } HudStates;
+static void hud_stage_ops(HudStates *s, const uint32_t *value, int *ok)
 {
     static const uint32_t state[D3D_STAGE_OPS] = { D3D_COLORARG1, D3D_COLORARG2, D3D_COLOROP,
-                                       D3D_ALPHAARG1, D3D_ALPHAARG2, D3D_ALPHAOP };
+                                                   D3D_ALPHAARG1, D3D_ALPHAARG2, D3D_ALPHAOP };
+    int k;
+    for (k = 0; k < D3D_STAGE_OPS; k++) {
+        if (!s->kept_yet) s->kept[k] = MEM32(D3D_STAGE_STATES + state[k]);
+        MEM32(s->ops + 4u * (uint32_t)k) = value[k];
+    }
+    s->kept_yet = 1;
+    soul_stage_ops(s->dev, s->ops, ok);
+}
+static void hud_states_begin(HudStates *s, uint32_t dev, uint32_t ops, uint32_t tex, const uint32_t *value,
+                             int *ok)
+{
+    uint32_t a[3];
+    int k;
+    s->dev = dev;
+    s->ops = ops;
+    s->kept_yet = 0;
+    a[0] = dev;
+    a[1] = 0;
+    soul_vcall(DEV_ALPHA_TEST, SOUL_ALPHA_OFF_RET, 2, a, ok);
+    s->blend = MEM32(HUD_BLEND_SET);
+    if (s->blend != 1) {
+        MEM32(HUD_BLEND_SET) = 1;
+        a[1] = 1;
+        soul_vcall(DEV_BLEND, SOUL_BLEND_ON_RET, 2, a, ok);
+    }
+    for (k = 1; k >= 0; k--) {
+        uint32_t cache = k ? GAME_STAGE1_SET : GAME_STAGE0_SET, want = k ? HUD_NO_TEXTURE : tex;
+        if (MEM32(cache) == want) continue;
+        MEM32(cache) = want;
+        a[1] = (uint32_t)k;
+        a[2] = want;
+        soul_vcall(DEV_SET_TEXTURE, k ? SOUL_STAGE1_RET : SOUL_STAGE0_RET, 3, a, ok);
+    }
+    hud_stage_ops(s, value, ok);
+}
+static void hud_states_end(HudStates *s, int *ok)
+{
+    uint32_t a[2];
+    int k;
+    for (k = 0; k < D3D_STAGE_OPS; k++) MEM32(s->ops + 4u * (uint32_t)k) = s->kept[k];
+    soul_stage_ops(s->dev, s->ops, ok);
+    a[0] = s->dev;
+    if (s->blend != 1) {
+        MEM32(HUD_BLEND_SET) = s->blend;
+        a[1] = s->blend;
+        soul_vcall(DEV_BLEND, SOUL_BLEND_BACK_RET, 2, a, ok);
+    }
+    a[1] = 1;
+    soul_vcall(DEV_ALPHA_TEST, SOUL_ALPHA_ON_RET, 2, a, ok);
+}
+
+static void soul_draw(uint32_t pass)
+{
     static const uint32_t white[D3D_STAGE_OPS] = { D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_DOTPRODUCT3,
                                        D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_MODULATE };
     static const uint32_t red[D3D_STAGE_OPS] = { D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_SELECTARG2,
@@ -3902,8 +3962,9 @@ static void soul_draw(uint32_t pass)
     static uint32_t batch[2];   /* the white pass's, and the red's */
     static int given_up, said_texture;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t esp = g_esp, scratch, ops, dev, tex, blend, sv_ecx = g_ecx, a[3], kept[D3D_STAGE_OPS];
-    int ok = 1, marked, k;
+    uint32_t esp = g_esp, scratch, dev, tex, sv_ecx = g_ecx, a[1];
+    int ok = 1, marked;
+    HudStates st;
     SoulQuad q;
     if (given_up || !soul_indicator_once(s_loop_passes, pass)
      || !soul_indicator_frame(m, xbox_guest_ram(), jsrf_now(), &q))
@@ -3921,61 +3982,23 @@ static void soul_draw(uint32_t pass)
     }
     g_esp -= SOUL_SCRATCH;
     scratch = g_esp;
-    ops = scratch + SOUL_QUAD_BYTES;
     if (!soul_batches(batch, scratch, &ok)) {
         given_up = 1;
         g_esp = esp;
         return;
     }
     marked = wide_hud_begin(WIDE_HUD_SOUL);
-    /* The gauge's states, each set only when the game's cache differs. */
-    a[0] = dev;
-    a[1] = 0;
-    soul_vcall(DEV_ALPHA_TEST, SOUL_ALPHA_OFF_RET, 2, a, &ok);
-    blend = MEM32(HUD_BLEND_SET);
-    if (blend != 1) {
-        MEM32(HUD_BLEND_SET) = 1;
-        a[1] = 1;
-        soul_vcall(DEV_BLEND, SOUL_BLEND_ON_RET, 2, a, &ok);
-    }
-    if (MEM32(GAME_STAGE1_SET) != HUD_NO_TEXTURE) {
-        MEM32(GAME_STAGE1_SET) = HUD_NO_TEXTURE;
-        a[1] = 1;
-        a[2] = HUD_NO_TEXTURE;
-        soul_vcall(DEV_SET_TEXTURE, SOUL_STAGE1_RET, 3, a, &ok);
-    }
-    if (MEM32(GAME_STAGE0_SET) != tex) {
-        MEM32(GAME_STAGE0_SET) = tex;
-        a[1] = 0;
-        a[2] = tex;
-        soul_vcall(DEV_SET_TEXTURE, SOUL_STAGE0_RET, 3, a, &ok);
-    }
     /* The badge, white at its fade; then, while red shows, red over it;
-     * then stage 0's states as they were. */
-    for (k = 0; k < D3D_STAGE_OPS; k++) {
-        kept[k] = MEM32(D3D_STAGE_STATES + state[k]);
-        MEM32(ops + 4u * (uint32_t)k) = white[k];
-    }
-    soul_stage_ops(dev, ops, &ok);
+     * then the states as they were. */
+    hud_states_begin(&st, dev, scratch + SOUL_QUAD_BYTES, tex, white, &ok);
     soul_indicator_vertices(m, scratch, &q, q.colour);
     if (ok) soul_batch(batch[0], scratch, &ok);
     if (ok && q.red > 0.0f) {
-        for (k = 0; k < D3D_STAGE_OPS; k++) MEM32(ops + 4u * (uint32_t)k) = red[k];
-        soul_stage_ops(dev, ops, &ok);
+        hud_stage_ops(&st, red, &ok);
         soul_indicator_vertices(m, scratch, &q, q.red_colour);
         if (ok) soul_batch(batch[1], scratch, &ok);
     }
-    for (k = 0; k < D3D_STAGE_OPS; k++) MEM32(ops + 4u * (uint32_t)k) = kept[k];
-    soul_stage_ops(dev, ops, &ok);
-    /* What it changed, put back as the gauge puts its back. */
-    a[0] = dev;
-    if (blend != 1) {
-        MEM32(HUD_BLEND_SET) = blend;
-        a[1] = blend;
-        soul_vcall(DEV_BLEND, SOUL_BLEND_BACK_RET, 2, a, &ok);
-    }
-    a[1] = 1;
-    soul_vcall(DEV_ALPHA_TEST, SOUL_ALPHA_ON_RET, 2, a, &ok);
+    hud_states_end(&st, &ok);
     wide_hud_end(WIDE_HUD_SOUL, marked);
     g_esp = esp;
     if (!ok) given_up = 1;
@@ -3995,16 +4018,15 @@ static void soul_draw(uint32_t pass)
 #define MARK_SCRATCH (PB_MARK_BYTES + 0x20u)    /* the quads, then six dwords */
 static void mark_draw(void)
 {
-    static const uint32_t state[D3D_STAGE_OPS] = { D3D_COLORARG1, D3D_COLORARG2, D3D_COLOROP,
-                                       D3D_ALPHAARG1, D3D_ALPHAARG2, D3D_ALPHAOP };
     static const uint32_t plain[D3D_STAGE_OPS] = { D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_SELECTARG2,
                                        D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_SELECTARG2 };
     static uint32_t batch;
     static unsigned drawn_in = ~0u;
     static int given_up;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t esp = g_esp, scratch, ops, dev, blend, a[4], kept[D3D_STAGE_OPS], count;
+    uint32_t esp = g_esp, scratch, dev, a[4], count;
     int ok = 1, marked, k;
+    HudStates st;
     PbMarkShape sh;
     if (given_up || drawn_in == s_loop_passes) return;
     if (!playback_mark(pad_now(), &sh)) return;
@@ -4013,7 +4035,6 @@ static void mark_draw(void)
     if (!dev) return;
     g_esp -= MARK_SCRATCH;
     scratch = g_esp;
-    ops = scratch + PB_MARK_BYTES;
     if (!batch) {
         int32_t hr;
         a[0] = adx_word(HUD_FACTORY);
@@ -4032,30 +4053,8 @@ static void mark_draw(void)
         }
     }
     marked = wide_hud_begin(WIDE_HUD_MARK);
-    /* The gauge's states, as soul_draw sets them, and no texture on either
-     * stage, each set only when the game's cache differs. */
-    a[0] = dev;
-    a[1] = 0;
-    soul_vcall(DEV_ALPHA_TEST, SOUL_ALPHA_OFF_RET, 2, a, &ok);
-    blend = MEM32(HUD_BLEND_SET);
-    if (blend != 1) {
-        MEM32(HUD_BLEND_SET) = 1;
-        a[1] = 1;
-        soul_vcall(DEV_BLEND, SOUL_BLEND_ON_RET, 2, a, &ok);
-    }
-    for (k = 1; k >= 0; k--) {
-        uint32_t cache = k ? GAME_STAGE1_SET : GAME_STAGE0_SET;
-        if (MEM32(cache) == HUD_NO_TEXTURE) continue;
-        MEM32(cache) = HUD_NO_TEXTURE;
-        a[1] = (uint32_t)k;
-        a[2] = HUD_NO_TEXTURE;
-        soul_vcall(DEV_SET_TEXTURE, k ? SOUL_STAGE1_RET : SOUL_STAGE0_RET, 3, a, &ok);
-    }
-    for (k = 0; k < D3D_STAGE_OPS; k++) {
-        kept[k] = MEM32(D3D_STAGE_STATES + state[k]);
-        MEM32(ops + 4u * (uint32_t)k) = plain[k];
-    }
-    soul_stage_ops(dev, ops, &ok);
+    /* The gauge's states, as soul_draw sets them, with no texture. */
+    hud_states_begin(&st, dev, scratch + PB_MARK_BYTES, HUD_NO_TEXTURE, plain, &ok);
     playback_mark_vertices(m, scratch, &sh);
     /* The quads through the batch: its z, begin, an add each, end, draw. */
     a[0] = batch;
@@ -4072,16 +4071,7 @@ static void mark_draw(void)
         a[1] = count;
         if (ok) soul_vcall(HUD_BATCH_DRAW, SOUL_DRAW_RET, 2, a, &ok);
     }
-    for (k = 0; k < D3D_STAGE_OPS; k++) MEM32(ops + 4u * (uint32_t)k) = kept[k];
-    soul_stage_ops(dev, ops, &ok);
-    a[0] = dev;
-    if (blend != 1) {
-        MEM32(HUD_BLEND_SET) = blend;
-        a[1] = blend;
-        soul_vcall(DEV_BLEND, SOUL_BLEND_BACK_RET, 2, a, &ok);
-    }
-    a[1] = 1;
-    soul_vcall(DEV_ALPHA_TEST, SOUL_ALPHA_ON_RET, 2, a, &ok);
+    hud_states_end(&st, &ok);
     wide_hud_end(WIDE_HUD_MARK, marked);
     g_esp = esp;
     if (!ok) given_up = 1;
@@ -5928,24 +5918,12 @@ void sub_0003B790_enter(void) { random_graffiti_trip(RG_TRIP_END, pad_now()); }
 #include "input_remap.h"           /* the layouts now, for what a name's picture shows */
 extern void sub_0003D610_gen(void);
 extern void sub_0003D750_gen(void);
-/* guest_call_cdecl, for a function returning a float on the x87 stack: the
- * float, the stack as it was. */
+/* guest_call, for a function returning a float on the x87 stack. */
 static float guest_call_float(void (*fn)(void), uint32_t ra, int nargs, const uint32_t *args)
 {
-    uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t sv[8];
-    int top = g_fp_top, i;
-    float f;
-    sv[0] = g_eax; sv[1] = g_ecx; sv[2] = g_edx; sv[3] = g_ebx;
-    sv[4] = g_esp; sv[5] = g_ebp; sv[6] = g_esi; sv[7] = g_edi;
-    for (i = nargs - 1; i >= 0; i--) { g_esp -= 4; *(uint32_t *)(m + g_esp) = args[i]; }
-    g_esp -= 4; *(uint32_t *)(m + g_esp) = ra;
-    fn();
-    f = (float)g_fp_stack[g_fp_top & 7];
-    g_eax = sv[0]; g_ecx = sv[1]; g_edx = sv[2]; g_ebx = sv[3];
-    g_esp = sv[4]; g_ebp = sv[5]; g_esi = sv[6]; g_edi = sv[7];
-    g_fp_top = top;
-    return f;
+    double f;
+    guest_call(fn, ra, nargs, args, &f);
+    return (float)f;
 }
 /* A call's arguments and what its pieces need. */
 typedef struct {

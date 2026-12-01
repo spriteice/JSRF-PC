@@ -9,9 +9,9 @@ which the long waits' note reads), against a GPU thread that writes fences
 the way the executor does (test_main.c, which is also the rest of the
 engine the unit calls). Run once as it ships and once with
 RECOMP_FENCE_WAIT=0. Then port/recomp_manual.c's sub_00191440 and
-guest_call_cdecl, verbatim, against stand-ins for the game functions it
-calls (test_wrapper.c), the long wait's timing among them. POSIX only
-(win32_compat.c is the Linux side); requires GCC on PATH.
+guest_call with guest_call_cdecl, verbatim, against stand-ins for the game
+functions it calls (test_wrapper.c), the long wait's timing among them.
+POSIX only (win32_compat.c is the Linux side); requires GCC on PATH.
 CC, when set, is the compiler instead of gcc.
 Runs on: Linux
 Runs alone: threads, timing
@@ -49,6 +49,7 @@ wrapper_source = ("""
 static ptrdiff_t g_xbox_mem_offset;
 static uint32_t g_eax, g_ecx, g_edx, g_ebx, g_esp, g_ebp, g_esi, g_edi;
 static int g_fp_top;
+static double g_fp_stack[8];
 #define MEM32(a) (*(uint32_t *)((uint8_t *)g_xbox_mem_offset + (uint32_t)(a)))
 #define MEMW32(a, v) (MEM32(a) = (uint32_t)(v))
 #define DEV   0x00200000u
@@ -56,7 +57,7 @@ static int g_fp_top;
 #define STACK 0x003F0000u
 void sub_001910E0(void);
 """ + garg + "\n"
-    + cut(manual, "static uint32_t guest_call_cdecl(", "extern void sub_000681C0(void);")
+    + cut(manual, "/* A call of the game's code as its own code makes one", "extern void sub_000681C0(void);")
     + cut(manual, "/* ---- sub_00191440: D3D's wait", "/* ---- sub_00013A80")
     + (here / "test_wrapper.c").read_text(encoding="utf-8"))
 
