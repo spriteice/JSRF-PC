@@ -2,8 +2,8 @@
  *
  * nv2a_display_clock.c with the kernel played here: the cards there are, the
  * displays on them, how far apart they really refresh and what their modes
- * say, on a clock of the test's own. And frame_pace's part that paces by it,
- * as it is in nv2a_pace.c (run.py puts it in pace_step). A game takes 2 to 9 ms
+ * say, on a clock of the test's own. And frame_pace's step that paces by it,
+ * nv2a_pace_lock.c as it is (run.py builds it). A game takes 2 to 9 ms
  * of each frame, then waits for its deadline and hands the frame over; the
  * card finishes it 1.1 to 2.4 ms later (4.3 for one in fifty), or 0.3 to 0.9
  * ms later when its commands were sent before the wait; a compositor shows
@@ -211,6 +211,8 @@ static int fake_ioctl(int fd, unsigned long request, ...)
     return -1;
 }
 
+#include "nv2a_pace_lock.h"
+
 #define open fake_open
 #define close fake_close
 #define ioctl fake_ioctl
@@ -221,26 +223,15 @@ static int fake_ioctl(int fd, unsigned long request, ...)
 #undef ioctl
 #undef clock_gettime
 
-/* frame_pace's part that sets the deadline, from nv2a_pace.c; the presenter's
- * lock played here, off unless a case turns it on. */
+/* frame_pace's step that sets the deadline (nv2a_pace_lock.c), with the
+ * presenter's lock as pres_lock would give it played here, off unless a case
+ * turns it on. */
 static double stub_lp, stub_ref, stub_refresh;
-static double pres_lock(double base, double *ref, double *refresh)
-{
-    (void)base;
-    *ref = stub_ref;
-    *refresh = stub_refresh;
-    return stub_lp;
-}
-
 static double deadline;
 
 static int pace_step(double period, double now)
 {
-    int by_display = 0;
-    {
-/* FRAME_PACE_LOCK */
-    }
-    return by_display;
+    return nv2a_pace_lock_to_display(&deadline, period, now, stub_lp, stub_ref, stub_refresh);
 }
 
 /* ---- the game ---- */

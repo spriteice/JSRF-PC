@@ -2,6 +2,7 @@
  * the frames the caches idle in. Moved from nv2a_gl.c as it was. */
 
 #include "nv2a_gl_units.h"
+#include "nv2a_pace_lock.h"
 
 /* Copy what GL drew into the title's own surface, so the rest of the runtime
  * -- the framebuffer dump, the presentation window -- sees a finished frame
@@ -164,33 +165,15 @@ void frame_pace(void)
             if (deadline == 0.0 || deadline < now - 1.0) deadline = now;
 #if defined(NV2A_SDL_PRESENTER)
             {
-                /* In step with the display, when the presenter has measured
-                 * one that runs at the game's rate or a whole multiple of it
-                 * (pres_lock): its period, and each frame handed over half a
-                 * refresh before the one that will show it -- as far as can
-                 * be from either, so that each is shown exactly once. Eased
-                 * towards, a fifth of the way each frame. */
-                double ref = 0.0, refresh = 0.0, at = 0.5, lp = pres_lock(period, &ref, &refresh);
+                /* In step with the display, when the presenter or, on Linux,
+                 * the kernel's count of its refreshes has measured one
+                 * (nv2a_pace_lock.h). */
+                double ref = 0.0, refresh = 0.0, lp = pres_lock(period, &ref, &refresh);
 #if defined(NV2A_DISPLAY_CLOCK)
-                /* Or, on Linux, the display's refreshes as the kernel
-                 * counts them, each frame handed over early in one
-                 * (nv2a_display_clock.c). */
-                if (lp <= 0.0 && (lp = nv2a_dclock_lock(period, now, &ref, &refresh, &at)) > 0.0)
-                    by_display = 1;
+                by_display = nv2a_pace_lock_to_display(&deadline, period, now, lp, ref, refresh);
+#else
+                nv2a_pace_lock_to_display(&deadline, period, now, lp, ref, refresh);
 #endif
-                if (lp > 0.0) {
-                    deadline += lp;
-                    if (ref > 0.0 && now - ref < 0.25) {
-                        /* How far past the point in the refresh it aims at,
-                         * from half a refresh before it to half after. */
-                        double ph = fmod(deadline - ref - at * refresh, refresh);
-                        if (ph < 0.0) ph += refresh;
-                        if (ph >= 0.5 * refresh) ph -= refresh;
-                        deadline -= ph * 0.2;
-                    }
-                } else {
-                    deadline += period;
-                }
             }
 #else
             deadline += period;

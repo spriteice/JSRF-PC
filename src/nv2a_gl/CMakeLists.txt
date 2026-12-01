@@ -22,6 +22,7 @@ set(NV2A_GL_SOURCES
     nv2a_vc.c                   # the vertex cache
     nv2a_diag.c                 # the draw ring and log, the dumps, the per-draw notes, the GL error check
     nv2a_pace.c                 # the frame pacing
+    nv2a_pace_lock.c            # the frame pacing in step with the display: the next frame's deadline
     nv2a_imm.c                  # immediate-mode vertices
     nv2a_gfx_gl.c
     nv2a_shader_cache.c
