@@ -51,9 +51,14 @@ want = {
     "ring": ["commands run: 65279 of 65279; DMA_GET at the command each time: yes"],
 }
 
-# Under the thread sanitizer (tests/run_all.py --tsan sets TEST_SANITIZER),
-# which slows every access, how many flushes are answered at the write
-# depends on timing, so that count isn't checked.
+# Under a sanitizer (tests/run_all.py --tsan and --asan set TEST_SANITIZER),
+# which slows every access, and side by side with other jobs, as the
+# sanitizer jobs run (docs/build-and-test-reference.md, CI, In the cloud),
+# timing is not checked: each flush's line is checked for, but not its
+# verdict (at once, after the walk, late: its wait against 5 ms and half the
+# slow command's 30 ms), and the queue's counts aren't, as a slowed case can
+# outlast the GPU thread's report every ten seconds, which sets them to 0.
+# The runs without a sanitizer check both.
 sanitizer = os.environ.get("TEST_SANITIZER")
 
 with tempfile.TemporaryDirectory(prefix="nv2a_queue-") as directory:
@@ -92,6 +97,8 @@ with tempfile.TemporaryDirectory(prefix="nv2a_queue-") as directory:
         for line in lines:
             if sanitizer and line.startswith("[NV2A] queue:"):
                 continue
+            if sanitizer and line.startswith("flush "):
+                line = line[:line.index(": ") + 2]     # the flush, not its verdict
             if line not in text:
                 raise SystemExit(f"nv2a_queue {name}: no '{line}' in:\n{text}")
         print(f"queue {name}:", "; ".join(l for l in text.splitlines()
