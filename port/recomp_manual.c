@@ -537,24 +537,7 @@ void sub_00011070(void)
 static float s_player_pos[3];
 static uint32_t s_player_va;
 
-/* ---- ADX decoders: report the output buffer they are about to write */
-static void jsrf_adx_dec_report(const char *who)
-{
-    static int n;
-    uint32_t h = GARG(1);
-    uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    if (!h || n++ >= 12) return;
-    recomp_log("[ADXDEC] %s h=%08X state=%u outbuf[0x64]=%08X [0x68]=%d [0x6c]=%d [0x54]=%d [0x50]=%08X [0x88]=%08X [0x8c]=%08X\n",
-            who, h, *(uint32_t *)(m + h + 4), *(uint32_t *)(m + h + 0x64), *(int32_t *)(m + h + 0x68),
-            *(int32_t *)(m + h + 0x6c), *(int32_t *)(m + h + 0x54), *(uint32_t *)(m + h + 0x50),
-            *(uint32_t *)(m + h + 0x88), *(uint32_t *)(m + h + 0x8c));
-}
-extern void sub_00143EB0_gen(void);
-void sub_00143EB0(void) { jsrf_adx_dec_report("stereo"); sub_00143EB0_gen(); }
-extern void sub_00143FD0_gen(void);
-void sub_00143FD0(void) { jsrf_adx_dec_report("mono"); sub_00143FD0_gen(); }
-
-/* ---- sub_00144F60: ADX block decode core -- print args (out pointers)
+/* ---- sub_00144F60: ADX block decode core, its outputs checked
  *
  * An output pointer in the title's .data (port/xbe_check.c's section, from
  * JSRF_DATA_START to JSRF_DATA_END) is never a sound buffer: it is a pointer
@@ -565,13 +548,9 @@ void sub_00143FD0(void) { jsrf_adx_dec_report("mono"); sub_00143FD0_gen(); }
 extern void sub_00144F60_gen(void);
 void sub_00144F60(void)
 {
-    static int n;
     uint32_t a3 = GARG(3), a5 = GARG(5);
     int in_data = (a3 >= JSRF_DATA_START && a3 < JSRF_DATA_END) ||
                   (a5 >= JSRF_DATA_START && a5 < JSRF_DATA_END);
-    if (n++ < 6)
-        recomp_log("[ADXCORE] src=%08X a2=%08X outL=%08X a4=%08X outR=%08X a6=%08X a7=%08X a8=%08X esp=%08X\n",
-                GARG(1), GARG(2), a3, GARG(4), a5, GARG(6), GARG(7), GARG(8), g_esp);
     RECOMP_CHECK(!in_data, "an output in .data, outL=%08X outR=%08X, from %08X", a3, a5, GARG(0));
     sub_00144F60_gen();
 }
