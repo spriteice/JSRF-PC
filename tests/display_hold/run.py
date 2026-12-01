@@ -2,8 +2,9 @@
 and drive it without the game.
 
 Cut by text: from port/recomp_manual.c, which doesn't link on its own:
-GARG, guest_call_cdecl, GAME_MANAGER and GM_ACTORS, the display set's
-names (GAME_DEVICE to BOX_ZERO_RA), s_let_go_held with disp_holder, and
+GARG, guest_call_cdecl, the names the sections share (GAME_MANAGER to
+FLAG_VALUE: the game manager, the device and its slots), the display set's
+own (VIEW_NOW to BOX_ZERO_RA), s_let_go_held with disp_holder, and
 disp_loading to sub_00025740 (with disp_let_go_held), unchanged.
 
 test_main.c calls the hook as the game's code does (the group and word
@@ -46,9 +47,8 @@ static int g_fp_top;
 static double jsrf_now(void) { return 1.0; }
 """ + garg + "\n"
     + cut("static uint32_t guest_call_cdecl(", "extern void sub_000681C0(void);")
-    + re.search(r"^#define GAME_MANAGER .*$", manual, re.M).group(0) + "\n"
-    + re.search(r"^#define GM_ACTORS .*$", manual, re.M).group(0) + "\n"
-    + cut("#define GAME_DEVICE ", "extern void sub_001BAA00(void);")
+    + cut("#define GAME_MANAGER ", "/* ======")
+    + cut("#define VIEW_NOW ", "extern void sub_001BAA00(void);")
     + cut("static int s_let_go_held;", "static uint32_t disp_models(void)\n{")
     + cut("static int disp_loading(uint32_t holder)", "/* The display set's A")
     + (here / "test_main.c").read_text(encoding="utf-8"))

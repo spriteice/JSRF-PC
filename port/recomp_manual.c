@@ -76,6 +76,7 @@ typedef void (*recomp_func_t)(void);
 #include "recomp/gen/recomp_types.h"
 #include "guest_callers.h"
 #include "xbox_memory_layout.h"   /* xbox_guest_span, the guest's RAM */
+#include "kernel.h"               /* the kernel's and the XDK's constants: file access, the contiguous memory */
 extern ptrdiff_t g_xbox_mem_offset;
 
 /* ── Manual function overrides ─────────────────────────────── */
@@ -183,8 +184,8 @@ void recomp_icall_fail_log(uint32_t va)
 
     /* Dump last 16 call targets from the ring buffer */
     recomp_log("  Recent ICALL targets:\n");
-    for (int i = 0; i < 16; i++) {
-        int idx = (g_icall_trace_idx - 16 + i) & 15;
+    for (int i = 0; i < ICALL_TRACE_SIZE; i++) {
+        int idx = (g_icall_trace_idx - ICALL_TRACE_SIZE + i) & (ICALL_TRACE_SIZE - 1);
         if (g_icall_trace[idx])
             recomp_log("    [%2d] 0x%08X\n", i, g_icall_trace[idx]);
     }
@@ -199,6 +200,9 @@ void recomp_icall_fail_log(uint32_t va)
  * Rate-limited per address: a spin can produce millions of these, and the
  * useful information is which addresses occur, not how often.
  */
+#define ICALL_OBJECT_WORDS 16     /* the object's words shown, four a line */
+#define ICALL_STACK_WORDS  256    /* the guest stack's words read for its callers */
+#define ICALL_CALLERS      16     /* the callers shown */
 void recomp_icall_not_code_log(uint32_t va)
 {
     enum { SLOTS = 16 };
@@ -220,10 +224,11 @@ void recomp_icall_not_code_log(uint32_t va)
     hits[i]++;
     /* Where from: the return address the lifted call pushed is at [esp]. */
     {
-        static uint32_t sites[64]; static int nsites;
+        enum { SITES = 64 };    /* the call sites said, each once */
+        static uint32_t sites[SITES]; static int nsites;
         uint32_t ra = *(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp);
         int k; for (k = 0; k < nsites; k++) if (sites[k] == ra) break;
-        if (k == nsites && nsites < 64) {
+        if (k == nsites && nsites < SITES) {
             sites[nsites++] = ra;
             recomp_log("[ICALL] not-code target 0x%08X called from site 0x%08X\n", va, ra);
         }
@@ -263,18 +268,18 @@ void recomp_icall_not_code_log(uint32_t va)
         recomp_log("  [ICALL] this=0x%08X vtable=0x%08X "
                 "esi=0x%08X edi=0x%08X esp=0x%08X\n",
                 obj, vtbl, g_esi, g_edi, g_esp);
-        if (g_xbox_mem_offset && xbox_guest_span(obj, 16 * 4)) {
+        if (g_xbox_mem_offset && xbox_guest_span(obj, ICALL_OBJECT_WORDS * 4)) {
             const uint32_t *o = (const uint32_t *)
                                 ((uintptr_t)g_xbox_mem_offset + obj);
             int k;
             recomp_log("  [ICALL] the object it was called on:\n");
-            for (k = 0; k < 16; k += 4)
+            for (k = 0; k < ICALL_OBJECT_WORDS; k += 4)
                 recomp_log("    +%02X: %08X %08X %08X %08X\n",
                         k * 4, o[k], o[k+1], o[k+2], o[k+3]);
         }
         if (g_xbox_mem_offset && g_esp) {
             recomp_log("  [ICALL] guest stack (return addresses):\n");
-            xbox_log_guest_callers(g_esp, 256, 16);
+            xbox_log_guest_callers(g_esp, ICALL_STACK_WORDS, ICALL_CALLERS);
         }
     }
 }
@@ -308,13 +313,14 @@ void recomp_sse_approx_log(void)
  * instruction is still a no-op; this only stops the omission being silent.
  * RECOMP_UNIMPL_TRAP=1 aborts at the first hit, at the guest address of the
  * cause rather than wherever the damage surfaces. */
+#define UNIMPL_SAID_MOST 50     /* the untranslated instructions said, before the log stops */
 void recomp_unimpl(const char *text, uint32_t va)
 {
     static int printed;
     const char *trap = sw_text(SW_RECOMP_UNIMPL_TRAP);
     int stop = trap && *trap && *trap != '0';
 
-    if (printed < 50 || stop) {
+    if (printed < UNIMPL_SAID_MOST || stop) {
         printed++;
         recomp_log(
                 "[UNIMPL] untranslated instruction REACHED: `%s` at 0x%08X"
@@ -354,6 +360,9 @@ void sub_0014A12E(void) { /* RtlReAllocateHeap(heap, flags, ptr, size) */
  * `while (!g_exit) g_counter++;` at raised priority: it never blocks and calls
  * nothing, so under the guest scheduler lock it would hold the CPU forever.
  * It touches nothing shared, so run it outside the lock. */
+#define CRI_THREAD_EXIT    0x0025EFC0u   /* set when the loop's thread is to end */
+#define CRI_THREAD_COUNTER 0x0025EFA8u   /* the loop's counter, which nothing reads the rate of */
+#define CRI_THREAD_NAP_NS  2000000L      /* 2 ms between the loop's passes */
 extern void sub_0013B180_gen(void);
 void sub_0013B180(void)
 {
@@ -364,11 +373,11 @@ void sub_0013B180(void)
      * starved every other thread. Nothing reads the counter's rate. */
     {
         uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-        volatile uint32_t *exit_flag = (volatile uint32_t *)(m + 0x25EFC0);
-        volatile uint32_t *counter = (volatile uint32_t *)(m + 0x25EFA8);
+        volatile uint32_t *exit_flag = (volatile uint32_t *)(m + CRI_THREAD_EXIT);
+        volatile uint32_t *counter = (volatile uint32_t *)(m + CRI_THREAD_COUNTER);
         while (!*exit_flag) {
             (*counter)++;
-            struct timespec ts = { 0, 2000000L };
+            struct timespec ts = { 0, CRI_THREAD_NAP_NS };
             nanosleep(&ts, NULL);
         }
     }
@@ -377,22 +386,24 @@ void sub_0013B180(void)
 
 /* ---- sub_00012770: the "fatal error" handler (writes JSRF_FATAL.ERR) ------
  * Bring-up diagnostic: dump the guest call chain that reached it. */
+#define FATAL_STACK_WORDS 400     /* the guest stack's words read for its callers, all shown */
 extern void sub_00012770_gen(void);
 void sub_00012770(void)
 {
     recomp_log("[FATALX] sub_00012770 reached, ecx=%08X -- guest callers on its stack:\n", g_ecx);
-    xbox_log_guest_callers(g_esp, 400, 400);
+    xbox_log_guest_callers(g_esp, FATAL_STACK_WORDS, FATAL_STACK_WORDS);
     sub_00012770_gen();
 }
 
 /* ---- sub_00143240: CRI ADX error reporter (ADXERR) -- print what it says */
+#define ADXERR_MESSAGE 0x0026A280u   /* the message the reporter writes */
 extern void sub_00143240_gen(void);
 void sub_00143240(void)
 {
     const char *fmt = (const char *)((uint8_t *)g_xbox_mem_offset + GARG(1));
     recomp_log("[ADXERR] fmt=\"%s\"\n", fmt);
     sub_00143240_gen();
-    recomp_log("[ADXERR] msg=\"%s\"\n", (const char *)((uint8_t *)g_xbox_mem_offset + 0x26a280));
+    recomp_log("[ADXERR] msg=\"%s\"\n", (const char *)((uint8_t *)g_xbox_mem_offset + ADXERR_MESSAGE));
 }
 
 /* ---- sub_0006F730: raise the "disc error" screen; eax = ADXT error code */
@@ -409,14 +420,16 @@ void sub_0006F730(void)
 /* ---- sub_0013D300: the sound library's watchdog check -----------------------
  * The watchdog's count at +0x68 of the stream handle, for the always-on
  * [APU] line's highest in the last ten seconds (src/apu/apu_core.c). */
+#define ADXT_WATCHDOG    0x68u   /* int16: the watchdog's count */
+#define ADXT_HANDLE_SIZE 0x80u
 extern void sub_0013D300_gen(void);
 extern void mcpx_apu_music_watchdog(int count);
 void sub_0013D300(void)
 {
     uint32_t h = GARG(1);
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    if (xbox_guest_span(h, 0x80))
-        mcpx_apu_music_watchdog(*(int16_t *)(m + h + 0x68));
+    if (xbox_guest_span(h, ADXT_HANDLE_SIZE))
+        mcpx_apu_music_watchdog(*(int16_t *)(m + h + ADXT_WATCHDOG));
     sub_0013D300_gen();
 }
 
@@ -486,8 +499,15 @@ void sub_0013B0E0(void)
 
 /* ---- sub_00011070: the frame's walk of the task tree -----------------------
  * A guest address that can be a node: in RAM and dword aligned. */
+#define TASK_CHILD    0x28u    /* a node's first child */
+#define TASK_NEXT     0x30u    /* the next node at its depth */
+#define TASK_READ     0x34u    /* the node's words read: to its next */
+#define TASK_UPDATE   0x04u    /* in its vtable: the update entry */
+#define TASK_DRAW     0x0Cu    /* in its vtable: the draw entry */
+#define TASK_DEPTH    32       /* the deepest the dump goes */
+#define TASK_NODES    4000     /* the most nodes the dump takes at one depth */
 extern void sub_00011070_gen(void);
-static int jsrf_node_ok(uint32_t p) { return xbox_guest_span(p, 0x34u) && (p & 3) == 0; }
+static int jsrf_node_ok(uint32_t p) { return xbox_guest_span(p, TASK_READ) && (p & 3) == 0; }
 /* JSRF_TASK_DUMP="t1,t2,..." (test only): at each time, one [TASK] line per
  * node of the task tree the frame walks -- depth, address, vtable, its update
  * and draw entries, and the words at +4 (flags: bit 31 set = not updated),
@@ -498,14 +518,14 @@ static void jsrf_dump_tree(uint32_t node, int depth)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     int guard = 0;
-    while (node && jsrf_node_ok(node) && guard++ < 4000) {
+    while (node && jsrf_node_ok(node) && guard++ < TASK_NODES) {
         const uint32_t *w = (const uint32_t *)(m + node);
         uint32_t vt = w[0], upd = 0, drw = 0;
-        if (jsrf_node_ok(vt)) { upd = *(uint32_t *)(m + vt + 4); drw = *(uint32_t *)(m + vt + 0xC); }
+        if (jsrf_node_ok(vt)) { upd = *(uint32_t *)(m + vt + TASK_UPDATE); drw = *(uint32_t *)(m + vt + TASK_DRAW); }
         recomp_log("[TASK] %*s%08X vt %08X upd %08X drw %08X f4 %08X f8 %08X fC %08X f10 %08X f14 %08X f18 %08X f1C %08X f20 %08X f24 %08X\n",
                 depth * 2, "", node, vt, upd, drw, w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9]);
-        if (depth < 32 && w[0x28 / 4]) jsrf_dump_tree(w[0x28 / 4], depth + 1);
-        node = w[0x30 / 4];
+        if (depth < TASK_DEPTH && w[TASK_CHILD / 4]) jsrf_dump_tree(w[TASK_CHILD / 4], depth + 1);
+        node = w[TASK_NEXT / 4];
     }
 }
 void sub_00011070(void)
@@ -567,17 +587,87 @@ void xbox_file_open_hook(const char *path)
 }
 
 /* ---- sub_0017CAB0: _chkstk -- report absurd frame sizes */
+#define CHKSTK_ABSURD      0x10000   /* a frame larger than 64 KB */
+#define CHKSTK_SAID_MOST   10
+#define CHKSTK_STACK_WORDS 60        /* the guest stack's words read for its callers, all shown */
 extern void sub_0017CAB0_gen(void);
 void sub_0017CAB0(void)
 {
     static int n;
-    if (g_eax > 0x10000 && n++ < 10) {
+    if (g_eax > CHKSTK_ABSURD && n++ < CHKSTK_SAID_MOST) {
         uint8_t *m = (uint8_t *)g_xbox_mem_offset;
         recomp_log("[CHKSTK] size=0x%X esp=%08X ret=%08X\n", g_eax, g_esp, *(uint32_t *)(m + g_esp));
-        xbox_log_guest_callers(g_esp, 60, 60);
+        xbox_log_guest_callers(g_esp, CHKSTK_STACK_WORDS, CHKSTK_STACK_WORDS);
     }
     sub_0017CAB0_gen();
 }
+
+/* ---- the game's objects, as the overrides read them -------------------------
+ * What hooks in more than one section read of the game's own: the game
+ * manager and a character's fields, a camera's view, where the code's
+ * libraries start, the graphics device with its fields and vtable's slots,
+ * D3D's render states and textures as the device has them, the matrix
+ * stack, the culling planes, the title's texture table, the font's draws,
+ * the pad driver's table, and the progress object with its story flags.
+ * A section's own names are in that section. */
+#define GAME_MANAGER     0x0022FCE0u  /* the pointer to the game manager (MUSIC_OBJECTS) */
+#define GM_ACTORS        0x98u        /* the game manager's actors, one pointer each */
+#define GM_VARS          0x7868u      /* its variables, a word each (sub_000127C0 sets one) */
+#define GM_VAR_COUNT     0x800u       /* the variables JSRF_GMVAR_SET may set */
+#define CHR_POSITION     0xCA4u       /* where it is: x, y and z (JSRF_TELEPORT puts the player there) */
+#define CHR_BOOST_TIMER  0xE60u       /* the boost's timer, set from its parameters as B starts one (sub_0009C6A5) */
+#define CHR_CANS         0xFA0u       /* its spray cans: sub_0007FC90 checks them against a boost's cost */
+#define CAM_VIEW_EYE     0x044u       /* a camera's eye, the view is built from (sub_000A28B0 puts it there) */
+#define CAM_VIEW_TARGET  0x05Cu       /* and what it looks at: up on the stick is from one to the other */
+#define CRI_LIBRARY      0x00138000u  /* where the CRI library's code starts (to 0x145000): the game's own is below */
+#define JSRF_TEXT_END    0x0018CB40u  /* where .text ends, and the D3D library's section starts */
+#define GAME_DEVICE      0x00251D6Cu  /* the pointer to the game's own graphics device */
+#define DEV_CLASS        0x001E0F00u  /* that device's class (its vtable) */
+#define DEV_NEAR         0x40u        /* the device's near plane: where the view starts, ahead of the eye, */
+#define DEV_FAR          0x44u        /*   its far plane, */
+#define DEV_ANGLE        0x48u        /*   the view's width, 0x10000 a turn, */
+#define DEV_OFFSET       0x4Cu
+#define DEV_FOCAL        0x50u        /*   the viewport's half width over the half angle's tangent, */
+#define DEV_TAN_HALF     0x54u        /*   tan of half the view's width (SetCamera, sub_00153FE0), */
+#define DEV_TALL         0x60u        /*   the height's focal length, as a share of DEV_FOCAL */
+#define DEV_VIEWPORT     0x78u        /* its vtable's slots: (device, RECT *) */
+#define DEV_PROJECTION   0x7Cu        /*   (device, angle, near, far) */
+#define DEV_DEPTH_OFFSET 0x84u        /*   (device, offset) */
+#define DEV_BLEND        0x124u       /*   (device, on): alpha blending */
+#define DEV_Z_WRITE      0x130u       /*   (device, D3D's ZWRITEENABLE) */
+#define DEV_Z_FUNC       0x134u       /*   (device, D3D's ZFUNC) */
+#define DEV_SET_TEXTURE  0x144u       /*   (device, stage, texture), -1 for none */
+#define DEV_STAGE_OPS    0x148u       /*   (device, stage, -> six states) */
+#define DEV_ALPHA_TEST   0x1C4u       /*   (device, on) */
+#define RS_ZFUNC         0x0019E1C4u  /* D3D's render states as the device has them now: ZFUNC, */
+#define RS_ZWRITE        0x0019E1E0u  /*   and ZWRITEENABLE */
+#define GAME_STAGE0_SET  0x00251D54u  /* the texture the game last set on stage 0 */
+#define GAME_STAGE1_SET  0x00251D58u  /*   and on stage 1 */
+#define MATRIX_STACK     0x00264C04u  /* -> the game's matrix stack: +0 its top, a pointer to the matrix */
+#define MATRIX_SIZE      64u          /* a matrix, 4 by 4 floats */
+#define VIEW_PLANES      0x00264E78u  /* the culling frustum's planes (sub_00153A90), 8 floats: the sides' at [2] to [5] */
+#define TEX_TABLE        0x00264F68u  /* -> the title's textures, a D3D texture for each handle (a place), */
+#define TEX_TABLE_COUNT  0x00264F70u  /*   and its handles */
+#define FONT_CALL_ARGS   7u           /* the font's draws (sub_0003D5D0, sub_0003D610): x, y, spacing, colour, */
+                                      /*   the two scales and the text */
+#define GAME_MAIN_PORT   0x00251F20u  /* the main pad's port, which the game looks up each time (sub_0004EBC0) */
+#define PAD_TABLE        0x00251DE4u  /* the pad driver's table, an entry for each */
+#define PAD_ENTRY_SIZE   0x40u
+#define PAD_ENTRIES      5u           /* the four ports' and the main pad's */
+#define PAD_HELD         0x00u        /* an entry's buttons held, */
+#define PAD_DPAD         0xF000u      /*   the d-pad's among them */
+#define PAD_STICK_X      0x10u        /* its left stick, across */
+#define PAD_STICK_Y      0x14u        /*   and up */
+#define PAD_ANGLE        0x30u        /* the left stick's angle, 0x10000 a turn */
+#define PAD_FLAGS        0x38u        /* a word of flags (the save menu's log shows its port's) */
+#define PAD_PRESSED      0x00251EE8u  /* the buttons pressed this frame, the main pad's entry's, as the scene's own skip reads them */
+#define GAME_PROGRESS    0x001EFFB0u  /* the progress object: the story flags, and the graffiti designs that are the player's */
+#define FLAG_BANKS       4u           /* its flags: four banks of FLAG_BANK_BITS, at these offsets */
+#define FLAG_BANK_OFFSETS { 0x6A14u, 0x18u, 0x58u, 0x98u }
+#define FLAG_BANK_BITS   0x200u
+#define FLAG_BANK(c)     ((c) & 7u)              /* a condition word (sub_00039B50 tests one, sub_00039BE0 */
+#define FLAG_INDEX(c)    (((c) >> 3) & 0xFFFFu)  /* sets one): its bank, its flag, and the value it tests */
+#define FLAG_VALUE(c)    (((c) >> 19) & 1u)      /* for or sets */
 
 /* ======================================================================
  * XInput HLE (XPP section)
@@ -613,23 +703,26 @@ void sub_0017CAB0(void)
 #include "soul_indicator.h"
 #include "sound_keep.h"
 
+#define PAD_SCRIPT_STEPS 64
+#define PAD_SCRIPT_NAME  16       /* a step's name, its 0 included */
+#define PAD_SCRIPT_TAP   0.25     /* seconds a step holds, unless it says */
 static struct { double t, dur; uint16_t buttons; uint8_t analog[8];
-                int16_t axis[4]; int has_axis; char name[16]; int said; } s_pad_script[64];
+                int16_t axis[4]; int has_axis; char name[PAD_SCRIPT_NAME]; int said; } s_pad_script[PAD_SCRIPT_STEPS];
 static int s_pad_script_n = -1;
 static void pad_script_load(void)
 {
     const char *s = sw_text(SW_JSRF_PAD_SCRIPT);
     s_pad_script_n = 0;
     if (!s) return;
-    while (*s && s_pad_script_n < 64) {
-        char name[16] = {0}; double t; int k = 0;
+    while (*s && s_pad_script_n < PAD_SCRIPT_STEPS) {
+        char name[PAD_SCRIPT_NAME] = {0}; double t; int k = 0;
         while (*s == ' ' || *s == ';') s++;
         if (!*s) break;
         t = strtod(s, (char **)&s);
         while (*s == ' ') s++;
-        while (*s && *s != ';' && *s != ' ' && k < 15) name[k++] = *s++;
+        while (*s && *s != ';' && *s != ' ' && k < PAD_SCRIPT_NAME - 1) name[k++] = *s++;
         s_pad_script[s_pad_script_n].t = t;
-        s_pad_script[s_pad_script_n].dur = 0.25;
+        s_pad_script[s_pad_script_n].dur = PAD_SCRIPT_TAP;
         s_pad_script[s_pad_script_n].buttons = 0;
         s_pad_script[s_pad_script_n].said = 0;
         s_pad_script[s_pad_script_n].has_axis = 0;
@@ -638,7 +731,7 @@ static void pad_script_load(void)
         { char *at = strchr(name, '@');
           if (at) { *at = 0; s_pad_script[s_pad_script_n].dur = atof(at + 1); } }
         memcpy(s_pad_script[s_pad_script_n].name, name, sizeof name);
-        memset(s_pad_script[s_pad_script_n].analog, 0, 8);
+        memset(s_pad_script[s_pad_script_n].analog, 0, sizeof s_pad_script[0].analog);
         /* Sticks: LX+ LX- LY+ LY- RX+ RX- RY+ RY-, full deflection, or a
          * percentage after the sign ("LY+60"). Y is up, as on the pad. */
         if ((name[0] == 'L' || name[0] == 'R') && (name[1] == 'X' || name[1] == 'Y')
@@ -648,7 +741,7 @@ static void pad_script_load(void)
             long v;
             if (pct < 0) pct = 0;
             if (pct > 100) pct = 100;
-            v = (long)pct * 32767 / 100;
+            v = (long)pct * INT16_MAX / 100;
             s_pad_script[s_pad_script_n].axis[ax] = (int16_t)(name[2] == '-' ? -v : v);
             s_pad_script[s_pad_script_n].has_axis = 1;
         }
@@ -658,12 +751,12 @@ static void pad_script_load(void)
         else if (!strcmp(name, "DOWN")) s_pad_script[s_pad_script_n].buttons = XBOX_GAMEPAD_DPAD_DOWN;
         else if (!strcmp(name, "LEFT")) s_pad_script[s_pad_script_n].buttons = XBOX_GAMEPAD_DPAD_LEFT;
         else if (!strcmp(name, "RIGHT")) s_pad_script[s_pad_script_n].buttons = XBOX_GAMEPAD_DPAD_RIGHT;
-        else if (!strcmp(name, "A")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_A] = 255;
-        else if (!strcmp(name, "B")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_B] = 255;
-        else if (!strcmp(name, "X")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_X] = 255;
-        else if (!strcmp(name, "Y")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_Y] = 255;
-        else if (!strcmp(name, "LT")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_LTRIGGER] = 255;
-        else if (!strcmp(name, "RT")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_RTRIGGER] = 255;
+        else if (!strcmp(name, "A")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_A] = UINT8_MAX;
+        else if (!strcmp(name, "B")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_B] = UINT8_MAX;
+        else if (!strcmp(name, "X")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_X] = UINT8_MAX;
+        else if (!strcmp(name, "Y")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_Y] = UINT8_MAX;
+        else if (!strcmp(name, "LT")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_LTRIGGER] = UINT8_MAX;
+        else if (!strcmp(name, "RT")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_RTRIGGER] = UINT8_MAX;
         s_pad_script_n++;
     }
     recomp_log("[PAD] script: %d scheduled presses\n", s_pad_script_n);
@@ -675,13 +768,20 @@ static void pad_script_load(void)
  * within 12 units (or 40 s pass). The stick is recomputed every frame from
  * the camera update (sub_000A5070), so the loop closes through the game's
  * own camera-relative controls. Off unless the variable is set. */
-static struct { double t, t_on, t_done; float x, z; int state; char btn[8]; } s_auto[16];  /* 0 waiting, 1 active, 2 done */
+#define AUTO_WAYPOINTS 16
+static struct { double t, t_on, t_done; float x, z; int state; char btn[8]; } s_auto[AUTO_WAYPOINTS];  /* 0 waiting, 1 active, 2 done */
 static int s_auto_n = -1;
 static int16_t s_auto_lx, s_auto_ly;
-/* JSRF_TALK_AUTO_A=1: while the follow camera is in talk mode (12), tap A
- * every 2 s to page through the conversation. */
+/* JSRF_TALK_AUTO_A=1: while the follow camera is in talk mode, tap A every
+ * TALK_AUTO_A_EVERY seconds to page through the conversation. */
 static int s_talk_auto_a = -1;
-static double s_talk_auto_a_until = 1e30;
+#define CAM_MODE_TALK     12u      /* the follow camera's talk mode */
+#define TALK_AUTO_A_EVERY 2.0
+#define TALK_AUTO_A_HOLD  0.2      /* how long each tap is held */
+#define TALK_AUTO_A_NEVER 1e30   /* no end */
+#define AUTO_PRESS_EVERY  1.5      /* a waypoint's button, pressed three times on arrival this far apart, */
+#define AUTO_PRESS_HOLD   0.3      /*   each held this long */
+static double s_talk_auto_a_until = TALK_AUTO_A_NEVER;
 static volatile uint32_t s_cam_mode_now;
 static int s_auto_live;
 static void auto_load(void)
@@ -689,7 +789,7 @@ static void auto_load(void)
     const char *s = sw_text(SW_JSRF_AUTOPILOT);
     s_auto_n = 0;
     if (!s) return;
-    while (*s && s_auto_n < 16) {
+    while (*s && s_auto_n < AUTO_WAYPOINTS) {
         double t; float x, z; int used = 0;
         while (*s == ' ' || *s == ';') s++;
         if (!*s) break;
@@ -701,7 +801,7 @@ static void auto_load(void)
         /* "t:x,z:RT" -- on arrival, tap that button three times, 1.5 s apart */
         if (*s == ':') {
             int k = 0; s++;
-            while (*s && *s != ';' && *s != ' ' && k < 7) s_auto[s_auto_n].btn[k++] = *s++;
+            while (*s && *s != ';' && *s != ' ' && k < (int)sizeof s_auto[0].btn - 1) s_auto[s_auto_n].btn[k++] = *s++;
         }
         s_auto_n++;
     }
@@ -719,8 +819,8 @@ static void teleport_step(float *chw)
     if (state != 1 || pad_now() < t) return;
     state = 2;
     recomp_log("[TELEPORT] t=%.1f (%.1f %.1f %.1f) -> (%.1f %.1f %.1f)\n", pad_now(),
-            chw[0xCA4 / 4], chw[0xCA8 / 4], chw[0xCAC / 4], x, y, z);
-    chw[0xCA4 / 4] = x; chw[0xCA8 / 4] = y; chw[0xCAC / 4] = z;
+            chw[CHR_POSITION / 4], chw[CHR_POSITION / 4 + 1], chw[CHR_POSITION / 4 + 2], x, y, z);
+    chw[CHR_POSITION / 4] = x; chw[CHR_POSITION / 4 + 1] = y; chw[CHR_POSITION / 4 + 2] = z;
 }
 /* JSRF_CANS="t:n" -- once, at time t, give the player n spray cans
  * (char +0xFA0; sub_0007FC90 checks it against the boost cost, sub_0007FC60
@@ -742,14 +842,14 @@ static void test_hooks_step(uint8_t *ch)
     }
     if (cans_state == 1 && pad_now() >= cans_t) {
         cans_state = 2;
-        recomp_log("[CANS] t=%.1f cans %d -> %d\n", pad_now(), (int)cw[0xFA0 / 4], cans_n);
-        cw[0xFA0 / 4] = (uint32_t)cans_n;
+        recomp_log("[CANS] t=%.1f cans %d -> %d\n", pad_now(), (int)cw[CHR_CANS / 4], cans_n);
+        cw[CHR_CANS / 4] = (uint32_t)cans_n;
     }
-    timer = cw[0xE60 / 4];
+    timer = cw[CHR_BOOST_TIMER / 4];
     if (timer != last_timer && (timer == 0 || last_timer == 0))
         recomp_log("[BOOST] t=%.2f flip %u boost %s: timer %u cans %d\n",
                 pad_now(), nv2a_gl_flips(), timer ? "starts" : "ends", timer,
-                (int)cw[0xFA0 / 4]);
+                (int)cw[CHR_CANS / 4]);
     last_timer = timer;
 }
 /* ---- missions -------------------------------------------------------------
@@ -788,10 +888,16 @@ void sub_0014C2D0(void)
     sub_0014C2D0_gen();
 }
 static uint32_t s_mission_mgr;   /* the object whose vtable requests missions */
+#define MSSN_ID_LOWEST   0x10000u  /* chapter 1's first: an id is (chapter << 16) | number */
+#define MSSN_MMNN        100       /* a smaller value is the chapter and number as mmnn */
+#define MSSN_PAIRS       4         /* the redirections JSRF_MISSION may give */
+#define MSSN_SAID        32        /* the requests said, each once */
+#define MSSN_STACK_WORDS 64        /* the guest stack's words read for the request's callers */
+#define MSSN_CALLERS     8         /* the callers shown: the game's own, below the CRI library */
 static void mission_hook(const char *what)
 {
-    static int init; static uint32_t from[4], to[4]; static double after; static int npairs;
-    static uint32_t said[32]; static int nsaid;
+    static int init; static uint32_t from[MSSN_PAIRS], to[MSSN_PAIRS]; static double after; static int npairs;
+    static uint32_t said[MSSN_SAID]; static int nsaid;
     uint32_t *arg = (uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp + 4);
     uint32_t id = *arg; int i, seen = 0;
     if (!init) {
@@ -805,9 +911,9 @@ static void mission_hook(const char *what)
          * wrong number, and the game hung on "Now Loading". Values of
          * 0x10000 and up are taken as ids: JSRF_MISSION="0x10001:0x100C4". */
         if (at) t = atof(at + 1);
-        while (e && npairs < 4 && sscanf(e, "%i:%i", (int *)&a, (int *)&b) == 2) {
-            from[npairs] = a >= 0x10000u ? a : ((a / 100) << 16) | (a % 100);
-            to[npairs]   = b >= 0x10000u ? b : ((b / 100) << 16) | (b % 100);
+        while (e && npairs < MSSN_PAIRS && sscanf(e, "%i:%i", (int *)&a, (int *)&b) == 2) {
+            from[npairs] = a >= MSSN_ID_LOWEST ? a : ((a / MSSN_MMNN) << 16) | (a % MSSN_MMNN);
+            to[npairs]   = b >= MSSN_ID_LOWEST ? b : ((b / MSSN_MMNN) << 16) | (b % MSSN_MMNN);
             npairs++;
             e = strchr(e, ',');
             if (!e || (at && e > at)) break;
@@ -816,14 +922,14 @@ static void mission_hook(const char *what)
         after = t;
     }
     for (i = 0; i < nsaid; i++) if (said[i] == (id ^ (what[0] << 24))) seen = 1;
-    if (!seen && nsaid < 32) {
-        uint32_t caller[64];
-        int k, shown = 0, n = xbox_guest_callers(g_esp, 0, 64, caller, NULL, 64);
+    if (!seen && nsaid < MSSN_SAID) {
+        uint32_t caller[MSSN_STACK_WORDS];
+        int k, shown = 0, n = xbox_guest_callers(g_esp, 0, MSSN_STACK_WORDS, caller, NULL, MSSN_STACK_WORDS);
         said[nsaid++] = id ^ (what[0] << 24);
         recomp_log("[MISSION] t=%.1f %s request mssn%02u%02u (id %08X) mgr %08X from",
                 pad_now(), what, id >> 16, id & 0xFFFF, id, g_ecx);
-        for (k = 0; k < n && shown < 8; k++)
-            if (caller[k] < 0x138000u) { recomp_log(" %08X", caller[k]); shown++; }
+        for (k = 0; k < n && shown < MSSN_CALLERS; k++)
+            if (caller[k] < CRI_LIBRARY) { recomp_log(" %08X", caller[k]); shown++; }
         recomp_log("\n");
     }
     if (what[0] == '.' && what[1] == 'b') s_mission_mgr = g_ecx;
@@ -836,33 +942,35 @@ static void mission_hook(const char *what)
         }
     playback_anchor(what[1] == 'b' ? PLAYBACK_MISSION_BIN : PLAYBACK_MISSION_DAT, *arg, game_random());
 }
-/* ---- sub_00046FD0: fill in one storage device's record for the save menu
- * (slot 8 is the hard disk: +0 present, +4 ?, +8 room for a save, +0xC the
- * existing save's info, 0 = none). [SAVE] says what the menu is told. */
+/* ---- sub_00046FD0: fill in one storage device's record for the save menu.
+ * [SAVE] says what the menu is told about the hard disk. */
+#define SAVE_SLOT_HDD    8u      /* the hard disk's slot */
+#define REC_PRESENT      0x00u   /* a device's record: whether it is there, */
+#define REC_UNKNOWN      0x04u   /*   a word whose meaning isn't known, */
+#define REC_ROOM         0x08u   /*   room for a save, */
+#define REC_SAVE         0x0Cu   /*   the existing save's info, 0 none, */
+#define REC_UNKNOWN_HALF 0x10u   /*   and a halfword whose meaning isn't known */
+#define SAVE_SAID_MOST   24
 extern void sub_00046FD0_gen(void);
 void sub_00046FD0(void)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t slot = *(uint32_t *)(m + g_esp + 4), rec = *(uint32_t *)(m + g_esp + 8);
     sub_00046FD0_gen();
-    if (slot == 8 && rec) {
+    if (slot == SAVE_SLOT_HDD && rec) {
         static int n;
-        if (n++ < 24)
+        if (n++ < SAVE_SAID_MOST)
             recomp_log("[SAVE] t=%.1f hard disk record %08X: present %u, %u, room %u, save %d, %04X\n",
-                    pad_now(), rec, *(uint32_t *)(m + rec), *(uint32_t *)(m + rec + 4),
-                    *(uint32_t *)(m + rec + 8), (int)*(uint32_t *)(m + rec + 0xC),
-                    *(uint16_t *)(m + rec + 0x10));
+                    pad_now(), rec, *(uint32_t *)(m + rec + REC_PRESENT), *(uint32_t *)(m + rec + REC_UNKNOWN),
+                    *(uint32_t *)(m + rec + REC_ROOM), (int)*(uint32_t *)(m + rec + REC_SAVE),
+                    *(uint16_t *)(m + rec + REC_UNKNOWN_HALF));
     }
 }
 /* ---- the save menu (test only) ------------------------------------------
  *
  * sub_000681C0(mode, records) opens it: mode 0 saves, 1 loads; records is an
  * optional copy of the nine storage-device records (sub_00047080). The menu
- * object's state machine is sub_00067E90: +0x98 state, +0xA4 mode, +0xA8 the
- * active column (0 device, 1 slot, 2 confirm), +0x33C a table whose +8/+0x18/
- * +0x28 are each column's selection, +0x340 the device items (32 bytes, +8
- * enabled; item 0 is the hard disk), +0x5CC the hard disk's record, +0x678
- * the save buffer, +0x6B8 1 for a new save.
+ * object's state machine is sub_00067E90, before which its fields are named.
  *
  * JSRF_OPEN_SAVE=t opens it (save mode) at t seconds, from the camera update,
  * so a test can reach it without playing to the garage. [SAVEMENU] logs every
@@ -885,6 +993,8 @@ static uint32_t guest_call_cdecl(void (*fn)(void), uint32_t ra, int nargs, const
 }
 extern void sub_000681C0(void);
 extern void sub_00030490(void);
+#define MISSION_ASK_RA   0x00030490u  /* the request's return address: its own, as no call of the game's is copied */
+#define SAVEMENU_OPEN_RA 0x0007D25Au  /* after the game's own call of sub_000681C0 */
 static void mission_at_step(void)
 {
     static int state = -1; static double t; static uint32_t id;
@@ -897,7 +1007,7 @@ static void mission_at_step(void)
     recomp_log("[MISSION] t=%.1f asking mgr %08X for mission %08X\n", pad_now(), s_mission_mgr, id);
     { uint32_t sv_ecx = g_ecx; uint32_t a[1]; a[0] = id;
       g_ecx = s_mission_mgr;
-      { uint32_t r = guest_call_cdecl(sub_00030490, 0x00030490u, 1, a);
+      { uint32_t r = guest_call_cdecl(sub_00030490, MISSION_ASK_RA, 1, a);
         g_ecx = sv_ecx;
         recomp_log("[MISSION] request returned %u\n", r); } }
 }
@@ -910,6 +1020,7 @@ static void mission_at_step(void)
  * calls SetCamera makes, on the device it made them on -- the frame after
  * the choice changes. */
 static uint32_t s_cam_dev;      /* the device the camera was last set on */
+#define DEV_CHECKED      0x60u  /* the device's bytes checked to be in memory before the re-set uses it */
 static int s_wide_applied = -1; /* the mode it was set for */
 static float s_wide_squeeze_applied;   /* and the squeeze, when widened */
 extern int nv2a_widescreen(void);
@@ -937,9 +1048,9 @@ static void wide_reapply_step(void)
     if (s_wide_applied == nv2a_wide_scene()
      && (!s_wide_applied || s_wide_squeeze_applied == nv2a_wide_squeeze())) return;
     /* Only on the device the camera was set on, and only while it is still
-     * one: the graphics device class, vtable 0x1E0F00. */
-    if (!xbox_guest_span(s_cam_dev, 0x60u)
-     || *(uint32_t *)(m + s_cam_dev) != 0x001E0F00u) { s_cam_dev = 0; return; }
+     * one: DEV_CLASS. */
+    if (!xbox_guest_span(s_cam_dev, DEV_CHECKED)
+     || *(uint32_t *)(m + s_cam_dev) != DEV_CLASS) { s_cam_dev = 0; return; }
     sv_eax = g_eax; sv_ecx = g_ecx; sv_edx = g_edx;
     g_esp -= 4; *(uint32_t *)(m + g_esp) = 0;   /* each callee's ret pops it */
     g_ecx = s_cam_dev;
@@ -967,8 +1078,23 @@ static void save_menu_open_step(void)
     state = 2;
     { uint32_t a[2]; a[0] = (uint32_t)mode; a[1] = 0;
       recomp_log("[SAVEMENU] t=%.1f opening the save menu (mode %d)\n", pad_now(), mode);
-      guest_call_cdecl(sub_000681C0, 0x0007D25Au, 2, a); }
+      guest_call_cdecl(sub_000681C0, SAVEMENU_OPEN_RA, 2, a); }
 }
+#define SMENU_STATE      0x98u   /* the save menu (sub_00067E90's this): its state, */
+#define SMENU_MODE       0xA4u   /*   0 save, 1 load, */
+#define SMENU_COLUMN     0xA8u   /*   the active column: 0 device, 1 slot, 2 confirm, */
+#define SMENU_READY      0x334u
+#define SMENU_COLUMNS    0x33Cu  /*   -> each column's selection, at: */
+#define SMCOL_DEVICE     0x08u
+#define SMCOL_SLOT       0x18u
+#define SMCOL_CONFIRM    0x28u
+#define SMENU_ITEMS      0x340u  /*   -> the device items, 32 bytes each (item 0 the hard disk), */
+#define SMITEM_ON        0x08u   /*     each enabled or not, */
+#define SMENU_HDD        0x5CCu  /*   the hard disk's record (REC_), */
+#define SMENU_BUFFER     0x678u  /*   the save buffer, */
+#define SMENU_NEW        0x6B8u  /*   1 for a new save */
+#define SMENU_SIZE       0x6C0u
+#define SMENU_SAID_MOST  400
 extern void sub_00067E90_gen(void);
 void sub_00067E90(void)
 {
@@ -976,19 +1102,21 @@ void sub_00067E90(void)
     uint32_t o = g_ecx;
     static uint32_t last[16]; static int n;
     sub_00067E90_gen();
-    if (xbox_guest_span(o, 0x6C0u) && n < 400) {
-        uint32_t tab = *(uint32_t *)(m + o + 0x33C), items = *(uint32_t *)(m + o + 0x340);
+    if (xbox_guest_span(o, SMENU_SIZE) && n < SMENU_SAID_MOST) {
+        uint32_t tab = *(uint32_t *)(m + o + SMENU_COLUMNS), items = *(uint32_t *)(m + o + SMENU_ITEMS);
         uint32_t v[16] = {0};
-        v[0] = *(uint32_t *)(m + o + 0x98); v[1] = *(uint32_t *)(m + o + 0xA4);
-        v[2] = *(uint32_t *)(m + o + 0xA8);
-        if (xbox_guest_span(tab, 0x2Cu)) { v[3] = *(uint32_t *)(m + tab + 8); v[4] = *(uint32_t *)(m + tab + 0x18);
-                                        v[5] = *(uint32_t *)(m + tab + 0x28); }
-        if (xbox_guest_span(items, 0xCu)) v[6] = *(uint32_t *)(m + items + 8);
-        v[7] = *(uint32_t *)(m + o + 0x5D4); v[8] = *(uint32_t *)(m + o + 0x5D8);
-        v[9] = *(uint32_t *)(m + o + 0x678); v[10] = *(uint32_t *)(m + o + 0x6B8);
-        v[11] = *(uint32_t *)(m + 0x251EE8); v[12] = *(uint32_t *)(m + 0x251F20);
-        v[13] = *(uint32_t *)(m + 0x251E1C + (*(uint32_t *)(m + 0x251F20) & 3) * 0x40);
-        v[14] = *(uint32_t *)(m + o + 0x334);
+        v[0] = *(uint32_t *)(m + o + SMENU_STATE); v[1] = *(uint32_t *)(m + o + SMENU_MODE);
+        v[2] = *(uint32_t *)(m + o + SMENU_COLUMN);
+        if (xbox_guest_span(tab, SMCOL_CONFIRM + 4u)) {
+            v[3] = *(uint32_t *)(m + tab + SMCOL_DEVICE); v[4] = *(uint32_t *)(m + tab + SMCOL_SLOT);
+            v[5] = *(uint32_t *)(m + tab + SMCOL_CONFIRM);
+        }
+        if (xbox_guest_span(items, SMITEM_ON + 4u)) v[6] = *(uint32_t *)(m + items + SMITEM_ON);
+        v[7] = *(uint32_t *)(m + o + SMENU_HDD + REC_ROOM); v[8] = *(uint32_t *)(m + o + SMENU_HDD + REC_SAVE);
+        v[9] = *(uint32_t *)(m + o + SMENU_BUFFER); v[10] = *(uint32_t *)(m + o + SMENU_NEW);
+        v[11] = *(uint32_t *)(m + PAD_PRESSED); v[12] = *(uint32_t *)(m + GAME_MAIN_PORT);
+        v[13] = *(uint32_t *)(m + PAD_TABLE + PAD_FLAGS + (*(uint32_t *)(m + GAME_MAIN_PORT) & 3) * PAD_ENTRY_SIZE);
+        v[14] = *(uint32_t *)(m + o + SMENU_READY);
         if (memcmp(v, last, sizeof v)) {
             memcpy(last, v, sizeof v); n++;
             recomp_log("[SAVEMENU] t=%.1f obj %08X state %u mode %u col %u sel %d/%d/%d hdd-item-on %u "
@@ -1059,38 +1187,38 @@ void sub_0007E830(void)
  * back a column, and the game could not be saved from the keyboard.
  *
  * While a d-pad direction is held, these menus now see the stick centred:
- * the d-pad has already said where to go. Input structs: 0x251DE0 + 0x40 *
- * port, and the active port's copy at 0x251EE0; +4 held buttons (d-pad
- * 0xF000), +0x14/+0x18 stick X/Y. The skater reads angle and magnitude
- * (+0x34/+0x38), which are left alone. Only the menus that read both inputs
- * are wrapped. */
-static void menu_stick_mute(uint32_t saved[5][2], int *mask)
+ * the d-pad has already said where to go. The pad driver's entries
+ * (PAD_TABLE, one for each port and the main pad's copy): PAD_HELD the
+ * buttons held, PAD_STICK_X and PAD_STICK_Y the stick. The skater reads the
+ * angle and its size (PAD_ANGLE and the word after it), which are left alone.
+ * Only the menus that read both inputs are wrapped. */
+static void menu_stick_mute(uint32_t saved[PAD_ENTRIES][2], int *mask)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     int i;
     *mask = 0;
-    for (i = 0; i < 5; i++) {
-        uint32_t b = 0x00251DE0u + 0x40u * (uint32_t)i;
-        if (*(uint32_t *)(m + b + 4) & 0xF000u) {
-            saved[i][0] = *(uint32_t *)(m + b + 0x14); saved[i][1] = *(uint32_t *)(m + b + 0x18);
-            *(uint32_t *)(m + b + 0x14) = 0; *(uint32_t *)(m + b + 0x18) = 0;
+    for (i = 0; i < (int)PAD_ENTRIES; i++) {
+        uint32_t b = PAD_TABLE + PAD_ENTRY_SIZE * (uint32_t)i;
+        if (*(uint32_t *)(m + b + PAD_HELD) & PAD_DPAD) {
+            saved[i][0] = *(uint32_t *)(m + b + PAD_STICK_X); saved[i][1] = *(uint32_t *)(m + b + PAD_STICK_Y);
+            *(uint32_t *)(m + b + PAD_STICK_X) = 0; *(uint32_t *)(m + b + PAD_STICK_Y) = 0;
             *mask |= 1 << i;
         }
     }
 }
-static void menu_stick_restore(uint32_t saved[5][2], int mask)
+static void menu_stick_restore(uint32_t saved[PAD_ENTRIES][2], int mask)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     int i;
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < (int)PAD_ENTRIES; i++)
         if (mask & (1 << i)) {
-            uint32_t b = 0x00251DE0u + 0x40u * (uint32_t)i;
-            *(uint32_t *)(m + b + 0x14) = saved[i][0]; *(uint32_t *)(m + b + 0x18) = saved[i][1];
+            uint32_t b = PAD_TABLE + PAD_ENTRY_SIZE * (uint32_t)i;
+            *(uint32_t *)(m + b + PAD_STICK_X) = saved[i][0]; *(uint32_t *)(m + b + PAD_STICK_Y) = saved[i][1];
         }
 }
 #define MENU_NAV_WRAP(va) \
     extern void sub_##va##_gen(void); \
-    void sub_##va(void) { uint32_t sv[5][2]; int mk; menu_stick_mute(sv, &mk); \
+    void sub_##va(void) { uint32_t sv[PAD_ENTRIES][2]; int mk; menu_stick_mute(sv, &mk); \
                           sub_##va##_gen(); menu_stick_restore(sv, mk); }
 /* One per line as well as inside the macro: the pipeline's manual_scan finds
  * wrapped functions by these declarations, and emits each body as sub_X_gen
@@ -1125,46 +1253,65 @@ MENU_NAV_WRAP(0007DAE0)
  * JSRF_FLOW_GOTO="t:id" sets the id and state 0 at t seconds -- how a test
  * gets to a later mission without playing the ones before it; it turns the
  * [FLOW] lines on too. */
+#define FLOW_NEXT_CHAPTER 0x4Cu    /* the flow object (sub_00051FC0's this): the next mission's chapter */
+#define FLOW_NEXT_NUMBER  0x54u    /*   and number, */
+#define FLOW_MISSION      0x58u    /*   its mission, chapter << 16 | number (SOUL_FLOW_MISSION), */
+#define FLOW_STATE        0x5Cu    /*   its state (SOUL_FLOW_STATE), */
+#define FLOW_PC           0x2B0u   /*   the setup command it has got to, */
+#define FLOW_SCRIPT       0x1040u  /*   -> the mission's script (SOUL_FLOW_SCRIPT) */
+#define FLOW_SIZE         0x1100u
+#define FLOW_SETUP        14u      /* the states: the mission's setup commands, */
+#define FLOW_PLAYING      15u      /*   the mission under way, its triggers read each frame, */
+#define FLOW_EVENT_DONE   19u      /*   an event ended, its flags set, */
+#define FLOW_NEXT         93u      /*   the next flow made, and handed over to once it has loaded, */
+#define FLOW_HANDING_OVER 94u      /*   and the handing over */
+#define MISSION_TITLE     0x5Au    /* the title's mission: the opening, the attract demo and its menu */
+#define MS_SETUP          0x174u   /* the mission's script: its setup commands, */
+#define MS_SETUP_COUNT    0x178u
+#define MS_TRIGGERS       0x17Cu   /*   its triggers, */
+#define MS_TRIGGER_COUNT  0x180u
+#define MS_READ           0x200u   /*   no more of it read than this */
+#define TRIGGER_SIZE      0x54u    /* a command or trigger: tests (a pointer, a count), flags to set (the same), the op and its parameters */
+#define TRIGGER_TESTS_MOST 16u
+#define MSCRIPT_MOST      400u     /* commands or triggers listed */
+#define GMVAR_SPEC        256      /* JSRF_GMVAR_SET's list, kept */
 /* JSRF_MSCRIPT_DUMP=<mission id> (test only): when that mission's flow first
- * reaches state 14 (its setup commands) and again at the first state 15
- * after a state 19 (an event ended and set its flags), list the setup commands ([mission+0x174], count
- * +0x178) and the per-frame triggers (+0x17C, count +0x180): 0x54 bytes each,
- * a condition list at +0 (count +4) of story-flag tests, flags to set at +8
- * (+0xC), the op at +0x10 and its parameters after. Each condition is shown
- * with whether it holds now (flags object 0x1EFFB0: bank = c & 7, bit =
- * (c >> 3) & 0xFFFF, wanted value = bit 19). */
+ * reaches FLOW_SETUP and again at the first FLOW_PLAYING after a
+ * FLOW_EVENT_DONE, list the setup commands and the per-frame triggers (MS_),
+ * each a TRIGGER_SIZE entry. Each condition is shown with whether it holds
+ * now (GAME_PROGRESS's flags). */
 static int mscript_cond(uint32_t c)
 {
-    static const uint32_t bank_off[4] = { 0x6A14, 0x18, 0x58, 0x98 };
+    static const uint32_t bank_off[FLAG_BANKS] = FLAG_BANK_OFFSETS;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t bank = c & 7, bit = (c >> 3) & 0xFFFF, want = (c >> 19) & 1, w;
-    if (bank > 3 || bit >= 0x200) return -1;
-    w = *(uint32_t *)(m + 0x001EFFB0u + bank_off[bank] + (bit >> 5) * 4);
+    uint32_t bank = FLAG_BANK(c), bit = FLAG_INDEX(c), want = FLAG_VALUE(c), w;
+    if (bank >= FLAG_BANKS || bit >= FLAG_BANK_BITS) return -1;
+    w = *(uint32_t *)(m + GAME_PROGRESS + bank_off[bank] + (bit >> 5) * 4);
     return ((w >> (bit & 31)) & 1) == want;
 }
 static void mscript_list(const char *what, uint32_t base, uint32_t n)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t i, k;
-    if (n > 400 || !xbox_guest_span(base, n * 0x54u)) return;
+    if (n > MSCRIPT_MOST || !xbox_guest_span(base, n * TRIGGER_SIZE)) return;
     for (i = 0; i < n; i++) {
-        const uint32_t *c = (const uint32_t *)(m + base + i * 0x54u);
+        const uint32_t *c = (const uint32_t *)(m + base + i * TRIGGER_SIZE);
         int all = 1;
         recomp_log("[MSCRIPT] %s #%u op %3u |", what, i, c[4]);
-        for (k = 5; k < 21; k++) recomp_log(" %X", c[k]);
+        for (k = 5; k < TRIGGER_SIZE / 4; k++) recomp_log(" %X", c[k]);
         recomp_log(" | if");
-        if (c[1] <= 16 && xbox_guest_span(c[0], 4 * c[1]))
+        if (c[1] <= TRIGGER_TESTS_MOST && xbox_guest_span(c[0], 4 * c[1]))
             for (k = 0; k < c[1]; k++) {
                 uint32_t cv = *(uint32_t *)(m + c[0] + 4 * k);
                 int r = mscript_cond(cv);
                 if (r != 1) all = 0;
-                recomp_log(" %u:%03X=%u(%s)", cv & 7, (cv >> 3) & 0xFFFF, (cv >> 19) & 1, r == 1 ? "y" : r == 0 ? "n" : "?");
+                recomp_log(" %u:%03X=%u(%s)", FLAG_BANK(cv), FLAG_INDEX(cv), FLAG_VALUE(cv), r == 1 ? "y" : r == 0 ? "n" : "?");
             }
         recomp_log(" -> %s | set", all ? "TRUE" : "false");
-        if (c[3] <= 16 && xbox_guest_span(c[2], 4 * c[3]))
+        if (c[3] <= TRIGGER_TESTS_MOST && xbox_guest_span(c[2], 4 * c[3]))
             for (k = 0; k < c[3]; k++) {
                 uint32_t cv = *(uint32_t *)(m + c[2] + 4 * k);
-                recomp_log(" %u:%03X=%u", cv & 7, (cv >> 3) & 0xFFFF, (cv >> 19) & 1);
+                recomp_log(" %u:%03X=%u", FLAG_BANK(cv), FLAG_INDEX(cv), FLAG_VALUE(cv));
             }
         recomp_log("\n");
     }
@@ -1172,21 +1319,21 @@ static void mscript_list(const char *what, uint32_t base, uint32_t n)
 static void mscript_dump(uint32_t flow, uint32_t state)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t ms = *(uint32_t *)(m + flow + 0x1040), b;
-    if (!xbox_guest_span(ms, 0x200u)) return;
+    uint32_t ms = *(uint32_t *)(m + flow + FLOW_SCRIPT), b;
+    if (!xbox_guest_span(ms, MS_READ)) return;
     recomp_log("[MSCRIPT] ---- t=%.1f mission %08X state %u: %u setup commands (pc %u), %u triggers ----\n",
-            pad_now(), *(uint32_t *)(m + flow + 0x58), state, *(uint32_t *)(m + ms + 0x178),
-            *(uint32_t *)(m + flow + 0x2B0), *(uint32_t *)(m + ms + 0x180));
-    for (b = 0; b < 4; b++) {
-        static const uint32_t bank_off[4] = { 0x6A14, 0x18, 0x58, 0x98 };
-        const uint32_t *w = (const uint32_t *)(m + 0x001EFFB0u + bank_off[b]);
+            pad_now(), *(uint32_t *)(m + flow + FLOW_MISSION), state, *(uint32_t *)(m + ms + MS_SETUP_COUNT),
+            *(uint32_t *)(m + flow + FLOW_PC), *(uint32_t *)(m + ms + MS_TRIGGER_COUNT));
+    for (b = 0; b < FLAG_BANKS; b++) {
+        static const uint32_t bank_off[FLAG_BANKS] = FLAG_BANK_OFFSETS;
+        const uint32_t *w = (const uint32_t *)(m + GAME_PROGRESS + bank_off[b]);
         int k;
         recomp_log("[MSCRIPT] flags bank %u:", b);
-        for (k = 0; k < 16; k++) recomp_log(" %08X", w[k]);
+        for (k = 0; k < (int)(FLAG_BANK_BITS / 32); k++) recomp_log(" %08X", w[k]);
         recomp_log("\n");
     }
-    mscript_list("setup", *(uint32_t *)(m + ms + 0x174), *(uint32_t *)(m + ms + 0x178));
-    mscript_list("trig", *(uint32_t *)(m + ms + 0x17C), *(uint32_t *)(m + ms + 0x180));
+    mscript_list("setup", *(uint32_t *)(m + ms + MS_SETUP), *(uint32_t *)(m + ms + MS_SETUP_COUNT));
+    mscript_list("trig", *(uint32_t *)(m + ms + MS_TRIGGERS), *(uint32_t *)(m + ms + MS_TRIGGER_COUNT));
 }
 /* What the flow last said about widescreen (-1 nothing yet: the boot logos,
  * widened, see jsrf_wide_boot). */
@@ -1231,57 +1378,58 @@ void sub_00051FC0(void)
         init = (e && sscanf(e, "%lf:%i", &t, &v) == 2) ? 1 : 0; id = (uint32_t)v;
         log_on = (init || sw_given(SW_JSRF_FLOW_LOG)) ? 1 : 0;
     }
-    if (xbox_guest_span(flow, 0x1100u)) {
+    if (xbox_guest_span(flow, FLOW_SIZE)) {
         /* JSRF_GMVAR_SET="t:idx=val[,idx=val...]" (test only): write game
-         * manager variables (+0x7868 + 4*idx) once, at t seconds. */
-        { static int gs = -1; static double gt; static char spec[256];
+         * manager variables (GM_VARS) once, at t seconds. */
+        { static int gs = -1; static double gt; static char spec[GMVAR_SPEC];
           if (gs < 0) {
               const char *e = sw_text(SW_JSRF_GMVAR_SET); const char *c;
               gs = 0;
               if (e && (c = strchr(e, ':')) != NULL) { gt = atof(e); snprintf(spec, sizeof spec, "%s", c + 1); gs = 1; }
           }
           if (gs == 1 && pad_now() >= gt) {
-              uint32_t gm = *(uint32_t *)(m + 0x0022FCE0u);
+              uint32_t gm = *(uint32_t *)(m + GAME_MANAGER);
               char *p = spec;
               gs = 2;
-              while (xbox_guest_span(gm, 0x7868u + 4u * 0x800u) && p && *p) {
+              while (xbox_guest_span(gm, GM_VARS + 4u * GM_VAR_COUNT) && p && *p) {
                   char *end; uint32_t idx = (uint32_t)strtoul(p, &end, 0), val;
                   if (*end != '=') break;
                   val = (uint32_t)strtoul(end + 1, &end, 0);
-                  if (idx < 0x800) {
+                  if (idx < GM_VAR_COUNT) {
                       recomp_log("[GMVAR] t=%.1f var %03X: %08X -> %08X\n", pad_now(), idx,
-                              *(uint32_t *)(m + gm + 0x7868u + 4u * idx), val);
-                      *(uint32_t *)(m + gm + 0x7868u + 4u * idx) = val;
+                              *(uint32_t *)(m + gm + GM_VARS + 4u * idx), val);
+                      *(uint32_t *)(m + gm + GM_VARS + 4u * idx) = val;
                   }
                   p = (*end == ',') ? end + 1 : NULL;
               }
           } }
         if (init == 1 && pad_now() >= t) {
-            /* The way a mission ends: +0x4C/+0x54 the next chapter and
-             * number, state 93 creates the next flow (task 0xA, 0x4E9B0)
-             * and hands over to it once it has loaded. */
+            /* The way a mission ends: the next chapter and number set, and
+             * FLOW_NEXT creates the next flow (task 0xA, 0x4E9B0) and hands
+             * over to it once it has loaded. */
             init = 2;
             recomp_log("[FLOW] t=%.1f flow %08X: state %u mission %08X -> next %u/%u via state 93\n",
-                    pad_now(), flow, *(uint32_t *)(m + flow + 0x5C), *(uint32_t *)(m + flow + 0x58),
+                    pad_now(), flow, *(uint32_t *)(m + flow + FLOW_STATE), *(uint32_t *)(m + flow + FLOW_MISSION),
                     id >> 16, id & 0xFFFF);
-            *(uint32_t *)(m + flow + 0x4C) = id >> 16;
-            *(uint32_t *)(m + flow + 0x54) = id & 0xFFFF;
-            *(uint32_t *)(m + flow + 0x5C) = 93;
+            *(uint32_t *)(m + flow + FLOW_NEXT_CHAPTER) = id >> 16;
+            *(uint32_t *)(m + flow + FLOW_NEXT_NUMBER) = id & 0xFFFF;
+            *(uint32_t *)(m + flow + FLOW_STATE) = FLOW_NEXT;
         }
         { static int ms_init = -1; static uint32_t ms_id; static uint32_t ms_done;
-          uint32_t st = *(uint32_t *)(m + flow + 0x5C);
+          uint32_t st = *(uint32_t *)(m + flow + FLOW_STATE);
           if (ms_init < 0) { const char *e = sw_text(SW_JSRF_MSCRIPT_DUMP); ms_init = e ? 1 : 0; ms_id = e ? (uint32_t)strtoul(e, NULL, 0) : 0; }
-          /* at 14 before the setup runs, and at the first 15 after a 19 --
-           * once the event's own flags have been set */
-          if (ms_init && *(uint32_t *)(m + flow + 0x58) == ms_id) {
-              if (st == 19) ms_done |= 2;
-              if ((st == 14 && !(ms_done & 1)) || (st == 15 && (ms_done & 6) == 2)) {
-                  ms_done |= st == 14 ? 1 : 4;
+          /* at FLOW_SETUP before the setup runs, and at the first
+           * FLOW_PLAYING after a FLOW_EVENT_DONE -- once the event's own
+           * flags have been set */
+          if (ms_init && *(uint32_t *)(m + flow + FLOW_MISSION) == ms_id) {
+              if (st == FLOW_EVENT_DONE) ms_done |= 2;
+              if ((st == FLOW_SETUP && !(ms_done & 1)) || (st == FLOW_PLAYING && (ms_done & 6) == 2)) {
+                  ms_done |= st == FLOW_SETUP ? 1 : 4;
                   mscript_dump(flow, st);
               }
           } }
-        /* Widescreen by scene: every mission is widened, the title (mission
-         * 0x5A, the opening, the attract demo and its menu) from its first
+        /* Widescreen by scene: every mission is widened, the title
+         * (MISSION_TITLE, the opening, the attract demo and its menu) from its first
          * frame. The title object's own draws -- its opening's giant logo and
          * bars, its logo and menus -- are a composition for a 4:3 screen that
          * parks its bars just past the 4:3 edges, so its bars go across
@@ -1291,13 +1439,13 @@ void sub_00051FC0(void)
          * JSRF_WIDE_TITLE=0 keeps the title 4:3, pillarboxed, until the title
          * object's first "please press start" (widescreen_menus_title_wide),
          * as test build menus5 had it. A flow handing over to the next one
-         * (states 93/94) has no say. */
-        { uint32_t mi = *(uint32_t *)(m + flow + 0x58), st = *(uint32_t *)(m + flow + 0x5C);
-          if (st != 93 && st != 94) {
+         * (FLOW_NEXT, FLOW_HANDING_OVER) has no say. */
+        { uint32_t mi = *(uint32_t *)(m + flow + FLOW_MISSION), st = *(uint32_t *)(m + flow + FLOW_STATE);
+          if (st != FLOW_NEXT && st != FLOW_HANDING_OVER) {
               const char *v = sw_text(SW_JSRF_WIDE_TITLE);
               const int title_wide = v && v[0] == '0' ? 0 : 1;
               int want;
-              want = (mi != 0x5Au) || title_wide || widescreen_menus_title_wide(jsrf_now());
+              want = (mi != MISSION_TITLE) || title_wide || widescreen_menus_title_wide(jsrf_now());
               if (want != s_wide_scene_said) {
                   s_wide_scene_said = want;
                   nv2a_set_wide_scene(want);
@@ -1306,10 +1454,10 @@ void sub_00051FC0(void)
                               want ? "widened" : "kept 4:3 (pillarboxed)");
               }
           } }
-        if (log_on && *(uint32_t *)(m + flow + 0x5C) != last_state) {
-            last_state = *(uint32_t *)(m + flow + 0x5C);
+        if (log_on && *(uint32_t *)(m + flow + FLOW_STATE) != last_state) {
+            last_state = *(uint32_t *)(m + flow + FLOW_STATE);
             recomp_log("[FLOW] t=%.1f state %u mission %08X\n", pad_now(), last_state,
-                    *(uint32_t *)(m + flow + 0x58));
+                    *(uint32_t *)(m + flow + FLOW_MISSION));
         }
         /* Gameplay > Graffiti souls > Visual indicator: the mission's soul
          * challenge read at its setup, before the setup runs, and dropped
@@ -1387,7 +1535,6 @@ void sub_0007E360(void)
  * progress object), and the music's fade (sub_001165D0, cdecl, the fade's
  * length). Each is called with the return address its call in state 0xA's
  * function (0x7C160) has. */
-#define FLOW_PROGRESS            0x001EFFB0u  /* the progress object, the reset's this */
 #define FLOW_MUSIC_FADE          0x3Cu        /* state 0xA's fade, in frames */
 #define FLOW_ENTRANCES_RA        0x0007C1BDu  /* after state 0xA's call of sub_0004EAF0 */
 #define FLOW_PROGRESS_RESET_RA   0x0007C1FFu  /* ... of sub_0003AED0 */
@@ -1402,7 +1549,7 @@ static void missions_title(void)
     const uint32_t fade = FLOW_MUSIC_FADE;
     const uint32_t sv_ecx = g_ecx;
     guest_call_cdecl(sub_0004EAF0, FLOW_ENTRANCES_RA, 0, NULL);
-    g_ecx = FLOW_PROGRESS;
+    g_ecx = GAME_PROGRESS;
     guest_call_cdecl(sub_0003AED0, FLOW_PROGRESS_RESET_RA, 0, NULL);
     guest_call_cdecl(sub_0003B3C0, FLOW_PROGRESS_TABLE_RA, 0, NULL);
     g_ecx = sv_ecx;
@@ -1427,6 +1574,19 @@ void sub_0007BDD0(void)
  * 0x14D+i) for the first four slots whenever one changes, and every player
  * manager made or destroyed -- to see whether a stage that comes up
  * without a player was never asked for one or lost it. */
+#define GMV_SPAWN        0x6Du   /* the game manager's variables, a slot's from these on: its spawn request, */
+#define GMV_SLOT_2D      0x2Du   /*   others the spawner reads, whose meaning isn't known, */
+#define GMV_CHARACTER    0x0Du   /*   its character, */
+#define GMV_SLOT_AD      0xADu
+#define GMV_SLOT_14D     0x14Du
+#define GMV_0B           0x0Bu   /* and one for every slot */
+#define PLAYER_VARS      6       /* the variables logged, */
+#define PLAYER_SLOT_VARS 5u      /*   the first five a slot's */
+#define GM_ACTOR_PLAYER  0x0Cu   /* the game manager's actors: the first slot's player, the others' after it */
+#define PLAYER_SLOTS_LOGGED 4u
+#define PLAYER_GM_READ   0x8000u /* as much of the game manager as is read */
+#define PLAYER_STACK_WORDS 157
+#define PLAYER_CALLERS_SHOWN 10
 static int player_log_on(void)
 {
     return sw_given(SW_JSRF_PLAYER_LOG);
@@ -1438,12 +1598,12 @@ void sub_000127C0(void)
 {
     if (player_log_on()) {
         uint32_t idx = GARG(1);
-        if (idx >= 0x6D && idx <= 0x70) {
-            uint32_t caller[157];
-            int i, shown = 0, n = xbox_guest_callers(g_esp, 3, 157, caller, NULL, 157);
+        if (idx >= GMV_SPAWN && idx < GMV_SPAWN + PLAYER_SLOTS_LOGGED) {
+            uint32_t caller[PLAYER_STACK_WORDS];
+            int i, shown = 0, n = xbox_guest_callers(g_esp, 3, PLAYER_STACK_WORDS, caller, NULL, PLAYER_STACK_WORDS);
             recomp_log("[PLAYER] t=%.2f set var %03X = %08X from %08X; stack:", pad_now(), idx, GARG(2), GARG(0));
-            for (i = 0; i < n && shown < 10; i++)
-                if (caller[i] < 0x18CB40) { recomp_log(" %08X", caller[i]); shown++; }
+            for (i = 0; i < n && shown < PLAYER_CALLERS_SHOWN; i++)
+                if (caller[i] < JSRF_TEXT_END) { recomp_log(" %08X", caller[i]); shown++; }
             recomp_log("\n");
         }
     }
@@ -1453,16 +1613,17 @@ extern void sub_000A8370_gen(void);
 void sub_000A8370(void)
 {
     if (player_log_on()) {
-        static uint32_t last[4][7]; static int init;
+        static uint32_t last[PLAYER_SLOTS_LOGGED][PLAYER_VARS + 1]; static int init;
         uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-        uint32_t gm = *(uint32_t *)(m + 0x0022FCE0u), i, k;
-        static const uint32_t var[6] = { 0x6D, 0x2D, 0x0D, 0xAD, 0x14D, 0x0B };
+        uint32_t gm = *(uint32_t *)(m + GAME_MANAGER), i, k;
+        static const uint32_t var[PLAYER_VARS] = { GMV_SPAWN, GMV_SLOT_2D, GMV_CHARACTER, GMV_SLOT_AD, GMV_SLOT_14D, GMV_0B };
         if (!init) { init = 1; memset(last, 0xFF, sizeof last); }
-        if (xbox_guest_span(gm, 0x8000u))
-            for (i = 0; i < 4; i++) {
-                uint32_t now[7];
-                for (k = 0; k < 6; k++) now[k] = *(uint32_t *)(m + gm + 0x7868u + 4u * (var[k] + (k < 5 ? i : 0)));
-                now[6] = *(uint32_t *)(m + gm + 0x98u + 4u * (0x0Cu + i));
+        if (xbox_guest_span(gm, PLAYER_GM_READ))
+            for (i = 0; i < PLAYER_SLOTS_LOGGED; i++) {
+                uint32_t now[PLAYER_VARS + 1];
+                for (k = 0; k < PLAYER_VARS; k++)
+                    now[k] = *(uint32_t *)(m + gm + GM_VARS + 4u * (var[k] + (k < PLAYER_SLOT_VARS ? i : 0)));
+                now[6] = *(uint32_t *)(m + gm + GM_ACTORS + 4u * (GM_ACTOR_PLAYER + i));
                 if (memcmp(now, last[i], sizeof now)) {
                     recomp_log("[PLAYER] t=%.2f slot %u: req(6D) %08X 2D %08X char(0D) %08X AD %08X 14D %08X | obj(0C) %08X | var0B %08X\n",
                             pad_now(), i, now[0], now[1], now[2], now[3], now[4], now[6], now[5]);
@@ -1553,6 +1714,7 @@ void sub_00116E30(void)
  * waited for at its pass, run as the game's would, between naps in which
  * the game's thread gives up the guest lock, so the file system's and the
  * sound's threads, which bring the data, can run. */
+#define SOUND_NAP_NS 1000000L  /* a nap while a slot's data is waited for: a millisecond */
 typedef struct { uint32_t a[2], ra, first; int asked; } SoundCall;
 static uint32_t sound_count(void *ctx)
 {
@@ -1564,7 +1726,7 @@ static void sound_nap(void *ctx)
 {
     extern int xbox_guest_lock_drop(void);
     extern void xbox_guest_lock_retake(int held);
-    struct timespec ts = { 0, 1000000L };
+    struct timespec ts = { 0, SOUND_NAP_NS };
     int held = xbox_guest_lock_drop();
     (void)ctx;
     nanosleep(&ts, NULL);
@@ -1625,6 +1787,8 @@ void sub_001912A0(void)
  * 0x001914C6 is never below 32 KB. With the software methods delivered the
  * game plays on; with RECOMP_NV2A_SWM=0 it stops at the first make-space --
  * the 3 October freeze, on demand. */
+#define MAKESPACE_CALL   0x001914C6u  /* the call whose answer the test keeps up */
+#define MAKESPACE_ROOM   0x8000u      /* 32 KB: an answer below it takes the sleeping branch */
 extern void sub_001910E0_gen(void);
 void sub_001910E0(void)
 {
@@ -1632,11 +1796,11 @@ void sub_001910E0(void)
     const int force = (e && e[0] == '1') ? 1 : 0;
     uint32_t from = GARG(0);
     sub_001910E0_gen();
-    if (force && from == 0x001914C6u && g_eax < 0x8000u) {
+    if (force && from == MAKESPACE_CALL && g_eax < MAKESPACE_ROOM) {
         static unsigned long n;
         if (n++ < 3)
             recomp_log("  [TEST] make-space: sleeping branch forced (#%lu)\n", n);
-        g_eax = 0x8000u;
+        g_eax = MAKESPACE_ROOM;
     }
 }
 
@@ -1710,9 +1874,12 @@ void sub_00191440(void)
  * Each pass is counted, at its start, for what the port draws once a pass
  * (the graffiti soul indicator, after the gauge, below).
  * JSRF_FRAME_LOG=1: once a second, how many passes ran, how many of them
- * presented (+0x74 set = no Present this pass) and how many waited a vblank
- * (+0x94), and the vblank counter the game keeps at 0x265174. Input playback
- * keys the pad to these passes, the game's own frames (port/playback.c). */
+ * presented and how many waited a vblank, and the vblank counter the game
+ * keeps. Input playback keys the pad to these passes, the game's own frames
+ * (port/playback.c). */
+#define GM_NO_PRESENT    0x74u        /* the game manager's: set, no Present this pass */
+#define GM_VBLANK_WAIT   0x94u        /* set, the pass waits a vblank */
+#define VBLANK_COUNT     0x00265174u  /* the vblanks the game has counted */
 static unsigned s_loop_passes;  /* the main loop's passes so far */
 static void photo_frame(uint32_t gm);
 extern void sub_00013A80_gen(void);
@@ -1721,18 +1888,18 @@ void sub_00013A80(void)
     const int on = sw_given(SW_JSRF_FRAME_LOG); static unsigned n, nopres, waitv; static double next; static uint32_t v0;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t o = g_ecx;
-    uint32_t w94 = xbox_guest_span(o, 0x98u) ? *(uint32_t *)(m + o + 0x94) : 0;
+    uint32_t w94 = xbox_guest_span(o, GM_VBLANK_WAIT + 4u) ? *(uint32_t *)(m + o + GM_VBLANK_WAIT) : 0;
     s_game_thread = 1;
     s_loop_passes++;
     playback_pass();
     photo_frame(o);             /* before the pass takes up the holds asked for */
     sub_00013A80_gen();
-    if (!on || !xbox_guest_span(o, 0x98u)) return;
+    if (!on || !xbox_guest_span(o, GM_VBLANK_WAIT + 4u)) return;
     n++;
-    if (*(uint32_t *)(m + o + 0x74)) nopres++;
+    if (*(uint32_t *)(m + o + GM_NO_PRESENT)) nopres++;
     if (w94) waitv++;
     if (pad_now() >= next) {
-        uint32_t v = *(uint32_t *)(m + 0x265174);
+        uint32_t v = *(uint32_t *)(m + VBLANK_COUNT);
         recomp_log("[FRAMES] t=%.1f passes %u, no-present %u, vblank-wait %u, vblanks %u, sound updates %u\n",
                 pad_now(), n, nopres, waitv, v - v0, s_game_frames);
         n = nopres = waitv = 0; v0 = v; next = pad_now() + 1.0;
@@ -1852,6 +2019,13 @@ static void trace_at_step(void)
     if (shots[cur] > 0) nv2a_gl_dump_burst(shots[cur], every[cur]);
     cur++;
 }
+#define AUTO_REACHED     12.0   /* a waypoint this near is reached */
+#define AUTO_GIVE_UP     40.0   /* seconds before one not reached is given up */
+#define AUTO_NO_HEADING  1e-3   /* a camera looking this nearly straight down gives no heading */
+#define AUTO_NO_WAY      1e-6   /* nor a waypoint straight up or down */
+#define AUTO_SLOW_FROM   40.0   /* nearer than this the stick eases off, */
+#define AUTO_CREEP_FROM  16.0   /*   and nearer than this it creeps, */
+#define AUTO_CREEP       0.4    /*   at this much of the stick */
 static void auto_step(const float *camf, const float *chf)
 {
     static double next_say;
@@ -1863,39 +2037,40 @@ static void auto_step(const float *camf, const float *chf)
     for (i = 0; i < s_auto_n; i++)
         if (s_auto[i].state != 2) { if (now >= s_auto[i].t) cur = i; break; }
     if (cur < 0) { s_auto_live = 0; return; }
-    dx = s_auto[cur].x - chf[0xCA4 / 4];
-    dz = s_auto[cur].z - chf[0xCAC / 4];
+    dx = s_auto[cur].x - chf[CHR_POSITION / 4];
+    dz = s_auto[cur].z - chf[CHR_POSITION / 4 + 2];
     dist = sqrt(dx * dx + dz * dz);
     if (s_auto[cur].state == 0) {
         s_auto[cur].state = 1; s_auto[cur].t_on = now;
         recomp_log("[AUTO] t=%.1f waypoint %d: heading for (%.0f, %.0f) from (%.1f, %.1f), %.0f units\n",
-                now, cur, s_auto[cur].x, s_auto[cur].z, chf[0xCA4 / 4], chf[0xCAC / 4], dist);
+                now, cur, s_auto[cur].x, s_auto[cur].z, chf[CHR_POSITION / 4], chf[CHR_POSITION / 4 + 2], dist);
     }
-    if (dist < 12.0 || now - s_auto[cur].t_on > 40.0) {
+    if (dist < AUTO_REACHED || now - s_auto[cur].t_on > AUTO_GIVE_UP) {
         s_auto[cur].state = 2; s_auto_live = 0; s_auto[cur].t_done = now;
         recomp_log("[AUTO] t=%.1f waypoint %d %s at (%.1f %.1f %.1f)\n", now, cur,
-                dist < 12.0 ? "reached" : "GAVE UP", chf[0xCA4 / 4], chf[0xCA8 / 4], chf[0xCAC / 4]);
+                dist < AUTO_REACHED ? "reached" : "GAVE UP",
+                chf[CHR_POSITION / 4], chf[CHR_POSITION / 4 + 1], chf[CHR_POSITION / 4 + 2]);
         return;
     }
-    fx = camf[0x5C / 4] - camf[0x44 / 4];
-    fz = camf[0x64 / 4] - camf[0x4C / 4];
+    fx = camf[CAM_VIEW_TARGET / 4] - camf[CAM_VIEW_EYE / 4];
+    fz = camf[CAM_VIEW_TARGET / 4 + 2] - camf[CAM_VIEW_EYE / 4 + 2];
     fl = sqrt(fx * fx + fz * fz);
-    if (!(fl > 1e-3)) { s_auto_live = 0; return; }
+    if (!(fl > AUTO_NO_HEADING)) { s_auto_live = 0; return; }
     fx /= fl; fz /= fl;
     rx = fz; rz = -fx;                          /* left-handed: right of forward */
     sx = (dx * rx + dz * rz) / dist;
     sy = (dx * fx + dz * fz) / dist;
     sl = sqrt(sx * sx + sy * sy);
-    if (!(sl > 1e-6)) { s_auto_live = 0; return; }
-    scale = 32767.0 / sl;
-    if (dist < 40.0) scale *= (dist < 16.0 ? 0.4 : dist / 40.0);
+    if (!(sl > AUTO_NO_WAY)) { s_auto_live = 0; return; }
+    scale = INT16_MAX / sl;
+    if (dist < AUTO_SLOW_FROM) scale *= (dist < AUTO_CREEP_FROM ? AUTO_CREEP : dist / AUTO_SLOW_FROM);
     s_auto_lx = (int16_t)(sx * scale);
     s_auto_ly = (int16_t)(sy * scale);
     s_auto_live = 1;
     if (now >= next_say) {
         next_say = now + 1.0;
         recomp_log("[AUTO] t=%.1f at (%.1f %.1f %.1f) -> (%.0f, %.0f) %.0f units, stick (%d, %d)\n",
-                now, chf[0xCA4 / 4], chf[0xCA8 / 4], chf[0xCAC / 4], s_auto[cur].x, s_auto[cur].z,
+                now, chf[CHR_POSITION / 4], chf[CHR_POSITION / 4 + 1], chf[CHR_POSITION / 4 + 2], s_auto[cur].x, s_auto[cur].z,
                 dist, s_auto_lx, s_auto_ly);
     }
 }
@@ -1940,23 +2115,26 @@ int pad_test_inputs(uint32_t port, XBOX_INPUT_STATE *st)
         if (s_talk_auto_a < 0) {
             const char *v = sw_text(SW_JSRF_TALK_AUTO_A);
             s_talk_auto_a = v != NULL;
-            s_talk_auto_a_until = (v && atof(v) > 1.0) ? atof(v) : 1e30;
+            s_talk_auto_a_until = (v && atof(v) > 1.0) ? atof(v) : TALK_AUTO_A_NEVER;
         }
-        if (s_talk_auto_a && now < s_talk_auto_a_until && s_cam_mode_now == 12 && fmod(now, 2.0) < 0.2)
-            st->Gamepad.bAnalogButtons[XBOX_BUTTON_A] = 255;
-        for (int i = 0; i < s_auto_n && i < 16; i++) {
+        if (s_talk_auto_a && now < s_talk_auto_a_until && s_cam_mode_now == CAM_MODE_TALK
+         && fmod(now, TALK_AUTO_A_EVERY) < TALK_AUTO_A_HOLD)
+            st->Gamepad.bAnalogButtons[XBOX_BUTTON_A] = UINT8_MAX;
+        for (int i = 0; i < s_auto_n && i < AUTO_WAYPOINTS; i++) {
             double dt = now - s_auto[i].t_done;
             const char *b = s_auto[i].btn;
             if (s_auto[i].state != 2 || !b[0] || dt < 0) continue;
-            if (!((dt < 0.3) || (dt >= 1.5 && dt < 1.8) || (dt >= 3.0 && dt < 3.3))) continue;
-            if (!strcmp(b, "A")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_A] = 255;
-            else if (!strcmp(b, "B")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_B] = 255;
-            else if (!strcmp(b, "X")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_X] = 255;
-            else if (!strcmp(b, "Y")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_Y] = 255;
-            else if (!strcmp(b, "LT")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_LTRIGGER] = 255;
-            else if (!strcmp(b, "RT")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_RTRIGGER] = 255;
+            if (!((dt < AUTO_PRESS_HOLD)
+               || (dt >= AUTO_PRESS_EVERY && dt < AUTO_PRESS_EVERY + AUTO_PRESS_HOLD)
+               || (dt >= 2 * AUTO_PRESS_EVERY && dt < 2 * AUTO_PRESS_EVERY + AUTO_PRESS_HOLD))) continue;
+            if (!strcmp(b, "A")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_A] = UINT8_MAX;
+            else if (!strcmp(b, "B")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_B] = UINT8_MAX;
+            else if (!strcmp(b, "X")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_X] = UINT8_MAX;
+            else if (!strcmp(b, "Y")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_Y] = UINT8_MAX;
+            else if (!strcmp(b, "LT")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_LTRIGGER] = UINT8_MAX;
+            else if (!strcmp(b, "RT")) st->Gamepad.bAnalogButtons[XBOX_BUTTON_RTRIGGER] = UINT8_MAX;
             else if (!strcmp(b, "START")) st->Gamepad.wButtons |= XBOX_GAMEPAD_START;
-            { static int said[16]; int n = dt < 0.3 ? 0 : dt < 1.8 ? 1 : 2;
+            { static int said[AUTO_WAYPOINTS]; int n = dt < AUTO_PRESS_HOLD ? 0 : dt < AUTO_PRESS_EVERY + AUTO_PRESS_HOLD ? 1 : 2;
               if (!(said[i] & (1 << n))) { said[i] |= 1 << n;
                 recomp_log("[AUTO] t=%.1f arrival press %s (%d of 3) for waypoint %d\n", now, b, n + 1, i); } }
         }
@@ -2035,6 +2213,9 @@ void sub_001C3EBD(void)
  *
  *     doorbell = *(*(*(this + 8) + 0x10)) + 0x810
  */
+#define DSOUND_APU       0x08u   /* this's APU object, */
+#define APU_DSP          0x10u   /*   -> the pointer to the DSP's memory, */
+#define DSP_DOORBELL     0x810u  /*   and the doorbell in it */
 extern void sub_001A1769_gen(void);
 extern void mcpx_apu_dsp_ack_add(uint32_t addr);
 void sub_001A1769(void)
@@ -2043,12 +2224,12 @@ void sub_001A1769(void)
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t p = g_ecx;
 
-    if (p) p = *(const uint32_t *)(m + p + 8);
-    if (p) p = *(const uint32_t *)(m + p + 0x10);
+    if (p) p = *(const uint32_t *)(m + p + DSOUND_APU);
+    if (p) p = *(const uint32_t *)(m + p + APU_DSP);
     if (p) p = *(const uint32_t *)(m + p);
     if (p && p != registered) {
         registered = p;
-        mcpx_apu_dsp_ack_add(p + 0x810);
+        mcpx_apu_dsp_ack_add(p + DSP_DOORBELL);
     }
     sub_001A1769_gen();
 }
@@ -2127,13 +2308,19 @@ uint32_t recomp_atomic_cas32_unaligned(void *p, uint32_t cmp, uint32_t val)
 #include <string.h>
 extern size_t g_xbox_total_ram;
 
+#define SNAP_HEADER      512           /* a snapshot's header (tools/snap_replay.py reads it): */
+#define SNAP_REGS        8             /*   after "JSRFSNAP", 16 words: the registers and the call, */
+#define SNAP_FP          72            /*   the x87 stack, */
+#define SNAP_XMM         136           /*   and the XMM registers */
+#define SNAP_PAGE        4096          /* the RAM after it, a page at a time, */
+#define SNAP_RAM_MOST    (256u << 20)  /*   and a bitmap of the pages read, for as much RAM as this */
 static void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
                             uint32_t phase, uint32_t flip, uint32_t idx)
 {
     char path[1024];
-    uint8_t hdr[512];
+    uint8_t hdr[SNAP_HEADER];
     uint32_t w[16];
-    size_t ram = g_xbox_total_ram ? g_xbox_total_ram : ((size_t)64 << 20);
+    size_t ram = g_xbox_total_ram ? g_xbox_total_ram : (size_t)XBOX_TOTAL_RAM;
     const RecompXmm *x[8] = { &g_xmm0, &g_xmm1, &g_xmm2, &g_xmm3,
                               &g_xmm4, &g_xmm5, &g_xmm6, &g_xmm7 };
     FILE *f;
@@ -2147,9 +2334,9 @@ static void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
     w[4] = g_eax; w[5] = g_ecx; w[6] = g_edx; w[7] = g_ebx;
     w[8] = g_esp; w[9] = g_ebp; w[10] = g_esi; w[11] = g_edi;
     w[12] = g_fs_base; w[13] = (uint32_t)g_fp_top; w[14] = flip; w[15] = idx;
-    memcpy(hdr + 8, w, sizeof w);                 /* 8 .. 72   */
-    memcpy(hdr + 72, (const void *)g_fp_stack, 64);  /* 72 .. 136 */
-    for (i = 0; i < 8; i++) memcpy(hdr + 136 + 16 * i, x[i], 16);  /* .. 264 */
+    memcpy(hdr + SNAP_REGS, w, sizeof w);
+    memcpy(hdr + SNAP_FP, (const void *)g_fp_stack, sizeof g_fp_stack);
+    for (i = 0; i < 8; i++) memcpy(hdr + SNAP_XMM + sizeof(RecompXmm) * i, x[i], sizeof(RecompXmm));
     fwrite(hdr, 1, sizeof hdr, f);
     fflush(f);
     /* Page by page with pwrite: a page the runtime has decommitted cannot be
@@ -2159,15 +2346,15 @@ static void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
      * the replay can leave them unmapped instead of trusting zeros. */
     {
         int fd = fileno(f);
-        static uint8_t zero[4096];
-        static uint8_t bitmap[(256u << 20) / 4096 / 8];
-        size_t npages = ram / 4096, pg, bad = 0;
+        static uint8_t zero[SNAP_PAGE];
+        static uint8_t bitmap[SNAP_RAM_MOST / SNAP_PAGE / 8];
+        size_t npages = ram / SNAP_PAGE, pg, bad = 0;
         memset(bitmap, 0, sizeof bitmap);
         for (pg = 0; pg < npages; pg++) {
-            const uint8_t *src = (const uint8_t *)g_xbox_mem_offset + pg * 4096;
-            off_t off = (off_t)sizeof hdr + (off_t)pg * 4096;
-            if (pwrite(fd, src, 4096, off) != 4096) {
-                (void)pwrite(fd, zero, 4096, off);
+            const uint8_t *src = (const uint8_t *)g_xbox_mem_offset + pg * SNAP_PAGE;
+            off_t off = (off_t)sizeof hdr + (off_t)pg * SNAP_PAGE;
+            if (pwrite(fd, src, SNAP_PAGE, off) != SNAP_PAGE) {
+                (void)pwrite(fd, zero, SNAP_PAGE, off);
                 bad++;
             } else if (pg / 8 < sizeof bitmap) {
                 bitmap[pg / 8] |= (uint8_t)(1u << (pg & 7));
@@ -2195,6 +2382,9 @@ __attribute__((constructor)) static void jsrf_t0_init(void)
  * JSRF_SNAP=@<sec>[:<k>]   ... at or after that many seconds after launch
  * JSRF_SNAP_ARG=<n>=<val>  only calls whose n-th stack argument is <val>
  * JSRF_SNAP_DIR=<dir>      where snap_in.bin / snap_out.bin go            */
+#define POSER            0x0005F0F0u  /* sub_0005F0F0, the poser: the snapshot's default */
+#define POSE_SAMPLER     0x0005E7B0u  /* sub_0005E7B0 */
+#define MOTION_BLENDER   0x0005EC20u  /* sub_0005EC20 */
 static struct {
     int init, have_arg, done;
     uint32_t va, flip, k, argi, argv, seen;
@@ -2215,11 +2405,11 @@ static int jsrf_snap_begin(uint32_t va)
     if (!SN.init) {
         const char *v = sw_text(SW_JSRF_SNAP_VA), *s = sw_text(SW_JSRF_SNAP);
         const char *a = sw_text(SW_JSRF_SNAP_ARG);
-        SN.va = v ? (uint32_t)strtoul(v, 0, 0) : 0x0005F0F0u;
+        SN.va = v ? (uint32_t)strtoul(v, 0, 0) : POSER;
         SN.sec = -1; SN.k = 1;
         if (s) {
             char *e;
-            if (*s == '@') { SN.sec = strtod(s + 1, &e); SN.flip = 0xFFFFFFFFu; }
+            if (*s == '@') { SN.sec = strtod(s + 1, &e); SN.flip = UINT32_MAX; }
             else SN.flip = (uint32_t)strtoul(s, &e, 0);
             if (*e == ':') SN.k = (uint32_t)strtoul(e + 1, 0, 0);
         }
@@ -2268,7 +2458,7 @@ static void jsrf_cam_counts(void);
  * matrix the skeleton was posed under (the matrix stack's top: translation and
  * up axis -- up exactly vertical means a world-space pass), and the posed
  * bones: bone 0, bone 1, the lowest and the highest bone, in that space. Plus,
- * from sub_00080BD0, each character's own position (+0xCA4). Enough to tell a
+ * from sub_00080BD0, each character's own position (CHR_POSITION). Enough to tell a
  * skater posed low (bones under the matrix origin) from one placed low.
  * Developer > Logging's row sets it to 0.2. */
 static double evt_period(void)
@@ -2280,24 +2470,35 @@ static int evt_on(void)
 {
     return evt_period() > 0;
 }
+#define POSE_CALL_RA     0x0004798Du  /* after sub_00047970's call of the poser */
+#define SKEL_BONES       0x1Cu        /* a skeleton: its bones, */
+#define SKEL_MATRICES    0x20u        /*   -> their matrices */
+#define SKATER_BONES     20u          /* a skater's skeleton's bones */
+#define MOTION_FLAGS     0x08u        /* a motion: its root's flags */
+#define MOTION_READ      0x10u
+#define POSE_UPRIGHT     1e-3f        /* up this near vertical is a world-space pass */
+#define POSE_Y_NONE      1e30f        /* higher (and lower) than any bone */
+#define EVT_SEEN         256          /* the objects and pass kinds each logged in turn */
+#define EVTCHAR_SEEN     64           /* the characters, the same */
 static void jsrf_evt_pose(uint32_t caller, uint32_t obj, uint32_t motion)
 {
-    static struct { uint32_t obj, caller; double next; } seen[256];
+    static struct { uint32_t obj, caller; double next; } seen[EVT_SEEN];
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t nb, mats, top, i, lo = 0, hi = 0;
     const float *mt, *b;
-    float ylo = 1e30f, yhi = -1e30f;
+    float ylo = POSE_Y_NONE, yhi = -POSE_Y_NONE;
     int k, slot = -1;
     double now = jsrf_now();
-    if (!xbox_guest_span(obj, 0x24u)) return;
-    top = *(const uint32_t *)(m + 0x264C04u);
+    if (!xbox_guest_span(obj, SKEL_MATRICES + 4u)) return;
+    top = *(const uint32_t *)(m + MATRIX_STACK);
     top = xbox_guest_span(top, 4) ? *(const uint32_t *)(m + top) : 0;
-    mt = xbox_guest_span(top, 64) ? (const float *)(m + top) : NULL;
+    mt = xbox_guest_span(top, MATRIX_SIZE) ? (const float *)(m + top) : NULL;
     /* One line per object and pass kind (world: up exactly vertical). */
     {
-        uint32_t kind = (mt && fabsf(mt[5] - 1.0f) < 1e-3f && fabsf(mt[4]) < 1e-3f && fabsf(mt[6]) < 1e-3f) ? 1u : 0u;
+        uint32_t kind = (mt && fabsf(mt[5] - 1.0f) < POSE_UPRIGHT && fabsf(mt[4]) < POSE_UPRIGHT
+                         && fabsf(mt[6]) < POSE_UPRIGHT) ? 1u : 0u;
         uint32_t key = caller ^ kind;
-        for (k = 0; k < 256; k++) {
+        for (k = 0; k < EVT_SEEN; k++) {
             if (seen[k].obj == obj && seen[k].caller == key) { slot = k; break; }
             if (!seen[k].obj) { seen[k].obj = obj; seen[k].caller = key; slot = k; break; }
         }
@@ -2307,18 +2508,18 @@ static void jsrf_evt_pose(uint32_t caller, uint32_t obj, uint32_t motion)
         }
         if (now < seen[slot].next) return;
         seen[slot].next = now + evt_period();
-        nb = *(const uint32_t *)(m + obj + 0x1c);
-        mats = *(const uint32_t *)(m + obj + 0x20);
+        nb = *(const uint32_t *)(m + obj + SKEL_BONES);
+        mats = *(const uint32_t *)(m + obj + SKEL_MATRICES);
         recomp_log("[EVT] t=%.2f flip %u obj %08X from %08X %s", now, nv2a_gl_flips(), obj, caller,
                 kind ? "world" : "other");
         if (mt) recomp_log(" | matrix at (%.2f %.2f %.2f) up (%.3f %.3f %.3f)",
                         mt[12], mt[13], mt[14], mt[4], mt[5], mt[6]);
-        if (xbox_guest_span(motion, 0x10u))
+        if (xbox_guest_span(motion, MOTION_READ))
             recomp_log(" | motion %08X root flags %08X", *(const uint32_t *)(m + motion),
-                    *(const uint32_t *)(m + motion + 8));
-        if (nb == 20 && xbox_guest_span(mats, 64u * 20u)) {
-            for (i = 0; i < 20; i++) {
-                b = (const float *)(m + mats + 64u * i);
+                    *(const uint32_t *)(m + motion + MOTION_FLAGS));
+        if (nb == SKATER_BONES && xbox_guest_span(mats, MATRIX_SIZE * SKATER_BONES)) {
+            for (i = 0; i < SKATER_BONES; i++) {
+                b = (const float *)(m + mats + MATRIX_SIZE * i);
                 if (b[13] < ylo) { ylo = b[13]; lo = i; }
                 if (b[13] > yhi) { yhi = b[13]; hi = i; }
             }
@@ -2331,20 +2532,20 @@ static void jsrf_evt_pose(uint32_t caller, uint32_t obj, uint32_t motion)
 }
 static void jsrf_evt_char(uint32_t self)
 {
-    static struct { uint32_t obj; double next; } seen[64];
+    static struct { uint32_t obj; double next; } seen[EVTCHAR_SEEN];
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     const float *p;
     int k, slot = -1;
     double now = jsrf_now();
-    if (!xbox_guest_span(self, 0xCB0u)) return;
-    for (k = 0; k < 64; k++) {
+    if (!xbox_guest_span(self, CHR_POSITION + 3 * sizeof(float))) return;
+    for (k = 0; k < EVTCHAR_SEEN; k++) {
         if (seen[k].obj == self) { slot = k; break; }
         if (!seen[k].obj) { seen[k].obj = self; slot = k; break; }
     }
     if (slot < 0) { memset(seen, 0, sizeof seen); seen[0].obj = self; slot = 0; }
     if (now < seen[slot].next) return;
     seen[slot].next = now + evt_period();
-    p = (const float *)(m + self + 0xCA4u);
+    p = (const float *)(m + self + CHR_POSITION);
     recomp_log("[EVTCHAR] t=%.2f flip %u char %08X at (%.2f %.2f %.2f)\n", now, nv2a_gl_flips(),
             self, p[0], p[1], p[2]);
 }
@@ -2356,15 +2557,15 @@ void sub_0005F0F0(void)
     int snap;
     /* Called through sub_00047970: its caller's return address sits above
      * sub_00047970's saved ebx, at GARG(7). */
-    if (evt_on() && GARG(0) == 0x0004798Du) {
+    if (evt_on() && GARG(0) == POSE_CALL_RA) {
         uint32_t caller = GARG(7), o = GARG(1), mo = GARG(3);
         sub_0005F0F0_gen();
         jsrf_evt_pose(caller, o, mo);
         return;
     }
-    snap = jsrf_snap_begin(0x0005F0F0u);
+    snap = jsrf_snap_begin(POSER);
     sub_0005F0F0_gen();
-    if (snap) jsrf_snap_end(0x0005F0F0u);
+    if (snap) jsrf_snap_end(POSER);
     jsrf_cam_counts();
 }
 
@@ -2374,16 +2575,16 @@ void sub_0005F0F0(void)
 extern void sub_0005E7B0_gen(void);
 void sub_0005E7B0(void)
 {
-    int snap = jsrf_snap_begin(0x0005E7B0u);
+    int snap = jsrf_snap_begin(POSE_SAMPLER);
     sub_0005E7B0_gen();
-    if (snap) jsrf_snap_end(0x0005E7B0u);
+    if (snap) jsrf_snap_end(POSE_SAMPLER);
 }
 extern void sub_0005EC20_gen(void);
 void sub_0005EC20(void)
 {
-    int snap = jsrf_snap_begin(0x0005EC20u);
+    int snap = jsrf_snap_begin(MOTION_BLENDER);
     sub_0005EC20_gen();
-    if (snap) jsrf_snap_end(0x0005EC20u);
+    if (snap) jsrf_snap_end(MOTION_BLENDER);
 }
 
 /* ---- DirectSound: a voice-done notification for a voice nobody owns ---------
@@ -2406,6 +2607,7 @@ void sub_0005EC20(void)
  * There is nothing to retire when nobody owns the voice, so the notification
  * is dropped. Why the voice processor reports voice 0 at all is an APU
  * emulation question and is logged so it can be followed up. */
+#define DSOUND_VOICE_OWNERS 0x2C4u  /* DirectSound's owner table, a voice for each hardware voice */
 extern void sub_001A200D_gen(void);
 void sub_001A200D(void)
 {
@@ -2419,7 +2621,7 @@ void sub_001A200D(void)
     static unsigned drops;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t hw = GARG(1);
-    uint32_t owner = *(const uint32_t *)(m + (uint32_t)(g_ecx + 0x2C4u + hw * 4u));
+    uint32_t owner = *(const uint32_t *)(m + (uint32_t)(g_ecx + DSOUND_VOICE_OWNERS + hw * 4u));
     if (owner < XBOX_GUEST_LOW) {
         unsigned n = ++drops;
         if (n <= 8 || (n & (n - 1)) == 0) {
@@ -2444,14 +2646,16 @@ void sub_001A200D(void)
  * address, so the code that decided to start a talk can be found. Added
  * 23 Sep: Gum's talk (TE002) starts the moment Corn's ends, with Beat still
  * 570 units away from her. */
+#define EVM_TALK         0x1578u  /* the event manager: the talk event started, */
+#define EVM_BUSY         0x238u   /*   set while an event command runs */
 extern void sub_00038460_gen(void);
 void sub_00038460(void)
 {
     const int on = sw_given(SW_JSRF_TALK_LOG);
     if (on) {
         const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
-        uint32_t cur = xbox_guest_span(g_ecx, 0x157Cu)
-                     ? *(const uint32_t *)(m + g_ecx + 0x1578u) : 0xFFFFFFFFu;
+        uint32_t cur = xbox_guest_span(g_ecx, EVM_TALK + 4u)
+                     ? *(const uint32_t *)(m + g_ecx + EVM_TALK) : UINT32_MAX;
         recomp_log("[TALK] t=%.1f flip %u: start talk event %u (was %u) this=%08X"
                 " from %08X  stack %08X %08X %08X %08X %08X %08X\n",
                 jsrf_now(), nv2a_gl_flips(), GARG(1), cur, g_ecx, GARG(0),
@@ -2474,13 +2678,18 @@ static int ev_log_on(void)
 {
     return sw_given(SW_JSRF_TALK_LOG);
 }
+#define HASH_GOLDEN32    2654435761u  /* 2^32 over the golden ratio: Knuth's multiplicative hash */
+#define HASH_GOLDEN16    40503u       /* 2^16 over it */
+#define HASH_PRIME       97u
+#define EV_SEEN          512u         /* the calls remembered, a power of two */
+#define EV_COMMAND       0x80000000u  /* a command's, not a question's */
 static int ev_changed(uint32_t from, uint32_t cmd, uint32_t arg, uint32_t res)
 {
-    static struct { uint32_t from, cmd, arg, res; int used; } t[512];
-    uint32_t h = (from * 2654435761u ^ cmd * 40503u ^ arg * 97u) & 511u;
+    static struct { uint32_t from, cmd, arg, res; int used; } t[EV_SEEN];
+    uint32_t h = (from * HASH_GOLDEN32 ^ cmd * HASH_GOLDEN16 ^ arg * HASH_PRIME) & (EV_SEEN - 1);
     int i;
-    for (i = 0; i < 512; i++) {
-        uint32_t k = (h + (uint32_t)i) & 511u;
+    for (i = 0; i < (int)EV_SEEN; i++) {
+        uint32_t k = (h + (uint32_t)i) & (EV_SEEN - 1);
         if (!t[k].used) {
             t[k].used = 1; t[k].from = from; t[k].cmd = cmd; t[k].arg = arg; t[k].res = res;
             return 1;
@@ -2503,7 +2712,7 @@ void sub_000256A0(void)
     uint32_t from = GARG(0), cmd = GARG(1), arg = GARG(2);
     disp_let_go_held("before the game's command");
     sub_000256A0_gen();
-    if (ev_log_on() && ev_changed(from, cmd | 0x80000000u, arg, g_eax)) {
+    if (ev_log_on() && ev_changed(from, cmd | EV_COMMAND, arg, g_eax)) {
         recomp_log("[EVCMD] t=%.2f flip %u cmd %u arg %u (0x%X) -> %u from %08X\n",
                 jsrf_now(), nv2a_gl_flips(), cmd, arg, arg, g_eax, from);
     }
@@ -2530,29 +2739,35 @@ void sub_000256C0(void)
  * entry[4] is its opcode; 0x7E..0xEF are "blocking" and handed back to the
  * caller, the rest go to sub_000585E0 (which issues event commands).
  * JSRF_TALK_LOG=1 dumps the whole script once and logs every index change. */
+#define MS_BLOCKING       0x18Cu  /* the mission's script: its blocking entries, */
+#define MS_BLOCKING_COUNT 0x190u
+#define FLOW_BLOCKING_AT  0xFB8u  /* the flow: the blocking entry it is at */
+#define SCRIPT_DUMP_MOST  512u
+#define LIST_DUMP_MOST    256u
+#define TRIGGER_TESTS_SHOWN 12u
 extern void sub_0005B3F0_gen(void);
 void sub_0005B3F0(void)
 {
     static uint32_t dumped_hdr;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t self = g_ecx, hdr = 0, before = 0, after;
-    int on = ev_log_on() && xbox_guest_span(self, 0x1044u);
+    int on = ev_log_on() && xbox_guest_span(self, FLOW_SCRIPT + 4u);
     if (on) {
-        hdr = *(const uint32_t *)(m + self + 0x1040u);
-        before = *(const uint32_t *)(m + self + 0x2B0u);
-        if (xbox_guest_span(hdr, 0x17Cu) && hdr != dumped_hdr) {
-            uint32_t ents = *(const uint32_t *)(m + hdr + 0x174u);
-            uint32_t n = *(const uint32_t *)(m + hdr + 0x178u), i, k;
+        hdr = *(const uint32_t *)(m + self + FLOW_SCRIPT);
+        before = *(const uint32_t *)(m + self + FLOW_PC);
+        if (xbox_guest_span(hdr, MS_SETUP_COUNT + 4u) && hdr != dumped_hdr) {
+            uint32_t ents = *(const uint32_t *)(m + hdr + MS_SETUP);
+            uint32_t n = *(const uint32_t *)(m + hdr + MS_SETUP_COUNT), i, k;
             dumped_hdr = hdr;
             recomp_log("[SCRIPT] t=%.2f runner %08X header %08X: %u entries at %08X\n",
                     jsrf_now(), self, hdr, n, ents);
-            for (i = 0; i < n && i < 512 && xbox_guest_span(ents, (i + 1) * 0x54u); i++) {
-                const uint32_t *e = (const uint32_t *)(m + ents + i * 0x54u);
+            for (i = 0; i < n && i < SCRIPT_DUMP_MOST && xbox_guest_span(ents, (i + 1) * TRIGGER_SIZE); i++) {
+                const uint32_t *e = (const uint32_t *)(m + ents + i * TRIGGER_SIZE);
                 char line[512]; int len = 0;
                 len += snprintf(line + len, sizeof line - len, "[SCRIPT]   #%-3u op %3u (0x%02X)", i, e[4], e[4]);
-                for (k = 0; k < 21; k++)
+                for (k = 0; k < TRIGGER_SIZE / 4; k++)
                     len += snprintf(line + len, sizeof line - len, " %08X", e[k]);
-                if (e[1] && e[1] < 16 && xbox_guest_span(e[0], e[1] * 4u)) {
+                if (e[1] && e[1] < TRIGGER_TESTS_MOST && xbox_guest_span(e[0], e[1] * 4u)) {
                     len += snprintf(line + len, sizeof line - len, "  conds:");
                     for (k = 0; k < e[1]; k++)
                         len += snprintf(line + len, sizeof line - len, " %08X",
@@ -2568,7 +2783,7 @@ void sub_0005B3F0(void)
     sub_0005B3F0_gen();
     missions_script((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), self, MISSIONS_AFTER, pad_now());
     if (on) {
-        after = *(const uint32_t *)(m + self + 0x2B0u);
+        after = *(const uint32_t *)(m + self + FLOW_PC);
         if (after != before) {
             recomp_log("[SCRIPT] t=%.2f flip %u index %u -> %u, returned %d\n",
                     jsrf_now(), nv2a_gl_flips(), before, after, (int32_t)g_eax);
@@ -2579,18 +2794,17 @@ void sub_0005B3F0(void)
 
 /* ---- story flags and the triggers that read them ------------------------------
  *
- * The flag manager (object at 0x1EFFB0) keeps four banks of 512 bits at
- * +0x6A14, +0x18, +0x58, +0x98. A condition word is bank | index << 3 |
- * value << 19; sub_00039B50 tests one, sub_00039BE0 sets one. The event
- * triggers are entries of 0x54 bytes run every frame by sub_000585E0(list,
+ * The progress object (GAME_PROGRESS) keeps the flags, in FLAG_BANKS banks;
+ * a condition word is FLAG_BANK, FLAG_INDEX and FLAG_VALUE. The event
+ * triggers are TRIGGER_SIZE entries run every frame by sub_000585E0(list,
  * index): if all of the entry's conditions hold and the event manager is
  * idle, its opcode becomes an event command. JSRF_TALK_LOG=1 logs every flag
  * that changes (with the code that changed it) and every trigger that fires. */
 static uint32_t jsrf_flag_word(uint32_t fm, uint32_t cond, uint32_t *addr, uint32_t *bit)
 {
-    static const uint32_t bank_off[4] = { 0x6A14u, 0x18u, 0x58u, 0x98u };
-    uint32_t bank = cond & 7u, idx = (cond >> 3) & 0xFFFFu;
-    if (bank > 3 || idx >= 0x200u || !xbox_guest_span(fm + bank_off[bank] + (idx >> 5) * 4u, 4)) return 0;
+    static const uint32_t bank_off[FLAG_BANKS] = FLAG_BANK_OFFSETS;
+    uint32_t bank = FLAG_BANK(cond), idx = FLAG_INDEX(cond);
+    if (bank >= FLAG_BANKS || idx >= FLAG_BANK_BITS || !xbox_guest_span(fm + bank_off[bank] + (idx >> 5) * 4u, 4)) return 0;
     *addr = fm + bank_off[bank] + (idx >> 5) * 4u;
     *bit = idx & 31u;
     return 1;
@@ -2607,33 +2821,34 @@ void sub_00039BE0(void)
         now = (*(const uint32_t *)(m + a) >> b) & 1u;
         if (now != was) {
             recomp_log("[FLAG] t=%.2f flip %u bank %u flag %u := %u (cond %08X) from %08X\n",
-                    jsrf_now(), nv2a_gl_flips(), cond & 7u, (cond >> 3) & 0xFFFFu, now, cond, from);
+                    jsrf_now(), nv2a_gl_flips(), FLAG_BANK(cond), FLAG_INDEX(cond), now, cond, from);
         }
     }
 }
+#define TRIGGER_SEEN     1024u        /* the triggers remembered, a power of two */
 extern void sub_000585E0_gen(void);
 void sub_000585E0(void)
 {
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t self = g_ecx, list = GARG(1), idx = GARG(2), busy0 = 0, busy1;
-    int on = ev_log_on() && xbox_guest_span(self, 0x23Cu);
-    if (on) busy0 = *(const uint32_t *)(m + self + 0x238u);
+    int on = ev_log_on() && xbox_guest_span(self, EVM_BUSY + 4u);
+    if (on) busy0 = *(const uint32_t *)(m + self + EVM_BUSY);
     /* Every entry whose conditions have just become true -- whatever its
      * opcode, not only the ones that issue an event command. */
-    if (on && xbox_guest_span(list, (idx + 1) * 0x54u)) {
-        static struct { uint32_t list, idx; int held; } seen[1024];
-        const uint32_t *e = (const uint32_t *)(m + list + idx * 0x54u);
+    if (on && xbox_guest_span(list, (idx + 1) * TRIGGER_SIZE)) {
+        static struct { uint32_t list, idx; int held; } seen[TRIGGER_SEEN];
+        const uint32_t *e = (const uint32_t *)(m + list + idx * TRIGGER_SIZE);
         uint32_t k, a, b, h, ok = 1;
-        for (k = 0; k < e[1] && k < 16; k++) {
+        for (k = 0; k < e[1] && k < TRIGGER_TESTS_MOST; k++) {
             uint32_t c;
             if (!xbox_guest_span(e[0], (k + 1) * 4u)) { ok = 0; break; }
             c = *(const uint32_t *)(m + e[0] + k * 4u);
-            if (!jsrf_flag_word(0x1EFFB0u, c, &a, &b)) { ok = 0; break; }
-            if (((*(const uint32_t *)(m + a) >> b) & 1u) != ((c >> 19) & 1u)) { ok = 0; break; }
+            if (!jsrf_flag_word(GAME_PROGRESS, c, &a, &b)) { ok = 0; break; }
+            if (((*(const uint32_t *)(m + a) >> b) & 1u) != FLAG_VALUE(c)) { ok = 0; break; }
         }
-        h = (list * 2654435761u ^ idx * 97u) & 1023u;
-        for (k = 0; k < 1024; k++) {
-            uint32_t j = (h + k) & 1023u;
+        h = (list * HASH_GOLDEN32 ^ idx * HASH_PRIME) & (TRIGGER_SEEN - 1);
+        for (k = 0; k < TRIGGER_SEEN; k++) {
+            uint32_t j = (h + k) & (TRIGGER_SEEN - 1);
             if (!seen[j].list) { seen[j].list = list; seen[j].idx = idx; seen[j].held = 0; h = j; break; }
             if (seen[j].list == list && seen[j].idx == idx) { h = j; break; }
         }
@@ -2642,16 +2857,16 @@ void sub_000585E0(void)
             len += snprintf(line + len, sizeof line - len,
                             "[ENTRY] t=%.2f flip %u list %08X #%u op %u (0x%X) args %08X %08X %08X %08X %08X %08X; conds",
                             jsrf_now(), nv2a_gl_flips(), list, idx, e[4], e[4], e[5], e[6], e[7], e[8], e[9], e[10]);
-            for (k = 0; k < e[1] && k < 12; k++) {
+            for (k = 0; k < e[1] && k < TRIGGER_TESTS_SHOWN; k++) {
                 uint32_t c = *(const uint32_t *)(m + e[0] + k * 4u);
                 len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]",
-                                c & 7u, (c >> 3) & 0xFFFFu, (c >> 19) & 1u);
+                                FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
             }
             len += snprintf(line + len, sizeof line - len, "; sets");
-            for (k = 0; k < e[3] && k < 12 && xbox_guest_span(e[2], (k + 1) * 4u); k++) {
+            for (k = 0; k < e[3] && k < TRIGGER_TESTS_SHOWN && xbox_guest_span(e[2], (k + 1) * 4u); k++) {
                 uint32_t c = *(const uint32_t *)(m + e[2] + k * 4u);
                 len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]",
-                                c & 7u, (c >> 3) & 0xFFFFu, (c >> 19) & 1u);
+                                FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
             }
             recomp_log("%s\n", line);
         }
@@ -2659,23 +2874,23 @@ void sub_000585E0(void)
     }
     sub_000585E0_gen();
     if (!on) return;
-    busy1 = *(const uint32_t *)(m + self + 0x238u);
-    if (!busy0 && busy1 && xbox_guest_span(list, (idx + 1) * 0x54u)) {
-        const uint32_t *e = (const uint32_t *)(m + list + idx * 0x54u);
+    busy1 = *(const uint32_t *)(m + self + EVM_BUSY);
+    if (!busy0 && busy1 && xbox_guest_span(list, (idx + 1) * TRIGGER_SIZE)) {
+        const uint32_t *e = (const uint32_t *)(m + list + idx * TRIGGER_SIZE);
         char line[640]; int len = 0; uint32_t k;
         len += snprintf(line + len, sizeof line - len,
                         "[TRIGGER] t=%.2f flip %u list %08X entry #%u op %u (0x%X) arg %u (0x%X) fired; conds",
                         jsrf_now(), nv2a_gl_flips(), list, idx, e[4], e[4], e[5], e[5]);
-        for (k = 0; k < e[1] && k < 12 && xbox_guest_span(e[0], (k + 1) * 4u); k++) {
+        for (k = 0; k < e[1] && k < TRIGGER_TESTS_SHOWN && xbox_guest_span(e[0], (k + 1) * 4u); k++) {
             uint32_t c = *(const uint32_t *)(m + e[0] + k * 4u);
             len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]",
-                            c & 7u, (c >> 3) & 0xFFFFu, (c >> 19) & 1u);
+                            FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
         }
         len += snprintf(line + len, sizeof line - len, "; sets");
-        for (k = 0; k < e[3] && k < 12 && xbox_guest_span(e[2], (k + 1) * 4u); k++) {
+        for (k = 0; k < e[3] && k < TRIGGER_TESTS_SHOWN && xbox_guest_span(e[2], (k + 1) * 4u); k++) {
             uint32_t c = *(const uint32_t *)(m + e[2] + k * 4u);
             len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]",
-                            c & 7u, (c >> 3) & 0xFFFFu, (c >> 19) & 1u);
+                            FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
         }
         recomp_log("%s\n", line);
     }
@@ -2689,22 +2904,27 @@ void sub_000585E0(void)
  * point +0x2F8 in the event-scene registry (0x20C750) and opens the talk --
  * the "get close to her and pull the Right Trigger" path. JSRF_TALK_LOG=1
  * logs every change of those fields, per character, with the position. */
+#define CHR_TALK_ASKED   0x308u   /* a character: set, it asks for a talk, */
+#define CHR_TALK_POINT   0x2F8u   /*   the talk point it asks for, */
+#define CHR_TALK_2DC     0x2DCu   /*   and two words beside them whose meaning isn't known */
+#define CHR_TALK_2E0     0x2E0u
+#define TALKPT_SEEN      16
 extern void sub_00080BD0_gen(void);
 void sub_00080BD0(void)
 {
-    static struct { uint32_t obj, f308, f2f8, f2dc, f2e0; } seen[16];
+    static struct { uint32_t obj, f308, f2f8, f2dc, f2e0; } seen[TALKPT_SEEN];
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t self = g_ecx;
     sub_00080BD0_gen();
     if (evt_on()) jsrf_evt_char(self);
-    if (ev_log_on() && xbox_guest_span(self, 0xCB0u)) {
-        uint32_t f308 = *(const uint32_t *)(m + self + 0x308u);
-        uint32_t f2f8 = *(const uint32_t *)(m + self + 0x2F8u);
-        uint32_t f2dc = *(const uint32_t *)(m + self + 0x2DCu);
-        uint32_t f2e0 = *(const uint32_t *)(m + self + 0x2E0u);
-        const float *pos = (const float *)(m + self + 0xCA4u);
+    if (ev_log_on() && xbox_guest_span(self, CHR_POSITION + 3 * sizeof(float))) {
+        uint32_t f308 = *(const uint32_t *)(m + self + CHR_TALK_ASKED);
+        uint32_t f2f8 = *(const uint32_t *)(m + self + CHR_TALK_POINT);
+        uint32_t f2dc = *(const uint32_t *)(m + self + CHR_TALK_2DC);
+        uint32_t f2e0 = *(const uint32_t *)(m + self + CHR_TALK_2E0);
+        const float *pos = (const float *)(m + self + CHR_POSITION);
         int i, slot = -1;
-        for (i = 0; i < 16; i++) {
+        for (i = 0; i < TALKPT_SEEN; i++) {
             if (seen[i].obj == self) { slot = i; break; }
             if (!seen[i].obj) { seen[i].obj = self; seen[i].f308 = ~f308; slot = i; break; }
         }
@@ -2758,19 +2978,19 @@ static void jsrf_dump_entries(const char *what, uint32_t ents, uint32_t n)
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t i, k;
     recomp_log("[LIST] %s: %u entries at %08X\n", what, n, ents);
-    for (i = 0; i < n && i < 256 && xbox_guest_span(ents, (i + 1) * 0x54u); i++) {
-        const uint32_t *e = (const uint32_t *)(m + ents + i * 0x54u);
+    for (i = 0; i < n && i < LIST_DUMP_MOST && xbox_guest_span(ents, (i + 1) * TRIGGER_SIZE); i++) {
+        const uint32_t *e = (const uint32_t *)(m + ents + i * TRIGGER_SIZE);
         char line[768]; int len = 0;
         len += snprintf(line + len, sizeof line - len, "[LIST]   %s #%-3u op 0x%02X args %08X %08X %08X %08X %08X %08X; conds",
                         what, i, e[4], e[5], e[6], e[7], e[8], e[9], e[10]);
-        for (k = 0; k < e[1] && k < 12 && xbox_guest_span(e[0], (k + 1) * 4u); k++) {
+        for (k = 0; k < e[1] && k < TRIGGER_TESTS_SHOWN && xbox_guest_span(e[0], (k + 1) * 4u); k++) {
             uint32_t c = *(const uint32_t *)(m + e[0] + k * 4u);
-            len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]", c & 7u, (c >> 3) & 0xFFFFu, (c >> 19) & 1u);
+            len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]", FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
         }
         len += snprintf(line + len, sizeof line - len, "; sets");
-        for (k = 0; k < e[3] && k < 12 && xbox_guest_span(e[2], (k + 1) * 4u); k++) {
+        for (k = 0; k < e[3] && k < TRIGGER_TESTS_SHOWN && xbox_guest_span(e[2], (k + 1) * 4u); k++) {
             uint32_t c = *(const uint32_t *)(m + e[2] + k * 4u);
-            len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]", c & 7u, (c >> 3) & 0xFFFFu, (c >> 19) & 1u);
+            len += snprintf(line + len, sizeof line - len, " [b%u f%u =%u]", FLAG_BANK(c), FLAG_INDEX(c), FLAG_VALUE(c));
         }
         recomp_log("%s\n", line);
     }
@@ -2782,23 +3002,23 @@ void sub_00057DE0(void)
     static uint32_t dumped;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t self = g_ecx, hdr = 0;
-    int on = ev_log_on() && xbox_guest_span(self, 0x1044u);
+    int on = ev_log_on() && xbox_guest_span(self, FLOW_SCRIPT + 4u);
     if (on) {
-        hdr = *(const uint32_t *)(m + self + 0x1040u);
-        if (xbox_guest_span(hdr, 0x194u) && hdr != dumped) {
+        hdr = *(const uint32_t *)(m + self + FLOW_SCRIPT);
+        if (xbox_guest_span(hdr, MS_BLOCKING_COUNT + 4u) && hdr != dumped) {
             dumped = hdr;
-            jsrf_dump_entries("blocking", *(const uint32_t *)(m + hdr + 0x18Cu), *(const uint32_t *)(m + hdr + 0x190u));
-            jsrf_dump_entries("trigger", *(const uint32_t *)(m + hdr + 0x17Cu), *(const uint32_t *)(m + hdr + 0x180u));
+            jsrf_dump_entries("blocking", *(const uint32_t *)(m + hdr + MS_BLOCKING), *(const uint32_t *)(m + hdr + MS_BLOCKING_COUNT));
+            jsrf_dump_entries("trigger", *(const uint32_t *)(m + hdr + MS_TRIGGERS), *(const uint32_t *)(m + hdr + MS_TRIGGER_COUNT));
         }
     }
     sub_00057DE0_gen();
     preview_skip(self);
     if (on && (int32_t)g_eax >= 0) {
-        uint32_t ents = *(const uint32_t *)(m + hdr + 0x18Cu);
-        uint32_t cur = *(const uint32_t *)(m + self + 0xFB8u);
+        uint32_t ents = *(const uint32_t *)(m + hdr + MS_BLOCKING);
+        uint32_t cur = *(const uint32_t *)(m + self + FLOW_BLOCKING_AT);
         recomp_log("[BLOCK] t=%.2f flip %u returned op 0x%02X, entry #%d\n",
                 jsrf_now(), nv2a_gl_flips(), g_eax,
-                (cur >= ents && ents) ? (int)((cur - ents) / 0x54u) : -1);
+                (cur >= ents && ents) ? (int)((cur - ents) / TRIGGER_SIZE) : -1);
     }
 }
 
@@ -2810,6 +3030,31 @@ void sub_00057DE0(void)
  * inside, on the console too). The event-scene registry uses it to decide
  * that a character has walked into a talk zone. JSRF_TALK_LOG=1 logs the
  * first 24 "inside" answers and a few "outside" ones, with the numbers. */
+#define ZONE_PLANES      6
+#define ZONE_NORMALS     0x48u        /* a zone: ZONE_PLANES points, then their normals */
+#define ZONE_SIZE        0x90u
+#define ZONE_FROM        0x0006C6E0u  /* the event-scene registry's update, whose calls are logged, */
+#define ZONE_FROM_END    0x0006C840u  /*   to its end; */
+#define ZONE_2_AT_1      0x0006C769u  /*   its two calls that test a registration's second zone */
+#define ZONE_2_AT_2      0x0006C7E2u
+#define ZONE_LOG_AFTER   60.0         /* seconds, as the title's own checks would use up the lines */
+#define ZONE_SAID_INSIDE 24
+#define ZONE_SAID_OUTSIDE 12
+#define REGISTRY_FIRST   0x004u       /* the event-scene registry: -> its first registration */
+#define REG_TYPE         0x008u       /* a registration: its type, */
+#define REG_SHOT         0x00Cu       /*   camera shot, */
+#define REG_ZONE         0x050u       /*   zone, */
+#define REG_ZONE_2       0x0E0u       /*   second zone, */
+#define REG_ID           0x178u       /*   id, */
+#define REG_SCENE        0x17Cu       /*   scene (the log's task), */
+#define REG_IN           0x180u       /*   the probe inside its zone, its index + 1, */
+#define REG_PARAM        0x184u
+#define REG_NEXT         0x18Cu       /*   -> the next */
+#define REG_SIZE         0x190u
+#define PROBE_INDEX      0x00Cu       /* a probe: its index, */
+#define PROBE_UNKNOWN    0x024u       /*   and four words from here whose meaning isn't known */
+#define INZONE_SAID_FALSE 4
+#define INZONE_REGS_MOST 16
 extern void sub_0004A6F0_gen(void);
 void sub_0004A6F0(void)
 {
@@ -2819,30 +3064,31 @@ void sub_0004A6F0(void)
     sub_0004A6F0_gen();
     /* Only the event-scene registry's calls (sub_0006C6E0), and only once the
      * stage is running: the title's own zone checks would use up the budget. */
-    if (ev_log_on() && from >= 0x0006C6E0u && from < 0x0006C840u && jsrf_now() > 60.0
-        && xbox_guest_span(pt, 3 * sizeof(float)) && xbox_guest_span(zone, 0x90u)
-        && ((g_eax && n_in < 24) || (!g_eax && n_out < 12))) {
+    if (ev_log_on() && from >= ZONE_FROM && from < ZONE_FROM_END && jsrf_now() > ZONE_LOG_AFTER
+        && xbox_guest_span(pt, 3 * sizeof(float)) && xbox_guest_span(zone, ZONE_SIZE)
+        && ((g_eax && n_in < ZONE_SAID_INSIDE) || (!g_eax && n_out < ZONE_SAID_OUTSIDE))) {
         const float *p = (const float *)(m + pt), *z = (const float *)(m + zone);
         char line[640]; int len = 0, i;
         if (g_eax) n_in++; else n_out++;
         len += snprintf(line + len, sizeof line - len,
                         "[ZONE] t=%.2f %s from %08X point %08X (%.1f %.1f %.1f) zone %08X dots",
                         jsrf_now(), g_eax ? "INSIDE" : "outside", from, pt, p[0], p[1], p[2], zone);
-        for (i = 0; i < 6; i++) {
-            const float *q = z + 3 * i, *nv = z + 18 + 3 * i;
+        for (i = 0; i < ZONE_PLANES; i++) {
+            const float *q = z + 3 * i, *nv = z + ZONE_NORMALS / 4 + 3 * i;
             float d = (q[0] - p[0]) * nv[0] + (q[1] - p[1]) * nv[1] + (q[2] - p[2]) * nv[2];
             len += snprintf(line + len, sizeof line - len, " %.1f", d);
         }
         len += snprintf(line + len, sizeof line - len, "  p0 (%.1f %.1f %.1f) n0 (%.2f %.2f %.2f)",
-                        z[0], z[1], z[2], z[18], z[19], z[20]);
+                        z[0], z[1], z[2], z[ZONE_NORMALS / 4], z[ZONE_NORMALS / 4 + 1], z[ZONE_NORMALS / 4 + 2]);
         {   /* which registration, which probe */
-            uint32_t reg = (from == 0x0006C769u || from == 0x0006C7E2u) ? zone - 0xE0u : zone - 0x50u;
+            uint32_t reg = (from == ZONE_2_AT_1 || from == ZONE_2_AT_2) ? zone - REG_ZONE_2 : zone - REG_ZONE;
             const uint32_t *r = (const uint32_t *)(m + reg);
             const uint32_t *pr = (const uint32_t *)(m + pt);
             len += snprintf(line + len, sizeof line - len,
                             "  reg %08X id=%u task=%u param=%u type=%u shot=%d | probe idx=%d +24=%u +28=%u +2C=%u +30=%u",
-                            reg, r[0x178 / 4], r[0x17C / 4], r[0x184 / 4], r[8 / 4], (int32_t)r[0xC / 4],
-                            (int32_t)pr[0xC / 4], pr[0x24 / 4], pr[0x28 / 4], pr[0x2C / 4], pr[0x30 / 4]);
+                            reg, r[REG_ID / 4], r[REG_SCENE / 4], r[REG_PARAM / 4], r[REG_TYPE / 4], (int32_t)r[REG_SHOT / 4],
+                            (int32_t)pr[PROBE_INDEX / 4], pr[PROBE_UNKNOWN / 4], pr[PROBE_UNKNOWN / 4 + 1],
+                            pr[PROBE_UNKNOWN / 4 + 2], pr[PROBE_UNKNOWN / 4 + 3]);
         }
         recomp_log("%s\n", line);
     }
@@ -2863,16 +3109,16 @@ void sub_0006C680(void)
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t self = g_ecx, a = GARG(1), b = GARG(2), from = GARG(0);
     sub_0006C680_gen();
-    if (ev_log_on() && xbox_guest_span(self, 8u) && (g_eax || n_false < 4)) {
-        uint32_t reg = *(const uint32_t *)(m + self + 4u);
+    if (ev_log_on() && xbox_guest_span(self, REGISTRY_FIRST + 4u) && (g_eax || n_false < INZONE_SAID_FALSE)) {
+        uint32_t reg = *(const uint32_t *)(m + self + REGISTRY_FIRST);
         int k = 0;
         if (!g_eax) n_false++;
         recomp_log("[INZONE] t=%.2f flip %u (%u, %u) -> %u from %08X; regs:", jsrf_now(),
                 nv2a_gl_flips(), a, b, g_eax, from);
-        while (xbox_guest_span(reg, 0x190u) && k++ < 16) {
+        while (xbox_guest_span(reg, REG_SIZE) && k++ < INZONE_REGS_MOST) {
             const uint32_t *r = (const uint32_t *)(m + reg);
-            recomp_log(" [%08X id=%u task=%u in=%u]", reg, r[0x178 / 4], r[0x17C / 4], r[0x180 / 4]);
-            reg = r[0x18C / 4];
+            recomp_log(" [%08X id=%u task=%u in=%u]", reg, r[REG_ID / 4], r[REG_SCENE / 4], r[REG_IN / 4]);
+            reg = r[REG_NEXT / 4];
         }
         recomp_log("\n");
     }
@@ -2890,13 +3136,58 @@ void sub_0006C680(void)
  * for none; +0xA8 the same for the design being replaced; +0xA0 is set while
  * some part is still 7. sub_0003F9E0 draws the spot's graffiti mesh (+0x90)
  * from these, the arrows while +0xA0 is set. */
+#define GRF_SPOT_STAGE   0x48u        /* a spot: its stage code, */
+#define GRF_SPOT_4C      0x4Cu        /*   two words the log follows, whose meaning isn't known, */
+#define GRF_SPOT_50      0x50u
+#define GRF_SPOT_RECORD  0x54u        /*   -> its record, GRF_RECORD_SIZE bytes, */
+#define GRF_SPOT_ID      0x58u        /*   its id, */
+#define GRF_SPOT_NUMBER  0x5Cu        /*   its number on its stage, */
+#define GRF_SPOT_STATE   0x60u        /*   its state (the update's switch), */
+#define GRF_SPOT_SHAPE   0x8Cu        /*   -> its shape: a copy of its shape file's record, */
+#define GRF_SPOT_MESH    0x90u        /*   its mesh */
+#define GRF_SPOT_DUMPED  0xC0u        /* the spot's bytes its first line shows */
+#define GRF_SPOT_READ    0x100u
+#define GRF_RECORD_SIZE  0xB8u        /* a spot's record, and a part: the stride the update walks */
+#define SPOT_DESCS       0x002314B8u  /* the graffiti manager's (0x2314B0) spot descriptors, a list a bucket, */
+#define SPOT_DESC_BUCKET 0xFFu        /*   the id's low byte the bucket */
+#define SPOT_CHAIN_MOST  256
+#define DESC_PARTS       0x94u        /* a descriptor: -> its parts, GRF_RECORD_SIZE bytes each, */
+#define DESC_PART_COUNT  0x98u        /*   how many, */
+#define DESC_ID          0x9Cu        /*   its spot's id, */
+#define DESC_UNSPRAYED   0xA0u        /*   set while some part is still unsprayed, */
+#define DESC_DESIGNS     0xA4u        /*   3 bits a part: the design sprayed there, 7 none, */
+#define DESC_REPLACED    0xA8u        /*   the same for the designs being replaced, */
+#define DESC_B4          0xB4u        /*   words the log shows, whose meaning isn't known, */
+#define DESC_B8          0xB8u
+#define DESC_BC          0xBCu
+#define DESC_C4          0xC4u
+#define DESC_E4          0xE4u
+#define DESC_FC          0xFCu
+#define DESC_NEXT        0x104u       /*   -> the next in its bucket */
+#define DESC_SIZE        0x110u
+#define PART_TIMER       0x90u        /* a part: its timer, */
+#define PART_AT          0xA0u        /*   where it is (its first bytes are a zone, as ZONE_) */
+#define CHR_SPRAY_SPOT   0x2C0u       /* the player's: the spot it is spraying, */
+#define CHR_DESIGN       0xC9Cu       /*   its design, */
+#define CHR_438          0x438u       /*   and words the log shows, whose meaning isn't known */
+#define CHR_44C          0x44Cu
+#define CHR_450          0x450u
+#define CHR_468          0x468u
+#define CHR_CA0          0xCA0u
+#define SPOT_SEEN        128
+#define SPOT_TIMERS_SHOWN 10u
+#define SPOT_PARTS_TESTED 16u
+#define SPRAY_SAY_EVERY  2.0          /* seconds, while nothing changes */
+#define SPRAY_FAR        1e9f         /* farther than any miss */
+#define FLOAT_SHOWN_LO   1e-3f        /* a word shown as a float when it looks like one: */
+#define FLOAT_SHOWN_HI   1e5f         /*   between these */
 static uint32_t spot_desc(const uint8_t *m, uint32_t id)
 {
-    uint32_t e = *(const uint32_t *)(m + 0x2314B8u + (id & 0xFFu) * 4u);
+    uint32_t e = *(const uint32_t *)(m + SPOT_DESCS + (id & SPOT_DESC_BUCKET) * 4u);
     int guard = 0;
-    while (xbox_guest_span(e, 0x110u) && guard++ < 256) {
-        if (*(const uint32_t *)(m + e + 0x9C) == id) return e;
-        e = *(const uint32_t *)(m + e + 0x104);
+    while (xbox_guest_span(e, DESC_SIZE) && guard++ < SPOT_CHAIN_MOST) {
+        if (*(const uint32_t *)(m + e + DESC_ID) == id) return e;
+        e = *(const uint32_t *)(m + e + DESC_NEXT);
     }
     return 0;
 }
@@ -2904,37 +3195,37 @@ extern void sub_0003FEC0_gen(void);
 void sub_0003FEC0(void)
 {
     static int nseen;
-    static uint32_t seen[128], st[128], d4c[128], d50[128];
-    static uint32_t da0[128], da4[128], da8[128], de4[128];
+    static uint32_t seen[SPOT_SEEN], st[SPOT_SEEN], d4c[SPOT_SEEN], d50[SPOT_SEEN];
+    static uint32_t da0[SPOT_SEEN], da4[SPOT_SEEN], da8[SPOT_SEEN], de4[SPOT_SEEN];
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t spot = g_ecx;
     int k = -1, i;
     const int on = sw_given(SW_JSRF_SPOT_LOG);
-    if (on && xbox_guest_span(spot, 0x100u)) {
+    if (on && xbox_guest_span(spot, GRF_SPOT_READ)) {
         const uint32_t *w = (const uint32_t *)(m + spot);
         for (i = 0; i < nseen; i++) if (seen[i] == spot) { k = i; break; }
-        if (k < 0 && nseen < 128) {
-            k = nseen++; seen[k] = spot; st[k] = w[0x60 / 4];
-            d4c[k] = w[0x4C / 4]; d50[k] = w[0x50 / 4];
+        if (k < 0 && nseen < SPOT_SEEN) {
+            k = nseen++; seen[k] = spot; st[k] = w[GRF_SPOT_STATE / 4];
+            d4c[k] = w[GRF_SPOT_4C / 4]; d50[k] = w[GRF_SPOT_50 / 4];
             recomp_log("[SPOT] t=%.1f new %08X id %08X state %u player (%.1f %.1f %.1f) |",
-                    pad_now(), spot, w[0x58 / 4], w[0x60 / 4],
+                    pad_now(), spot, w[GRF_SPOT_ID / 4], w[GRF_SPOT_STATE / 4],
                     s_player_pos[0], s_player_pos[1], s_player_pos[2]);
-            for (i = 0; i < 0xC0 / 4; i++) {
+            for (i = 0; i < (int)(GRF_SPOT_DUMPED / 4); i++) {
                 float f; memcpy(&f, &w[i], 4);
-                if (w[i] && f == f && fabsf(f) > 1e-3f && fabsf(f) < 1e5f)
+                if (w[i] && f == f && fabsf(f) > FLOAT_SHOWN_LO && fabsf(f) < FLOAT_SHOWN_HI)
                     recomp_log(" %02X=%.2f", i * 4, f);
                 else if (w[i])
                     recomp_log(" %02X:%08X", i * 4, w[i]);
             }
             recomp_log("\n");
-            /* +0x54: its 0xB8-byte record (the stride the update walks). */
-            { uint32_t rec = w[0x54 / 4];
-              if (xbox_guest_span(rec, 0xB8u)) {
+            /* Its record. */
+            { uint32_t rec = w[GRF_SPOT_RECORD / 4];
+              if (xbox_guest_span(rec, GRF_RECORD_SIZE)) {
                   const uint32_t *r = (const uint32_t *)(m + rec);
                   recomp_log("[SPOT]   record %08X:", rec);
-                  for (i = 0; i < 0xB8 / 4; i++) {
+                  for (i = 0; i < (int)(GRF_RECORD_SIZE / 4); i++) {
                       float f; memcpy(&f, &r[i], 4);
-                      if (r[i] && f == f && fabsf(f) > 1e-3f && fabsf(f) < 1e5f)
+                      if (r[i] && f == f && fabsf(f) > FLOAT_SHOWN_LO && fabsf(f) < FLOAT_SHOWN_HI)
                           recomp_log(" %02X=%.2f", i * 4, f);
                       else if (r[i])
                           recomp_log(" %02X:%08X", i * 4, r[i]);
@@ -2946,63 +3237,68 @@ void sub_0003FEC0(void)
     sub_0003FEC0_gen();
     if (on && k >= 0) {
         const uint32_t *w = (const uint32_t *)(m + spot);
-        if (w[0x60 / 4] != st[k] || w[0x4C / 4] != d4c[k] || w[0x50 / 4] != d50[k]) {
+        if (w[GRF_SPOT_STATE / 4] != st[k] || w[GRF_SPOT_4C / 4] != d4c[k] || w[GRF_SPOT_50 / 4] != d50[k]) {
             recomp_log("[SPOT] t=%.1f %08X id %08X state %u -> %u, +4C %08X -> %08X, "
                     "+50 %08X -> %08X, player (%.1f %.1f %.1f)\n",
-                    pad_now(), spot, w[0x58 / 4], st[k], w[0x60 / 4], d4c[k], w[0x4C / 4],
-                    d50[k], w[0x50 / 4],
+                    pad_now(), spot, w[GRF_SPOT_ID / 4], st[k], w[GRF_SPOT_STATE / 4], d4c[k], w[GRF_SPOT_4C / 4],
+                    d50[k], w[GRF_SPOT_50 / 4],
                     s_player_pos[0], s_player_pos[1], s_player_pos[2]);
-            st[k] = w[0x60 / 4]; d4c[k] = w[0x4C / 4]; d50[k] = w[0x50 / 4];
+            st[k] = w[GRF_SPOT_STATE / 4]; d4c[k] = w[GRF_SPOT_4C / 4]; d50[k] = w[GRF_SPOT_50 / 4];
         }
-        { uint32_t de = spot_desc(m, w[0x58 / 4]);
+        { uint32_t de = spot_desc(m, w[GRF_SPOT_ID / 4]);
           if (de) {
               const uint32_t *q = (const uint32_t *)(m + de);
-              if (q[0xA0 / 4] != da0[k] || q[0xA4 / 4] != da4[k] || q[0xA8 / 4] != da8[k] ||
-                  q[0xE4 / 4] != de4[k]) {
-                  uint32_t np = q[0x98 / 4], pa = q[0x94 / 4], i2;
+              if (q[DESC_UNSPRAYED / 4] != da0[k] || q[DESC_DESIGNS / 4] != da4[k] || q[DESC_REPLACED / 4] != da8[k] ||
+                  q[DESC_E4 / 4] != de4[k]) {
+                  uint32_t np = q[DESC_PART_COUNT / 4], pa = q[DESC_PARTS / 4], i2;
                   recomp_log("[SPOT] t=%.1f desc %08X id %08X parts %u: A0 %u A4 %08X A8 %08X "
                           "B8 %08X BC %08X E4 %u FC %08X | spot +8C %08X +90 %08X | timers",
-                          pad_now(), de, w[0x58 / 4], np, q[0xA0 / 4], q[0xA4 / 4], q[0xA8 / 4],
-                          q[0xB8 / 4], q[0xBC / 4], q[0xE4 / 4], q[0xFC / 4],
-                          w[0x8C / 4], w[0x90 / 4]);
-                  for (i2 = 0; i2 < np && i2 < 10 && xbox_guest_span(pa, i2 * 0xB8u + 0xB8u); i2++) {
-                      const float *pf = (const float *)(m + pa + i2 * 0xB8u);
-                      recomp_log(" %.2f@(%.0f %.0f %.0f)", pf[0x90 / 4], pf[0xA0 / 4], pf[0xA4 / 4], pf[0xA8 / 4]);
+                          pad_now(), de, w[GRF_SPOT_ID / 4], np, q[DESC_UNSPRAYED / 4], q[DESC_DESIGNS / 4],
+                          q[DESC_REPLACED / 4], q[DESC_B8 / 4], q[DESC_BC / 4], q[DESC_E4 / 4], q[DESC_FC / 4],
+                          w[GRF_SPOT_SHAPE / 4], w[GRF_SPOT_MESH / 4]);
+                  for (i2 = 0; i2 < np && i2 < SPOT_TIMERS_SHOWN
+                       && xbox_guest_span(pa, i2 * GRF_RECORD_SIZE + GRF_RECORD_SIZE); i2++) {
+                      const float *pf = (const float *)(m + pa + i2 * GRF_RECORD_SIZE);
+                      recomp_log(" %.2f@(%.0f %.0f %.0f)", pf[PART_TIMER / 4], pf[PART_AT / 4], pf[PART_AT / 4 + 1],
+                              pf[PART_AT / 4 + 2]);
                   }
                   recomp_log("\n");
-                  da0[k] = q[0xA0 / 4]; da4[k] = q[0xA4 / 4]; da8[k] = q[0xA8 / 4]; de4[k] = q[0xE4 / 4];
+                  da0[k] = q[DESC_UNSPRAYED / 4]; da4[k] = q[DESC_DESIGNS / 4]; da8[k] = q[DESC_REPLACED / 4];
+                  de4[k] = q[DESC_E4 / 4];
               }
               /* The player's spray state against this spot (sub_0008D280
                * commits a part when the player is inside its six planes --
                * sub_0004A6F0, dot(plane point - P, normal) >= 0 for all six --
-               * and the part does not already hold the player's design +0xC9C). */
+               * and the part does not already hold the player's design, CHR_DESIGN). */
               if (s_player_va) {
                   const uint32_t *pl = (const uint32_t *)(m + s_player_va);
-                  const float *P = (const float *)(m + s_player_va + 0xCA4);
-                  uint32_t np = q[0x98 / 4], pa = q[0x94 / 4], i2, mask = 0;
-                  static uint32_t lastkey[128]; static double lastt[128];
-                  float best = 1e9f;
-                  for (i2 = 0; i2 < np && i2 < 16 && xbox_guest_span(pa, (i2 + 1) * 0xB8u); i2++) {
-                      const float *b = (const float *)(m + pa + i2 * 0xB8u);
-                      float worst = 1e9f; int j;
-                      for (j = 0; j < 6; j++) {
+                  const float *P = (const float *)(m + s_player_va + CHR_POSITION);
+                  uint32_t np = q[DESC_PART_COUNT / 4], pa = q[DESC_PARTS / 4], i2, mask = 0;
+                  static uint32_t lastkey[SPOT_SEEN]; static double lastt[SPOT_SEEN];
+                  float best = SPRAY_FAR;
+                  for (i2 = 0; i2 < np && i2 < SPOT_PARTS_TESTED && xbox_guest_span(pa, (i2 + 1) * GRF_RECORD_SIZE); i2++) {
+                      const float *b = (const float *)(m + pa + i2 * GRF_RECORD_SIZE);
+                      float worst = SPRAY_FAR; int j;
+                      for (j = 0; j < ZONE_PLANES; j++) {
+                          const float *nv = b + ZONE_NORMALS / 4 + j * 3;
                           float dx = b[j * 3] - P[0], dy = b[j * 3 + 1] - P[1], dz = b[j * 3 + 2] - P[2];
-                          float dd = dx * b[18 + j * 3] + dy * b[18 + j * 3 + 1] + dz * b[18 + j * 3 + 2];
+                          float dd = dx * nv[0] + dy * nv[1] + dz * nv[2];
                           if (dd < worst) worst = dd;
                       }
                       if (worst >= 0.0f) mask |= 1u << i2;
                       if (-worst < best) best = -worst;
                   }
-                  if (pl[0x2C0 / 4] == w[0x58 / 4] || mask) {
-                      uint32_t key = mask ^ (pl[0x438 / 4] << 20) ^ (pl[0x2C0 / 4] << 8) ^ (q[0xA4 / 4] * 31u);
+                  if (pl[CHR_SPRAY_SPOT / 4] == w[GRF_SPOT_ID / 4] || mask) {
+                      uint32_t key = mask ^ (pl[CHR_438 / 4] << 20) ^ (pl[CHR_SPRAY_SPOT / 4] << 8)
+                                   ^ (q[DESC_DESIGNS / 4] * 31u);
                       double now = pad_now();
-                      if (key != lastkey[k] || now - lastt[k] > 2.0) {
+                      if (key != lastkey[k] || now - lastt[k] > SPRAY_SAY_EVERY) {
                           lastkey[k] = key; lastt[k] = now;
                           recomp_log("[SPRAY] t=%.2f spot %08X: player at (%.1f %.1f %.1f) +2C0 %08X +438 %u +44C %u "
                                   "+C9C %u +CA0 %u +450 %08X +468 %08X | inside mask %X (nearest miss %.1f) A4 %08X B4 %08X C4 %u\n",
-                                  now, w[0x58 / 4], P[0], P[1], P[2], pl[0x2C0 / 4], pl[0x438 / 4], pl[0x44C / 4],
-                                  pl[0xC9C / 4], pl[0xCA0 / 4], pl[0x450 / 4], pl[0x468 / 4], mask, best,
-                                  q[0xA4 / 4], q[0xB4 / 4], q[0xC4 / 4]);
+                                  now, w[GRF_SPOT_ID / 4], P[0], P[1], P[2], pl[CHR_SPRAY_SPOT / 4], pl[CHR_438 / 4],
+                                  pl[CHR_44C / 4], pl[CHR_DESIGN / 4], pl[CHR_CA0 / 4], pl[CHR_450 / 4], pl[CHR_468 / 4],
+                                  mask, best, q[DESC_DESIGNS / 4], q[DESC_B4 / 4], q[DESC_C4 / 4]);
                       }
                   }
               }
@@ -3047,11 +3343,17 @@ static int wide_proj(void)
 {
     return nv2a_wide_scene();
 }
+#define PROJECTION_M00   0x0022E6B8u  /* the projection's static matrix (sub_00153EC0): its m00 */
+#define WIDE_SQUEEZE_16_9 0.75f       /* 4:3 over 16:9 */
+#define DEV_MATRIX_TOP   0x64u        /* the device's: -> its matrix stack's top */
+#define TS_TOP           0xFFFFFFFFu  /* SetTransform's matrix: the stack's top */
+#define TS_PROJECTION    1u           /* D3DTS_PROJECTION, as the Xbox numbers it */
+#define WIDE_SAID_MOST   40
 
 extern void sub_00153EC0_gen(void);
 void sub_00153EC0(void)
 {
-    float *m00 = (float *)((uint8_t *)g_xbox_mem_offset + 0x22E6B8u);
+    float *m00 = (float *)((uint8_t *)g_xbox_mem_offset + PROJECTION_M00);
     if (wide_log()) {
         static uint32_t said;
         if (g_ecx != said && xbox_guest_span(g_ecx, 4)) {
@@ -3065,7 +3367,7 @@ void sub_00153EC0(void)
     s_wide_squeeze_applied = nv2a_wide_squeeze();
     float want = wide_proj() ? nv2a_wide_squeeze() : 1.0f;
     /* Only over what was there: the title's 1.0, or what this last put. */
-    static float put = 0.75f;
+    static float put = WIDE_SQUEEZE_16_9;
     if ((*m00 == 1.0f || *m00 == put) && *m00 != want) {
         if (wide_log())
             recomp_log("[WIDE] t=%.1f camera projection m00 %.2f -> %.2f\n",
@@ -3081,7 +3383,7 @@ void sub_00153A90(void)
 {
     sub_00153A90_gen();
     if (wide_proj()) {
-        float *f = (float *)((uint8_t *)g_xbox_mem_offset + 0x264E78u);
+        float *f = (float *)((uint8_t *)g_xbox_mem_offset + VIEW_PLANES);
         /* f[2] = sec at 0x264E80, f[3] = -tan, f[4] = sec, f[5] = +tan */
         float t = f[5] * (1.0f / nv2a_wide_squeeze());   /* x 4/3 at 16:9 */
         float sec = sqrtf(1.0f + t * t);
@@ -3104,13 +3406,13 @@ void sub_00154420(void)
     uint32_t mat = *(uint32_t *)(m + g_esp + 12);
     float *mf = NULL, keep[4];
     int i;
-    if (state == 1 && wide_proj()) {
-        if (mat == 0xFFFFFFFFu && xbox_guest_span(self, 0x68u)) {
-            uint32_t top = *(uint32_t *)(m + self + 0x64);
+    if (state == TS_PROJECTION && wide_proj()) {
+        if (mat == TS_TOP && xbox_guest_span(self, DEV_MATRIX_TOP + 4u)) {
+            uint32_t top = *(uint32_t *)(m + self + DEV_MATRIX_TOP);
             if (xbox_guest_span(top, 4u))
                 mat = *(uint32_t *)(m + top);
         }
-        if (xbox_guest_span(mat, 64u)) {
+        if (xbox_guest_span(mat, MATRIX_SIZE)) {
             float *p = (float *)(m + mat);
             /* Perspective: w comes from z (m23) and not from the constant
              * (m33). An orthographic projection is a 2D overlay -- left to
@@ -3121,7 +3423,7 @@ void sub_00154420(void)
             }
             if (wide_log()) {
                 static int n;
-                if (n++ < 40)
+                if (n++ < WIDE_SAID_MOST)
                     recomp_log("[WIDE] t=%.1f SetTransform(PROJECTION) %08X: %s m00 %.3f m11 %.3f "
                             "m22 %.3f m23 %.3f m32 %.3f m33 %.3f\n", pad_now(), mat,
                             mf ? "perspective, widened" : "not perspective, left",
@@ -3208,31 +3510,33 @@ static void wide_haze_corners(const char *who)
  * its shape's type (the word the loader picks the spot's sheet by, 0x000309BE
  * on), go with it, for its kept tag. */
 #define GRF_SPOT_DRAW_RA  0x0003FB82u  /* the spot's draw's call's return */
-#define GRF_SPOT_STAGE    0x48u        /* the spot's stage code */
-#define GRF_SPOT_ID       0x58u        /* the spot's id */
-#define GRF_SPOT_NUMBER   0x5Cu        /* the spot's number on its stage */
-#define GRF_SPOT_SHAPE    0x8Cu        /* -> the spot's shape: a copy of its shape file's record */
 #define GRF_SHAPE_SIZE    0x08u        /* the shape's type: 0 SS to 4 XL, 5 a picture of its own */
-#define GRF_SPOT_MESH     0x90u        /* the spot's mesh */
 #define GRF_MESH_TEXTURES 0x08u        /* the mesh's textures: a count, then the ids */
-#define GRF_DEVICE        0x00251D6Cu  /* -> the game's device (vtable 0x1E0F00), as the prompts' GAME_DEVICE */
-#define GRF_DEV_Z_FUNC    0x134u       /* its slot (device, D3D's ZFUNC), as DEV_Z_FUNC */
-#define GRF_RS_ZFUNC      0x0019E1C4u  /* D3D's ZFUNC as the device has it now, as RS_ZFUNC */
 static int prompt_device(uint32_t dev, uint32_t slot, uint32_t ra, int nargs, const uint32_t *args);
 /* The game's device's depth test set to func for a spot's draw: 0 when it
  * isn't the game's code to call. */
 static int grf_depth_test(uint32_t func)
 {
-    const uint32_t dev = MEM32(GRF_DEVICE);
+    const uint32_t dev = MEM32(GAME_DEVICE);
     uint32_t a[2];
     a[0] = dev; a[1] = func;
-    return dev && prompt_device(dev, GRF_DEV_Z_FUNC, GRF_SPOT_DRAW_RA, 2, a);
+    return dev && prompt_device(dev, DEV_Z_FUNC, GRF_SPOT_DRAW_RA, 2, a);
 }
+#define GRF_SEEN          32           /* the meshes [GRF] follows */
+#define D3D_TEX_READ      0x20u        /* a D3D texture's words logged: common, data, lock, format, size */
+#define GRF_FX            0x00251D7Cu  /* -> an effects object, two of whose words the log shows: */
+#define GRF_FX_544        0x544u       /*   their meaning isn't known */
+#define GRF_FX_56C        0x56Cu
+#define GRF_FX_READ       0x580u
+#define GRF_DRAWER        0x001F90C4u  /* -> the meshes' drawer: its vtable's GRF_DRAWER_DRAW draws */
+#define GRF_DRAWER_ARG    0x001F90C8u  /* the draw's second argument (a vertex buffer, as far as is known) */
+#define GRF_DRAWER_DRAW   0x58u
+#define GRF_DRAWS         0x00251D40u  /* the draws the game has counted */
 extern void sub_00042EE0_gen(void);
 void sub_00042EE0(void)
 {
     const int on = sw_given(SW_JSRF_GRF_LOG);
-    static uint32_t seen[32]; static double when[32]; static int nseen;
+    static uint32_t seen[GRF_SEEN]; static double when[GRF_SEEN]; static int nseen;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t mesh = g_ecx;
     {
@@ -3260,7 +3564,7 @@ void sub_00042EE0(void)
                 was[b][3] = MEM32(mesh + RG_MESH_ROW + 8u * b + 4u);
             }
             for (pass = 0; pass < passes; pass++) {
-                const uint32_t zfunc = MEM32(GRF_RS_ZFUNC);
+                const uint32_t zfunc = MEM32(RS_ZFUNC);
                 int set = 0;
                 for (b = 0; b < draw.parts; b++) {
                     MEM32(mesh + RG_MESH_SHOWN + 8u * b) = draw.layer[pass][b][0];
@@ -3287,13 +3591,13 @@ void sub_00042EE0(void)
             MEM32(tex + 4) = id;
         }
     }
-    if (!on || !xbox_guest_span(mesh, 0xC0u)) return;
+    if (!on || !xbox_guest_span(mesh, RG_SPOT_SPAN)) return;
     {
         const uint32_t *w = (const uint32_t *)(m + mesh);
         double now = pad_now();
         int k = -1, i;
         for (i = 0; i < nseen; i++) if (seen[i] == mesh) { k = i; break; }
-        if (k < 0) { if (nseen >= 32) return; k = nseen++; seen[k] = mesh; when[k] = -9; }
+        if (k < 0) { if (nseen >= GRF_SEEN) return; k = nseen++; seen[k] = mesh; when[k] = -9; }
         if (now - when[k] < 1.0) return;
         when[k] = now;
         recomp_log("[GRF] t=%.2f mesh %08X: +0 %08X +4 %08X +8 %08X", now, mesh, w[0], w[1], w[2]);
@@ -3303,46 +3607,46 @@ void sub_00042EE0(void)
         }
         for (i = 0; i < 2; i++) {
             uint32_t o = w[i];
-            if (xbox_guest_span(o, 0x20u)) {
+            if (xbox_guest_span(o, D3D_TEX_READ)) {
                 const uint32_t *b = (const uint32_t *)(m + o);
                 recomp_log(" | +%d-> %08X %08X %08X %08X %08X", i * 4, b[0], b[1], b[2], b[3], b[4]);
             }
         }
-        { uint32_t t = *(const uint32_t *)(m + 0x251D54u);
+        { uint32_t t = *(const uint32_t *)(m + GAME_STAGE0_SET);
           /* A handle into the title's own table: its SetTexture (0x14FDE0)
-           * passes [0x264F68][handle] to D3DDevice_SetTexture when the handle
-           * is below [0x264F70]. */
-          uint32_t tab = *(const uint32_t *)(m + 0x264F68u), cnt = *(const uint32_t *)(m + 0x264F70u);
+           * passes the table's texture for the handle to D3DDevice_SetTexture
+           * when the handle is below the count. */
+          uint32_t tab = *(const uint32_t *)(m + TEX_TABLE), cnt = *(const uint32_t *)(m + TEX_TABLE_COUNT);
           recomp_log(" | stage0 handle %u (table %08X n %u)", t, tab, cnt);
           if (t < cnt && xbox_guest_span(tab, 4u * cnt)) {
               uint32_t tx = *(const uint32_t *)(m + tab + 4u * t);
               recomp_log(" -> D3D tex %08X", tx);
-              if (xbox_guest_span(tx, 0x20u)) {
+              if (xbox_guest_span(tx, D3D_TEX_READ)) {
                   const uint32_t *b = (const uint32_t *)(m + tx);
                   recomp_log(" = common %08X data %08X lock %08X format %08X size %08X", b[0], b[1], b[2], b[3], b[4]);
               }
           } }
-        { uint32_t r = *(const uint32_t *)(m + 0x251D7Cu);
-          if (xbox_guest_span(r, 0x580u))
-              recomp_log(" | fx %08X/%08X", *(const uint32_t *)(m + r + 0x544), *(const uint32_t *)(m + r + 0x56C));
-          recomp_log(" dev %08X vb? %08X draws %u", *(const uint32_t *)(m + 0x1F90C4u),
-                  *(const uint32_t *)(m + 0x1F90C8u), *(const uint32_t *)(m + 0x251D40u));
-          { uint32_t d = *(const uint32_t *)(m + 0x251D6Cu), d2 = *(const uint32_t *)(m + 0x1F90C4u);
+        { uint32_t r = *(const uint32_t *)(m + GRF_FX);
+          if (xbox_guest_span(r, GRF_FX_READ))
+              recomp_log(" | fx %08X/%08X", *(const uint32_t *)(m + r + GRF_FX_544), *(const uint32_t *)(m + r + GRF_FX_56C));
+          recomp_log(" dev %08X vb? %08X draws %u", *(const uint32_t *)(m + GRF_DRAWER),
+                  *(const uint32_t *)(m + GRF_DRAWER_ARG), *(const uint32_t *)(m + GRF_DRAWS));
+          { uint32_t d = *(const uint32_t *)(m + GAME_DEVICE), d2 = *(const uint32_t *)(m + GRF_DRAWER);
             if (xbox_guest_span(d, 8u)) {
                 uint32_t vt = *(const uint32_t *)(m + d);
-                if (xbox_guest_span(vt, 0x150u))
-                    recomp_log(" | d3d %08X vt %08X +144 %08X", d, vt, *(const uint32_t *)(m + vt + 0x144));
+                if (xbox_guest_span(vt, DEV_STAGE_OPS + 8u))
+                    recomp_log(" | d3d %08X vt %08X +144 %08X", d, vt, *(const uint32_t *)(m + vt + DEV_SET_TEXTURE));
             }
             if (xbox_guest_span(d2, 8u)) {
                 uint32_t vt = *(const uint32_t *)(m + d2);
-                if (xbox_guest_span(vt, 0x60u))
-                    recomp_log(" | drawer vt %08X +58 %08X", vt, *(const uint32_t *)(m + vt + 0x58));
+                if (xbox_guest_span(vt, GRF_DRAWER_DRAW + 8u))
+                    recomp_log(" | drawer vt %08X +58 %08X", vt, *(const uint32_t *)(m + vt + GRF_DRAWER_DRAW));
             } } }
         recomp_log("\n[GRF]   parts (fadeA fadeB | offA offB):");
-        for (i = 0; i < 10; i++) {
+        for (i = 0; i < (int)RG_PARTS; i++) {
             float a, b2, c, d;
-            memcpy(&a, m + mesh + 0x10 + i * 8, 4); memcpy(&b2, m + mesh + 0xC + i * 8, 4);
-            memcpy(&c, m + mesh + 0x68 + i * 8, 4); memcpy(&d, m + mesh + 0x64 + i * 8, 4);
+            memcpy(&a, m + mesh + RG_MESH_SHOWN + 4 + i * 8, 4); memcpy(&b2, m + mesh + RG_MESH_SHOWN + i * 8, 4);
+            memcpy(&c, m + mesh + RG_MESH_ROW + 4 + i * 8, 4); memcpy(&d, m + mesh + RG_MESH_ROW + i * 8, 4);
             recomp_log(" %d:%.2f %.2f|%.2f %.2f", i, a, b2, c, d);
         }
         recomp_log("\n");
@@ -3471,14 +3775,7 @@ void sub_0010D480(void)
  * stack the gauge left, as music_info_draw takes its. tests/soul_indicator
  * checks the quad and its vertices; what it looks like needs the game, the
  * test build's steps. */
-#define HUD_DEVICE         0x00251D6Cu  /* -> the game's device (vtable 0x1E0F00), as DD_DEVICE */
-#define HUD_DEV_BLEND      0x124u       /* (device, on): alpha blending */
-#define HUD_DEV_TEXTURE    0x144u       /* (device, stage, texture), -1 for none */
-#define HUD_DEV_STAGE_OPS  0x148u       /* (device, stage, -> the six states below) */
-#define HUD_DEV_ALPHA_TEST 0x1C4u       /* (device, on) */
-#define HUD_BLEND_SET      0x001FA1D0u  /* the blending last set through HUD_DEV_BLEND */
-#define HUD_STAGE0_SET     0x00251D54u  /* the texture last set on stage 0 */
-#define HUD_STAGE1_SET     0x00251D58u  /* and on stage 1 */
+#define HUD_BLEND_SET      0x001FA1D0u  /* the blending last set through DEV_BLEND */
 #define HUD_NO_TEXTURE     0xFFFFFFFFu
 #define HUD_FACTORY        0x00251D74u  /* -> the quad batches' factory (vtable 0x1E13F0) */
 #define HUD_FACTORY_MAKE   0x24u        /* (factory, quads, 0, -> the batch made): < 0 failed */
@@ -3491,6 +3788,7 @@ void sub_0010D480(void)
 #define HUD_TEXTURES       0x00252790u  /* the texture manager, a hash table */
 #define HUD_TEXTURE_NONE   0xFFFFFFFFu  /* what its lookup gives for a hash it hasn't */
 #define D3D_STAGE_STATES   0x0019DEE0u  /* D3D's copy of stage 0's states, a dword each */
+#define D3D_STAGE_OPS      6            /* the states set through DEV_STAGE_OPS: D3D_COLORARG1 to D3D_ALPHAOP */
 #define D3D_COLOROP        0x30u
 #define D3D_COLORARG1      0x38u
 #define D3D_COLORARG2      0x3Cu
@@ -3590,27 +3888,27 @@ static void soul_batch(uint32_t batch, uint32_t quad, int *ok)
 static void soul_stage_ops(uint32_t dev, uint32_t at, int *ok)
 {
     const uint32_t a[3] = { dev, 0, at };
-    soul_vcall(HUD_DEV_STAGE_OPS, SOUL_STAGE_OPS_RET, 3, a, ok);
+    soul_vcall(DEV_STAGE_OPS, SOUL_STAGE_OPS_RET, 3, a, ok);
 }
 
 static void soul_draw(uint32_t pass)
 {
-    static const uint32_t state[6] = { D3D_COLORARG1, D3D_COLORARG2, D3D_COLOROP,
+    static const uint32_t state[D3D_STAGE_OPS] = { D3D_COLORARG1, D3D_COLORARG2, D3D_COLOROP,
                                        D3D_ALPHAARG1, D3D_ALPHAARG2, D3D_ALPHAOP };
-    static const uint32_t white[6] = { D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_DOTPRODUCT3,
+    static const uint32_t white[D3D_STAGE_OPS] = { D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_DOTPRODUCT3,
                                        D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_MODULATE };
-    static const uint32_t red[6] = { D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_SELECTARG2,
+    static const uint32_t red[D3D_STAGE_OPS] = { D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_SELECTARG2,
                                      D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_MODULATE };
     static uint32_t batch[2];   /* the white pass's, and the red's */
     static int given_up, said_texture;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t esp = g_esp, scratch, ops, dev, tex, blend, sv_ecx = g_ecx, a[3], kept[6];
+    uint32_t esp = g_esp, scratch, ops, dev, tex, blend, sv_ecx = g_ecx, a[3], kept[D3D_STAGE_OPS];
     int ok = 1, marked, k;
     SoulQuad q;
     if (given_up || !soul_indicator_once(s_loop_passes, pass)
      || !soul_indicator_frame(m, xbox_guest_ram(), jsrf_now(), &q))
         return;
-    dev = adx_word(HUD_DEVICE);
+    dev = adx_word(GAME_DEVICE);
     g_ecx = HUD_TEXTURES;
     a[0] = SOUL_BADGE;
     tex = guest_call_cdecl(sub_0006E130, SOUL_LOOKUP_RET, 1, a);
@@ -3633,28 +3931,28 @@ static void soul_draw(uint32_t pass)
     /* The gauge's states, each set only when the game's cache differs. */
     a[0] = dev;
     a[1] = 0;
-    soul_vcall(HUD_DEV_ALPHA_TEST, SOUL_ALPHA_OFF_RET, 2, a, &ok);
+    soul_vcall(DEV_ALPHA_TEST, SOUL_ALPHA_OFF_RET, 2, a, &ok);
     blend = MEM32(HUD_BLEND_SET);
     if (blend != 1) {
         MEM32(HUD_BLEND_SET) = 1;
         a[1] = 1;
-        soul_vcall(HUD_DEV_BLEND, SOUL_BLEND_ON_RET, 2, a, &ok);
+        soul_vcall(DEV_BLEND, SOUL_BLEND_ON_RET, 2, a, &ok);
     }
-    if (MEM32(HUD_STAGE1_SET) != HUD_NO_TEXTURE) {
-        MEM32(HUD_STAGE1_SET) = HUD_NO_TEXTURE;
+    if (MEM32(GAME_STAGE1_SET) != HUD_NO_TEXTURE) {
+        MEM32(GAME_STAGE1_SET) = HUD_NO_TEXTURE;
         a[1] = 1;
         a[2] = HUD_NO_TEXTURE;
-        soul_vcall(HUD_DEV_TEXTURE, SOUL_STAGE1_RET, 3, a, &ok);
+        soul_vcall(DEV_SET_TEXTURE, SOUL_STAGE1_RET, 3, a, &ok);
     }
-    if (MEM32(HUD_STAGE0_SET) != tex) {
-        MEM32(HUD_STAGE0_SET) = tex;
+    if (MEM32(GAME_STAGE0_SET) != tex) {
+        MEM32(GAME_STAGE0_SET) = tex;
         a[1] = 0;
         a[2] = tex;
-        soul_vcall(HUD_DEV_TEXTURE, SOUL_STAGE0_RET, 3, a, &ok);
+        soul_vcall(DEV_SET_TEXTURE, SOUL_STAGE0_RET, 3, a, &ok);
     }
     /* The badge, white at its fade; then, while red shows, red over it;
      * then stage 0's states as they were. */
-    for (k = 0; k < 6; k++) {
+    for (k = 0; k < D3D_STAGE_OPS; k++) {
         kept[k] = MEM32(D3D_STAGE_STATES + state[k]);
         MEM32(ops + 4u * (uint32_t)k) = white[k];
     }
@@ -3662,22 +3960,22 @@ static void soul_draw(uint32_t pass)
     soul_indicator_vertices(m, scratch, &q, q.colour);
     if (ok) soul_batch(batch[0], scratch, &ok);
     if (ok && q.red > 0.0f) {
-        for (k = 0; k < 6; k++) MEM32(ops + 4u * (uint32_t)k) = red[k];
+        for (k = 0; k < D3D_STAGE_OPS; k++) MEM32(ops + 4u * (uint32_t)k) = red[k];
         soul_stage_ops(dev, ops, &ok);
         soul_indicator_vertices(m, scratch, &q, q.red_colour);
         if (ok) soul_batch(batch[1], scratch, &ok);
     }
-    for (k = 0; k < 6; k++) MEM32(ops + 4u * (uint32_t)k) = kept[k];
+    for (k = 0; k < D3D_STAGE_OPS; k++) MEM32(ops + 4u * (uint32_t)k) = kept[k];
     soul_stage_ops(dev, ops, &ok);
     /* What it changed, put back as the gauge puts its back. */
     a[0] = dev;
     if (blend != 1) {
         MEM32(HUD_BLEND_SET) = blend;
         a[1] = blend;
-        soul_vcall(HUD_DEV_BLEND, SOUL_BLEND_BACK_RET, 2, a, &ok);
+        soul_vcall(DEV_BLEND, SOUL_BLEND_BACK_RET, 2, a, &ok);
     }
     a[1] = 1;
-    soul_vcall(HUD_DEV_ALPHA_TEST, SOUL_ALPHA_ON_RET, 2, a, &ok);
+    soul_vcall(DEV_ALPHA_TEST, SOUL_ALPHA_ON_RET, 2, a, &ok);
     wide_hud_end(WIDE_HUD_SOUL, marked);
     g_esp = esp;
     if (!ok) given_up = 1;
@@ -3697,21 +3995,21 @@ static void soul_draw(uint32_t pass)
 #define MARK_SCRATCH (PB_MARK_BYTES + 0x20u)    /* the quads, then six dwords */
 static void mark_draw(void)
 {
-    static const uint32_t state[6] = { D3D_COLORARG1, D3D_COLORARG2, D3D_COLOROP,
+    static const uint32_t state[D3D_STAGE_OPS] = { D3D_COLORARG1, D3D_COLORARG2, D3D_COLOROP,
                                        D3D_ALPHAARG1, D3D_ALPHAARG2, D3D_ALPHAOP };
-    static const uint32_t plain[6] = { D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_SELECTARG2,
+    static const uint32_t plain[D3D_STAGE_OPS] = { D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_SELECTARG2,
                                        D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_SELECTARG2 };
     static uint32_t batch;
     static unsigned drawn_in = ~0u;
     static int given_up;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t esp = g_esp, scratch, ops, dev, blend, a[4], kept[6], count;
+    uint32_t esp = g_esp, scratch, ops, dev, blend, a[4], kept[D3D_STAGE_OPS], count;
     int ok = 1, marked, k;
     PbMarkShape sh;
     if (given_up || drawn_in == s_loop_passes) return;
     if (!playback_mark(pad_now(), &sh)) return;
     drawn_in = s_loop_passes;
-    dev = adx_word(HUD_DEVICE);
+    dev = adx_word(GAME_DEVICE);
     if (!dev) return;
     g_esp -= MARK_SCRATCH;
     scratch = g_esp;
@@ -3738,22 +4036,22 @@ static void mark_draw(void)
      * stage, each set only when the game's cache differs. */
     a[0] = dev;
     a[1] = 0;
-    soul_vcall(HUD_DEV_ALPHA_TEST, SOUL_ALPHA_OFF_RET, 2, a, &ok);
+    soul_vcall(DEV_ALPHA_TEST, SOUL_ALPHA_OFF_RET, 2, a, &ok);
     blend = MEM32(HUD_BLEND_SET);
     if (blend != 1) {
         MEM32(HUD_BLEND_SET) = 1;
         a[1] = 1;
-        soul_vcall(HUD_DEV_BLEND, SOUL_BLEND_ON_RET, 2, a, &ok);
+        soul_vcall(DEV_BLEND, SOUL_BLEND_ON_RET, 2, a, &ok);
     }
     for (k = 1; k >= 0; k--) {
-        uint32_t cache = k ? HUD_STAGE1_SET : HUD_STAGE0_SET;
+        uint32_t cache = k ? GAME_STAGE1_SET : GAME_STAGE0_SET;
         if (MEM32(cache) == HUD_NO_TEXTURE) continue;
         MEM32(cache) = HUD_NO_TEXTURE;
         a[1] = (uint32_t)k;
         a[2] = HUD_NO_TEXTURE;
-        soul_vcall(HUD_DEV_TEXTURE, k ? SOUL_STAGE1_RET : SOUL_STAGE0_RET, 3, a, &ok);
+        soul_vcall(DEV_SET_TEXTURE, k ? SOUL_STAGE1_RET : SOUL_STAGE0_RET, 3, a, &ok);
     }
-    for (k = 0; k < 6; k++) {
+    for (k = 0; k < D3D_STAGE_OPS; k++) {
         kept[k] = MEM32(D3D_STAGE_STATES + state[k]);
         MEM32(ops + 4u * (uint32_t)k) = plain[k];
     }
@@ -3774,16 +4072,16 @@ static void mark_draw(void)
         a[1] = count;
         if (ok) soul_vcall(HUD_BATCH_DRAW, SOUL_DRAW_RET, 2, a, &ok);
     }
-    for (k = 0; k < 6; k++) MEM32(ops + 4u * (uint32_t)k) = kept[k];
+    for (k = 0; k < D3D_STAGE_OPS; k++) MEM32(ops + 4u * (uint32_t)k) = kept[k];
     soul_stage_ops(dev, ops, &ok);
     a[0] = dev;
     if (blend != 1) {
         MEM32(HUD_BLEND_SET) = blend;
         a[1] = blend;
-        soul_vcall(HUD_DEV_BLEND, SOUL_BLEND_BACK_RET, 2, a, &ok);
+        soul_vcall(DEV_BLEND, SOUL_BLEND_BACK_RET, 2, a, &ok);
     }
     a[1] = 1;
-    soul_vcall(HUD_DEV_ALPHA_TEST, SOUL_ALPHA_ON_RET, 2, a, &ok);
+    soul_vcall(DEV_ALPHA_TEST, SOUL_ALPHA_ON_RET, 2, a, &ok);
     wide_hud_end(WIDE_HUD_MARK, marked);
     g_esp = esp;
     if (!ok) given_up = 1;
@@ -3959,9 +4257,9 @@ static void music_info_draw(int menu, uint32_t pass, uint32_t font_ret)
                                         (char *)m + scratch + sizeof time,
                                         MUSIC_SCRATCH - sizeof time);
     for (k = 0; k < n; k++) {
-        const float f[5] = { line[k].x, line[k].y, MUSIC_INFO_SPACING, line[k].scale,
-                             line[k].scale };
-        uint32_t a[7];
+        const float f[] = { line[k].x, line[k].y, MUSIC_INFO_SPACING, line[k].scale,
+                            line[k].scale };
+        uint32_t a[FONT_CALL_ARGS];
         memcpy(&a[0], &f[0], 4);
         memcpy(&a[1], &f[1], 4);
         memcpy(&a[2], &f[2], 4);
@@ -3969,7 +4267,7 @@ static void music_info_draw(int menu, uint32_t pass, uint32_t font_ret)
         memcpy(&a[4], &f[3], 4);
         memcpy(&a[5], &f[4], 4);
         a[6] = line[k].text ? line[k].text : scratch + (uint32_t)sizeof time;
-        guest_call_cdecl(sub_0003D5D0, font_ret, 7, a);
+        guest_call_cdecl(sub_0003D5D0, font_ret, (int)FONT_CALL_ARGS, a);
     }
     g_esp = esp;
 }
@@ -4384,18 +4682,20 @@ static void model_node(void (*body)(void), uint32_t via)
         prompt_buttons_node(&s_watch, (const uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), MEM32(g_esp + 8u));
     wide_menu_node(body, via);
 }
+/* One per line as well, for manual_scan (as MENU_NAV_WRAP's). */
+#define MODEL_NODE_WRAP(va) void sub_##va(void) { model_node(sub_##va##_gen, 0x##va##u); }
 extern void sub_0005BE50_gen(void);
-void sub_0005BE50(void) { model_node(sub_0005BE50_gen, 0x0005BE50u); }
+MODEL_NODE_WRAP(0005BE50)
 extern void sub_0005BD80_gen(void);
-void sub_0005BD80(void) { model_node(sub_0005BD80_gen, 0x0005BD80u); }
+MODEL_NODE_WRAP(0005BD80)
 extern void sub_0005BF00_gen(void);
-void sub_0005BF00(void) { model_node(sub_0005BF00_gen, 0x0005BF00u); }
+MODEL_NODE_WRAP(0005BF00)
 extern void sub_0005C840_gen(void);
-void sub_0005C840(void) { model_node(sub_0005C840_gen, 0x0005C840u); }
+MODEL_NODE_WRAP(0005C840)
 extern void sub_0005C990_gen(void);
-void sub_0005C990(void) { model_node(sub_0005C990_gen, 0x0005C990u); }
+MODEL_NODE_WRAP(0005C990)
 extern void sub_0005CB90_gen(void);
-void sub_0005CB90(void) { model_node(sub_0005CB90_gen, 0x0005CB90u); }
+MODEL_NODE_WRAP(0005CB90)
 /* sub_000FC370: the HUD signs' draw (class 0x1D1B68, this in ecx). The map
  * makes one too, an area's name: the strip at the top left of the street
  * pause menu, which goes to the left edge with that menu's left-hand parts.
@@ -4583,9 +4883,6 @@ void sub_0003D5D0(void)
 #define SCENE_ACTOR      0x1DDDu      /* the scene's slot in the game manager */
 #define SCENE_END_RA     0x00023915u  /* after the update's own call of sub_0001E8C0 */
 #define SCENE_SEEN_RA    0x000238F9u  /* after the update's call of sub_0003A8C0, for its own skip */
-#define GAME_MANAGER     0x0022FCE0u  /* the pointer to the game manager (MUSIC_OBJECTS) */
-#define GM_ACTORS        0x98u        /* the game manager's actors, one pointer each */
-#define PAD_PRESSED      0x00251EE8u  /* the buttons pressed this frame, as the scene's own skip reads them */
 #define PAD_PRESSED_A    0x04u
 #define FONT_ACTOR       0x1166u      /* the font's slot in the game manager */
 #define FONT_PEN_X       0x0004B118u  /* the font's pen, after a draw at once: its x */
@@ -4768,7 +5065,8 @@ static void preview_skip(uint32_t runner)
  * them; before the first draw, a guess (the first frame is drawn clear).
  * The cap's guess is the line's height times CUTSCENE_SKIP_CAP_SIZE, which
  * it keeps while the game's A is drawn there and the font's cap isn't. */
-static float s_prompt_width[CUTSCENE_SKIP_PIECES] = { 52.0f, 19.5f, 12.0f, 120.0f };
+#define PROMPT_WIDTH_GUESS { 52.0f, 19.5f, 12.0f, 120.0f }   /* each piece's, in the font's units */
+static float s_prompt_width[CUTSCENE_SKIP_PIECES] = PROMPT_WIDTH_GUESS;
 static int s_prompt_logged, s_prompt_no_font;
 
 /* ---- The prompt's A: the game's own ----------------------------------------
@@ -4830,21 +5128,7 @@ static int s_prompt_logged, s_prompt_no_font;
  * spriteice's notes of 13:04 and 13:16 UTC on 2026-11-16: the font's cap
  * at that first scene, and the speech boxes above the characters there
  * with their A. */
-#define GAME_DEVICE       0x00251D6Cu /* the pointer to the game's own device (vtable 0x1E0F00) */
-#define DEV_VIEWPORT      0x78u       /* (device, RECT *) */
-#define DEV_PROJECTION    0x7Cu       /* (device, angle, near, far) */
-#define DEV_DEPTH_OFFSET  0x84u       /* (device, offset) */
-#define DEV_Z_WRITE       0x130u      /* (device, D3D's ZWRITEENABLE) */
-#define DEV_Z_FUNC        0x134u      /* (device, D3D's ZFUNC) */
-#define DEV_NEAR          0x40u
-#define DEV_FAR           0x44u
-#define DEV_ANGLE         0x48u
-#define DEV_OFFSET        0x4Cu
-#define DEV_FOCAL         0x50u       /* the viewport's half width over the half angle's tangent */
-#define DEV_TALL          0x60u       /* the height's focal length, as a share of DEV_FOCAL */
 #define VIEW_NOW          0x00264ED0u /* the viewport now: x, y, width, height */
-#define RS_ZFUNC          0x0019E1C4u /* D3D's render state: ZFUNC */
-#define RS_ZWRITE         0x0019E1E0u /* ... and ZWRITEENABLE */
 #define Z_ALWAYS          0x207u      /* D3DCMP_ALWAYS (the GPU's own) */
 #define DISP_ACTOR        7u          /* the display set's holder, in the game manager */
 #define DISP_SET          0x15FCu     /* its loaded set (sub_00034850): */
@@ -4909,12 +5193,16 @@ static uint32_t disp_models(void)
 /* The game's device's projection now, as prompt_a_draw reads it, for a
  * button drawn flat (sub_00047690, prompt_buttons_place): its focal length,
  * the height's share of it, and the viewport. */
+#define VIEW_TALL_LEAST  0.5f    /* a height's share of the focal length believed: */
+#define VIEW_TALL_MOST   2.0f    /*   more than this, or less, and it is taken as 1 */
+#define SCREEN_W         640u    /* the screen the game draws for */
+#define SCREEN_H         480u
 static void prompt_view(float *focal, float *tall, uint32_t view[4])
 {
     const uint32_t dev = MEM32(GAME_DEVICE);
     *focal = dev ? bits_f32(MEM32(dev + DEV_FOCAL)) : 0.0f;
     *tall = dev ? bits_f32(MEM32(dev + DEV_TALL)) : 1.0f;
-    if (!(*tall > 0.5f && *tall < 2.0f)) *tall = 1.0f;
+    if (!(*tall > VIEW_TALL_LEAST && *tall < VIEW_TALL_MOST)) *tall = 1.0f;
     view[0] = MEM32(VIEW_NOW);
     view[1] = MEM32(VIEW_NOW + 4u);
     view[2] = MEM32(VIEW_NOW + 8u);
@@ -5033,7 +5321,7 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
     /* The box's view of it. */
     g_esp -= 16u;
     rect = g_esp;
-    MEM32(rect) = 0; MEM32(rect + 4u) = 0; MEM32(rect + 8u) = 640u; MEM32(rect + 12u) = 480u;
+    MEM32(rect) = 0; MEM32(rect + 4u) = 0; MEM32(rect + 8u) = SCREEN_W; MEM32(rect + 12u) = SCREEN_H;
     a[0] = dev; a[1] = rect;
     ok = prompt_device(dev, DEV_VIEWPORT, BOX_VIEWPORT_RA, 2, a);
     a[1] = BOX_ANGLE; a[2] = f32_bits(BOX_NEAR); a[3] = f32_bits(BOX_FAR);
@@ -5046,11 +5334,11 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
     ok = ok && prompt_device(dev, DEV_Z_WRITE, BOX_OFFSET_RA, 2, a);
     focal = bits_f32(MEM32(dev + DEV_FOCAL));
     tall = bits_f32(MEM32(dev + DEV_TALL));
-    if (!(tall > 0.5f && tall < 2.0f)) tall = 1.0f;
+    if (!(tall > VIEW_TALL_LEAST && tall < VIEW_TALL_MOST)) tall = 1.0f;
     depth = A_DEPTH / (CUTSCENE_SKIP_SCALE * size);
     if (ok && focal > 0.0f) {
-        x = (cx - 320.0f) * depth / focal;
-        y = (240.0f - cy) * depth / (focal * tall);
+        x = (cx - SCREEN_W / 2.0f) * depth / focal;
+        y = (SCREEN_H / 2.0f - cy) * depth / (focal * tall);
         guest_call_cdecl(sub_001BAA00, BOX_PUSH_RA, 0, NULL);
         a[0] = f32_bits(x); a[1] = f32_bits(y); a[2] = f32_bits(depth);
         guest_call_cdecl(sub_001BAA60, BOX_MOVE_RA, 3, a);
@@ -5092,6 +5380,7 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
     }
     return ok && focal > 0.0f;
 }
+#define PROMPT_TRY_UNREAD (-2.0)   /* the switch not read yet (-1: no try) */
 static void prompt_draw(void)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
@@ -5100,10 +5389,10 @@ static void prompt_draw(void)
     uint32_t esp = g_esp, text, gm, font, a_model, a_anim;
     int marked, k, font_cap, a_state;
     const double now = jsrf_now();
-    static double try_at = -2.0;
+    static double try_at = PROMPT_TRY_UNREAD;
     /* JSRF_SKIP_PROMPT_AT=t: the prompt tried once at t seconds, with no
      * scene (cutscene_skip_try), so a test run sees it drawn. */
-    if (try_at == -2.0) {
+    if (try_at == PROMPT_TRY_UNREAD) {
         const char *e = sw_text(SW_JSRF_SKIP_PROMPT_AT);
         try_at = e && *e ? atof(e) : -1.0;
     }
@@ -5141,9 +5430,9 @@ static void prompt_draw(void)
     g_esp -= PROMPT_SCRATCH;
     text = g_esp;
     for (k = 0; k < CUTSCENE_SKIP_PIECES; k++) {
-        const float f[5] = { place[k].x, place[k].y, FONT_SPACING, place[k].scale, place[k].scale };
+        const float f[] = { place[k].x, place[k].y, FONT_SPACING, place[k].scale, place[k].scale };
         const uint32_t colour = cutscene_skip_colour[k];
-        uint32_t a[7];
+        uint32_t a[FONT_CALL_ARGS];
         float pen;
         if ((k == CUTSCENE_SKIP_CAP || k == CUTSCENE_SKIP_A) && !font_cap) continue;
         snprintf((char *)m + text, PROMPT_SCRATCH, "%s", cutscene_skip_text[k]);
@@ -5154,7 +5443,7 @@ static void prompt_draw(void)
         memcpy(&a[4], &f[3], 4);
         memcpy(&a[5], &f[4], 4);
         a[6] = text;
-        guest_call_cdecl(sub_0003D610, PROMPT_FONT_RA, 7, a);
+        guest_call_cdecl(sub_0003D610, PROMPT_FONT_RA, (int)FONT_CALL_ARGS, a);
         memcpy(&pen, m + font + FONT_PEN_X, sizeof pen);
         if (pen > place[k].x && size > 0.0f) s_prompt_width[k] = (pen - place[k].x) / size;
     }
@@ -5267,7 +5556,6 @@ static void prompt_draw(void)
 #define RG_MAKE_RA        0x0002D10Du  /* the game's own making of the first sheet's texture's return */
 #define RG_MAKE_RA_XL     0x0002D1A9u  /* ... and of the second's */
 #define RG_FREE_RA        0x0002D059u  /* the game's own letting go of a sheet's texture's return */
-#define RG_DEVICE_TEXTURES 0x00264F68u /* -> the device's textures, a pointer for each place */
 #define RG_SOUL_RA        0x00042A6Cu  /* the soul's end's marking of its design's return */
 #define RG_UPDATE_RA      0x00025310u  /* for the holder's update run from here: its own address, as the game
                                         * calls it by its table (0x001C4F6C) and has no call to copy */
@@ -5287,9 +5575,13 @@ static void prompt_draw(void)
 #define RG_GAME_SAVE      0x001F9678u  /* the game's own save's name, as the save menu opens it (0x00046A8A) */
 #define RG_GAME_OPEN_RA   0x00046AA5u  /* ... its own open of it's return (XCreateSaveGame, at 0x00046AA0) */
 #define RG_KEPT_SCRATCH   0x120u       /* the root and the save's path, on the guest's stack */
-/* The game's texture memory: kernel.h's XBOX_CONTIG_SIZE less its
- * XBOX_GPU_INSTANCE_DEFAULT, which the runtime keeps off the top. */
-#define RG_TEXTURE_MEMORY ((64u << 20) - (128u << 10))
+#define RG_FILE_NAME      32u          /* the save's file's name (RG_SAVE_FILE), its 0 included */
+#define XAPI_SHARE_READ   1u           /* the XDK's CreateFile: FILE_SHARE_READ */
+#define XAPI_OPEN_EXISTING 3u          /* CreateFile's and XCreateSaveGame's OPEN_EXISTING (NT's numbering differs) */
+#define XAPI_NO_HANDLE    0xFFFFFFFFu  /* INVALID_HANDLE_VALUE */
+/* The game's texture memory: the contiguous memory less the GPU's
+ * instance memory, which the runtime keeps off the top. */
+#define RG_TEXTURE_MEMORY (XBOX_CONTIG_SIZE - XBOX_GPU_INSTANCE_DEFAULT)
 extern uint32_t xbox_ContiguousAllocatedBytes(void);    /* how far into it anything was ever handed out */
 extern void sub_00025310_gen(void);
 extern void sub_0002D040_gen(void);
@@ -5374,18 +5666,18 @@ static int rg_own_header(uint32_t slot, uint32_t *length)
     int size = -1;
 
     *length = 0;
-    if (!xbox_guest_span(file, 32u))
+    if (!xbox_guest_span(file, RG_FILE_NAME))
         return -1;
     g_esp -= RG_OWN_SCRATCH;
     root = g_esp;
     path = root + 4u;
-    high = path + RG_PATH_BYTES + 32u;
+    high = path + RG_PATH_BYTES + RG_FILE_NAME;
     got = high + 4u;
     header = got + 4u;
     memcpy(m + root, "U:\\", 4);
     a[0] = slot;
     guest_call_cdecl(sub_0002D480, RG_NAME_RA, 1, a);
-    a[0] = root; a[1] = RG_SAVE_NAME; a[2] = 3; a[3] = 0; a[4] = path; a[5] = RG_PATH_BYTES;
+    a[0] = root; a[1] = RG_SAVE_NAME; a[2] = XAPI_OPEN_EXISTING; a[3] = 0; a[4] = path; a[5] = RG_PATH_BYTES;
     m[path] = 0;
     if (guest_call_cdecl(sub_00146FA7, RG_OPEN_SAVE_RA, 6, a) != 0) {
         g_esp = esp;
@@ -5393,12 +5685,13 @@ static int rg_own_header(uint32_t slot, uint32_t *length)
     }
     for (n = 0; n < RG_PATH_BYTES && m[path + n]; n++)
         ;
-    for (k = 0; k < 31u && m[file + k]; k++)
+    for (k = 0; k < RG_FILE_NAME - 1u && m[file + k]; k++)
         m[path + n + k] = m[file + k];
     m[path + n + k] = 0;
-    a[0] = path; a[1] = 0x80000000u; a[2] = 1; a[3] = 0; a[4] = 3; a[5] = 0x80; a[6] = 0;
+    a[0] = path; a[1] = XBOX_GENERIC_READ; a[2] = XAPI_SHARE_READ; a[3] = 0;
+    a[4] = XAPI_OPEN_EXISTING; a[5] = XBOX_FILE_ATTRIBUTE_NORMAL; a[6] = 0;
     handle = guest_call_cdecl(sub_001455A3, RG_OPEN_FILE_RA, 7, a);
-    if (handle == 0xFFFFFFFFu) {
+    if (handle == XAPI_NO_HANDLE) {
         g_esp = esp;
         return -1;
     }
@@ -5435,7 +5728,7 @@ static void rg_kept_path(char *out, size_t n)
     path = root + 4u;
     memcpy(m + root, "U:\\", 4);
     m[path] = 0;
-    a[0] = root; a[1] = RG_GAME_SAVE; a[2] = 3; a[3] = 0; a[4] = path; a[5] = RG_PATH_BYTES;
+    a[0] = root; a[1] = RG_GAME_SAVE; a[2] = XAPI_OPEN_EXISTING; a[3] = 0; a[4] = path; a[5] = RG_PATH_BYTES;
     if (guest_call_cdecl(sub_00146FA7, RG_GAME_OPEN_RA, 6, a) == 0) {
         for (k = 0; k < RG_PATH_BYTES - 1u && m[path + k]; k++)
             guest[k] = (char)m[path + k];
@@ -5522,7 +5815,7 @@ static void rg_sheet(uint32_t sheet)
     MEM32(RG_SHEET_IDS + sheet * 4u) = was;
     place = random_graffiti_texture(m, id);
     if (place >= 0 && ((uint32_t)place >= RG_TM_PLACE_COUNT
-                       || !adx_word(adx_word(RG_DEVICE_TEXTURES) + (uint32_t)place * 4u))) {
+                       || !adx_word(adx_word(TEX_TABLE) + (uint32_t)place * 4u))) {
         if (id >= RG_OWN_TEXTURE) rg_free(id);
         place = RG_NOT_MADE;
     }
@@ -5635,7 +5928,6 @@ void sub_0003B790_enter(void) { random_graffiti_trip(RG_TRIP_END, pad_now()); }
 #include "input_remap.h"           /* the layouts now, for what a name's picture shows */
 extern void sub_0003D610_gen(void);
 extern void sub_0003D750_gen(void);
-#define TEXT_FONT_ARGS 7u
 /* guest_call_cdecl, for a function returning a float on the x87 stack: the
  * float, the stack as it was. */
 static float guest_call_float(void (*fn)(void), uint32_t ra, int nargs, const uint32_t *args)
@@ -5657,7 +5949,7 @@ static float guest_call_float(void (*fn)(void), uint32_t ra, int nargs, const ui
 }
 /* A call's arguments and what its pieces need. */
 typedef struct {
-    uint32_t a[TEXT_FONT_ARGS], ra, font;
+    uint32_t a[FONT_CALL_ARGS], ra, font;
     int art, marks;
     float first[3];
 } TextCall;
@@ -5665,12 +5957,12 @@ static int text_draw(void *ctx, uint32_t va, float x, float y, float *pen_x, flo
 {
     TextCall *t = (TextCall *)ctx;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t a[TEXT_FONT_ARGS];
+    uint32_t a[FONT_CALL_ARGS];
     memcpy(a, t->a, sizeof a);
     memcpy(&a[0], &x, sizeof x);
     memcpy(&a[1], &y, sizeof y);
     a[6] = va;
-    guest_call_cdecl(sub_0003D610_gen, t->ra, (int)TEXT_FONT_ARGS, a);
+    guest_call_cdecl(sub_0003D610_gen, t->ra, (int)FONT_CALL_ARGS, a);
     memcpy(pen_x, m + t->font + PROMPT_TEXT_PEN_X, sizeof *pen_x);
     memcpy(pen_y, m + t->font + PROMPT_TEXT_PEN_Y, sizeof *pen_y);
     return 1;
@@ -5762,7 +6054,7 @@ static uint32_t talk_window_rest(uint32_t ra, uint32_t text)
 /* ... the font call's own text (its seventh argument), into s_text. */
 static int text_line_now(void)
 {
-    const uint32_t text = MEM32(g_esp + 4u * TEXT_FONT_ARGS);
+    const uint32_t text = MEM32(g_esp + 4u * FONT_CALL_ARGS);
     return text_line_more(text, talk_window_rest(MEM32(g_esp), text), &s_text);
 }
 /* ---- The graffiti editor's ticker (widescreen_menus.h, prompt_text.h) --------
@@ -5862,7 +6154,7 @@ static int editor_ticker_text(void)
 {
     const uint32_t esp = g_esp, ra = MEM32(esp);
     const float left = (float)MEM32(VIEW_NOW), right = left + (float)MEM32(VIEW_NOW + 8u);
-    uint32_t a[TEXT_FONT_ARGS];
+    uint32_t a[FONT_CALL_ARGS];
     float at[WIDE_EDITOR_COPIES];
     int i, n, turns;
     if (ra != EDITOR_TICKER_FIRST && ra != EDITOR_TICKER_SECOND) return 0;
@@ -5877,14 +6169,14 @@ static int editor_ticker_text(void)
      * while it scrolls. */
     turns = widescreen_menus_editor_turns(bits_f32(MEM32(esp + 4u)), bits_f32(MEM32(EDITOR_TICKER_START)));
     if (!s_ticker.wide) return 0;
-    for (i = 0; i < (int)TEXT_FONT_ARGS; i++) a[i] = MEM32(esp + 4u + 4u * (uint32_t)i);
+    for (i = 0; i < (int)FONT_CALL_ARGS; i++) a[i] = MEM32(esp + 4u + 4u * (uint32_t)i);
     n = widescreen_menus_editor_copies(bits_f32(a[0]), s_ticker.width, left, right, nv2a_wide_squeeze(), turns,
                                        at);
     if (n < 0) return 0;
     s_ticker.copying = 1;
     for (i = 0; i < n; i++) {
         memcpy(&a[0], &at[i], sizeof at[i]);
-        guest_call_cdecl(sub_0003D610, ra, (int)TEXT_FONT_ARGS, a);
+        guest_call_cdecl(sub_0003D610, ra, (int)FONT_CALL_ARGS, a);
     }
     s_ticker.copying = 0;
     s_ticker.copied = 1;
@@ -5986,7 +6278,7 @@ void sub_0003D610(void)
     }
     t.art = input_prompts_art_now();
     t.ra = MEM32(esp);
-    for (i = 0; i < TEXT_FONT_ARGS; i++) t.a[i] = MEM32(esp + 4u + 4u * i);
+    for (i = 0; i < FONT_CALL_ARGS; i++) t.a[i] = MEM32(esp + 4u + 4u * i);
     memcpy(&f[0], &t.a[0], sizeof f[0]);
     memcpy(&f[1], &t.a[1], sizeof f[1]);
     memcpy(&f[2], &t.a[4], sizeof f[2]);
@@ -6248,6 +6540,14 @@ void sub_0007D8B0(void)
  * the character it follows, the modes, and the follow camera's wall test as
  * sub_000A5B60 makes it. */
 #define CAM_FOLLOWS        0x024u      /* the character it follows (sub_00011BD0) */
+#define CAM_040            0x040u      /* words the camera log shows, whose meaning isn't known */
+#define CAM_098            0x098u
+#define CAM_1DC            0x1DCu
+#define CAM_1E0            0x1E0u
+#define CAM_READ           0x240u      /* as much of a camera as is read */
+#define CHR_READ           0x1000u     /* and of a character, */
+#define DRV_READ           0x1000u     /*   and of a player manager */
+#define CHR_F18            0xF18u      /* a character's word the camera log shows, whose meaning isn't known */
 #define CAM_WALL_ARG       0x0BCu      /* what the wall test takes first */
 #define CAM_SMOOTH_EYE     0x1E4u      /* the smoothed eye */
 #define CAM_MODE           0x208u      /* the mode it is in */
@@ -6277,24 +6577,17 @@ void sub_0007D8B0(void)
 #define CAM_SKATER_FADE    0x001CD098u /* the game's 1/12: the fade a unit, from CAM_SKATER_HIDDEN out */
 #define CAM_ID             0x008u      /* what the frame's camera is known by (GAME_FRAME_CAM) */
 #define CAM_DISTANCE       0x230u      /* the eye's distance from the target (sub_000A28B0) */
-#define DEV_CLASS          0x001E0F00u /* the graphics device the camera is set on (s_cam_dev) */
-#define DEV_NEAR           0x40u       /* its near plane: where the view starts, ahead of the eye */
-#define DEV_TAN_HALF       0x54u       /* tan of half its view's width (SetCamera, sub_00153FE0) */
 #define VIEW_TALL          0.75        /* the frame's height over the width that angle spans */
 #define CHR_DRIVER         0x024u      /* the player manager that built it (sub_00011BD0) */
 #define DRV_CLASS          0x001CD570u /* the player manager's class (sub_000A6980) */
 #define DRV_PAD            0x8ACu      /* its pad: a port 0 to 3, DRV_MAIN_PAD, or DRV_NO_PAD (sub_000A8370) */
 #define DRV_MAIN_PAD       4u          /* the pad the game was started with: the main player's */
-#define GAME_MAIN_PORT     0x251F20u   /* that pad's port, which the game looks up each time (sub_0004EBC0) */
 #define DRV_CONTROL        0x8B4u      /* what moves its skater (sub_000A76E0) */
 #define DRV_NO_PAD         0xFFFFFFFFu
 #define DRV_PAD_PLAYS      0u          /* the pad moves it */
 #define DRV_PAD_RECORDED   2u          /* the pad moves it, and the run is recorded */
 #define DRV_PLAYBACK       1u          /* a recorded run moves it */
-#define CAM_VIEW_EYE       0x044u      /* the eye the view is built from (sub_000A28B0 puts it there) */
-#define CAM_VIEW_TARGET    0x05Cu      /* and what it looks at: up on the stick is from one to the other */
 #define CHR_TURN           0xCC0u      /* its turn on the ground, 0x10000 a turn: +z to (sin, cos) (sub_000A32B0) */
-#define CHR_POSITION       0xCA4u      /* where it is: x, y and z (JSRF_TELEPORT puts the player there) */
 #define CAM_HEADING        0x228u      /* the heading the controls follow, 0x10000 a turn (sub_000A28B0 sets it) */
 #define CAM_HELD_HEADING   0x234u      /* the heading kept when a mode is switched to (sub_000A58E0) */
 #define CAM_HOLDS          0x238u      /* set while the controls follow that kept heading */
@@ -6315,9 +6608,9 @@ static int cam_pad_steered(const uint8_t *m, uint32_t cam, int say)
     static int next_slot;
     uint32_t who = *(const uint32_t *)(m + cam + CAM_FOLLOWS), drv = 0, ctl = 0, pad = DRV_NO_PAD;
     int ok = 0, i;
-    if (xbox_guest_span(who, 0x1000u))
+    if (xbox_guest_span(who, CHR_READ))
         drv = *(const uint32_t *)(m + who + CHR_DRIVER);
-    if (xbox_guest_span(drv, 0x1000u) && *(const uint32_t *)(m + drv) == DRV_CLASS) {
+    if (xbox_guest_span(drv, DRV_READ) && *(const uint32_t *)(m + drv) == DRV_CLASS) {
         pad = *(const uint32_t *)(m + drv + DRV_PAD);
         ctl = *(const uint32_t *)(m + drv + DRV_CONTROL);
         ok = pad != DRV_NO_PAD && (ctl == DRV_PAD_PLAYS || ctl == DRV_PAD_RECORDED);
@@ -6437,9 +6730,9 @@ void sub_000A5070(void)
      * leaves its area), so each is put back after. Only on the camera of a
      * skater the pad moves (cam_pad_steered): a scene's shot, or its look at
      * someone, stays the game's. */
-    if (xbox_guest_span(cam, 0x240u) && cam_pad_steered(m, cam, 0)) {
+    if (xbox_guest_span(cam, CAM_READ) && cam_pad_steered(m, cam, 0)) {
         uint32_t who = ((const uint32_t *)(m + cam))[CAM_FOLLOWS / 4];
-        if (xbox_guest_span(who, 0x1000u)) {
+        if (xbox_guest_span(who, CHR_READ)) {
             uint32_t *chr = (uint32_t *)(uintptr_t)(m + who);
             unsigned shots = camscene_asked(chr[CHR_CAM_MODE / 4], chr[CHR_FIXED_SHOT / 4],
                                             chr[CHR_EXIT_SHOT / 4],
@@ -6492,7 +6785,7 @@ void sub_000A5070(void)
      * the manager's update (sub_000A76E0, below). The main player's skater,
      * and the camera's mode, for input playback's checks and idle moments
      * (port/playback.c). */
-    if (xbox_guest_span(cam, 0x240u) && cam_pad_steered(m, cam, 0)) {
+    if (xbox_guest_span(cam, CAM_READ) && cam_pad_steered(m, cam, 0)) {
         const float *cf = (const float *)(m + cam);
         uint32_t who = ((const uint32_t *)(m + cam))[CAM_FOLLOWS / 4];
         uint32_t drv = *(const uint32_t *)(m + who + CHR_DRIVER);
@@ -6520,28 +6813,28 @@ void sub_000A5070(void)
             }
         }
     }
-    if (xbox_guest_span(cam, 0x240u))
-        s_cam_mode_now = ((const uint32_t *)(m + cam))[0x208 / 4];
-    { if (sw_given(SW_JSRF_CANS) && xbox_guest_span(cam, 0x240u)) {
-          uint32_t who = ((const uint32_t *)(m + cam))[0x24 / 4];
-          if (xbox_guest_span(who, 0x1000u))
+    if (xbox_guest_span(cam, CAM_READ))
+        s_cam_mode_now = ((const uint32_t *)(m + cam))[CAM_MODE / 4];
+    { if (sw_given(SW_JSRF_CANS) && xbox_guest_span(cam, CAM_READ)) {
+          uint32_t who = ((const uint32_t *)(m + cam))[CAM_FOLLOWS / 4];
+          if (xbox_guest_span(who, CHR_READ))
               test_hooks_step((uint8_t *)(uintptr_t)(m + who));
       } }
-    if (xbox_guest_span(cam, 0x240u)) {
-        uint32_t who = ((const uint32_t *)(m + cam))[0x24 / 4];
-        if (xbox_guest_span(who, 0x1000u)) {
+    if (xbox_guest_span(cam, CAM_READ)) {
+        uint32_t who = ((const uint32_t *)(m + cam))[CAM_FOLLOWS / 4];
+        if (xbox_guest_span(who, CHR_READ)) {
             const float *chf = (const float *)(m + who);
-            s_player_pos[0] = chf[0xCA4 / 4]; s_player_pos[1] = chf[0xCA8 / 4];
-            s_player_pos[2] = chf[0xCAC / 4];
+            s_player_pos[0] = chf[CHR_POSITION / 4]; s_player_pos[1] = chf[CHR_POSITION / 4 + 1];
+            s_player_pos[2] = chf[CHR_POSITION / 4 + 2];
             s_player_va = who;
         }
     }
     save_menu_open_step();
     mission_at_step();
     wide_reapply_step();
-    if (xbox_guest_span(cam, 0x240u)) {
-        uint32_t who = ((const uint32_t *)(m + cam))[0x24 / 4];
-        if (xbox_guest_span(who, 0x1000u)) {
+    if (xbox_guest_span(cam, CAM_READ)) {
+        uint32_t who = ((const uint32_t *)(m + cam))[CAM_FOLLOWS / 4];
+        if (xbox_guest_span(who, CHR_READ)) {
             /* The teleport no longer needs an autopilot to be set as well:
              * it was only ever called from inside that branch. */
             teleport_step((float *)(uintptr_t)(m + who));
@@ -6549,20 +6842,20 @@ void sub_000A5070(void)
                 auto_step((const float *)(m + cam), (const float *)(m + who));
         }
     }
-    if (!on || !xbox_guest_span(cam, 0x240u)) return;
+    if (!on || !xbox_guest_span(cam, CAM_READ)) return;
     {
         const uint32_t *c = (const uint32_t *)(m + cam);
         const float *cf = (const float *)(m + cam);
-        uint32_t tgt = c[0x24 / 4];          /* sub_00011BD0: the character it follows */
+        uint32_t tgt = c[CAM_FOLLOWS / 4];
         uint32_t now[10];
         int i, changed = 0;
-        now[0] = c[0x208 / 4]; now[1] = c[0x1E0 / 4]; now[2] = c[0x40 / 4];
-        now[3] = c[0x98 / 4];  now[4] = c[0x1DC / 4];
+        now[0] = c[CAM_MODE / 4]; now[1] = c[CAM_1E0 / 4]; now[2] = c[CAM_040 / 4];
+        now[3] = c[CAM_098 / 4];  now[4] = c[CAM_1DC / 4];
         now[5] = now[6] = now[7] = now[8] = now[9] = 0;
-        if (xbox_guest_span(tgt, 0x1000u)) {
+        if (xbox_guest_span(tgt, CHR_READ)) {
             const uint32_t *t = (const uint32_t *)(m + tgt);
-            now[5] = t[0xE58 / 4]; now[6] = t[0xF18 / 4]; now[7] = t[0xEC8 / 4];
-            now[8] = t[0xE38 / 4]; now[9] = t[0xE3C / 4];
+            now[5] = t[CHR_CAM_MODE / 4]; now[6] = t[CHR_F18 / 4]; now[7] = t[CHR_FIXED_SHOT / 4];
+            now[8] = t[CHR_GRAFFITI_ON / 4]; now[9] = t[CHR_GRAFFITI_CAM / 4];
         }
         for (i = 0; i < 10; i++) if (now[i] != last[i]) changed = 1;
         if (changed || jsrf_now() >= next) {
@@ -6570,7 +6863,8 @@ void sub_000A5070(void)
             recomp_log("[CAM] t=%.2f flip %u cam %08X mode=%u +1E0=%u +40=%08X +98=%u +1DC=%u | char %08X E58=%u F18=%u EC8=%u E38=%u E3C=%u | eye (%.1f %.1f %.1f) tgt (%.1f %.1f %.1f)%s\n",
                     jsrf_now(), nv2a_gl_flips(), cam, now[0], now[1], now[2], now[3], now[4],
                     tgt, now[5], now[6], now[7], now[8], now[9],
-                    cf[0x44 / 4], cf[0x48 / 4], cf[0x4C / 4], cf[0x5C / 4], cf[0x60 / 4], cf[0x64 / 4],
+                    cf[CAM_VIEW_EYE / 4], cf[CAM_VIEW_EYE / 4 + 1], cf[CAM_VIEW_EYE / 4 + 2],
+                    cf[CAM_VIEW_TARGET / 4], cf[CAM_VIEW_TARGET / 4 + 1], cf[CAM_VIEW_TARGET / 4 + 2],
                     changed ? "  <- changed" : "");
             memcpy(last, now, sizeof last);
         }
@@ -6606,10 +6900,6 @@ void sub_000A5070(void)
  * that frame, as before; and the pad's angle is put back only if the entry
  * still holds this one. */
 #define PAD_ENTRY_OF       0x00215770u /* a manager's pad (DRV_PAD, 0 to DRV_MAIN_PAD): its entry in PAD_TABLE, a word each */
-#define PAD_TABLE          0x00251DE4u /* the pad driver's table, an entry for each */
-#define PAD_ENTRY_SIZE     0x40u
-#define PAD_ENTRIES        5u          /* the four ports' and the main pad's */
-#define PAD_ANGLE          0x30u       /* the left stick's angle in an entry, 0x10000 a turn */
 #define KEYS_CAM_FRESH_S   0.1         /* a camera not updated for this long is not the one the update uses */
 
 extern void sub_000A76E0_gen(void);
@@ -6619,7 +6909,7 @@ void sub_000A76E0(void)
     uint32_t drv = g_ecx, pad = DRV_NO_PAD, entry, cam, who, angle = 0, *at = NULL;
     uint32_t mine = 0, theirs = 0;
     int port = -1;
-    if (xbox_guest_span(drv, 0x1000u) && *(const uint32_t *)(m + drv) == DRV_CLASS) {
+    if (xbox_guest_span(drv, DRV_READ) && *(const uint32_t *)(m + drv) == DRV_CLASS) {
         pad = *(const uint32_t *)(m + drv + DRV_PAD);
         port = kbmove_game_port(pad, *(const uint32_t *)(m + GAME_MAIN_PORT));
     }
@@ -6628,8 +6918,8 @@ void sub_000A76E0(void)
         who = s_keys_cam[port].who;
         entry = *(const uint32_t *)(m + PAD_ENTRY_OF + pad * 4u);
         /* The camera still follows the skater this manager moves, by the pad. */
-        if (entry < PAD_ENTRIES && xbox_guest_span(cam, 0x240u)
-            && xbox_guest_span(who, 0x1000u)
+        if (entry < PAD_ENTRIES && xbox_guest_span(cam, CAM_READ)
+            && xbox_guest_span(who, CHR_READ)
             && *(const uint32_t *)(m + cam + CAM_FOLLOWS) == who
             && *(const uint32_t *)(m + who + CHR_DRIVER) == drv && cam_pad_steered(m, cam, 0)
             && kbmove_angle((unsigned)port, *(const uint32_t *)(m + who + CHR_TURN),
@@ -6745,12 +7035,13 @@ void sub_000A76E0(void)
  * line test, the game's own. */
 extern void sub_00018260(void);
 extern void sub_000194B0(void);
+#define LINE_TEST_ARGS 6   /* sub_00018260's: the surfaces, the line's two ends, the hits, what it stops at, and any */
 /* How much of the line from a to b is open, 0 to 1: up to the nearest hit. */
 static double camwall_game_line(uint32_t cam, uint32_t scr, const double a[3], const double b[3])
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     float *ends = (float *)(m + scr + CAM_WALL_LOCALS);
-    uint32_t args[6], r, res;
+    uint32_t args[LINE_TEST_ARGS], r, res;
     double len2 = 0, along = 0;
     int k;
     for (k = 0; k < 3; k++) { ends[k] = (float)a[k]; ends[3 + k] = (float)b[k]; }
@@ -6758,7 +7049,7 @@ static double camwall_game_line(uint32_t cam, uint32_t scr, const double a[3], c
     args[2] = scr + CAM_WALL_LOCALS + 3 * sizeof(float);
     args[3] = scr + CAM_WALL_HITS; args[4] = CAM_WALL_MASK; args[5] = CAM_WALL_ANY;
     g_ecx = CAM_WORLD;
-    if (!guest_call_cdecl(sub_00018260, CAM_WALL_LINE_RET, 6, args)) return 1.0;
+    if (!guest_call_cdecl(sub_00018260, CAM_WALL_LINE_RET, LINE_TEST_ARGS, args)) return 1.0;
     *(uint32_t *)(m + scr) = 0;
     args[0] = scr + CAM_WALL_HITS; args[1] = scr;
     g_ecx = CAM_WORLD;
@@ -6867,7 +7158,7 @@ static void camera_walls(uint32_t cam, struct camwall *w, int freecam)
       if (hw != said_w || hh != said_h) {
           said_w = hw; said_h = hh;
           recomp_log("[CAMWALL] t=%.2f view: %.0f degrees across (4:3), starting %.2f ahead of the eye, %.2f by %.2f either side\n",
-                  pad_now(), 2 * atan(half) * 180 / 3.14159265358979323846, ahead, hw, hh);
+                  pad_now(), 2 * atan(half) * 180 / M_PI, ahead, hw, hh);
       } }
     if (!(hw >= 0 && hw < HUGE_VAL && hh >= 0 && hh < HUGE_VAL)) hw = hh = 0;
     /* The eye no nearer the player than the game draws them whole, with No
@@ -6929,12 +7220,12 @@ void sub_000A6100(void)
     float *cf, eye[3], game_eye[3], seye[3];
     int placed = FREECAM_OFF, behind, glided = 0;
     struct camwall *w;
-    if (xbox_guest_span(cam, 0x240u)) {
+    if (xbox_guest_span(cam, CAM_READ)) {
         who = *(uint32_t *)(m + cam + CAM_FOLLOWS);
-        if (xbox_guest_span(who, 0x1000u)) asked = *(uint32_t *)(m + who + CHR_CAM_BEHIND);
+        if (xbox_guest_span(who, CHR_READ)) asked = *(uint32_t *)(m + who + CHR_CAM_BEHIND);
     }
     sub_000A6100_gen();
-    if (!xbox_guest_span(cam, 0x240u)) return;
+    if (!xbox_guest_span(cam, CAM_READ)) return;
     cf = (float *)(m + cam);
     mode = ((const uint32_t *)cf)[CAM_MODE / 4];
     behind = asked && !*(uint32_t *)(m + who + CHR_CAM_BEHIND);
@@ -6945,7 +7236,7 @@ void sub_000A6100(void)
      * with them (port/camera_scenes.h). The heading the controls follow,
      * which sub_000A28B0 takes from them after, is the same. */
     memcpy(seye, cf + CAM_SMOOTH_EYE / 4, sizeof seye);
-    if (xbox_guest_span(who, 0x1000u) && !camscene_shot(mode) && cam_pad_steered(m, cam, 0)) {
+    if (xbox_guest_span(who, CHR_READ) && !camscene_shot(mode) && cam_pad_steered(m, cam, 0)) {
         static CAMSCENE_RISE rise;
         static uint32_t rise_cam;
         static int said;
@@ -7061,7 +7352,7 @@ void sub_00044E80(void)
     static SunFlareHold hold[FLARE_HOLDS]; /* a flare each */
     static unsigned next;           /* the slot a flare not in it takes, the oldest */
     SunFlareTest test;
-    uint32_t scr, args[6];
+    uint32_t scr, args[LINE_TEST_ARGS];
     float *ends;
     int i, k;
     if (!fix && !log) {
@@ -7099,13 +7390,13 @@ void sub_00044E80(void)
             memcpy(ends, lo, 3 * sizeof(float));
             memcpy(ends + 3, hi, 3 * sizeof(float));
             g_ecx = CAM_WORLD;
-            if (guest_call_cdecl(sub_00018260, FLARE_LINE_RET, 6, args)) test.game = i;
+            if (guest_call_cdecl(sub_00018260, FLARE_LINE_RET, LINE_TEST_ARGS, args)) test.game = i;
         }
         /* The real line, along the piece. */
         if (test.real < 0) {
             sun_flare_ends(lo, hi, test.dir, ends, ends + 3);
             g_ecx = CAM_WORLD;
-            if (guest_call_cdecl(sub_00018260, FLARE_LINE_RET, 6, args)) test.real = i;
+            if (guest_call_cdecl(sub_00018260, FLARE_LINE_RET, LINE_TEST_ARGS, args)) test.real = i;
         }
         if (test.real >= 0 && (!log || test.game >= 0)) break;
     }
@@ -7144,8 +7435,16 @@ void sub_00044F00(void)
 
 /* ---- camera call counters (JSRF_CAM_LOG=1): which camera methods and mode
  * handlers actually run, printed every two seconds from the poser. */
-static unsigned long jsrf_camcnt[18];
-static const uint32_t jsrf_camva[18] = { 0x000A28B0u, 0x000A2960u, 0x000A3A70u, 0x000A3BD0u, 0x000A3D10u, 0x000A59B0u, 0x000A58B0u, 0x000A58C0u, 0x000A58E0u, 0x000A3E50u, 0x000A4100u, 0x000A5A00u, 0x000A5A70u, 0x000A5AC0u, 0x000A5AF0u, 0x000A4890u, 0x000A4D80u, 0x000A4C30u };
+#define CAM_COUNTED(X) X(000A28B0) X(000A2960) X(000A3A70) X(000A3BD0) X(000A3D10) X(000A59B0) \
+                       X(000A58B0) X(000A58C0) X(000A58E0) X(000A3E50) X(000A4100) X(000A5A00) \
+                       X(000A5A70) X(000A5AC0) X(000A5AF0) X(000A4890) X(000A4D80) X(000A4C30)
+#define CAMCNT_INDEX(va) CAMCNT_##va,
+#define CAMCNT_VA(va) 0x##va##u,
+enum { CAM_COUNTED(CAMCNT_INDEX) CAMCNT_ALL };
+static unsigned long jsrf_camcnt[CAMCNT_ALL];
+static const uint32_t jsrf_camva[CAMCNT_ALL] = { CAM_COUNTED(CAMCNT_VA) };
+/* A method only counted (one per line as well, for manual_scan). */
+#define CAM_COUNT_WRAP(va) void sub_##va(void) { jsrf_camcnt[CAMCNT_##va]++; sub_##va##_gen(); }
 /* The heading the controls follow while the free camera glides
  * (port/freecam.h, freecam_ahead): sub_000A28B0 takes it from the view the
  * frame shows, its working eye (+0x20C) and target (+0x218), as the game's
@@ -7174,6 +7473,7 @@ static void cam_heading_ahead(uint32_t cam, const float eye[3], const float tgt[
 
 /* The game's hold of the skater's way (CAM_HOLDS), on a camera the free
  * camera steers, for the log: as it starts, and as it ends, in degrees. */
+#define GAME_TURN 65536.0   /* the game's angles: 0x10000 a turn */
 static void cam_hold_log(const uint8_t *m, uint32_t cam)
 {
     static uint32_t said_cam;
@@ -7185,11 +7485,11 @@ static void cam_hold_log(const uint8_t *m, uint32_t cam)
     if (holds)
         recomp_log("[FREECAM] t=%.2f camera %08X: the skater keeps its way (the game's hold, heading %.0f;"
                 " the controls' heading %.0f)\n", pad_now(), cam,
-                (int16_t)*(const uint32_t *)(m + cam + CAM_HELD_HEADING) * (360.0 / 65536.0),
-                (int16_t)*(const uint32_t *)(m + cam + CAM_HEADING) * (360.0 / 65536.0));
+                (int16_t)*(const uint32_t *)(m + cam + CAM_HELD_HEADING) * (360.0 / GAME_TURN),
+                (int16_t)*(const uint32_t *)(m + cam + CAM_HEADING) * (360.0 / GAME_TURN));
     else if (cam == said_cam)
         recomp_log("[FREECAM] t=%.2f camera %08X: the game's hold let go; the controls follow heading %.0f\n",
-                pad_now(), cam, (int16_t)*(const uint32_t *)(m + cam + CAM_HEADING) * (360.0 / 65536.0));
+                pad_now(), cam, (int16_t)*(const uint32_t *)(m + cam + CAM_HEADING) * (360.0 / GAME_TURN));
     said_cam = cam;
     said = holds;
 }
@@ -7198,11 +7498,11 @@ extern void sub_000A28B0_gen(void);
 void sub_000A28B0(void)
 {
     uint32_t cam = g_ecx;
-    jsrf_camcnt[0]++;
+    jsrf_camcnt[CAMCNT_000A28B0]++;
     cam_eye_note(cam, EYE_SCENE, NULL);     /* the follow camera's hook, which this runs, says more */
     sub_000A28B0_gen();
     freecam_ran(cam);                       /* as it ends: what ran in it is known (port/freecam.h) */
-    if (xbox_guest_span(cam, 0x240u)) {
+    if (xbox_guest_span(cam, CAM_READ)) {
         const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
         const float *cf = (const float *)(m + cam);
         float eye[3], tgt[3];
@@ -7224,7 +7524,7 @@ void sub_000A2960(void)
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t was = s_cam_drawing, cam = g_ecx;
     int photo_was = s_photo_drawing;
-    jsrf_camcnt[1]++;
+    jsrf_camcnt[CAMCNT_000A2960]++;
     s_cam_drawing = cam;
     s_photo_drawing = 0;
     if (photo_mode_holding() && xbox_guest_span(cam, CAM_VIEW_TARGET + 3 * sizeof(float))) {
@@ -7237,43 +7537,44 @@ void sub_000A2960(void)
     wide_haze_corners("sub_000A2960");
 }
 extern void sub_000A3A70_gen(void);
-void sub_000A3A70(void) { jsrf_camcnt[2]++; sub_000A3A70_gen(); }
+CAM_COUNT_WRAP(000A3A70)
 extern void sub_000A3BD0_gen(void);
-void sub_000A3BD0(void) { jsrf_camcnt[3]++; sub_000A3BD0_gen(); }
+CAM_COUNT_WRAP(000A3BD0)
 extern void sub_000A3D10_gen(void);
-void sub_000A3D10(void) { jsrf_camcnt[4]++; sub_000A3D10_gen(); }
+CAM_COUNT_WRAP(000A3D10)
 extern void sub_000A59B0_gen(void);
-void sub_000A59B0(void) { jsrf_camcnt[5]++; sub_000A59B0_gen(); }
+CAM_COUNT_WRAP(000A59B0)
 extern void sub_000A58B0_gen(void);
-void sub_000A58B0(void) { jsrf_camcnt[6]++; sub_000A58B0_gen(); }
+CAM_COUNT_WRAP(000A58B0)
 extern void sub_000A58C0_gen(void);
-void sub_000A58C0(void) { jsrf_camcnt[7]++; sub_000A58C0_gen(); }
+CAM_COUNT_WRAP(000A58C0)
 extern void sub_000A58E0_gen(void);
-void sub_000A58E0(void) { jsrf_camcnt[8]++; sub_000A58E0_gen(); }
+CAM_COUNT_WRAP(000A58E0)
 extern void sub_000A3E50_gen(void);
-void sub_000A3E50(void) { jsrf_camcnt[9]++; sub_000A3E50_gen(); }
+CAM_COUNT_WRAP(000A3E50)
 extern void sub_000A4100_gen(void);
-void sub_000A4100(void) { jsrf_camcnt[10]++; sub_000A4100_gen(); }
+CAM_COUNT_WRAP(000A4100)
 extern void sub_000A5A00_gen(void);
-void sub_000A5A00(void) { jsrf_camcnt[11]++; sub_000A5A00_gen(); }
+CAM_COUNT_WRAP(000A5A00)
 extern void sub_000A5A70_gen(void);
-void sub_000A5A70(void) { jsrf_camcnt[12]++; sub_000A5A70_gen(); }
+CAM_COUNT_WRAP(000A5A70)
 extern void sub_000A5AC0_gen(void);
-void sub_000A5AC0(void) { jsrf_camcnt[13]++; sub_000A5AC0_gen(); }
+CAM_COUNT_WRAP(000A5AC0)
 extern void sub_000A5AF0_gen(void);
-void sub_000A5AF0(void) { jsrf_camcnt[14]++; sub_000A5AF0_gen(); }
+CAM_COUNT_WRAP(000A5AF0)
 extern void sub_000A4890_gen(void);
-void sub_000A4890(void) { jsrf_camcnt[15]++; sub_000A4890_gen(); }
+CAM_COUNT_WRAP(000A4890)
 extern void sub_000A4D80_gen(void);
-void sub_000A4D80(void) { jsrf_camcnt[16]++; sub_000A4D80_gen(); wide_haze_corners("sub_000A4D80"); }
+void sub_000A4D80(void) { jsrf_camcnt[CAMCNT_000A4D80]++; sub_000A4D80_gen(); wide_haze_corners("sub_000A4D80"); }
 extern void sub_000A4C30_gen(void);
-void sub_000A4C30(void) { jsrf_camcnt[17]++; sub_000A4C30_gen(); }
+CAM_COUNT_WRAP(000A4C30)
+#define CAMCNT_EVERY 2.0   /* seconds between the counts' lines */
 static void jsrf_cam_counts(void)
 {
     const int on = sw_given(SW_JSRF_CAM_LOG); static double next;
     int i; char line[1024]; int len = 0;
     if (!on || jsrf_now() < next) return;
-    next = jsrf_now() + 2.0;
+    next = jsrf_now() + CAMCNT_EVERY;
     len += snprintf(line + len, sizeof line - len, "[CAMCNT] t=%.1f", jsrf_now());
     for (i = 0; i < (int)(sizeof jsrf_camcnt / sizeof jsrf_camcnt[0]); i++)
         if (jsrf_camcnt[i])
@@ -7359,6 +7660,7 @@ static void jsrf_cam_counts(void)
 #define PERSON_NEXT     0xC8u
 #define PERSON_UPDATE_A 0x28u       /* vtable slots 10 and 11: its updates */
 #define PERSON_UPDATE_B 0x2Cu
+#define GROUP_PEOPLE_MOST 0x10000u  /* people followed down a group's list, at most */
 #define GROUP_PEOPLE    0x44u
 #define CROWD_NEAR      1u          /* sub_000C29C0: within 15, not drawn */
 #define CROWD_FADING    3u          /*   past the fade's start */
@@ -7481,7 +7783,7 @@ static void crowd_update(uint32_t group, uint32_t slot, uint32_t ra, int to_edge
 {
     float edge = draw_distance_far(*dd_float(DD_K400));   /* not `far`: <windows.h> empties it */
     uint32_t p, n = 0;
-    for (p = dd_u32(group + GROUP_PEOPLE); p && n < 0x10000u; p = dd_u32(p + PERSON_NEXT), n++) {
+    for (p = dd_u32(group + GROUP_PEOPLE); p && n < GROUP_PEOPLE_MOST; p = dd_u32(p + PERSON_NEXT), n++) {
         float d;
         uint32_t fl;
         if (!xbox_guest_span(p, PERSON_NEXT + 4)) break;
@@ -7577,7 +7879,7 @@ void sub_000C1340(void)
     if (!draw_distance_step()) { sub_000C1340_gen(); return; }
     a = dd_float(g_esp + 0xC); b = dd_float(g_esp + 0x10); c = dd_float(g_esp + 0x14);
     c_game = *c;
-    if (xbox_guest_span(sphere, 0xC)) d = dd_float(sphere)[2];
+    if (xbox_guest_span(sphere, 3 * sizeof(float))) d = dd_float(sphere)[2];
     if (*a <= *b && *b < *c) {
         *b = draw_distance_far(*b);
         *c = draw_distance_far(*c);
@@ -7639,9 +7941,6 @@ void sub_000E3BB0(void)
 #define AREA_FOG_START  0xDCu       /* floats, to device +0x140 (sub_0006BBA0) */
 #define AREA_FOG_END    0xE0u
 #define AREA_FOG_DENSITY 0xE4u
-#define DD_DEVICE       0x251D6Cu   /* -> the game's device (vtable 0x1E0F00) */
-#define DD_ZWRITE_SLOT  0x130u      /* (device, on): NV2A SET_DEPTH_MASK */
-#define DD_ZWRITE_NOW   0x19E1E0u   /* what it was set to last */
 #define BACKDROP_IN_RET  0x0006B721u   /* sub_0006B6A0's sub_001BA8F0, before the backdrop */
 #define BACKDROP_OUT_RET 0x0006B75Bu   /* its sub_001BAA50, after it */
 /* Each of the map's four passes draws an area's pieces one at a time, each
@@ -7656,10 +7955,9 @@ void sub_000E3BB0(void)
 #define PIECE_SHADOW_OUT 0x0006BB4Fu
 #define PIECE_PASS7_IN   0x0006C401u   /* sub_0006C360, pass 7 */
 #define PIECE_PASS7_OUT  0x0006C4D9u
-#define MATRIX_STACK     0x00264C04u   /* -> the game's matrix stack: +0 its top */
+#define MAP_PASS_SHADOWS 17             /* the shadows' passes, 17 and 18 */
 #define VIEW_NEAR        0x0022E6ACu   /* the near and far distances its sphere test takes */
 #define VIEW_FAR         0x0022E6B0u
-#define VIEW_PLANES      0x00264E78u   /* its 8 floats of side and vertical planes */
 /* The Misc group's objects (vtable 0x1CA558), the best candidate for the
  * birds: one model drawn at many places, in one area. */
 #define MISC_MODEL      0x58u
@@ -7861,7 +8159,7 @@ static void piece_start(int pass, int shadow, uint32_t area)
     int first = pass != s_piece_pass || (int)area != s_piece_area, k;
     s_piece_pass = pass;
     s_piece_area = (int)area;
-    if (!xbox_guest_span(stack, 4) || !xbox_guest_span(dd_u32(stack), 64)) { t_draw_from = DRAW_FROM_REST; return; }
+    if (!xbox_guest_span(stack, 4) || !xbox_guest_span(dd_u32(stack), MATRIX_SIZE)) { t_draw_from = DRAW_FROM_REST; return; }
     m = dd_float(dd_u32(stack));
     view[0] = *dd_float(VIEW_NEAR);
     view[1] = *dd_float(VIEW_FAR);
@@ -7881,7 +8179,7 @@ void sub_001BA9C0_enter(void)
     case PIECE_PASS0_IN:  piece_start(0, 0, g_ebx); break;
     case PIECE_PASS1_IN:  piece_start(1, 0, g_ebx); break;
     case PIECE_PASS7_IN:  piece_start(7, 0, g_ebx); break;
-    case PIECE_SHADOW_IN: piece_start(17, 1, g_edi); break;
+    case PIECE_SHADOW_IN: piece_start(MAP_PASS_SHADOWS, 1, g_edi); break;
     default: break;
     }
 }
@@ -8036,8 +8334,6 @@ static void photo_draw(void)
  * rest as the draw does, without calling anything. Nothing in these
  * functions is wrong: the answers are the game's, and this only says them,
  * but for one (sub_0006AC10's hook, below). */
-#define GAME_OBJECTS       0x0022FCE0u /* -> the game's object manager */
-#define GAME_OBJECT_TABLE  0x098u      /* its objects, by id (sub_000128C0) */
 #define GAME_FRAME_CAM     0x87F0u     /* the id the camera the frame is drawn from is known by */
 #define CHR_LAST_AREA      0xA40u      /* the area it was last in */
 #define CHR_CAM_ID         0xC98u      /* its camera's id */
@@ -8052,10 +8348,10 @@ static void photo_draw(void)
  * own skater's. 0 for another skater. */
 static uint32_t skater_frame_cam(uint32_t skater)
 {
-    uint32_t gm = dd_u32(GAME_OBJECTS), id, at, cam;
+    uint32_t gm = dd_u32(GAME_MANAGER), id, at, cam;
     if (!xbox_guest_span(skater, CHR_STATE + 4) || !xbox_guest_span(gm, GAME_FRAME_CAM + 4)) return 0;
     id = dd_u32(skater + CHR_CAM_ID);
-    at = gm + GAME_OBJECT_TABLE + id * 4;
+    at = gm + GM_ACTORS + id * 4;
     if ((int32_t)id < 0 || at < gm || !xbox_guest_span(at, 4)) return 0;
     cam = dd_u32(at);
     if (!xbox_guest_span(cam, CAM_DISTANCE + 4) || dd_u32(cam + CAM_ID) != dd_u32(gm + GAME_FRAME_CAM))
@@ -8151,10 +8447,10 @@ void sub_0006BA80(void)
 /* The device's depth writes on or off, as the game sets them. */
 static void dd_zwrite(uint32_t on, uint32_t ra)
 {
-    uint32_t dev = dd_u32(DD_DEVICE), va, a[2];
+    uint32_t dev = dd_u32(GAME_DEVICE), va, a[2];
     recomp_func_t fn;
-    if (!xbox_guest_span(dev, 4) || !xbox_guest_span(dd_u32(dev), DD_ZWRITE_SLOT + 4)) return;
-    va = dd_u32(dd_u32(dev) + DD_ZWRITE_SLOT);
+    if (!xbox_guest_span(dev, 4) || !xbox_guest_span(dd_u32(dev), DEV_Z_WRITE + 4)) return;
+    va = dd_u32(dd_u32(dev) + DEV_Z_WRITE);
     fn = recomp_lookup_manual(va);
     if (!fn) fn = recomp_lookup(va);
     if (!fn) {
@@ -8177,7 +8473,7 @@ void sub_001BA8F0(void)
     /* Developer > Far buildings test's Game's backdrop depth leaves them as
      * the game sets them (draw_far_test_backdrop). */
     if (ra == BACKDROP_IN_RET && draw_far_buildings() && !draw_far_test_backdrop() && s_backdrop_zwrite < 0) {
-        s_backdrop_zwrite = (int)(dd_u32(DD_ZWRITE_NOW) != 0);
+        s_backdrop_zwrite = (int)(dd_u32(RS_ZWRITE) != 0);
         dd_zwrite(0, ra);
     }
 }
