@@ -4,7 +4,8 @@
  * mode vertices, the widescreen frame, the button prompts' drawing and the
  * diagnostics. Moved as it was. The settings file and the textures' decode
  * take nothing of the rest, and have headers of their own, which this
- * takes: nv2a_settings.h and nv2a_tex_decode.h. */
+ * takes: nv2a_settings.h and nv2a_tex_decode.h; and so does the surfaces'
+ * cache entry, nv2a_surface.h. */
 
 #ifndef NV2A_GL_UNITS_H
 #define NV2A_GL_UNITS_H
@@ -28,6 +29,7 @@
 #include "nv2a_prompts.h"
 #include "nv2a_settings.h"
 #include "nv2a_tex_decode.h"
+#include "nv2a_surface.h"
 #include "platform/host_info.h"
 
 /*
@@ -359,40 +361,6 @@ float nv2a_wide_aspect(void);
 int  nv2a_wide_shape(void);
 void nv2a_set_wide_display(int w, int h);
 #endif
-
-/* One framebuffer per surface the title renders into.
- *
- * A single shared framebuffer is enough right up to the moment a title
- * double-buffers, and then it is silently wrong: the game draws a frame into
- * one surface, switches to the other, clears it, and the shared framebuffer
- * loses the frame that was about to be shown. Everything still runs, the draw
- * counters still climb, and the picture is black. Keying the framebuffer on
- * the surface's address costs a few megabytes and makes the two independent,
- * which is also what render-to-texture will need. */
-/*
- * Sixteen, evicted least-recently-used. It was eight, evicting slot 0 --
- * and slot 0 is the first surface a title draws into, which for JSRF is the
- * off-screen frame everything is built in. The boost dash's blur uses three
- * more targets, the eager binding below added four phantom ones, the ninth
- * evicted slot 0 and the next bind of the real frame evicted it straight
- * back: every frame of the effect started from an empty picture.
- */
-#define SURF_CACHE 16
-struct Nv2aSurf {
-    uint32_t offset, w, h;
-    uint32_t pw, ph;      /* its raster's size, in the device's pixels */
-    float    shape;       /* what it is shown at, width over height: 0 for pw:ph */
-    uint32_t rt;          /* the device's render target */
-    int      used;
-    uint32_t last_use;    /* bind order, for eviction */
-    uint32_t last_draw;   /* S.draws when last drawn or cleared into */
-    uint32_t fmt;         /* SET_SURFACE_FORMAT when it was last bound */
-    uint32_t serial;      /* allocation holding its memory when last bound */
-    /* Draws into it since it was made: with the depth or stencil test on,
-     * and with neither, for the report. A target that never takes one of
-     * the first has no use for depth samples. */
-    uint32_t dtest, dother;
-};
 
 #define SLOTCENSUS_MAX 4096
 
