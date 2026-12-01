@@ -14,9 +14,10 @@ Future* and nothing else, and these two files are its core.
 - **`overrides/`** — hand-written overrides for individual recompiled
   functions, by guest address, a file for each subsystem (`camera.c`,
   `flow.c`, `sound.c` and the others, each saying at its top what it
-  holds), with what they share in `overrides.h` and the runtime's own hooks
-  (the indirect calls' lookup and their logs) in `recomp_manual.c`.
-  Most are instrumentation that answers a
+  holds), with what they share in `overrides.h`, a row for each override
+  (what it is, why, and the bytes it pops) in `override_table.h`, and the
+  runtime's own hooks (the indirect calls' lookup and their logs) in
+  `recomp_manual.c`. Most are instrumentation that answers a
   specific question about a specific fault, kept because the question tends
   to come back. The comments say which fault each one was written for. A new
   one goes here only when the game function's own logic is the cause
