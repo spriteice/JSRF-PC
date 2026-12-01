@@ -195,7 +195,7 @@ py -3 -m tools.recomp game_files/default.xbe --all --split 1000
 | `--split-bytes BYTES` | With `--split`, a file also ends once its code reaches BYTES, so the files are alike in size and a compile on every core ends sooner (JSRF-PC: `1000000`) |
 | `--jobs N` | With `--split`, translate on N processes, each loading the data itself (about 0.7 GB each for a whole game); the files are the same for any N. Default 1 |
 | `--gen-dir DIR` | Where the split files go (JSRF-PC: `port/recomp/gen`) |
-| `--exclude-manual FILE` | Leave out the functions FILE defines by hand (JSRF-PC: `port/recomp_manual.c`) |
+| `--exclude-manual PATH...` | Leave out the functions the C files define by hand, a folder standing for each `.c` file in it (JSRF-PC: `port/recomp_manual.c`, the default when no PATH is given) |
 | `--back-edge-yield` | Let a guest thread busy in a loop hand the CPU to the others |
 | `-f` / `--function ADDR` | Recompile a single function (hex address) |
 | `-o` / `--output-dir DIR` | Where the run's summary goes (default: `tools/recomp/output/`) |
@@ -606,7 +606,8 @@ they give back, and their value where it's a number), adding up how far
 that isn't one, or a move it can't follow, with its line, and an override
 whose paths pop different amounts by hand. The overrides are those
 `tools/recomp/manual_scan.py` finds, by its own rule for `#if 0`, with
-those a macro defines among them. Without FILE it reads every `port/*.c`.
+those a macro defines among them. Without FILE it reads every `port/*.c`
+and `port/overrides/*.c`.
 `--list` also prints how each override's paths do the `ret`. Its exit
 status is 0 when every path does it, 1 when something is listed, and 2 when
 it can't run. It needs only Python's standard library. Its test,

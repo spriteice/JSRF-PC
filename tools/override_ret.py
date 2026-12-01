@@ -15,8 +15,9 @@ address still there, and nothing in a build showed it: the runtime's own
 check, `RECOMP_ABI_CHECK`, is compiled out.
 
 Each override's paths are followed through its body, and through the
-functions of the files read (port/*.c) that it calls, adding up how far
-`g_esp` has moved from where it came in. A path does the `ret`:
+functions of the files read (port/*.c and port/overrides/*.c) that it
+calls, adding up how far `g_esp` has moved from where it came in. A path
+does the `ret`:
 
 - by running the game's body, `sub_X_gen()`, called directly or passed to
   a helper that calls it;
@@ -1053,13 +1054,15 @@ def check(paths):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("files", nargs="*", help="the C files to read (every port/*.c without any)")
+    ap.add_argument("files", nargs="*",
+                    help="the C files to read (every port/*.c and port/overrides/*.c without any)")
     ap.add_argument("--list", action="store_true", help="also print how each override's paths do their ret")
     args = ap.parse_args(argv)
-    paths = [pathlib.Path(f) for f in args.files] or sorted((REPO / "port").glob("*.c"))
+    paths = [pathlib.Path(f) for f in args.files] or (
+        sorted((REPO / "port").glob("*.c")) + sorted((REPO / "port" / "overrides").glob("*.c")))
     missing = [str(p) for p in paths if not p.is_file()]
     if missing or not paths:
-        print(f"override_ret: no such file: {', '.join(missing) or 'port/*.c'}", file=sys.stderr)
+        print(f"override_ret: no such file: {', '.join(missing) or 'port/*.c, port/overrides/*.c'}", file=sys.stderr)
         return 2
     count = listed = 0
     for path, rows in check(paths).items():

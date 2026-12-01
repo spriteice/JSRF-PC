@@ -277,10 +277,10 @@ def main():
                         help="JSON list of addresses the project implements by "
                              "hand. Their bodies are not generated, so the "
                              "hand-written definition links instead")
-    parser.add_argument("--exclude-manual", metavar="FILE",
-                        nargs="?", const=DEFAULT_MANUAL,
-                        help="Scan a C file (default port/recomp_manual.c) for the "
-                             "functions it defines by hand and skip generating "
+    parser.add_argument("--exclude-manual", metavar="PATH", nargs="*",
+                        help="Scan C files (default port/recomp_manual.c; a "
+                             "folder is every .c file in it) for the "
+                             "functions they define by hand and skip generating "
                              "their bodies -- the same effect as listing them in "
                              "--manual-functions, but read straight from the "
                              "source of truth so the two cannot drift. Handles "
@@ -321,6 +321,9 @@ def main():
                         help="Address of __SEH_epilog (hex). Auto-detected if omitted")
 
     args = parser.parse_args()
+    # --exclude-manual with no path scans the default; not given, nothing.
+    if args.exclude_manual == []:
+        args.exclude_manual = [DEFAULT_MANUAL]
 
     # The other shares' processes start now, so their loading happens while
     # this one loads.
@@ -541,7 +544,7 @@ def main():
             newly = {a for a in (skip - wrap) if a in known} - manual
             manual |= newly
             print(f"Excluding {len(newly)} functions defined in "
-                  f"{args.exclude_manual}"
+                  f"{', '.join(args.exclude_manual)}"
                   + (f"; {pinned} pinned to sub_ names" if pinned else "")
                   + (f"; {len(wrap & known)} wrapped as sub_X_gen" if wrap else ""),
                   file=sys.stderr)

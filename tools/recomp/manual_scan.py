@@ -1,5 +1,6 @@
 """
-What recomp_manual.c defines.
+What the hand-written overrides define: a C file, or every .c file of a
+folder, or several of either (port/recomp_manual.c by default).
 
 Single source of truth, deliberately. Both the recompiler (deciding what NOT to
 generate) and gen_dangling_stubs.py (deciding what still needs a stub) have to
@@ -44,12 +45,32 @@ def strip_disabled(src):
     return "".join(out)
 
 
-def definition_names(path):
-    """Names of functions actually defined (compiled) in `path`."""
-    if not os.path.exists(path):
-        return set()
-    live = strip_disabled(open(path, encoding="utf-8", errors="replace").read())
-    return {m.group(1) for m in _SUB_DEF_RE.finditer(live)}
+def sources(paths):
+    """The C files `paths` names, in order: a file as itself, a folder as the
+    .c files directly in it, by name. `paths` is one path or a list of them.
+    """
+    if isinstance(paths, (str, os.PathLike)):
+        paths = [paths]
+    files = []
+    for path in paths:
+        if os.path.isdir(path):
+            files.extend(sorted(os.path.join(path, name) for name in os.listdir(path)
+                                if name.endswith(".c")))
+        else:
+            files.append(path)
+    return files
+
+
+def _live(paths):
+    """The text of the files `paths` names that exist, each with its
+    `#if 0` regions taken out on its own, one after another."""
+    return "".join(strip_disabled(open(path, encoding="utf-8", errors="replace").read())
+                   for path in sources(paths) if os.path.isfile(path))
+
+
+def definition_names(paths):
+    """Names of functions actually defined (compiled) in `paths`."""
+    return {m.group(1) for m in _SUB_DEF_RE.finditer(_live(paths))}
 
 
 _REF_RE = re.compile(r"\bsub_([0-9A-Fa-f]{8})\b")
@@ -62,16 +83,13 @@ _REF_RE = re.compile(r"\bsub_([0-9A-Fa-f]{8})\b")
 _ENTER_RE = re.compile(r"^void sub_([0-9A-Fa-f]{8})_enter\(void\)\s*(?:\{|$)", re.M)
 
 
-def entry_hooks(path):
-    """Addresses of functions the manual file defines an entry hook for."""
-    if not os.path.exists(path):
-        return set()
-    live = strip_disabled(open(path, encoding="utf-8", errors="replace").read())
-    return {int(m.group(1), 16) for m in _ENTER_RE.finditer(live)}
+def entry_hooks(paths):
+    """Addresses of functions the manual files define an entry hook for."""
+    return {int(m.group(1), 16) for m in _ENTER_RE.finditer(_live(paths))}
 
 
-def scan(path):
-    """(skip, wrap, referenced) for functions the manual file handles.
+def scan(paths):
+    """(skip, wrap, referenced) for functions the manual files handle.
 
     skip:       defined by hand -- gen must declare but not define them.
     wrap:       manual calls the generated body as sub_X_gen -- gen must still
@@ -82,10 +100,15 @@ def scan(path):
                 to SwapCopy_D3D_..., gen defines that and nothing defines
                 sub_00350C10. Correctness beats a prettier name.
     """
-    if not os.path.exists(path):
-        print(f"WARNING: {path} not found; excluding nothing.", file=sys.stderr)
+    files = sources(paths)
+    found = [path for path in files if os.path.isfile(path)]
+    for path in files:
+        if path not in found:
+            print(f"WARNING: {path} not found; excluding nothing from it.", file=sys.stderr)
+    if not found:
+        print("WARNING: no C file to scan; excluding nothing.", file=sys.stderr)
         return set(), set(), set()
-    live = strip_disabled(open(path, encoding="utf-8", errors="replace").read())
+    live = _live(found)
     skip = {int(m.group(2), 16) for m in _SUB_DEF_RE.finditer(live)}
     wrap = {int(m.group(2), 16) for m in _WRAP_RE.finditer(live)}
     referenced = {int(m.group(1), 16) for m in _REF_RE.finditer(live)}
