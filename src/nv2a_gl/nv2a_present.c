@@ -2,6 +2,7 @@
  * present at each flip. Moved from nv2a_gl.c as it was. */
 
 #include "nv2a_gl_units.h"
+#include "nv2a_flip.h"
 
 /* The finished frame's counts.
  *
@@ -804,11 +805,12 @@ void nv2a_present(int is_frame)
         uint32_t pw = g_fbo_pw ? g_fbo_pw : g_fbo_w;
         uint32_t ph = g_fbo_ph ? g_fbo_ph : g_fbo_h;
         float shape = g_cur_surf >= 0 ? nv2a_gl_surf[g_cur_surf].shape : 0.0f;
-        if (g_present_slot >= 0 && g_present_slot < SURF_CACHE && nv2a_gl_surf[g_present_slot].used) {
-            prt = nv2a_gl_surf[g_present_slot].rt;
-            pw = nv2a_gl_surf[g_present_slot].pw;
-            ph = nv2a_gl_surf[g_present_slot].ph;
-            shape = nv2a_gl_surf[g_present_slot].shape;
+        const int slot = nv2a_flip_slot();
+        if (slot >= 0 && slot < SURF_CACHE && nv2a_gl_surf[slot].used) {
+            prt = nv2a_gl_surf[slot].rt;
+            pw = nv2a_gl_surf[slot].pw;
+            ph = nv2a_gl_surf[slot].ph;
+            shape = nv2a_gl_surf[slot].shape;
         }
         /* With SMAA, what is shown is the copy of it with its edges smoothed. */
         if (g_smaa_now && G->target_smaa) prt = G->target_smaa(prt);
@@ -983,10 +985,10 @@ void nv2a_present(int is_frame)
             }
             /* And the one the window shows at this flip, under its own name,
              * so a headless run can see what a player would. */
-            if (is_frame && g_present_slot >= 0 && nv2a_gl_surf[g_present_slot].used) {
+            if (is_frame && nv2a_flip_slot() >= 0 && nv2a_gl_surf[nv2a_flip_slot()].used) {
                 char pf[256];
                 static int shown_n;
-                int k2 = g_present_slot;
+                int k2 = nv2a_flip_slot();
                 uint32_t sw = g_fbo_w, sh = g_fbo_h, spw = g_fbo_pw, sph = g_fbo_ph;
                 snprintf(pf, sizeof pf, "%s_shown_", pfx);
                 g_fbo_w = nv2a_gl_surf[k2].w; g_fbo_h = nv2a_gl_surf[k2].h;

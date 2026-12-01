@@ -28,6 +28,7 @@
  * be compared frame for frame.
  */
 #include "nv2a_gl_units.h"
+#include "nv2a_flip.h"
 
 /* The guest-thread lock, if this is linked into the runtime.
  *
@@ -251,9 +252,6 @@ static EGLSurface g_egl_surf;
 
 struct Nv2aSurf nv2a_gl_surf[SURF_CACHE];
 int      g_dump_burst_left, g_dump_burst_every = 1;
-int      g_present_slot = -1;  /* set at FLIP_STALL, see nv2a_present() */
-static uint32_t g_last_flip_draws;    /* S.draws at the last FLIP_STALL */
-static int      g_flip_drawn;         /* a display buffer drawn since then */
 int      g_cur_surf = -1;
 /* nv2a_gl_trace_frames(): per-pass log for the next few frames. */
 uint32_t g_pass_trace_until;
@@ -7103,71 +7101,32 @@ static void gl_method(uint32_t method, uint32_t param)
          * stays the frame for a title that does not.
          */
         S.seen_flip_stall = 1;
-        /* Which surface the window shows for this frame.
-         *
-         * The one the title has set up when it flips is the back buffer it
-         * is ABOUT to draw: JSRF binds the next display buffer, flips, and
-         * only then copies its off-screen frame into it. Showing that buffer
-         * (what the window did while surfaces were bound as their methods
-         * arrived) is two frames behind the game. The buffer the console is
-         * about to scan out is the other one -- same size and format, and
-         * drawn since the last flip. If there is no such buffer (a title
-         * that draws straight into its back buffer), the bound one it is. */
-        { int k, m = -1, best = -1;
-          for (k = 0; k < SURF_CACHE; k++)
-              if (nv2a_gl_surf[k].used && nv2a_gl_surf[k].offset == S.color_offset
-               && nv2a_gl_surf[k].w == S.clip_w && nv2a_gl_surf[k].h == S.clip_h) { m = k; break; }
-          if (m >= 0)
-              for (k = 0; k < SURF_CACHE; k++) {
-                  if (k == m || !nv2a_gl_surf[k].used) continue;
-                  if (nv2a_gl_surf[k].w != nv2a_gl_surf[m].w || nv2a_gl_surf[k].h != nv2a_gl_surf[m].h) continue;
-                  if (nv2a_gl_surf[k].fmt != (S.surf_format & 0xFFFFu)) continue;
-                  if (nv2a_gl_surf[k].last_draw <= g_last_flip_draws) continue;
-                  if (best < 0 || nv2a_gl_surf[k].last_draw > nv2a_gl_surf[best].last_draw) best = k;
-              }
-          g_present_slot = best >= 0 ? best : m;
-          g_flip_drawn = best >= 0;
-          g_last_flip_draws = S.draws; }
-        /* A display buffer drawn since the last flip is a frame to show,
-         * even with nothing drawn after the last pass ended. On a frame it
-         * spends loading, JSRF still copies its off-screen frame into the
-         * display buffer, then clears the off-screen surface -- which ends
-         * a pass -- and flips with no scene. The console shows what was
-         * copied, the cleared surface: the brief black between shots. Held
-         * here instead, each load froze the last picture for a second or
-         * more. One line per run of them, when it ends. */
-        if (S.since_present || g_flip_drawn) {
-            static unsigned load_run;
-            static uint32_t load_surf, load_clear;
-            if (!S.since_present) {
-                load_run++;
-                load_surf = nv2a_gl_surf[g_present_slot].offset;
-                load_clear = S.clear_color;
-            } else if (load_run) {
-                recomp_log("  [GL] %u frame(s) in a row drew no scene after their "
-                        "pass ended (a load): shown, surface %08X, last clear %08X\n",
-                        load_run, load_surf, load_clear);
-                load_run = 0;
-            }
-            nv2a_pace_fliplog("flip_stall"); nv2a_present(1);
-        }
-        else {
-            /* Nothing drawn since the last frame, not even a copy into a
-             * display buffer, but the title still flipped, and on the
-             * console that flip waits for the display like any other.
-             *
-             * Unpaced, these ran at 500 to 1,500 a second. The DJ K scene
-             * has seven of them in bursts, one each time it loads a line of
-             * speech: its subtitles and animation count frames, its speech
-             * plays in real time, so each burst put the picture up to ten
-             * seconds ahead of the voice -- the subtitles showed the next
-             * line while he was still saying this one, and his mouth moved
-             * to the wrong words. Paced, the two stay together. (Those
-             * frames copy into a display buffer, so they are shown above
-             * now, and nv2a_present() paces them the same way.) */
-            nv2a_pace_fliplog("stall(nodraw)");
-            frame_pace();
-        }
+        /* Which surface the window shows, and whether there is a frame to
+         * show (nv2a_flip.c). */
+        { const struct Nv2aFlipRegs r = {
+              .color_offset = S.color_offset, .clip_w = S.clip_w, .clip_h = S.clip_h,
+              .surf_format = S.surf_format, .draws = S.draws,
+              .since_present = S.since_present, .clear_color = S.clear_color };
+          if (nv2a_flip(nv2a_gl_surf, &r)) {
+              nv2a_pace_fliplog("flip_stall"); nv2a_present(1);
+          }
+          else {
+              /* Nothing drawn since the last frame, not even a copy into a
+               * display buffer, but the title still flipped, and on the
+               * console that flip waits for the display like any other.
+               *
+               * Unpaced, these ran at 500 to 1,500 a second. The DJ K scene
+               * has seven of them in bursts, one each time it loads a line of
+               * speech: its subtitles and animation count frames, its speech
+               * plays in real time, so each burst put the picture up to ten
+               * seconds ahead of the voice -- the subtitles showed the next
+               * line while he was still saying this one, and his mouth moved
+               * to the wrong words. Paced, the two stay together. (Those
+               * frames copy into a display buffer, so they are shown above
+               * now, and nv2a_present() paces them the same way.) */
+              nv2a_pace_fliplog("stall(nodraw)");
+              frame_pace();
+          } }
         break;
     default:
         /* RECOMP_GL_UNHANDLED=1: every method this backend ignores, ranked.

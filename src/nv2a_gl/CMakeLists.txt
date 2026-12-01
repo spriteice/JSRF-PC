@@ -13,6 +13,7 @@ set(NV2A_GL_SOURCES
     nv2a_settings.c             # the settings file: the renderer's keys in it
     nv2a_window.c               # the SDL window: keyboard, hotkeys, full screen, the menu's display rows
     nv2a_present.c              # the presenter thread, and the present at each flip
+    nv2a_flip.c                 # the title's flip: the surface shown, and whether there is a frame
     nv2a_surface.c              # the surfaces: the render targets' cache, and the one a draw binds
     nv2a_program.c              # the programs built for a draw, and their constants
     nv2a_tex_decode.c           # the textures' formats, and their decode to RGBA

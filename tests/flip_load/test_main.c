@@ -1,8 +1,37 @@
-/* JSRF's frames through the M_FLIP_STALL case: display buffers A and B, which
- * it alternates, and an off-screen surface in another format. Each frame
- * binds the next display buffer and flips, which shows the one copied into on
- * the frame before, then copies the off-screen frame into the bound buffer,
- * clears the off-screen surface and, unless it is loading, draws the scene. */
+/* JSRF's frames through the flip (nv2a_flip.c, as gl_method's FLIP_STALL
+ * calls it): display buffers A and B, which it alternates, and an off-screen
+ * surface in another format. Each frame binds the next display buffer and
+ * flips, which shows the one copied into on the frame before, then copies the
+ * off-screen frame into the bound buffer, clears the off-screen surface and,
+ * unless it is loading, draws the scene. */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "nv2a_flip.h"
+
+/* The surfaces' cache, and what the flip reads of the registers. */
+static struct Nv2aSurf nv2a_gl_surf[SURF_CACHE];
+static struct { uint32_t color_offset, clip_w, clip_h, surf_format,
+                draws, since_present, clear_color; } S;
+static int shown, shown_slot, paced;
+
+/* gl_method's FLIP_STALL: the frame shown (nv2a_present(1), which ends the
+ * pass), or the flip held and paced (frame_pace). */
+static void flip_stall(void)
+{
+    const struct Nv2aFlipRegs r = {
+        .color_offset = S.color_offset, .clip_w = S.clip_w, .clip_h = S.clip_h,
+        .surf_format = S.surf_format, .draws = S.draws,
+        .since_present = S.since_present, .clear_color = S.clear_color };
+    if (nv2a_flip(nv2a_gl_surf, &r)) {
+        shown++;
+        shown_slot = nv2a_flip_slot();
+        S.since_present = 0;
+    } else {
+        paced++;
+    }
+}
+
 enum { A, B, SCRATCH };
 static const uint32_t display_fmt = 0x0007u, scratch_fmt = 0x0003u;
 static int failed;
@@ -19,11 +48,12 @@ static void draw(int slot)
     nv2a_gl_surf[slot].last_draw = S.draws;
 }
 
-/* do_clear: a full-surface clear ends the pass, and the frame is captured
- * (nv2a_present(0)) only if something was drawn since the last one. */
+/* do_clear: a full-surface clear ends the pass, and when something was drawn
+ * since the last one, captures the frame (nv2a_present(0)), which starts the
+ * count of draws since a present again. */
 static void clear_scratch(void)
 {
-    if (S.since_present) nv2a_present(0);
+    S.since_present = 0;
     S.clear_color = 0;
 }
 

@@ -797,7 +797,6 @@ uint32_t xbox_Nv2aDmaPut(void);
 extern struct Nv2aSurf nv2a_gl_surf[SURF_CACHE];
 extern int g_dump_burst_left;
 extern int g_dump_burst_every;
-extern int g_present_slot;
 extern int g_cur_surf;
 extern uint32_t g_pass_trace_until;
 extern uint32_t nv2a_gl_cur_rt;
