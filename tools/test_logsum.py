@@ -117,7 +117,7 @@ PACE = (GL, "[PACE] %llu frames paced at the flip",
         600, 3, 21.5, 1, 2.5, 0, 10, 580, 7, 2, 1, 600)
 SPIN = (GL, "; spinning the last %.2f ms", 1.25, 2.5, 4, 0.75)
 HITCH = (PACE_FILE, "[HITCH] frame %u: ", 1234, 41.7, 812, 3, 12.5, 6.0, ", pipelines 1.0 ms", 5, 8.25, 20.0, 2)
-FENCE = ("src/kernel/nv2a_pb_exec.c", "[NV2A] waits for a fence: ", 7, 1500.0, 12.5, 3)
+FENCE = ("src/kernel/nv2a_pb_fence.c", "[NV2A] waits for a fence: ", 7, 1500.0, 12.5, 3)
 TMAKE = (GL, "[GL] %u textures made in ", 120, 900.0, 600.0, 300.0, 7.5, 33.0, 40, 50.0, 80, 550.0)
 GL_DRAWS = (GL, "  [GL] %u draws, %llu triangles", 30000, *([0] * 23), *([""] * 8), *([0] * 6))
 QUEUE = ("src/kernel/nv2a_device.c", "[NV2A] queue: %lu flushes", 900, 600, 64.0, 512.0, 2)

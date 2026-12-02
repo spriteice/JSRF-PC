@@ -43,6 +43,9 @@ extern int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time);
 /* What nv2a_pb_fence.c calls of the rest of the engine. */
 static uint8_t g_guest[0x2000];
 ptrdiff_t xbox_GetMemoryOffset(void) { return (ptrdiff_t)(uintptr_t)g_guest; }
+/* nv2a_pb_fence_method finds the semaphore through the executor's DMA
+ * objects. Not called here. */
+uint32_t dma_resolve(uint32_t offset) { return offset; }
 static __thread KIRQL t_irql;
 KIRQL xbox_KeCurrentIrql(void);
 KIRQL xbox_KeCurrentIrql(void) { return t_irql; }

@@ -167,3 +167,71 @@ int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time)
     __atomic_store_n(&pb_fw.busy, 0, __ATOMIC_RELEASE);
     return 1;
 }
+
+/* The GPU's semaphores: where the next release goes, and the release
+ * itself, written as the walk reaches it (nv2a_pb_fence.c's model). */
+void nv2a_pb_fence_method(uint32_t subch, uint32_t method, uint32_t param)
+{
+    if (subch == 0 && (method == 0x1D6C || method == 0x1D70 || method == 0x01A4)) {
+        static int shown;
+        const int lg = sw_given(SW_RECOMP_PB_SEMLOG);
+        if (method == 0x1D6C) pb_sem_offset = param;
+        if (method == 0x01A4) { pb_sem_handle = param; pb_sem_base_known = 0; }
+        if (lg && shown < 60) { shown++;
+            recomp_log("  [SEM] %s = 0x%08X\n",
+                    method == 0x1D6C ? "SET_SEMAPHORE_OFFSET"
+                  : method == 0x1D70 ? "BACK_END_WRITE_SEMAPHORE_RELEASE"
+                  : "SET_CONTEXT_DMA_SEMAPHORE", param); }
+        if (method == 0x1D70) {
+            /* Execute the fence: the GPU has reached this point in the
+             * stream -- every draw before it has been issued -- so the value
+             * goes into the semaphore now and not a tick earlier. */
+            if (!sw_given(SW_RECOMP_PB_NOSEM)) {
+                uint32_t va;
+                if (!pb_sem_base_known) { int ok; uint32_t b = dma_object_base(pb_sem_handle, &ok);
+                    pb_sem_base = ok ? b : 0; pb_sem_base_known = 1;
+                    recomp_log("  [SEM] semaphore DMA handle 0x%08X -> physical base 0x%08X%s\n",
+                            pb_sem_handle, pb_sem_base, ok ? "" : " (RAMHT lookup failed, assuming 0)"); }
+                va = dma_resolve(pb_sem_base + pb_sem_offset);
+                if (va >= 0x1000u && va + 4 <= 0xFFFFFFFCu) {
+                    *(volatile uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + va) = param;
+                    fence_written(param);
+                }
+            }
+        }
+    }
+}
+
+/* The short waits for a fence since the last report (nv2a_pb_wait_fence). */
+void nv2a_pb_fence_wait_report(void)
+{
+    unsigned long slept = __atomic_exchange_n(&pb_fw.slept, 0, __ATOMIC_RELAXED);
+    unsigned long spun = __atomic_exchange_n(&pb_fw.spun, 0, __ATOMIC_RELAXED);
+    unsigned long long us = __atomic_exchange_n(&pb_fw.us, 0, __ATOMIC_RELAXED);
+    unsigned long long most = __atomic_exchange_n(&pb_fw.longest_us, 0, __ATOMIC_RELAXED);
+    if (slept || spun)
+        recomp_log("  [NV2A] waits for a fence: %lu asleep, %.0f ms in all, the longest "
+                "%.1f ms; %lu spun\n", slept, us / 1000.0, most / 1000.0, spun);
+}
+
+/* D3D's long waits, beside the short ones (nv2a_pb_long_wait). */
+void nv2a_pb_long_wait_report(void)
+{
+    unsigned long n = __atomic_exchange_n(&pb_lw.n, 0, __ATOMIC_RELAXED);
+    unsigned long early = __atomic_exchange_n(&pb_lw.early, 0, __ATOMIC_RELAXED);
+    unsigned long unseen = __atomic_exchange_n(&pb_lw.unseen, 0, __ATOMIC_RELAXED);
+    unsigned long long us = __atomic_exchange_n(&pb_lw.us, 0, __ATOMIC_RELAXED);
+    unsigned long long most = __atomic_exchange_n(&pb_lw.longest_us, 0, __ATOMIC_RELAXED);
+    unsigned long long ahead = __atomic_exchange_n(&pb_lw.ahead, 0, __ATOMIC_RELAXED);
+    unsigned long long bytes = __atomic_exchange_n(&pb_lw.bytes, 0, __ATOMIC_RELAXED);
+    unsigned long long before = __atomic_exchange_n(&pb_lw.early_us, 0, __ATOMIC_RELAXED);
+    unsigned long long before_most = __atomic_exchange_n(&pb_lw.early_most_us, 0, __ATOMIC_RELAXED);
+    if (n)
+        recomp_log("  [NV2A] D3D's long waits, to NOP(5): %lu, %.0f ms in all, the longest "
+                "%.1f ms; each for a number %.1f ahead of the walk's and %.0f KB of the push "
+                "buffer, on average; that number written %.1f ms before the wait ended, on "
+                "average (the most %.1f ms, %lu of them over 1 ms), %lu not seen\n",
+                n, us / 1000.0, most / 1000.0, (double)ahead / n, bytes / 1024.0 / n,
+                n > unseen ? before / 1000.0 / (double)(n - unseen) : 0.0,
+                before_most / 1000.0, early, unseen);
+}
