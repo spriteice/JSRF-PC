@@ -18,11 +18,11 @@
 #include <pthread.h>
 #include "platform/recomp_log.h"
 
-int              sa_active;
+static int              sa_active;
 
-int16_t          sa_ring[SA_RING_FRAMES][SA_CHANNELS];
-_Atomic uint32_t sa_wr, sa_rd;
-_Atomic uint32_t sa_underruns;
+static int16_t          sa_ring[SA_RING_FRAMES][SA_CHANNELS];
+static _Atomic uint32_t sa_wr, sa_rd;
+static _Atomic uint32_t sa_underruns;
 static _Atomic uint32_t g_drops;
 static _Atomic uint64_t g_last_pull_ms;
 static _Atomic int      g_muted;        /* Audio > Mute (xa2_set_mute) */
@@ -76,8 +76,8 @@ void sa_pull(int16_t (*out)[SA_CHANNELS], uint32_t want)
  * SA_BUF_FRAMES from the ring every SA_BUF_FRAMES/48000 s and throws them
  * away, the way the device would. RECOMP_APU_SINK_RAW=<path> keeps what it
  * pulled (raw s16 stereo 48 kHz). */
-pthread_t sa_fake_thread;
-void *sa_fake_sink(void *arg)
+static pthread_t sa_fake_thread;
+static void *sa_fake_sink(void *arg)
 {
     static int16_t scratch[SA_BUF_FRAMES][SA_CHANNELS];
     struct timespec next;
@@ -96,6 +96,23 @@ void *sa_fake_sink(void *arg)
     }
     return NULL;
 }
+
+int sa_start_fake_sink(void)
+{
+    return pthread_create(&sa_fake_thread, NULL, sa_fake_sink, NULL) == 0;
+}
+
+void sa_reset(void)
+{
+    atomic_store(&sa_wr, 0);
+    atomic_store(&sa_rd, 0);
+}
+
+void sa_set_active(int on) { sa_active = on; }
+
+int xa2_is_active(void) { return sa_active; }
+
+uint32_t sa_underrun_count(void) { return atomic_load(&sa_underruns); }
 
 int xa2_get_buffer_size(void) { return SA_BUF_FRAMES; }
 

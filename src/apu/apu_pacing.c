@@ -21,7 +21,24 @@
 
 /* The APU's frame thread and its pacing. Moved from apu_core.c as it was. */
 
-#include "apu_core_units.h"
+#include "apu_state.h"
+#include "platform/switches.h"
+#include <stdlib.h>
+#include <string.h>
+#include "apu.h"
+#include "apu_xaudio2.h"
+#include "fpconv.h"
+#include "platform/recomp_log.h"
+#include "apu_mixer.h"
+#include "apu_output.h"
+#include "apu_pacing.h"
+
+/* ============================================================
+ * Debug frame markers (minimal stubs)
+ * ============================================================ */
+
+static void mcpx_debug_begin_frame(void) {}
+static void mcpx_debug_end_frame(void) {}
 
 /* ============================================================
  * Throttle (timing control for frame pacing)
@@ -216,7 +233,8 @@ void *mcpx_apu_frame_thread(void *arg)
     qemu_mutex_lock(&d->lock);
 
     while (!qatomic_read(&d->exiting)) {
-        if (d->pause_requested && !g_test_tone.active && !g_mixer_active_count) {
+        if (d->pause_requested && !apu_test_tone_on()
+                && !apu_mixer_playing()) {
             d->is_idle = true;
             qemu_cond_signal(&d->idle_cond);
             qemu_cond_wait(&d->cond, &d->lock);
@@ -254,7 +272,7 @@ void *mcpx_apu_frame_thread(void *arg)
             if (xm != NV_PAPU_SECTL_XCNTMODE_OFF
                 && mode != NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING
                 && mode != NV_PAPU_FECTL_FEMETHMODE_TRAPPED
-                && !g_test_tone.active && !g_mixer_active_count) {
+                && !apu_test_tone_on() && !apu_mixer_playing()) {
                 extern void mcpx_apu_dsp_ack_tick(MCPXAPUState *d);
                 int64_t t0 = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
                 mcpx_apu_dsp_ack_tick(d);
@@ -317,7 +335,7 @@ void *mcpx_apu_frame_thread(void *arg)
                 st_last = now;
             }
         }
-        if (apu_active && !g_test_tone.active) {
+        if (apu_active && !apu_test_tone_on()) {
             if (st_on) {
                 int64_t now_us = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
                 if (st_gap_last_us) {

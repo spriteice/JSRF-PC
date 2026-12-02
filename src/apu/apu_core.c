@@ -19,7 +19,18 @@
  * License along with this library; if not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "apu_core_units.h"
+#include "apu_state.h"
+#include "platform/switches.h"
+#include <stdlib.h>
+#include <string.h>
+#include "apu.h"
+#include "apu_xaudio2.h"
+#include "fpconv.h"
+#include "platform/recomp_log.h"
+#include "apu_core.h"
+#include "apu_mixer.h"
+#include "apu_output.h"
+#include "apu_pacing.h"
 
 /* ============================================================
  * Globals
@@ -31,30 +42,16 @@ uint8_t *g_apu_ram_ptr = NULL;
  * apart -- for comparing the two on one run. */
 int g_apu_window_only = 0;
 
-MCPXAPUState *g_state = NULL;
+static MCPXAPUState *g_state = NULL;
 
 /* The APU port/main.c starts (mcpx_apu_init_standalone), whose registers
  * kernel_mmio.c sends it, and whose state the reports print. */
 MCPXAPUState *g_apu_state = NULL;
 
-APUMixerVoice g_mixer_voices[APU_MIXER_MAX_VOICES];
-volatile int g_mixer_active_count = 0;
-CRITICAL_SECTION g_mixer_cs;
-bool g_mixer_initialized = false;
 struct McpxApuDebug g_dbg;
 struct McpxApuDebug g_dbg_cache;
 int g_dbg_voice_monitor = -1;
 uint64_t g_dbg_muted_voices[4] = { 0 };
-
-/* Global audio mute — disables all AWD/mixer sound playback */
-volatile int g_audio_muted = 0;  /* 0 = audio enabled */
-
-/* ============================================================
- * Debug frame markers (minimal stubs)
- * ============================================================ */
-
-void mcpx_debug_begin_frame(void) {}
-void mcpx_debug_end_frame(void) {}
 
 /* ============================================================
  * IRQ handling (stubbed - no PCI bus in standalone)
@@ -349,7 +346,7 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
     mcpx_apu_dsp_init(d);
 
     /* Init software mixer for DirectSound bridge */
-    mixer_init();
+    apu_mixer_init();
 
     /* Init monitor (waveOut output) */
     Error *local_err = NULL;
@@ -404,6 +401,19 @@ void mcpx_apu_shutdown(MCPXAPUState *d)
     free(d);
     g_state = NULL;
     recomp_log("[APU] Shutdown complete\n");
+}
+
+/* The frame thread woken, if the APU is running, under its lock: the
+ * mixer's call when it starts a voice (apu_mixer_play). The frame thread
+ * takes the APU lock before the mixer lock, so the mixer calls this after
+ * giving its own up. */
+void mcpx_apu_wake(void)
+{
+    if (g_state) {
+        qemu_mutex_lock(&g_state->lock);
+        mcpx_apu_resume(g_state);
+        qemu_mutex_unlock(&g_state->lock);
+    }
 }
 
 /* ============================================================

@@ -22,7 +22,17 @@
 /* The software mixer, which mixes DirectSound's buffers to the output.
  * Moved from apu_core.c as it was. */
 
-#include "apu_core_units.h"
+#include "apu_state.h"
+#include "platform/switches.h"
+#include <stdlib.h>
+#include <string.h>
+#include "apu.h"
+#include "apu_xaudio2.h"
+#include "fpconv.h"
+#include "platform/recomp_log.h"
+#include "apu_core.h"
+#include "apu_mixer.h"
+#include "apu_output.h"
 
 /* ============================================================
  * Software mixer - mixes DirectSound buffers to waveOut
@@ -32,7 +42,12 @@
  * frame thread mixes them into the monitor frame_buf.
  * ============================================================ */
 
-void mixer_init(void)
+static APUMixerVoice g_mixer_voices[APU_MIXER_MAX_VOICES];
+static volatile int g_mixer_active_count = 0;
+static CRITICAL_SECTION g_mixer_cs;
+static bool g_mixer_initialized = false;
+
+void apu_mixer_init(void)
 {
     if (g_mixer_initialized) return;
     InitializeCriticalSection(&g_mixer_cs);
@@ -42,7 +57,7 @@ void mixer_init(void)
 
 int apu_mixer_alloc_voice(void)
 {
-    if (!g_mixer_initialized) mixer_init();
+    if (!g_mixer_initialized) apu_mixer_init();
     EnterCriticalSection(&g_mixer_cs);
     for (int i = 0; i < APU_MIXER_MAX_VOICES; i++) {
         if (!g_mixer_voices[i].active && !g_mixer_voices[i].pcm_data) {
@@ -105,7 +120,7 @@ void apu_mixer_get_state(int slot, uint32_t *byte_offset, int *active, int *loop
 
 void apu_mixer_play(int slot, int looping)
 {
-    if (g_audio_muted) return;
+    if (apu_output_muted()) return;
     if (slot < 0 || slot >= APU_MIXER_MAX_VOICES) return;
     EnterCriticalSection(&g_mixer_cs);
     APUMixerVoice *v = &g_mixer_voices[slot];
@@ -127,13 +142,7 @@ void apu_mixer_play(int slot, int looping)
     LeaveCriticalSection(&g_mixer_cs);
 
     /* The frame thread takes the APU lock before the mixer lock. */
-    extern MCPXAPUState *g_state;
-    if (g_state) {
-        qemu_mutex_lock(&g_state->lock);
-        g_state->pause_requested = false;
-        qemu_cond_signal(&g_state->cond);
-        qemu_mutex_unlock(&g_state->lock);
-    }
+    mcpx_apu_wake();
 }
 
 void apu_mixer_stop(int slot)
@@ -147,9 +156,14 @@ void apu_mixer_stop(int slot)
     LeaveCriticalSection(&g_mixer_cs);
 }
 
+int apu_mixer_playing(void)
+{
+    return g_mixer_active_count;
+}
+
 /* Mix all active voices into frame_buf. Called from mcpx_apu_monitor_frame.
  * Keep 16 fractional bits in a wide offset so buffers can exceed 65536 frames. */
-void mixer_render(int16_t frame_buf[][2], int num_samples)
+void apu_mixer_render(int16_t frame_buf[][2], int num_samples)
 {
     if (!g_mixer_initialized) return;
     EnterCriticalSection(&g_mixer_cs);

@@ -22,13 +22,41 @@
 /* The APU's sound output: the back end, waveOut as a fallback, and the test
  * tone. Moved from apu_core.c as it was. */
 
-#include "apu_core_units.h"
+#include "apu_state.h"
+#include "platform/switches.h"
+#include <stdlib.h>
+#include <string.h>
+#include "apu.h"
+#include "apu_xaudio2.h"
+#include "fpconv.h"
+#include "platform/recomp_log.h"
+#include "apu_mixer.h"
+#include "apu_output.h"
+#include "apu_pacing.h"
 
 /* ============================================================
  * Test tone state (used by monitor and test tone functions)
  * ============================================================ */
 
-struct apu_test_tone g_test_tone = { false, 0.0, 0.0, 0 };
+static struct {
+    bool active;
+    double phase;
+    double phase_inc;
+    int16_t amplitude;
+} g_test_tone = { false, 0.0, 0.0, 0 };
+
+/* Global audio mute — disables all AWD/mixer sound playback */
+static volatile int g_audio_muted = 0;  /* 0 = audio enabled */
+
+bool apu_test_tone_on(void)
+{
+    return g_test_tone.active;
+}
+
+int apu_output_muted(void)
+{
+    return g_audio_muted;
+}
 
 /* ============================================================
  * Monitor - Audio output (the sound back end, waveOut as a fallback)
@@ -142,7 +170,7 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
      * sound correctly and every sample of it was being thrown away.
      *
      * So: submit what is there, and add the test tone and the software mixer
-     * on top rather than in place of it. mixer_render already accumulates.
+     * on top rather than in place of it. apu_mixer_render already accumulates.
      *
      * The length is the frame the encode processor fills, not the output
      * device's buffer size -- submitting 512 samples from a 256-sample buffer
@@ -182,7 +210,7 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
         if (g_audio_muted)
             memset(d->monitor.frame_buf, 0, sizeof(d->monitor.frame_buf));
         else
-            mixer_render(d->monitor.frame_buf, chunk);
+            apu_mixer_render(d->monitor.frame_buf, chunk);
 
         /* RECOMP_APU_STATS says whether anything is actually in it. "The
          * audio device opened" and "the audio device is playing sound" are
@@ -246,7 +274,7 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
 
         /* Mix software voices (skip if muted) */
         if (!g_audio_muted)
-            mixer_render(d->monitor.frame_buf, chunk);
+            apu_mixer_render(d->monitor.frame_buf, chunk);
 
         /* Copy to waveOut buffer: silence while Audio > Mute is on, as the
          * sound back end plays (apu_xaudio2.h, xa2_muted) */

@@ -40,7 +40,7 @@ The sound goes out through SDL2's audio (`apu_sdl.c`), on Linux and Windows, at 
 | `apu_output.c` | The output: the back end opened, its `waveOut` fallback, and the test tone |
 | `apu_pacing.c` | The frame thread, paced on the output's ring |
 | `apu_mixer.c` | The software mixer, which mixes DirectSound's buffers to the output |
-| `apu_core_units.h` | What `apu_core.c` and the three files split from it share |
+| `apu_core.h`, `apu_output.h`, `apu_pacing.h`, `apu_mixer.h` | What each of those four gives the APU's other units, and nothing more: each keeps its own state, which the others read through these (the mixer's voices, the test tone and the mute, the running APU) |
 | `apu_vp.c` | Voice Processor — decode, resample, mix, envelopes, HRTF |
 | `apu_dsp.c` | The GP and EP, not run: the mixbins passed through |
 | `apu_gpfx.c`, `apu_gpfx.h` | The GP's effects settings, followed, and JSRF-PC's own effects run from them |

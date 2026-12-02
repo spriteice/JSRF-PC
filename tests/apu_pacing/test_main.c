@@ -55,7 +55,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include "apu/apu_core_units.h"
+#include "apu/apu_state.h"
+#include "apu/apu_mixer.h"
+#include "apu/apu_output.h"
+#include "apu/apu_pacing.h"
+#include "apu/apu_xaudio2.h"
 #include "apu/apu_ring.h"
 
 #define SECONDS     3
@@ -148,7 +152,7 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
         ran[n] = ran_us();
         overdue[n] = g_pull_overdue_ms;
         g_pull_overdue_ms = 0;
-        under[n] = atomic_load(&sa_underruns);
+        under[n] = sa_underrun_count();
         if (first < 0 && at[n] - t0 >= WARM_US) first = n;
         n++;
     }
@@ -164,11 +168,9 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
         xa2_submit_samples(eight, 8 * NUM_SAMPLES_PER_FRAME);
 }
 
-volatile int g_mixer_active_count;
 struct McpxApuDebug g_dbg;
-struct apu_test_tone g_test_tone;
-void mcpx_debug_begin_frame(void) {}
-void mcpx_debug_end_frame(void) {}
+int apu_mixer_playing(void) { return 0; }
+bool apu_test_tone_on(void) { return false; }
 void mcpx_apu_vp_frame(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
 {
     (void)d; (void)mixbins;
@@ -205,8 +207,8 @@ int main(int argc, char **argv)
     SET_MASK(d->regs[NV_PAPU_FECTL], NV_PAPU_FECTL_FEMETHMODE,
              NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING);
     if (!wall) {
-        sa_active = 1;
-        if (pthread_create(&sa_fake_thread, NULL, sa_fake_sink, NULL) != 0) return 2;
+        sa_set_active(1);
+        if (!sa_start_fake_sink()) return 2;
     }
     if (hold && pthread_create(&holding, NULL, holder, d) != 0) return 2;
 
