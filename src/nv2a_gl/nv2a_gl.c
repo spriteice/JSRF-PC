@@ -1162,7 +1162,7 @@ static void ff_revz_row(float out[4])
         out[c] = (float)((far_end * S.u.ff_mat[3][c] - S.u.ff_mat[2][c]) / range);
 }
 
-/* The posMode a draw's program is given (do_draw_body, "Which space the
+/* The posMode a draw's program is given (draw_pos_fog_uniforms, "Which space the
  * program left its position in"): 0, or RECOMP_GL_POSMODE's, 9 asking for
  * one mode per pipeline. */
 int draw_pos_mode(void)
@@ -1180,96 +1180,11 @@ int draw_screen_space(int slot)
         && nv2a_gl_pcache[slot].inputs == NV2A_WIDE_SCREEN_SPACE_INPUTS;
 }
 
-static void do_draw_body(void)
+/* RECOMP_GL_STICKYLOG=1: every lit fixed-function draw with no normal
+ * array, and the normal it inherits; and the fixed-function draws with
+ * no diffuse array whose inherited diffuse is not white. */
+static void probe_sticky_unset(uint32_t n)
 {
-    static float *vbuf;
-    static uint32_t vbuf_cap;
-    uint32_t n, i, k, out_n, fan_expand;
-    int mode;
-    int slot;
-    int over;                         /* over the picture (up_over_draw) */
-    int inl = (S.inline_count != 0);
-    uint32_t stride_floats = NUM_ATTRS * 4;
-    /* The vertex layout this draw actually needs. See where it is built. */
-    VtxLive  live[NUM_ATTRS];
-    int      nlive = 0;
-    int      attr_at[NUM_ATTRS];      /* float offset in the vertex, or -1 */
-    uint32_t const_mask = 0;          /* read, but supplied as a constant */
-    /* The kept buffer it is drawn from (the vertex cache), or 0: the old
-     * path, vbuf. */
-    uint32_t vc_vb = 0;
-    int      vc_i32 = 0, vc_seq = 0, wide2d = 0;
-
-    if (!nv2a_gl_ready || !S.prim) return;
-    surface_sync();
-
-    mode = nv2a_prim(S.prim, &fan_expand);
-    if (mode == NV2A_PRIM_POINTS) points_note(inl);
-    /* Points included: this tested a GLenum against zero, and GL_POINTS is
-     * zero, so point lists have never been drawn. Kept that way here so the
-     * two backends agree; drawing them is a change to make on purpose. */
-    if (!mode || mode == NV2A_PRIM_POINTS) return;
-
-    /* Indices: an explicit list, a DRAW_ARRAYS range, or the implicit
-     * 0..n-1 of an inline batch. */
-    if (inl) {
-        uint32_t vsize = 0;
-        for (i = 0; i < NUM_ATTRS; i++) {
-            const Attr *a = &S.attr[i];
-            uint32_t bytes = !a->size ? 0
-                           : (a->type == 0) ? 4
-                           : (a->type == 2) ? 4 * a->size
-                           : (a->type == 1 || a->type == 5) ? 2 * a->size
-                           : (a->type == 6) ? 4 : a->size;
-            if (!bytes) continue;
-            bytes = (bytes + 3) & ~3u;
-            S.attr[i].offset = vsize;
-            vsize += bytes;
-        }
-        if (!vsize) return;
-        for (i = 0; i < NUM_ATTRS; i++)
-            if (S.attr[i].size) S.attr[i].stride = vsize;
-        n = S.inline_count * 4 / vsize;
-        if (n > MAX_INDICES) n = MAX_INDICES;
-        for (i = 0; i < n; i++) S.idx[i] = i;
-        S.idx_count = n;
-    } else {
-        /* Both kinds of batch arrive here now: NV097_ARRAY_ELEMENT appends
-         * indices, and NV097_DRAW_ARRAYS appends the ranges it names. */
-        n = S.idx_count;
-    }
-    batch_size_note(inl, n);
-    if (n < 1) return;
-
-    /* The attributes this draw fetched from arrays keep its last vertex's
-     * values (Sticky vertex attributes, above). Done before anything below
-     * can drop the draw, because the hardware would have fetched it
-     * regardless; the draw's own constant attributes are the ones with no
-     * array, which this leaves alone. */
-    {
-        uint32_t last = S.idx[n - 1];
-        for (i = 0; i < NUM_ATTRS; i++) {
-            const Attr *a = &S.attr[i];
-            if (!a->size || !a->stride || (!inl && !a->offset)) continue;
-            /* This reads arrays the draw's program may not read -- the
-             * hardware fetches every enabled one -- so an array left enabled
-             * with a stale address is read here and nowhere else. Only
-             * where guest memory is known to be: RAM, the contiguous
-             * window, the tiled alias. */
-            if (!inl) {
-                uint32_t va = nv2a_gl_resolve(a->offset);
-                uint64_t end = (uint64_t)va + (uint64_t)(last + 1) * a->stride;
-                if (!((end <= 0x04000000u)
-                      || (va >= XBOX_CONTIG_BASE && end <= (uint64_t)XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE)
-                      || (va >= 0xF0000000u && end <= 0xF4000000u)))
-                    continue;
-            }
-            fetch(a, last, S.const_attr[i], inl);
-        }
-    }
-    /* RECOMP_GL_STICKYLOG=1: every lit fixed-function draw with no normal
-     * array, and the normal it inherits; and the fixed-function draws with
-     * no diffuse array whose inherited diffuse is not white. */
     { static int nl;
       if (sw_given(SW_RECOMP_GL_STICKYLOG) && nl < 120 && S.xf_mode == NV2A_XF_MODE_FIXED) {
           if (S.ff_lighting && !S.attr[2].size) {
@@ -1289,29 +1204,18 @@ static void do_draw_body(void)
                       S.const_attr[3][2], S.const_attr[3][3]);
           }
       } }
+}
 
-    /* Display > HUD > Disable HUD (nv2a_hud_scale.h), or photo mode's hold:
-     * nothing between the marks of a HUD piece the HUD scale sizes is drawn,
-     * 2D, 3D and text alike, in any view. After the sticky attributes above,
-     * which the hardware fetches whether or not the draw is made. The first
-     * draw left out of each piece is logged. */
-    if ((g_hud_flags & NV2A_WIDE_HUD_SIZED) && (g_hud_off || g_hud_held)) {
-        static unsigned char told[256];
-        if (!told[g_hud_piece & 0xFFu]) {
-            told[g_hud_piece & 0xFFu] = 1;
-            recomp_log("[HUD] piece %u: not drawn (HUD %s)\n", g_hud_piece,
-                    g_hud_off ? "disabled" : "hidden for photo mode");
-        }
-        return;
-    }
-
-    if (!S.attr[0].size) { S.skipped_no_pos++; return; }
+/* The debugging filters that leave a draw out, in turn, with texgen_note's
+ * (RECOMP_GL_SKIP_TEXGEN) among them: 1 when one does. */
+static int draw_left_out(uint32_t n)
+{
     /* RECOMP_GL_NO_TEX1: drop every draw that has a second texture stage.
      * JSRF paints its cel shading as a second blended pass over the same
      * geometry, so this shows what is underneath -- which separates "the base
      * pass is wrong" from "the overlay is covering it". */
     { const int no_t1 = sw_given(SW_RECOMP_GL_NO_TEX1);
-      if (no_t1 && S.tex[1].enabled) return; }
+      if (no_t1 && S.tex[1].enabled) return 1; }
     /* RECOMP_GL_ONLY_UNTEX / _ONLY_TEX: show one half of the frame's draws.
      * Most of this screen is covered by geometry drawn with no texture stage
      * bound, and the question that matters is what that geometry IS -- the
@@ -1320,8 +1224,8 @@ static void do_draw_body(void)
      * answers it in one frame. */
     { const int half = sw_given(SW_RECOMP_GL_ONLY_UNTEX) ? 1
                      : sw_given(SW_RECOMP_GL_ONLY_TEX)   ? 2 : 0;
-      if (half == 1 && S.psh.tex_bound[0]) return;
-      if (half == 2 && !S.psh.tex_bound[0]) return; }
+      if (half == 1 && S.psh.tex_bound[0]) return 1;
+      if (half == 2 && !S.psh.tex_bound[0]) return 1; }
     /* RECOMP_GL_ONLY_XF=<mode>: draw only the batches that went through one
      * of the two transform pipelines.
      *
@@ -1334,102 +1238,56 @@ static void do_draw_body(void)
      * drawn on top of each other. */
     { const char *v = sw_text(SW_RECOMP_GL_ONLY_XF);
       const long only_xf = v ? atol(v) : -1;
-      if (only_xf >= 0 && (long)S.xf_mode != only_xf) return; }
-    if (S.xf_mode == NV2A_XF_MODE_FIXED && texgen_note(n)) return;
+      if (only_xf >= 0 && (long)S.xf_mode != only_xf) return 1; }
+    if (S.xf_mode == NV2A_XF_MODE_FIXED && texgen_note(n)) return 1;
     /* RECOMP_GL_SKIPVOL=1 / =2 (a probe): leave out the shadow volumes drawn
      * by vertex programs (the characters') / by the fixed-function pipeline
      * (the scenery's): the batches that only count in the stencil buffer. */
     { const int sv = sw_int(SW_RECOMP_GL_SKIPVOL);
       if (sv && S.stencil_en && S.stencil_func == 0x207
           && (S.stencil_op[2] == 0x1E02 || S.stencil_op[2] == 0x1E03)
-          && (sv == 1) == (S.xf_mode != NV2A_XF_MODE_FIXED)) return; }
+          && (sv == 1) == (S.xf_mode != NV2A_XF_MODE_FIXED)) return 1; }
     /* RECOMP_GL_SKIP_LIT=1: leave out the fixed-function batches the T&L
      * unit lights (=ab: every other displayed frame), to see what they are. */
     { const char *k = sw_text(SW_RECOMP_GL_SKIP_LIT);
       const int sk = !k ? 0 : (*k == 'a' || *k == 'A') ? 2 : 1;
       if (sk && S.xf_mode == NV2A_XF_MODE_FIXED && S.ff_lighting
-          && (sk == 1 || (S.frames & 1u))) return; }
+          && (sk == 1 || (S.frames & 1u))) return 1; }
+    return 0;
+}
 
-    slot = program_for_current();
-    if (slot < 0) return;
-
-    /* RECOMP_GL_ONLY_A0=1 draws only the batches that pick their transform
-     * out of the constant palette; =0 draws only the rest.
-     *
-     * ONLY_XF above splits by transform pipeline, which for this title turns
-     * out not to be the interesting line -- almost everything in the 3D
-     * scene is programmable, so it separates the 2D screens from the world
-     * and nothing else. The line that matters is the one the player drew: the
-     * things that move against the things that do not. A moving object picks
-     * its matrix with the address register and a piece of the city does not,
-     * so that flag is the split, exactly.
-     *
-     * And it settles the question every theory so far has quietly assumed
-     * one way. Draw the world alone and see whether the road under the bus
-     * is there. Draw the moving things alone and see where they sit in an
-     * empty frame. Five theories have died assuming the objects were
-     * misplaced; not one of them checked that the world was complete. */
+/* RECOMP_GL_ONLY_A0=1 draws only the batches that pick their transform
+ * out of the constant palette; =0 draws only the rest.
+ *
+ * ONLY_XF above splits by transform pipeline, which for this title turns
+ * out not to be the interesting line -- almost everything in the 3D
+ * scene is programmable, so it separates the 2D screens from the world
+ * and nothing else. The line that matters is the one the player drew: the
+ * things that move against the things that do not. A moving object picks
+ * its matrix with the address register and a piece of the city does not,
+ * so that flag is the split, exactly.
+ *
+ * And it settles the question every theory so far has quietly assumed
+ * one way. Draw the world alone and see whether the road under the bus
+ * is there. Draw the moving things alone and see where they sit in an
+ * empty frame. Five theories have died assuming the objects were
+ * misplaced; not one of them checked that the world was complete.
+ *
+ * 1 when it leaves the draw out. */
+static int draw_left_out_slot(int slot)
+{
     { const int only_a0 = sw_int(SW_RECOMP_GL_ONLY_A0);   /* -1 unless set */
-      if (only_a0 >= 0 && (nv2a_gl_pcache[slot].uses_a0 ? 1 : 0) != only_a0) return; }
+      if (only_a0 >= 0 && (nv2a_gl_pcache[slot].uses_a0 ? 1 : 0) != only_a0) return 1; }
+    return 0;
+}
 
-    /* Quad expansion: 0,1,2 2,3,0 per quad; a strip pairs successive edges. */
-    out_n = n;
-    if (fan_expand == 1) out_n = (n / 4) * 6;
-    if (fan_expand == 2) out_n = (n >= 4) ? ((n - 2) / 2) * 6 : 0;
-    if (!out_n) return;
-
-    /*
-     * The vertex layout, cut down to what this draw actually needs.
-     *
-     * Every vertex used to be expanded to all sixteen attributes, four floats
-     * each, whether the program read them or not: 256 bytes a vertex and
-     * sixteen decode calls a vertex regardless. Measured on an M2 Pro in the
-     * title-screen level, that was 39 MB of vertex data and 32 million decode
-     * calls a second -- and the profile said 93% of the frame was spent
-     * outside the GL calls entirely, which is where those decode calls live.
-     *
-     * Three things come out of it:
-     *
-     *   - An attribute the program does not read is not fetched at all.
-     *   - An attribute the program reads but the title supplies no array for
-     *     is a constant for the whole draw, so it goes in with
-     *     glVertexAttrib4f once instead of being written into every vertex.
-     *   - The base pointer, stride, type and size are resolved once per draw
-     *     rather than recomputed per vertex per attribute. The address
-     *     translation alone was running thirty-two million times a second.
-     *
-     * A JSRF vertex reads four or five attributes, so this is the difference
-     * between 256 bytes a vertex and about 80.
-     */
-    {
-        uint32_t inputs = nv2a_gl_pcache[slot].inputs;
-        for (i = 0; i < NUM_ATTRS; i++) {
-            const Attr *a = &S.attr[i];
-            attr_at[i] = -1;
-            if (!(inputs & (1u << i))) continue;
-            if (!a->size || !a->stride || (!inl && !a->offset)) {
-                const_mask |= 1u << i;
-                continue;
-            }
-            live[nlive].base = inl
-                ? (const uint8_t *)S.inline_buf + a->offset
-                : nv2a_gl_guest(nv2a_gl_resolve(a->offset));
-            live[nlive].stride = a->stride;
-            live[nlive].type   = (uint8_t)a->type;
-            live[nlive].size   = (uint8_t)(a->size > 4 ? 4 : a->size);
-            live[nlive].idx    = (uint8_t)i;
-            attr_at[i] = nlive * 4;
-            nlive++;
-        }
-        stride_floats = (uint32_t)nlive * 4;
-        if (!stride_floats) stride_floats = 4;   /* a stride of zero is not a
-                                                  * layout GL will accept */
-    }
-
-    /* RECOMP_GL_STICKYLOG: the draws that read an inherited attribute value
-     * different from the one the title last set -- everything the sticky
-     * attributes change. A line each for the first few, then a count per
-     * attribute every 120 flips. */
+/* RECOMP_GL_STICKYLOG: the draws that read an inherited attribute value
+ * different from the one the title last set -- everything the sticky
+ * attributes change. A line each for the first few, then a count per
+ * attribute every 120 flips. */
+static void probe_sticky_inherited(uint32_t n, int slot, uint32_t const_mask)
+{
+    uint32_t i;
     { const int sl = sw_given(SW_RECOMP_GL_STICKYLOG);
       static int nl; static uint32_t cnt[NUM_ATTRS], since = 0, any;
       if (sl && const_mask) {
@@ -1475,22 +1333,25 @@ static void do_draw_body(void)
           recomp_log("\n");
           memset(cnt, 0, sizeof cnt); any = 0; since = S.flips;
       } }
+}
 
-    /*
-     * RECOMP_GL_DMACENSUS=1: where every draw's position array is routed.
-     *
-     * The DMA offset the title puts in SET_VERTEX_DATA_ARRAY_OFFSET is
-     * whatever MmGetPhysicalAddress gave it, and here that is the VA itself.
-     * A contiguous allocation is a VA in the window (0x80000000 + P, or P if
-     * D3D masked it), a heap allocation is a VA from 0x00F80000 up. The
-     * resolver decides by "is it below the arena's high-water mark", which
-     * is right for P and wrong for a heap VA the moment the arena passes
-     * 15.5 MB. Count the draws in each class, with the mark, so the size of
-     * the ambiguous class -- heap VA, below the mark, currently read from
-     * the window -- is a number and not a theory. For those, also say
-     * whether the window bytes it reads are zero (fresh pages: geometry
-     * silently absent) and whether the heap bytes it should read are not.
-     */
+/*
+ * RECOMP_GL_DMACENSUS=1: where every draw's position array is routed.
+ *
+ * The DMA offset the title puts in SET_VERTEX_DATA_ARRAY_OFFSET is
+ * whatever MmGetPhysicalAddress gave it, and here that is the VA itself.
+ * A contiguous allocation is a VA in the window (0x80000000 + P, or P if
+ * D3D masked it), a heap allocation is a VA from 0x00F80000 up. The
+ * resolver decides by "is it below the arena's high-water mark", which
+ * is right for P and wrong for a heap VA the moment the arena passes
+ * 15.5 MB. Count the draws in each class, with the mark, so the size of
+ * the ambiguous class -- heap VA, below the mark, currently read from
+ * the window -- is a number and not a theory. For those, also say
+ * whether the window bytes it reads are zero (fresh pages: geometry
+ * silently absent) and whether the heap bytes it should read are not.
+ */
+static void probe_dma_census(uint32_t out_n, int inl)
+{
     { const int dc = sw_given(SW_RECOMP_GL_DMACENSUS); static uint64_t tri[5], nd[5], zwin, nzheap;
       static uint32_t dlast, mark;
       if (dc && !inl) {
@@ -1524,62 +1385,18 @@ static void do_draw_body(void)
                   (unsigned long long)nd[3], (unsigned long long)tri[3],
                   (unsigned long long)nd[4], (unsigned long long)tri[4]);
       } }
+}
 
-    /* An open line of text's letters (g_prompt_line): their depth, for its
-     * pictures. Its draws are its pieces' alone, the font's, by a vertex
-     * program (the screen-space pass-through: draw_screen_space). */
-    if (g_prompt_line.open && n && S.xf_mode != NV2A_XF_MODE_FIXED)
-        prompts_line_depth(live, nlive, attr_at, slot);
-
-    PROF_STEP(STEP_SETUP);
-    /* The 2D draws the widescreen squeeze measures (below): it reads their
-     * converted positions back, so they take the old path. */
-    wide2d = nv2a_wide_scene() && draw_screen_space(slot) && attr_at[0] >= 0
-          && nv2a_wide_frame_sized(S.clip_w, S.clip_h);
-
-    { double vbo0 = nv2a_prof.vbo;   /* vc_prepare's uploads count as vbo */
-      PROF_T0();
-    /* The pause map's (NV2A_WIDE_HUD_LINES) too, whose lines' positions are
-     * made longer in place (below). */
-    /* And the prompts' textures' (prompts_upright_draw), whose button faces it moves. */
-    if (!inl && out_n >= VC_MIN_N && !wide2d && g_hud_side != NV2A_WIDE_HUD_LINES && vc_on()
-     && !prompts_upright_wanted())
-        vc_vb = vc_prepare(live, nlive, stride_floats, n, fan_expand, out_n,
-                           &vc_i32, &vc_seq);
-    if (!vc_vb) {
-        if (nv2a_vc) g_vc_st.old_path++;
-        if (vbuf_cap < out_n * stride_floats) {
-            vbuf_cap = out_n * stride_floats + 4096;
-            free(vbuf);
-            vbuf = (float *)malloc(vbuf_cap * sizeof(float));
-            if (!vbuf) { vbuf_cap = 0; return; }
-        }
-        for (k = 0; k < out_n; k++) {
-            uint32_t src_i;
-            if (fan_expand == 1) {
-                static const uint32_t q[6] = { 0, 1, 2, 2, 3, 0 };
-                src_i = S.idx[(k / 6) * 4 + q[k % 6]];
-            } else if (fan_expand == 2) {
-                static const uint32_t q[6] = { 0, 1, 3, 3, 2, 0 };
-                src_i = S.idx[(k / 6) * 2 + q[k % 6]];
-            } else {
-                src_i = S.idx[k];
-            }
-            vtx_convert(live, nlive, src_i, &vbuf[k * stride_floats]);
-        }
-        /* A pack's button pictures on the menus' turned buttons, upright. */
-        prompts_upright_draw(vbuf, out_n, stride_floats, attr_at, mode, slot);
-    }
-    if (PROF_ON()) nv2a_prof.verts += prof_now() - _t0 - (nv2a_prof.vbo - vbo0); }
-
-    /* The program behind a slot, and the constants it reads, printed once.
-     *
-     * Every measurement so far has said the texture coordinate arrives in the
-     * vertex buffer correct and leaves the shader zero. Between those two
-     * facts sits exactly one program, and the only thing it can be doing is
-     * transforming the coordinate by constants that are not what the title
-     * thinks they are. Printing the instructions and the numbers together is
-     * the whole question in one page. */
+/* The program behind a slot, and the constants it reads, printed once.
+ *
+ * Every measurement so far has said the texture coordinate arrives in the
+ * vertex buffer correct and leaves the shader zero. Between those two
+ * facts sits exactly one program, and the only thing it can be doing is
+ * transforming the coordinate by constants that are not what the title
+ * thinks they are. Printing the instructions and the numbers together is
+ * the whole question in one page. */
+static void probe_program_dump(const float *vbuf, uint32_t out_n, int slot)
+{
     if ((dump_slot() >= 0 && slot == dump_slot())
      || (dump_big() > 0 && (long)out_n >= dump_big())) {
         static int done;
@@ -1647,11 +1464,15 @@ static void do_draw_body(void)
                               S.attr[j].size, S.attr[j].stride); }
         }
     }
+}
 
-    /* What the first draws are actually made of. A batch that produces
-     * nothing has usually failed before the shader: no position stream, a
-     * stride the title never set, or vertices that transform off the
-     * surface -- and the raw numbers separate those three in one line. */
+/* What the first draws are actually made of. A batch that produces
+ * nothing has usually failed before the shader: no position stream, a
+ * stride the title never set, or vertices that transform off the
+ * surface -- and the raw numbers separate those three in one line. */
+static void probe_first_draws(const float *vbuf, uint32_t out_n, int slot, int inl,
+                              uint32_t stride_floats)
+{
     {
         static int shown;
         if (nv2a_gl_verbose() && shown < 6) {
@@ -1699,490 +1520,34 @@ static void do_draw_body(void)
                       nz, first, S.const_load, S.prog_load); }
         }
     }
+}
 
-    g_wide_squeeze = 0;
-    memset(g_wide_ext, 0, sizeof g_wide_ext);
-    if (nv2a_wide_scene() && draw_screen_space(slot) && attr_at[0] >= 0
-        && nv2a_wide_frame_sized(S.clip_w, S.clip_h)) {
-        float lo = 1e30f, hi = -1e30f, ylo = 1e30f, yhi = -1e30f;
-        uint32_t k3;
-        for (k3 = 0; k3 < out_n; k3++) {
-            const float *p3 = &vbuf[(size_t)k3 * stride_floats + (uint32_t)attr_at[0]];
-            if (p3[0] < lo) lo = p3[0];
-            if (p3[0] > hi) hi = p3[0];
-            if (p3[1] < ylo) ylo = p3[1];
-            if (p3[1] > yhi) yhi = p3[1];
-        }
-        /* In NDC, through the viewport the epilogue divides by: D3D's own
-         * copy of the scene to the display works in the surface's scaled
-         * pixels (0..2560 at 4x), the title's overlays in 640x480 ones. */
-        g_wide_ext[0] = lo; g_wide_ext[1] = hi; g_wide_ext[2] = ylo; g_wide_ext[3] = yhi;
-        nv2a_wide_extent_ndc(g_wide_ext, S.u.vp_off, S.u.vp_scale);
-        /* Spanning (nearly) the whole width or the whole height: a backdrop,
-         * a fade, a frame -- left to fill the 16:9 screen. Anything smaller
-         * is an overlay and keeps its shape. */
-        if (nv2a_wide_overlay(g_wide_ext)) g_wide_squeeze = 1;
-        /* On a frame a plain menu draws in (the side fill, nv2a_wide.h), from
-         * its mark on, or from the start of the frame after a filled one:
-         * its full-screen art, textured and no copy of the frame, is fitted
-         * into the 4:3 screen with the rest of the menu, keeping its shape;
-         * the fill carries its edges out to the screen's at the flip. */
-        if ((g_wide_fill || g_wide_fill_last || g_hud_side == NV2A_WIDE_HUD_BARS)
-            && !g_wide_squeeze) {
-            int st, textured = 0, copy = 0, tst = -1;
-            for (st = 0; st < 4; st++) {
-                if (!S.psh.tex_bound[st]) continue;
-                textured = 1;
-                if (tst < 0) tst = st;
-                if (surface_find(S.tex[st].offset, 0, 0, 1) >= 0) copy = 1;
-            }
-            if (nv2a_wide_fill_fits(g_wide_ext, textured, copy)) g_wide_squeeze = 1;
-            /* A part whose bars go across (NV2A_WIDE_HUD_BARS, the title's
-             * own draws) is fitted the same way: its full-screen art
-             * squeezed, keeping its shape; an untextured layer (a fade, a
-             * flash) or a copy of the frame left full width. */
-            /* The first few full-screen draws on filled frames, each kind
-             * once, with what decided it: what each plain menu's frames
-             * hold is known from the game's log, not the code. */
-            if (g_wide_fill || g_wide_fill_last) { static unsigned told[8]; static int lines;
-              unsigned kind = (unsigned)(g_wide_squeeze ? 1 : 0) | (copy ? 2u : textured ? 4u : 0u);
-              if (lines < 12 && !(told[kind] & (1u << (g_wide_fill ? 1 : 0)))) {
-                  told[kind] |= 1u << (g_wide_fill ? 1 : 0);
-                  lines++;
-                  recomp_log("[WIDE] piece %u: full-screen %s (x %.2f..%.2f, y %.2f..%.2f in "
-                          "NDC, texture %ux%u, stencil %s) %s, %s\n", g_wide_fill_piece,
-                          copy ? "copy of the frame" : textured ? "art" : "layer, untextured",
-                          (double)g_wide_ext[0], (double)g_wide_ext[1], (double)g_wide_ext[2],
-                          (double)g_wide_ext[3], tst >= 0 ? (unsigned)S.tex[tst].width : 0u,
-                          tst >= 0 ? (unsigned)S.tex[tst].height : 0u, S.stencil_en ? "on" : "off",
-                          g_wide_squeeze ? "fitted into the 4:3 screen for the side fill"
-                                         : "left full width",
-                          g_wide_fill ? "after the menu's mark"
-                                      : "before the menu's mark, on the frame after a filled one");
-              } }
-        }
-        /* RECOMP_WIDE_NOSQUEEZE=1 (test only): measure, never squeeze. */
-        { const int nosq = sw_given(SW_RECOMP_WIDE_NOSQUEEZE);
-          if (nosq) g_wide_squeeze = 0; }
-    }
-    /*
-     * A 3D view inside a 2D frame -- the character select's two windows onto
-     * the stage, a split screen. The title points it at a part of the screen
-     * with a window clip rectangle (and a viewport to match). Widened, its
-     * picture comes out 4:3-shaped once the window stretches it again, as
-     * everything 3D does; but its rectangle is where the title put it on a
-     * 4:3 screen, while the frame around it is an overlay and was squeezed
-     * toward the centre -- so the stretch carried the picture out from under
-     * its frame: the character slid out of his window, and the select screen
-     * drew a strip of the stage outside the panel altogether. Moved toward
-     * the centre by the same 3/4 as the frame, and clipped to the frame's
-     * squeezed rectangle, the view lines up and shows what the console's did
-     * -- the wider camera fills a narrower window. A view that fills the
-     * width is the scene itself and is left alone.
-     */
-    /* A menu part drawn across the width (nv2a_wide.h, NV2A_WIDE_HUD_ACROSS):
-     * its 2D is left unsqueezed, which stretches it across with the frame,
-     * as its 3D is below. Text that runs the whole width (_WHOLE), a
-     * ticker, is squeezed whatever its span: a long line spans more than an
-     * overlay does, and would be stretched. */
-    if (g_hud_side == NV2A_WIDE_HUD_ACROSS || g_hud_side == NV2A_WIDE_HUD_OVER) g_wide_squeeze = 0;
-    if (g_hud_side == NV2A_WIDE_HUD_WHOLE && nv2a_wide_scene() && draw_screen_space(slot)
-        && nv2a_wide_frame_sized(S.clip_w, S.clip_h))
-        g_wide_squeeze = 1;
-    g_wide_shift = 0.0f;
-    if (nv2a_wide_scene() && !g_wide_squeeze && nv2a_wide_frame_sized(S.clip_w, S.clip_h)
-        && !draw_screen_space(slot)
-        && S.wclip_valid && S.wclip_type == 0) {
-        uint32_t x0 =  S.wclip_h[0]        & 0xFFFu;
-        uint32_t x1 = (S.wclip_h[0] >> 16) & 0xFFFu;
-        uint32_t y0 =  S.wclip_v[0]        & 0xFFFu;
-        uint32_t y1 = (S.wclip_v[0] >> 16) & 0xFFFu;
-        g_wide_shift = nv2a_wide_shift(x0, x1, y0, y1, g_wide_s);
-    }
-    float framed = g_wide_shift;   /* the framed rule's move, before any other */
-    /*
-     * A squeezed overlay in a viewport narrower than the frame -- a split
-     * screen's HUD, in its player's viewport -- squeezed about the frame's
-     * centre, not its viewport's (nv2a_wide_overlay_shift): its x are the
-     * frame's pixels, and its clip, below, is squeezed about the frame's
-     * centre. Squeezed about its viewport's, each player's HUD sat 40 title
-     * pixels outward of its view at 16:9, and was cut at the view's edge.
-     * One player's viewport is the frame, and moves nothing. A HUD piece
-     * moved to its edge, below, takes the place of this.
-     */
-    if (g_wide_squeeze) {
-        float centre = S.u.vp_off[0] - NV2A_D3D_NUDGE;
-        g_wide_shift = nv2a_wide_overlay_shift(centre, S.u.vp_scale[0], g_wide_s);
-        if (g_wide_shift != 0.0f) {
-            /* Each viewport's first, up to eight of them. */
-            static float told[8];
-            static unsigned n_told;
-            unsigned k = 0;
-            while (k < n_told && told[k] != centre) k++;
-            if (k == n_told && n_told < 8) {
-                told[n_told++] = centre;
-                recomp_log("[WIDE] 2D in a viewport centred at %.1f, %.1f wide: squeezed "
-                        "about the frame's centre, moved %.1f title pixels\n",
-                        (double)centre, 2.0 * (double)S.u.vp_scale[0], (double)g_wide_shift);
-            }
-        }
-    }
-    /*
-     * The HUD at the screen's edges (nv2a_wide.h): between a HUD piece's
-     * marks, its draws -- its squeezed 2D and its 3D alike -- move to the
-     * edge of its side, by what the squeeze left between the 4:3 edge and
-     * the screen's, and their clip moves with them (the window clip, below).
-     * Only on the frame of a widened scene, and only where the piece has the
-     * whole view: a screen-space draw that isn't squeezed (a backdrop) stays,
-     * and so does a split screen's HUD, in its player's narrower viewport
-     * (lined up with it, above) or framed view. A piece in a viewport of its
-     * own (NV2A_WIDE_HUD_OWN_VIEW, a strip its digits roll through) fills
-     * that viewport, so its 2D is squeezed whatever its span, and moves from
-     * that viewport's centre: its x is the frame's, but the shader squeezes
-     * it about the viewport's. A menu's part on a backdrop drawn in two
-     * copies (NV2A_WIDE_HUD_ON_GRID) moves with its side's copy, by whole
-     * steps of the grid (nv2a_wide_hud_grid_shift), so it keeps its cell.
-     *
-     * A menu part drawn across the width (NV2A_WIDE_HUD_ACROSS), a
-     * background grid or bar the game laid out for the 4:3 screen, isn't
-     * moved but stretched: its 3D, which the widened projection leaves in
-     * the middle 4:3 at its shape, is stretched about the screen's centre
-     * until that 4:3 fills the screen (nv2a_wide_across_stretch), and its 2D
-     * was left unsqueezed (above), which does the same. Neither is clipped
-     * to the 4:3 screen. The first draw of each part is logged. Its grid, a
-     * 3D mesh of many vertices (nv2a_wide_slab), isn't stretched but drawn
-     * as the backdrop's two copies, so its cells keep the backdrop's lines;
-     * a plain part (NV2A_WIDE_HUD_PLAIN) has no grid, and all of it is
-     * stretched. Text that
-     * runs the whole width (NV2A_WIDE_HUD_WHOLE) is squeezed (above) and
-     * neither moved nor clipped to the 4:3 screen: the game side spread it
-     * out from the centre, so it shows across the whole screen. A copy of a
-     * menu's backdrop (NV2A_WIDE_HUD_LEFT_HALF or _RIGHT_HALF), which the
-     * game side draws twice, is moved out by whole steps of its grid, the
-     * left copy left and the right one right (nv2a_wide_half_shift), and
-     * clipped to its half of the screen (the window clip, below), not to
-     * the 4:3 screen; a screen-space draw in it that isn't squeezed (a
-     * backdrop of its own) is only clipped, as the HUD's stays. A part
-     * whose bars go across (NV2A_WIDE_HUD_BARS) is drawn as it is, not
-     * clipped to the 4:3 screen, but a bar in its 3D (nv2a_wide_bar, from
-     * the positions as they come in) is stretched about the screen's centre
-     * as a part drawn across is: one the game parks just past a 4:3 edge is
-     * parked past the screen's edge, and sweeps in from there.
-     */
-    g_wide_hud = NV2A_WIDE_HUD_NONE;
-    g_wide_across = 0.0f;
-    g_wide_off = 0.0f;
-    g_wide_whole = 0;
-    g_wide_half = NV2A_WIDE_HUD_NONE;
-    g_wide_bar = 0;
-    g_wide_slab = 0;
-    g_wide_lines = 0;
-    g_wide_map = 0;
-    if ((g_hud_side == NV2A_WIDE_HUD_ACROSS || g_hud_side == NV2A_WIDE_HUD_OVER)
-        && nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
-        static unsigned char told[256];
-        int screen = draw_screen_space(slot);
-        int over = g_hud_side == NV2A_WIDE_HUD_OVER;
-        if (!screen && !over && !(g_hud_flags & NV2A_WIDE_HUD_PLAIN) && nv2a_wide_slab(out_n, g_wide_s)) {
-            /* The part's grid: not stretched, but drawn as a backdrop's two
-             * copies are, the left one here and the right one after it
-             * (wide_slab_right), each on its half of the screen. */
-            static unsigned char slab_told[256];
-            g_wide_slab = 1;
-            g_wide_half = NV2A_WIDE_HUD_LEFT_HALF;
-            g_wide_shift = nv2a_wide_half_shift(NV2A_WIDE_HUD_LEFT_HALF, g_wide_s, 0);
-            if (!slab_told[g_hud_piece & 0xFFu]) {
-                slab_told[g_hud_piece & 0xFFu] = 1;
-                recomp_log("[WIDE] piece %u: its grid (%u vertices) drawn as the backdrop's "
-                        "two copies, each moved %.1f title pixels out, not stretched\n",
-                        g_hud_piece, out_n, (double)nv2a_wide_half_move(g_wide_s));
-            }
-        } else if (!screen) g_wide_across = nv2a_wide_across_stretch(g_wide_s) - 1.0f;
-        /* A chain of sliding parts over the sides: about its anchor. */
-        if (over && !screen) wide_chain_anchor();
-        /* Over a filled frame's sides: they're filled draw by draw, under it. */
-        if (over && g_wide_fill && !g_wide_moved) g_wide_over = 1;
-        if (!g_wide_slab && !told[g_hud_piece & 0xFFu]) {
-            told[g_hud_piece & 0xFFu] = 1;
-            recomp_log("[WIDE] piece %u: drawn across the width%s, %s, %.3f times as wide\n",
-                    g_hud_piece, !over ? "" : g_wide_fill ? ", over the filled sides"
-                                                           : ", over the sides (no fill this frame)",
-                    screen ? "2D unsqueezed" : "3D stretched",
-                    (double)nv2a_wide_across_stretch(g_wide_s));
-        }
-    } else if (g_hud_side == NV2A_WIDE_HUD_LEFT_HALF || g_hud_side == NV2A_WIDE_HUD_RIGHT_HALF) {
-        if (nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
-            static unsigned char told[2][256];
-            int screen = draw_screen_space(slot);
-            int right = g_hud_side == NV2A_WIDE_HUD_RIGHT_HALF;
-            g_wide_half = g_hud_side;
-            if (!screen || g_wide_squeeze)
-                g_wide_shift = nv2a_wide_half_shift(g_hud_side, g_wide_s, g_wide_squeeze);
-            if (!told[right][g_hud_piece & 0xFFu]) {
-                told[right][g_hud_piece & 0xFFu] = 1;
-                recomp_log("[WIDE] piece %u: a copy moved %.1f title pixels %s, %s, "
-                        "shown on the screen's %s half\n", g_hud_piece, (double)fabsf(g_wide_shift),
-                        right ? "right" : "left", !screen ? "3D" : g_wide_squeeze
-                            ? "2D squeezed" : "2D unsqueezed, not moved", right ? "right" : "left");
-            }
-        }
-    } else if (g_hud_side == NV2A_WIDE_HUD_WHOLE) {
-        /* In the whole view, or in a viewport of its own that the game
-         * side says is its window across the frame (NV2A_WIDE_HUD_OWN_VIEW,
-         * the graffiti editor's ticker): the window stays where it is on
-         * the frame, with the bar stretched under it. */
-        if (g_wide_squeeze && (nv2a_wide_hud_whole_view(S.u.vp_scale[0])
-                               || (g_hud_flags & NV2A_WIDE_HUD_OWN_VIEW))) {
-            static unsigned char told[256];
-            g_wide_whole = 1;
-            if (!told[g_hud_piece & 0xFFu]) {
-                told[g_hud_piece & 0xFFu] = 1;
-                recomp_log("[WIDE] piece %u: text across the whole width, squeezed, "
-                        "not clipped to 4:3\n", g_hud_piece);
-            }
-        }
-    } else if (g_hud_side == NV2A_WIDE_HUD_LINES) {
-        /* A menu's 3D map (the pause menus', the race preview's): drawn as
-         * it is, widened with the scene, but shown only from the grey bar's
-         * top down, in the light grid (the clip, below), and its yellow
-         * lines made longer, as thin, to run past the screen's edges. */
-        if (nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
-            static unsigned char map_told[256];
-            g_wide_map = 1;
-            if (!map_told[g_hud_piece & 0xFFu]) {
-                map_told[g_hud_piece & 0xFFu] = 1;
-                recomp_log("[WIDE] piece %u: a menu's map, shown from row %u down, in the "
-                        "light grid\n", g_hud_piece, NV2A_WIDE_LINES_TOP);
-            }
-        }
-        if (g_wide_map && !vc_vb && attr_at[0] >= 0 && out_n) {
-            float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f }, span = 0.0f;
-            uint32_t k3;
-            int c3;
-            for (k3 = 0; k3 < out_n; k3++) {
-                const float *p3 = &vbuf[(size_t)k3 * stride_floats + (uint32_t)attr_at[0]];
-                for (c3 = 0; c3 < 3; c3++) {
-                    if (p3[c3] < lo[c3]) lo[c3] = p3[c3];
-                    if (p3[c3] > hi[c3]) hi[c3] = p3[c3];
-                }
-            }
-            for (c3 = 0; c3 < 3; c3++) if (hi[c3] - lo[c3] > span) span = hi[c3] - lo[c3];
-            if (nv2a_wide_lines(span)) {
-                static unsigned lines_told;
-                g_wide_lines = 1;
-                for (k3 = 0; k3 < out_n; k3++) {
-                    float *p3 = &vbuf[(size_t)k3 * stride_floats + (uint32_t)attr_at[0]];
-                    for (c3 = 0; c3 < 3; c3++) p3[c3] = nv2a_wide_lines_coord(p3[c3], span);
-                }
-                if (lines_told < 2) {
-                    lines_told++;
-                    recomp_log("[WIDE] piece %u: the map's yellow lines (%u vertices, %.1f "
-                            "long as they come in): %.0f times as long, shown from row %u down\n",
-                            g_hud_piece, out_n, (double)span, (double)NV2A_WIDE_LINES_LONGER,
-                            NV2A_WIDE_LINES_TOP);
-                }
-            }
-        }
-    } else if (g_hud_side == NV2A_WIDE_HUD_BARS) {
-        if (nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
-            static unsigned char told[2][256];
-            static unsigned bars_told;
-            int screen = draw_screen_space(slot);
-            float bw = 0.0f, bh = 0.0f;
-            if (!screen && attr_at[0] >= 0 && out_n && out_n <= NV2A_WIDE_BAR_VERTS) {
-                float lo = 1e30f, hi = -1e30f, ylo = 1e30f, yhi = -1e30f;
-                uint32_t k3;
-                for (k3 = 0; k3 < out_n; k3++) {
-                    const float *p3 = &vbuf[(size_t)k3 * stride_floats + (uint32_t)attr_at[0]];
-                    if (p3[0] < lo) lo = p3[0];
-                    if (p3[0] > hi) hi = p3[0];
-                    if (p3[1] < ylo) ylo = p3[1];
-                    if (p3[1] > yhi) yhi = p3[1];
-                }
-                bw = hi - lo; bh = yhi - ylo;
-                g_wide_bar = nv2a_wide_bar(out_n, bw, bh);
-            }
-            if (g_wide_bar) {
-                g_wide_across = nv2a_wide_across_stretch(g_wide_s) - 1.0f;
-                /* The first few bars, with their sizes. */
-                if (bars_told < 6) {
-                    bars_told++;
-                    recomp_log("[WIDE] piece %u: a bar (%u vertices, %.3f wide, %.3f tall as "
-                            "they come in), 3D stretched across, %.3f times as wide\n",
-                            g_hud_piece, out_n, (double)bw, (double)bh,
-                            (double)nv2a_wide_across_stretch(g_wide_s));
-                }
-            } else if (!told[screen][g_hud_piece & 0xFFu]) {
-                told[screen][g_hud_piece & 0xFFu] = 1;
-                recomp_log("[WIDE] piece %u: %s, not clipped to the 4:3 screen\n",
-                        g_hud_piece, screen ? (g_wide_squeeze ? "2D squeezed" : "2D left full width")
-                                            : "3D drawn as it is");
-            }
-        }
-    } else if (g_hud_side != NV2A_WIDE_HUD_NONE && g_hud_side != NV2A_WIDE_HUD_MIDDLE
-        && nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
-        int screen = draw_screen_space(slot);
-        int own = screen && (g_hud_flags & NV2A_WIDE_HUD_OWN_VIEW)
-               && fabsf(S.u.vp_scale[0]) > 1e-6f;
-        if (own) g_wide_squeeze = 1;
-        if (!screen || (g_wide_squeeze && (own || nv2a_wide_hud_whole_view(S.u.vp_scale[0])))) {
-            float centre = own ? S.u.vp_off[0] - NV2A_D3D_NUDGE : 0.5f * (float)NV2A_SCALE_FRAME_W;
-            g_wide_hud = g_hud_side;
-            g_wide_shift = (g_hud_flags & NV2A_WIDE_HUD_ON_GRID)
-                ? nv2a_wide_hud_grid_shift(g_hud_side, g_wide_s, g_wide_squeeze, centre)
-                : nv2a_wide_hud_shift(g_hud_side, g_wide_s, g_wide_squeeze, centre);
-        }
-    }
-    /*
-     * Display > HUD > HUD scale (nv2a_hud_scale.h): between the marks of a
-     * HUD piece it sizes, in one player's view, each draw -- 2D and 3D
-     * alike, after any move to its edge above -- is drawn at its size about
-     * the inner corner of the HUD's margin on the piece's side, at the top
-     * or the bottom (the screen's centre for a piece in the middle), by the
-     * shader's hudSize, and its window clip with it (below). The margin
-     * across is the squeeze's share of the title's where the piece was moved
-     * to the wide screen's edge. Each piece is logged at each size, with its
-     * first screen-space draw's extent, so a log shows each piece's corner.
-     */
-    g_hud_size[0] = g_hud_size[1] = g_hud_size[2] = 0.0f;
-    if ((g_hud_flags & NV2A_WIDE_HUD_SIZED) && g_hud_whole
-        && nv2a_wide_frame_sized(S.clip_w, S.clip_h)) {
-        int tenths = g_hud_tenths;
-        float k = nv2a_hud_size(tenths);
-        if (k != 1.0f) {
-            static unsigned char told[256];
-            int moved = g_wide_hud == NV2A_WIDE_HUD_LEFT || g_wide_hud == NV2A_WIDE_HUD_RIGHT;
-            nv2a_hud_anchor(g_hud_side, (g_hud_flags & NV2A_WIDE_HUD_LOW) != 0,
-                            moved ? g_wide_s : 1.0f, &g_hud_size[1], &g_hud_size[2]);
-            g_hud_size[0] = k - 1.0f;
-            if (told[g_hud_piece & 0xFFu] != (unsigned char)tenths
-                && (!draw_screen_space(slot) || (!vc_vb && attr_at[0] >= 0))) {
-                char ext[96] = ", 3D";
-                told[g_hud_piece & 0xFFu] = (unsigned char)tenths;
-                if (draw_screen_space(slot)) {
-                    float lo = 1e30f, hi = -1e30f, ylo = 1e30f, yhi = -1e30f;
-                    uint32_t k4;
-                    for (k4 = 0; k4 < out_n; k4++) {
-                        const float *p4 = &vbuf[(size_t)k4 * stride_floats + (uint32_t)attr_at[0]];
-                        if (p4[0] < lo) lo = p4[0];
-                        if (p4[0] > hi) hi = p4[0];
-                        if (p4[1] < ylo) ylo = p4[1];
-                        if (p4[1] > yhi) yhi = p4[1];
-                    }
-                    snprintf(ext, sizeof ext, ", its 2D at x %.0f..%.0f, y %.0f..%.0f",
-                             (double)lo, (double)hi, (double)ylo, (double)yhi);
-                }
-                recomp_log("[HUD] piece %u: drawn at %.1fx about (%.3f, %.3f) in NDC%s%s\n",
-                        g_hud_piece, (double)k, (double)g_hud_size[1],
-                        (double)g_hud_size[2], moved ? ", at the wide screen's edge" : "", ext);
-            }
-        }
-    }
-    /*
-     * The side fill drawn draw by draw (nv2a_wide_fill_copy): on a filled
-     * frame, from the menu's mark on, each draw on the widened frame that
-     * isn't a part with a side of its own is drawn in the middle, between
-     * the source columns, and again on each side, magnified about its source
-     * (wide_fill_copies), so that a part drawn over the sides (the moving
-     * rectangles) is kept there and the sides show what is under it. A copy
-     * of the frame (a draw that samples one of the title's surfaces) carries
-     * the sides as they are. Until the frame has such a part, the flip still
-     * copies the columns over all of it (nv2a_present), as it did before.
-     */
-    g_wide_copy = 0;
-    if (g_wide_fill && !g_wide_moved && g_hud_side == NV2A_WIDE_HUD_NONE && nv2a_wide_scene()
-        && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && g_cur_surf >= 0
-        && nv2a_gl_surf[g_cur_surf].shape > NV2A_WIDE_4_3 && g_fbo_pw && g_fbo_ph) {
-        int st, copy = 0;
-        for (st = 0; st < 4; st++)
-            if (S.psh.tex_bound[st] && surface_find(S.tex[st].offset, 0, 0, 1) >= 0) copy = 1;
-        g_wide_copy = !copy;
-    }
-
-    /* The vertices, where each attribute sits in them, and the value of
-     * each one the program reads that has no array (see the device). */
-    { PROF_T0();
-      if (vc_vb) {
-          G->vbuf_bind(vc_vb, stride_floats, attr_at, const_mask,
-                       (const float (*)[4])S.const_attr);
-      } else {
-          G->vertices(vbuf, out_n, stride_floats, attr_at, const_mask,
-                      (const float (*)[4])S.const_attr);
-          nv2a_prof.vbo_bytes += (unsigned long)out_n * stride_floats * sizeof(float);
-      }
-      PROF_ADD(vbo); }
-    PROF_STEP(STEP_VERTS);
-
-    if (g_cur_slot != slot) {
-        nv2a_prof.n_prog_switch++;
-        G->prog_use(nv2a_gl_pcache[slot].prog);
-        g_cur_prog = nv2a_gl_pcache[slot].prog;
-        g_cur_slot = slot;
-        /* Uniforms belong to the program object, so a switch invalidates
-         * everything remembered about them. */
-        S.consts_dirty = 1;
-        nv2a_gl_last.tex_enable = -1;
-        nv2a_gl_last.alpha_func = -1;
-        nv2a_gl_last.vp_scale[0] = 1e30f;
-        nv2a_gl_last.psh_ok = 0;
-    }
-    /* The viewport the shader's epilogue divides by. The title programs it
-     * into the hardware registers and, separately, into the constants its own
-     * program multiplies by (c[58]/c[59] in JSRF's case) -- they come from one
-     * SetViewport, so they agree, and the registers are the ones that are
-     * meaningful even for a program that skips the transform. Falling back to
-     * the surface size keeps a title that never sets them from collapsing
-     * every vertex onto the origin. */
-    if (S.u.vp_scale[0] == 0.0f && S.u.vp_scale[1] == 0.0f) {
-        S.u.vp_scale[0] = (float)g_fbo_w * 0.5f;
-        S.u.vp_scale[1] = (float)g_fbo_h * -0.5f;
-        S.u.vp_scale[2] = 1.0f; S.u.vp_scale[3] = 1.0f;
-        S.u.vp_off[0] = (float)g_fbo_w * 0.5f;
-        S.u.vp_off[1] = (float)g_fbo_h * 0.5f;
-        S.u.vp_off[2] = 0.0f; S.u.vp_off[3] = 0.0f;
-    }
-    /*
-     * Every distinct viewport this title programs, not just the first one.
-     *
-     * It used to say the first and stop, which was enough while the only
-     * question was whether the registers arrived at all. The question now is
-     * an orientation one, and orientation lives entirely in the SIGN of the
-     * y scale: the epilogue's mode-0 path recovers clip space by dividing by
-     * it, so a negative scale flips the picture and a positive one does not.
-     * The console's own SetViewport writes a negative one, because screen y
-     * counts down while clip y counts up.
-     *
-     * The 3D scenes come out the right way up and the title's 2D screens --
-     * the SEGA logo, the graffiti notice, NOW LOADING -- come out mirrored,
-     * from the same renderer and the same read-back flip. Two orientations
-     * out of one pipeline means two different viewports, so printing each
-     * one as it first appears says which draws get which, and the sign says
-     * immediately whether the flip is being applied twice or not at all.
-     */
-    /*
-     * The depth range each batch asks for, once per distinct answer.
-     *
-     * The bone-lookup theory is measured and dead: 64 bad lookups out of
-     * 56185, one in nine hundred, which cannot put most of the moving things
-     * in this game in the wrong place. So the objects are probably not in
-     * the wrong place at all -- they may be in the right place and simply
-     * not being HIDDEN by what is in front of them. A bus on a road behind a
-     * tower block, drawn over the tower instead of behind it, reads exactly
-     * as a bus floating in the sky, and so does a crowd standing on a plaza
-     * that should be out of sight behind a building.
-     *
-     * That is a depth bug, and depth here is per-batch: the title sets
-     * NV097_SET_CLIP_MIN and _MAX before nearly every draw, and the shader
-     * epilogue maps oPos.z through whichever of those, or the viewport z, it
-     * has. A batch that gets the wrong range lands at the wrong depth while
-     * everything around it is correct -- which would show up on small
-     * dynamic objects and not on the world, because the world is drawn as
-     * few large batches that share one range.
-     *
-     * Printing every distinct range says immediately whether they are sane
-     * and few, or wild and many. It is the same cheap question that found
-     * the two viewports.
-     */
+/*
+ * The depth range each batch asks for, once per distinct answer.
+ *
+ * The bone-lookup theory is measured and dead: 64 bad lookups out of
+ * 56185, one in nine hundred, which cannot put most of the moving things
+ * in this game in the wrong place. So the objects are probably not in
+ * the wrong place at all -- they may be in the right place and simply
+ * not being HIDDEN by what is in front of them. A bus on a road behind a
+ * tower block, drawn over the tower instead of behind it, reads exactly
+ * as a bus floating in the sky, and so does a crowd standing on a plaza
+ * that should be out of sight behind a building.
+ *
+ * That is a depth bug, and depth here is per-batch: the title sets
+ * NV097_SET_CLIP_MIN and _MAX before nearly every draw, and the shader
+ * epilogue maps oPos.z through whichever of those, or the viewport z, it
+ * has. A batch that gets the wrong range lands at the wrong depth while
+ * everything around it is correct -- which would show up on small
+ * dynamic objects and not on the world, because the world is drawn as
+ * few large batches that share one range.
+ *
+ * Printing every distinct range says immediately whether they are sane
+ * and few, or wild and many. It is the same cheap question that found
+ * the two viewports.
+ */
+static void probe_depth_ranges(void)
+{
     { static uint32_t seenz[24]; static int nseenz;
       uint32_t kz = nv2a_gl_fnv(&S.u.z_clip[0], sizeof S.u.z_clip)
                   ^ (uint32_t)(S.u.vp_scale[2] * 7.0f)
@@ -2199,6 +1564,28 @@ static void do_draw_body(void)
                                                 : "falls back to the viewport",
                   S.depth_test, S.depth_func, S.depth_mask);
       } }
+}
+
+/*
+ * Every distinct viewport this title programs, not just the first one.
+ *
+ * It used to say the first and stop, which was enough while the only
+ * question was whether the registers arrived at all. The question now is
+ * an orientation one, and orientation lives entirely in the SIGN of the
+ * y scale: the epilogue's mode-0 path recovers clip space by dividing by
+ * it, so a negative scale flips the picture and a positive one does not.
+ * The console's own SetViewport writes a negative one, because screen y
+ * counts down while clip y counts up.
+ *
+ * The 3D scenes come out the right way up and the title's 2D screens --
+ * the SEGA logo, the graffiti notice, NOW LOADING -- come out mirrored,
+ * from the same renderer and the same read-back flip. Two orientations
+ * out of one pipeline means two different viewports, so printing each
+ * one as it first appears says which draws get which, and the sign says
+ * immediately whether the flip is being applied twice or not at all.
+ */
+static void probe_viewports(void)
+{
     { static uint32_t seen[16]; static int nseen;
       uint32_t k = nv2a_gl_fnv(&S.u.vp_scale[0], sizeof S.u.vp_scale)
                  ^ (nv2a_gl_fnv(&S.u.vp_off[0], sizeof S.u.vp_off) * FNV32_PRIME)
@@ -2217,72 +1604,35 @@ static void do_draw_body(void)
               S.u.vp_scale[1] < 0.0f ? "y flips (normal)"
                                      : "Y DOES NOT FLIP <-- mirrored output");
       } }
-    /*
-     * Which space the program left its position in.
-     *
-     * Mode 0 says screen pixels and un-applies the viewport; mode 1 says clip
-     * space and passes it through. The fixed-function path is definitely
-     * mode 0 -- the composite matrix has the viewport multiplied into it, as
-     * one vertex's z of exactly 16,777,215 proved. Whether a title's own
-     * vertex program is in the same space depends on whether the driver folded
-     * the viewport into that program's constants or left it to the hardware
-     * stage after the program, and those two produce identical pictures for
-     * anything drawn in screen space to begin with -- which the interface is.
-     *
-     * The geometry that is neither is exactly the geometry that is in the
-     * wrong place: the traffic and the characters. RECOMP_GL_POSMODE=9 asks
-     * for one mode per pipeline so the two can be compared in one frame.
-     */
-    if (nv2a_gl_uses(slot, NV2A_U_POSMODE))
-        G->uniform_i(NV2A_U_POSMODE, draw_pos_mode());
-    /* Whether the fog register carries a real factor or a flat 1.0, and how
-     * a fog distance becomes that factor. Uniforms belong to the program
-     * object, so these go in per draw like the rest -- the last three only
-     * with fog on, since with it off the shader never reads them. */
-    if (nv2a_gl_uses(slot, NV2A_U_FOGENABLE))
-        G->uniform_i(NV2A_U_FOGENABLE, S.fog_enable ? 1 : 0);
-    if (S.fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGMODE)) {
-        /* NV097_SET_FOG_MODE, folded for the shader: 0 linear, 1 exp,
-         * 2 exp2, plus 4 for the forms that take the absolute value. */
-        int m;
-        switch (S.fog_mode) {
-        case 0x0800: m = 1; break;   /* EXP */
-        case 0x0801: m = 2; break;   /* EXP2 */
-        case 0x0802: m = 5; break;   /* EXP_ABS */
-        case 0x0803: m = 6; break;   /* EXP2_ABS */
-        case 0x0804: m = 4; break;   /* LINEAR_ABS */
-        default:     m = 0; break;   /* LINEAR (0x2601) */
-        }
-        G->uniform_i(NV2A_U_FOGMODE, m);
-    }
-    if (S.fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGPARAM))
-        nv2a_gl_uni2f(NV2A_U_FOGPARAM, S.fog_params[0], S.fog_params[1]);
-    if (S.fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGPLANE))
-        G->uniform_f(NV2A_U_FOGPLANE, S.fog_plane, 1);
-    /*
-     * RECOMP_GL_DRAWID: paint each draw with its own index instead of its
-     * colour, so the finished frame says which draw owns which pixel.
-     *
-     * Every other diagnostic here reports on a draw chosen by some property
-     * -- its size, its program, its textures -- and then asks whether that is
-     * the geometry covering the screen. This asks the question the other way
-     * round, which is the way it was always worth asking: point at the part
-     * of the picture that is wrong and read off who drew it.
-     */
-    /*
-     * RECOMP_GL_TINTCLIP: run the middle vertex through the interpreter, work
-     * out whether the epilogue's ndc.z leaves [-1,1] -- i.e. whether GL would
-     * clip this draw on the near or far plane -- and paint it.
-     *
-     * Depth clamp forced on did not bring the far road back, and the title
-     * both leaves w-buffering off for the scene and asks to CULL past the far
-     * plane, so the "far-plane clipping" story is unproven. This settles it by
-     * location, not by argument: red for draws GL would clip on z, green for
-     * draws that survive. If the missing road fills red, it is clipped and the
-     * fix is in the epilogue's z mapping; if the missing road stays empty
-     * while red lands elsewhere, that geometry is simply not submitted and the
-     * search moves to the pushbuffer.
-     */
+}
+
+/*
+ * RECOMP_GL_DRAWID: paint each draw with its own index instead of its
+ * colour, so the finished frame says which draw owns which pixel.
+ *
+ * Every other diagnostic here reports on a draw chosen by some property
+ * -- its size, its program, its textures -- and then asks whether that is
+ * the geometry covering the screen. This asks the question the other way
+ * round, which is the way it was always worth asking: point at the part
+ * of the picture that is wrong and read off who drew it.
+ */
+/*
+ * RECOMP_GL_TINTCLIP: run the middle vertex through the interpreter, work
+ * out whether the epilogue's ndc.z leaves [-1,1] -- i.e. whether GL would
+ * clip this draw on the near or far plane -- and paint it.
+ *
+ * Depth clamp forced on did not bring the far road back, and the title
+ * both leaves w-buffering off for the scene and asks to CULL past the far
+ * plane, so the "far-plane clipping" story is unproven. This settles it by
+ * location, not by argument: red for draws GL would clip on z, green for
+ * draws that survive. If the missing road fills red, it is clipped and the
+ * fix is in the epilogue's z mapping; if the missing road stays empty
+ * while red lands elsewhere, that geometry is simply not submitted and the
+ * search moves to the pushbuffer.
+ */
+static void draw_tint(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
+                      const int *attr_at)
+{
     { const int tc = sw_given(SW_RECOMP_GL_TINTCLIP);
       if (tc && nv2a_gl_uses(slot, NV2A_U_DRAWTINT) && out_n >= 3
              && S.xf_mode != NV2A_XF_MODE_FIXED) {
@@ -2312,7 +1662,7 @@ static void do_draw_body(void)
           nv2a_gl_uni4f(NV2A_U_DRAWTINT,
                       clipped > ok ? 0.95f : 0.1f,
                       clipped > ok ? 0.1f  : 0.9f, 0.1f, 1.0f);
-          goto tint_done;
+          return;
       } }
     if (nv2a_gl_uses(slot, NV2A_U_DRAWTINT)) {
         const int drawid = sw_given(SW_RECOMP_GL_DRAWID);
@@ -2389,581 +1739,142 @@ static void do_draw_body(void)
             nv2a_gl_uni4f(NV2A_U_DRAWTINT, 1.0f, 0.0f, 1.0f, 1.0f);
         }
     }
-    tint_done: ;
-    /* The fixed-function transform, for the shaders that use it. Uploaded
-     * whenever it changed or the program did, since uniforms belong to the
-     * program object. */
-    if (nv2a_gl_uses(slot, NV2A_U_ZCLIP))
-        nv2a_gl_uni2f(NV2A_U_ZCLIP, S.u.z_clip[0], S.u.z_clip[1]);
-    if (nv2a_gl_uses(slot, NV2A_U_LITAMBIENT)) {
-        /* RECOMP_GL_FF_LIGHT=<f>: how much light to add to a batch the title
-         * asked the hardware to light. 0 keeps today's behaviour exactly. */
-        const char *v = sw_text(SW_RECOMP_GL_FF_LIGHT);
-        const float amt = v ? (float)atof(v) : 0.0f;
-        nv2a_gl_uni1f(NV2A_U_LITAMBIENT, amt);
-    }
-    /* The fixed-function lighting's state, for a lit batch. Uploaded every
-     * draw: the title changes the light's colour between batches (its pause
-     * map colours each element that way), and uniforms are per program. */
-    /* Model-view 0: the lighting's eye space, and the fog distance's. */
-    if (nv2a_gl_uses(slot, NV2A_U_FFMV))
-        G->uniform_f(NV2A_U_FFMV, &S.ff_mv[0][0], 4);
-    /* Its inverse: the lighting's normals, and the generated texture
-     * coordinates' of an unlit batch. */
-    if (nv2a_gl_uses(slot, NV2A_U_FFIMV))
-        G->uniform_f(NV2A_U_FFIMV, &S.ff_imv[0][0], 4);
-    if (nv2a_gl_uses(slot, NV2A_U_LTSCENEAMB)) {
-        G->uniform_f(NV2A_U_LTSCENEAMB, S.scene_ambient, 1);
-        G->uniform_f(NV2A_U_LTMATEM, S.material_emission, 1);
-        nv2a_gl_uni1f(NV2A_U_LTMATALPHA, S.material_alpha);
-        G->uniform_f(NV2A_U_LTAMB, &S.light_amb[0][0], 8);
-        G->uniform_f(NV2A_U_LTDIF, &S.light_dif[0][0], 8);
-        G->uniform_f(NV2A_U_LTSPC, &S.light_spc[0][0], 8);
-        G->uniform_f(NV2A_U_LTDIR, &S.light_dir[0][0], 8);
-        G->uniform_f(NV2A_U_LTHALF, &S.light_half[0][0], 8);
-        G->uniform_f(NV2A_U_LTPOS, &S.light_pos[0][0], 8);
-        G->uniform_f(NV2A_U_LTATT, &S.light_att[0][0], 8);
-        G->uniform_f(NV2A_U_LTRANGE, S.light_range, 8);
-        G->uniform_f(NV2A_U_LTSPOTDIR, &S.light_spot_dir[0][0], 8);
-        { float eye[4]; memcpy(eye, S.eye_position, sizeof eye);
-          if (eye[3] == 0.0f) eye[3] = 1.0f;
-          G->uniform_f(NV2A_U_LTEYE, eye, 1); }
-        /* The exponent: the title hands the hardware six coefficients of
-         * its own approximation (NV097_SET_SPECULAR_PARAMS), which xemu
-         * fits back to an exponent. Not reconstructed here yet -- every lit
-         * batch this title draws has a black specular colour. */
-        nv2a_gl_uni1f(NV2A_U_LTSPECPOW, 16.0f);
-    }
-    if (nv2a_gl_uses(slot, NV2A_U_FFMAT)) {
-        G->uniform_f(NV2A_U_FFMAT, &S.u.ff_mat[0][0], 4);
-        if (nv2a_gl_uses(slot, NV2A_U_FFREVZ)) {
-            float rr[4];
-            ff_revz_row(rr);
-            G->uniform_f(NV2A_U_FFREVZ, rr, 1);
-        }
-        if (nv2a_gl_uses(slot, NV2A_U_FFVPOFF)) {
-            float off[4];
-            nv2a_vsh_ff_vpoff(S.vp_off_reg, off);
-            G->uniform_f(NV2A_U_FFVPOFF, off, 1);
-        }
-        if (nv2a_gl_uses(slot, NV2A_U_FFTEXMAT))
-            G->uniform_f(NV2A_U_FFTEXMAT, &S.u.ff_texmat[0][0], 16);
-    }
-    if (!G->uniform_f_part) {
-        if (S.consts_dirty) {
-            PROF_T0();
-            G->uniform_f(NV2A_U_C, &S.u.c[0][0], NV2A_VSH_NUM_CONSTS);
-            S.consts_dirty = 0;
-            PROF_ADD(unif);
-            nv2a_prof.n_const_upload++;
-            nv2a_prof.unif_vec4 += NV2A_VSH_NUM_CONSTS;
-        }
-    } else if (nv2a_gl_uses(slot, NV2A_U_C)) {
-        /* What changed since this program last had the constants (see
-         * g_cstamp), in runs; a gap of a few unchanged ones inside a run is
-         * sent along rather than split around. */
-        uint32_t from = nv2a_gl_pcache[slot].csync;
-        PROF_T0();
-        if (from && g_clast >= from) {
-            int i = 0, ok = 1;
-            while (ok && i < NV2A_VSH_NUM_CONSTS) {
-                int j, g;
-                if (g_cstamp[i] < from) { i++; continue; }
-                j = i + 1;
-                for (;;) {
-                    while (j < NV2A_VSH_NUM_CONSTS && g_cstamp[j] >= from) j++;
-                    for (g = j; g < NV2A_VSH_NUM_CONSTS && g < j + 4 && g_cstamp[g] < from; g++) ;
-                    if (g < NV2A_VSH_NUM_CONSTS && g < j + 4) { j = g; continue; }
-                    break;
-                }
-                ok = G->uniform_f_part(NV2A_U_C, i, &S.u.c[i][0], j - i);
-                nv2a_prof.n_const_upload++;
-                nv2a_prof.unif_vec4 += (unsigned long)(j - i);
-                i = j;
-            }
-            if (!ok) from = 0;
-        }
-        if (!from) {
-            G->uniform_f(NV2A_U_C, &S.u.c[0][0], NV2A_VSH_NUM_CONSTS);
-            nv2a_prof.n_const_upload++;
-            nv2a_prof.unif_vec4 += NV2A_VSH_NUM_CONSTS;
-        }
-        /* Up to date now. A change since the clock last ticked moves it on,
-         * so that the next change is told apart from what was just sent. */
-        if (g_clast == g_cclock) {
-            if (++g_cclock == 0xFFFFFFF0u) {
-                /* Four billion uploads in: start the clock again, and every
-                 * program from nothing. */
-                int k;
-                memset(g_cstamp, 0, sizeof g_cstamp);
-                for (k = 0; k < PROG_CACHE; k++) nv2a_gl_pcache[k].csync = 0;
-                g_cclock = 1; g_clast = 0;
-            }
-        }
-        nv2a_gl_pcache[slot].csync = g_cclock;
-        S.consts_dirty = 0;
-        PROF_ADD(unif);
-    }
-    /* Widescreen's 2D squeeze (see nv2a_widescreen): ndc.x is
-     * (x - vpOff.x) / vpScale.x, so 1/s more scale is s the width (at 16:9,
-     * 4/3 more scale and 3/4 the width). */
-    float vp_scale_eff[4];
-    memcpy(vp_scale_eff, S.u.vp_scale, sizeof vp_scale_eff);
-    if (g_wide_squeeze) vp_scale_eff[0] *= 1.0f / g_wide_s;
-    if (memcmp(nv2a_gl_last.vp_scale, vp_scale_eff, sizeof vp_scale_eff)
-     || memcmp(nv2a_gl_last.vp_off, S.u.vp_off, sizeof S.u.vp_off)
-     || nv2a_gl_last.wide_shift != g_wide_shift
-     || nv2a_gl_last.wide_across != g_wide_across
-     || nv2a_gl_last.wide_off != g_wide_off
-     || memcmp(nv2a_gl_last.hud_size, g_hud_size, sizeof g_hud_size)
-     || nv2a_gl_last.fbo_w != g_fbo_w || nv2a_gl_last.fbo_h != g_fbo_h) {
-        /* The viewport, whenever it or the surface it is on changes: vpSurface
-         * and vpRect hold the surface's size, and a title can draw to a
-         * surface of another size without writing the viewport again.
-         *
-         * The depth buffer was measured holding the entire scene inside one
-         * millionth of its range, which makes depth testing a coin toss and is
-         * exactly what an object hanging in mid-air in front of the building
-         * it should be behind looks like. The epilogue turns screen-space z
-         * into NDC with these two numbers, so they are the first thing to
-         * look at. */
-        static int shown;
-        if (shown < 6) {
-            shown++;
-            recomp_log("  [GL] viewport scale (%.1f %.1f %.1f %.1f) "
-                    "offset (%.1f %.1f %.1f %.1f)  xf_mode=%u\n",
-                    S.u.vp_scale[0], S.u.vp_scale[1], S.u.vp_scale[2], S.u.vp_scale[3],
-                    S.u.vp_off[0], S.u.vp_off[1], S.u.vp_off[2], S.u.vp_off[3],
-                    S.xf_mode);
-        }
-        G->uniform_f(NV2A_U_VPSCALE, vp_scale_eff, 1);
-        G->uniform_f(NV2A_U_VPOFF, S.u.vp_off, 1);
-        nv2a_gl_uni2f(NV2A_U_VPSURFACE, (float)g_fbo_w, (float)g_fbo_h);
-        {   /* Where the viewport is on the surface, for a vertex program's
-             * screen-space oPos (nv2a_vsh_vprect). Unscaled by the widescreen
-             * squeeze, which acts inside the viewport through vpScale. */
-            float r[4];
-            nv2a_vsh_vprect(S.u.vp_off, S.u.vp_scale,
-                            (float)g_fbo_w, (float)g_fbo_h, r);
-            G->uniform_f(NV2A_U_VPRECT, r, 1);
-        }
-        nv2a_gl_uni1f(NV2A_U_WIDESHIFT, g_wide_shift);
-        nv2a_gl_uni1f(NV2A_U_WIDEACROSS, g_wide_across);
-        nv2a_gl_uni1f(NV2A_U_WIDEOFF, g_wide_off);
-        G->uniform_f(NV2A_U_HUDSIZE, g_hud_size, 1);
-        memcpy(nv2a_gl_last.vp_scale, vp_scale_eff, sizeof vp_scale_eff);
-        memcpy(nv2a_gl_last.vp_off, S.u.vp_off, sizeof S.u.vp_off);
-        nv2a_gl_last.wide_shift = g_wide_shift;
-        nv2a_gl_last.wide_across = g_wide_across;
-        nv2a_gl_last.wide_off = g_wide_off;
-        memcpy(nv2a_gl_last.hud_size, g_hud_size, sizeof g_hud_size);
-        nv2a_gl_last.fbo_w = g_fbo_w; nv2a_gl_last.fbo_h = g_fbo_h;
-    }
+}
 
-    PROF_STEP(STEP_UNIF);
-    over = up_over_draw();
-    /* Bind every stage the combiner shader samples.
-     *
-     * Coordinates are normalised for a swizzled or compressed texture and in
-     * texels for a linear one, so the scale that turns them into GL's [0,1]
-     * belongs to the texture and not to the draw. Sampling a surface the
-     * title rendered into a moment ago is render-to-texture, and the live
-     * framebuffer is the answer rather than the bytes at that address. */
-    {
-        int st, srcslot[4] = { -1, -1, -1, -1 };
-        for (st = 0; st < 4; st++) {
-            uint32_t tex = 0;
-            float sx = 1.0f, sy = 1.0f;
-            int flip;
-            Nv2aSampler bsmp;                   /* how the draw samples a texture */
-            const Nv2aSampler *bound = NULL;    /* ... NULL for a surface's own */
-
-            int sslot = -1;
-
-            if (S.psh.tex_bound[st]) {
-                tex = surface_texture_for(&S.tex[st], &sx, &sy, &sslot);
-                if (tex && sslot >= 0 && up_log() > 0)
-                    up_seen(nv2a_gl_surf[sslot].offset, nv2a_gl_surf[sslot].w, nv2a_gl_surf[sslot].h, 1, 0);
-                if (!tex) {
-                    sx = sy = 1.0f;
-                    g_upload_bias_bg = (S.psh.tex_signed[st] & 0x10) != 0;
-                    tex = upload_texture(&S.tex[st]);
-                    g_upload_bias_bg = 0;
-                    if (tex) {
-                        up_note(g_tex_slot, draw_screen_space(slot), over,
-                                S.psh.tex_mode[st], S.psh.tex_alpha_only[st],
-                                (nv2a_gl_pcache[slot].tex_made >> st) & 1);
-                        /* A graffiti copy made for this draw (upg_capture). */
-                        if (g_tex_slot >= 0 && nv2a_gl_tcache[g_tex_slot].tex)
-                            tex = nv2a_gl_tcache[g_tex_slot].tex;
-                        /* Sampled as the draw asks, over a copy's levels
-                         * where the entry holds one. */
-                        bsmp = g_tex_smp;
-                        bsmp.above = g_tex_slot >= 0 ? nv2a_gl_tcache[g_tex_slot].above : 0;
-                        bound = &bsmp;
-                        up_other_way(g_tex_slot);
-                        if (g_tex_slot >= 0 && up_log() > 0
-                         && (nv2a_gl_tcache[g_tex_slot].w > NV2A_UP_SIDE_MAX
-                          || nv2a_gl_tcache[g_tex_slot].h > NV2A_UP_SIDE_MAX))
-                            up_seen(nv2a_gl_tcache[g_tex_slot].offset, nv2a_gl_tcache[g_tex_slot].w,
-                                    nv2a_gl_tcache[g_tex_slot].h, 0, nv2a_gl_tcache[g_tex_slot].upg);
-                    }
-                    if (tex && !fmt_is_swz(S.tex[st].color)
-                            && !fmt_is_dxt(S.tex[st].color)) {
-                        sx = 1.0f / (float)S.tex[st].width;
-                        sy = 1.0f / (float)S.tex[st].height;
-                    }
-                }
-            }
-            G->texture(st, tex, bound);
-            /* A surface sampled as a format with no alpha bits reads alpha 1
-             * on the console, as decode_texel gives it from memory. Our
-             * targets are RGBA8 and keep the alpha every draw wrote, which
-             * the console's R5G6B5 surface has no bits for. The boost dash
-             * samples its 512x512 copy as R5G6B5 and lays it over the frame
-             * by that alpha, so the stray alpha let the frame under it show
-             * through in hard-edged patches. */
-            if (sslot >= 0 && tex && G->texture_opaque)
-                G->texture_opaque(st, fmt_opaque(S.tex[st].color));
-            /* A surface this backend rendered holds its picture the GL way
-             * up: the vertex stage sends screen y = 0 to NDC +1, so the top
-             * row of the picture is the LAST row of the framebuffer. A
-             * texture decoded from guest memory is the other way up (row 0
-             * is the top), and the coordinates are the title's, so sampling
-             * a surface has to turn t around: t' = 1 - t (see rt_bottom_up).
-             *
-             * Without it every render-to-texture pass turned the picture
-             * over. JSRF's normal frame passes through exactly one (the
-             * off-screen frame copied into the display buffer), which the
-             * window and the BMP writer had been compensating for by showing
-             * framebuffers upside down. The boost dash adds a second pass --
-             * the world rendered to a 512x512 and a 128x128 target and
-             * copied into the frame -- so during a boost the world was drawn
-             * upside down under a HUD that was the right way up. */
-            if (nv2a_gl_uses(slot, (NV2A_U_TEX0 + st)))
-                G->uniform_i((NV2A_U_TEX0 + st), st);
-            flip = (sslot >= 0 && G->rt_bottom_up);
-            if (nv2a_gl_uses(slot, (NV2A_U_TEXSCALE0 + st)))
-                nv2a_gl_uni2f((NV2A_U_TEXSCALE0 + st), sx, flip ? -sy : sy);
-            if (nv2a_gl_uses(slot, (NV2A_U_TEXOFF0 + st)))
-                nv2a_gl_uni2f((NV2A_U_TEXOFF0 + st), 0.0f, flip ? 1.0f : 0.0f);
-            if (nv2a_gl_uses(slot, (NV2A_U_BUMPMAT0 + st)))
-                G->uniform_f((NV2A_U_BUMPMAT0 + st), S.tex[st].bump_mat, 1);
-            if (nv2a_gl_uses(slot, (NV2A_U_BUMPSCALE0 + st)))
-                nv2a_gl_uni1f((NV2A_U_BUMPSCALE0 + st), S.tex[st].bump_scale);
-            if (nv2a_gl_uses(slot, (NV2A_U_BUMPOFF0 + st)))
-                nv2a_gl_uni1f((NV2A_U_BUMPOFF0 + st), S.tex[st].bump_off);
-            srcslot[st] = sslot;
-        }
-        nv2a_gl_last.tex0 = 0;    /* unit 0 is no longer what the cache remembers */
-        PROF_STEP(STEP_TEX);
-
-        /* [PASS]: every draw while nv2a_gl_trace_frames() is active, and the
-         * first draws that use a BUMPENVMAP stage: what each stage samples,
-         * from where, and the bump matrices. */
-        { static int bump_said;
-          int bump = 0, k;
-          for (k = 1; k < 4; k++)
-              if (S.psh.tex_bound[k] && (S.psh.tex_mode[k] == 6 || S.psh.tex_mode[k] == 7)) bump = 1;
-          if ((g_pass_trace_until && S.frames < g_pass_trace_until)
-           || (bump && bump_said < 12)) {
-              char line[1400]; int len = 0;
-              if (bump) bump_said++;
+    /* [PASS]: every draw while nv2a_gl_trace_frames() is active, and the
+     * first draws that use a BUMPENVMAP stage: what each stage samples,
+     * from where, and the bump matrices. */
+static void draw_probes_textures(const int srcslot[4])
+{
+    { static int bump_said;
+      int bump = 0, k;
+      for (k = 1; k < 4; k++)
+          if (S.psh.tex_bound[k] && (S.psh.tex_mode[k] == 6 || S.psh.tex_mode[k] == 7)) bump = 1;
+      if ((g_pass_trace_until && S.frames < g_pass_trace_until)
+       || (bump && bump_said < 12)) {
+          char line[1400]; int len = 0;
+          if (bump) bump_said++;
+          len += snprintf(line + len, sizeof line - len,
+                  "[PASS] f%u d%u surf %08X %ux%u prim %u n %u modes %05X blend %d %X/%X ztest %d cm %08X comb %08X |",
+                  S.frames, S.draws, S.color_offset, S.clip_w, S.clip_h, S.prim,
+                  S.inline_count ? S.inline_count : S.idx_count,
+                  S.shader_stage_prog, S.blend_enable, S.blend_src, S.blend_dst,
+                  S.depth_test, S.color_mask, S.psh.control);
+          for (k = 0; k < 4; k++) {
+              const TexStage *t = &S.tex[k];
+              if (!S.psh.tex_bound[k]) continue;
               len += snprintf(line + len, sizeof line - len,
-                      "[PASS] f%u d%u surf %08X %ux%u prim %u n %u modes %05X blend %d %X/%X ztest %d cm %08X comb %08X |",
-                      S.frames, S.draws, S.color_offset, S.clip_w, S.clip_h, S.prim,
-                      S.inline_count ? S.inline_count : S.idx_count,
-                      S.shader_stage_prog, S.blend_enable, S.blend_src, S.blend_dst,
-                      S.depth_test, S.color_mask, S.psh.control);
-              for (k = 0; k < 4; k++) {
-                  const TexStage *t = &S.tex[k];
-                  if (!S.psh.tex_bound[k]) continue;
+                      " t%d %08X %ux%u c%02X p%u f%08X a%08X %s", k, t->offset,
+                      t->width, t->height, t->color, t->pitch, t->filter, t->addr,
+                      srcslot[k] >= 0 ? "FBO" : "mem");
+              if (S.psh.tex_mode[k] == 6 || S.psh.tex_mode[k] == 7)
                   len += snprintf(line + len, sizeof line - len,
-                          " t%d %08X %ux%u c%02X p%u f%08X a%08X %s", k, t->offset,
-                          t->width, t->height, t->color, t->pitch, t->filter, t->addr,
-                          srcslot[k] >= 0 ? "FBO" : "mem");
-                  if (S.psh.tex_mode[k] == 6 || S.psh.tex_mode[k] == 7)
-                      len += snprintf(line + len, sizeof line - len,
-                              " bump<-t%d m(%.4f %.4f %.4f %.4f) s%.3f o%.3f",
-                              S.psh.bump_src[k], t->bump_mat[0], t->bump_mat[1],
-                              t->bump_mat[2], t->bump_mat[3], t->bump_scale, t->bump_off);
-                  if (len >= (int)sizeof line - 1) break;
-              }
-              recomp_log("%s\n", line);
-          } }
-    }
-    if (nv2a_gl_uses(slot, NV2A_U_FOGCOLOR))
-        nv2a_gl_uni4f(NV2A_U_FOGCOLOR,
-                    (S.fog_color & 0xFF) / 255.0f,          /* R: low byte */
-                    ((S.fog_color >> 8) & 0xFF) / 255.0f,
-                    ((S.fog_color >> 16) & 0xFF) / 255.0f,  /* B */
-                    ((S.fog_color >> 24) & 0xFF) / 255.0f);
-    psh_consts_send(slot);
-    /* The W-buffer variant writes its own depth, which GL's polygon offset
-     * never reaches, so that shader adds the offset itself (nv2a_psh.c): the
-     * bias goes over in depth units, one step of a 24-bit buffer each. */
-    if (nv2a_gl_uses(slot, NV2A_U_POLYOFF)) {
-        float factor, units;
-        poly_offset_gl(&factor, &units);
-        nv2a_gl_uni2f(NV2A_U_POLYOFF, factor, units / (float)(1u << DEPTH_BITS));
-    }
-    {
-        /* RECOMP_GL_NOALPHATEST=1 passes every fragment.
-         *
-         * The props are drawn and the surface they stand on is not, and the
-         * surface is static world geometry that the world-only render shows
-         * arriving correctly elsewhere. So the deck is probably being
-         * submitted and then thrown away per-fragment, and alpha test is the
-         * only thing in this pipeline that throws away a fragment of an
-         * otherwise perfect triangle. A road texture whose alpha decodes to
-         * zero would vanish completely while every bollard and bus standing
-         * on it stayed exactly where it is -- which is the picture. */
-        const int noalpha = sw_given(SW_RECOMP_GL_NOALPHATEST);
-        int af;
-        af = (S.alpha_test && !noalpha) ? (S.alpha_func - 0x0200 + 1) : 0;
-        if (af != nv2a_gl_last.alpha_func || S.alpha_ref != nv2a_gl_last.alpha_ref) {
-            G->uniform_i(NV2A_U_ALPHAFUNC, af);
-            nv2a_gl_uni1f(NV2A_U_ALPHAREF, S.alpha_ref);
-            nv2a_gl_last.alpha_func = af; nv2a_gl_last.alpha_ref = S.alpha_ref;
-        }
-    }
-
-    /* Everything about this draw that is neither a shader nor a uniform,
-     * handed over in the console's own terms. What OpenGL does with it is in
-     * nv2a_gfx_gl.c. */
-    {
-        Nv2aRenderState rs;
-        memset(&rs, 0, sizeof rs);
-        rs.depth_test  = S.depth_test;
-        rs.depth_write = S.depth_mask;
-        rs.depth_func  = S.depth_func;
-
-        /*
-         * The far crowd is not floating. It is far away, at ground level, and
-         * drawn on top of the nearer buildings that should hide it.
-         *
-         * Cropping one frame into near and far halves made it plain. Near:
-         * everything correct. Far: a horizontal line of pedestrians at
-         * mid-frame overlapping the building facades, buses in a line above
-         * them. For a camera at street level, distant ground projects to the
-         * horizon and the horizon is mid-frame -- so a line of people at
-         * mid-frame is exactly what a crowd on a distant street looks like.
-         * They are placed right. They are simply not being occluded.
-         *
-         * Buildings occlude each other correctly, which is what hid this all
-         * day: I checked that the depth RANGE was uniform and never checked
-         * whether the world and the entities are drawn with the same depth
-         * STATE. The world drawn without writing depth, or the buffer cleared
-         * between the world pass and the entity pass, or the entities drawn
-         * with the test off -- any of those gives this picture and leaves
-         * building-on-building occlusion intact.
-         *
-         * Two things here. RECOMP_GL_DEPTHCENSUS counts draws and triangles
-         * by the depth state the title actually asked for, split by whether
-         * the program indexes the constant palette (entities) or not (mostly
-         * world). RECOMP_GL_FORCE_DEPTH ignores the title and turns the test
-         * and the write on for every draw: if the far crowd goes behind the
-         * buildings, the state is the bug and the census says which draws.
-         */
-        { const int census = sw_given(SW_RECOMP_GL_DEPTHCENSUS),
-                    force  = sw_given(SW_RECOMP_GL_FORCE_DEPTH);
-          if (census) {
-              /* And WHICH SURFACE each class is drawn into.
-               *
-               * Forcing the depth state on for every draw changed nothing,
-               * so the state is not it. But the frame is built off-screen
-               * and composited into the display by a full-screen quad -- and
-               * a quad copies colour, not depth. If the world goes into one
-               * surface and the entities into another, the display's depth
-               * buffer never holds the world's depth, the entities are tested
-               * against an empty buffer, and nothing ever occludes them. That
-               * is this bug exactly, and it survives any depth STATE because
-               * the two classes are never in the same buffer to be compared.
-               * The surface offset in the key says whether that is what is
-               * happening. */
-              enum { DC = 32 };
-              static struct { int t, f, m, a0, wb; uint32_t surf, cm;
-                              uint64_t draws, tris; } dc[DC];
-              static int ndc; static uint32_t last;
-              int a0 = (slot >= 0 && nv2a_gl_pcache[slot].uses_a0) ? 1 : 0, i;
-              for (i = 0; i < ndc; i++)
-                  if (dc[i].t == S.depth_test && dc[i].f == S.depth_func
-                   && dc[i].m == S.depth_mask && dc[i].a0 == a0
-                   && dc[i].surf == S.color_offset
-                   && dc[i].cm == S.color_mask
-                   && dc[i].wb == (int)S.psh.w_buffer) break;
-              if (i == ndc && ndc < DC) { dc[ndc].t = S.depth_test;
-                  dc[ndc].f = S.depth_func; dc[ndc].m = S.depth_mask;
-                  dc[ndc].a0 = a0; dc[ndc].surf = S.color_offset;
-                  dc[ndc].cm = S.color_mask; dc[ndc].wb = (int)S.psh.w_buffer;
-                  ndc++; }
-              if (i < ndc) { dc[i].draws++; dc[i].tris += out_n / 3; }
-              if (S.draws - last >= 150000u) {
-                  last = S.draws;
-                  recomp_log("  [DCENSUS] depth state by draw class and "
-                          "surface:\n");
-                  for (i = 0; i < ndc; i++)
-                      recomp_log("  [DCENSUS]   surface %08X  %-3s %s test=%d "
-                              "func=0x%03X zwrite=%2d colour=%08X   %8llu draws %10llu tris\n",
-                              dc[i].surf, dc[i].a0 ? "A0" : "  ",
-                              dc[i].wb ? "W-BUF" : "z    ",
-                              dc[i].t, dc[i].f, dc[i].m, dc[i].cm,
-                              (unsigned long long)dc[i].draws,
-                              (unsigned long long)dc[i].tris);
-              }
+                          " bump<-t%d m(%.4f %.4f %.4f %.4f) s%.3f o%.3f",
+                          S.psh.bump_src[k], t->bump_mat[0], t->bump_mat[1],
+                          t->bump_mat[2], t->bump_mat[3], t->bump_scale, t->bump_off);
+              if (len >= (int)sizeof line - 1) break;
           }
-          if (force) { rs.depth_test = 1; rs.depth_write = 1;
-                       rs.depth_func = 0x203; /* LEQUAL */ }
-          /* RECOMP_GL_GEQUAL_AS_LEQUAL: draw the "farther wins" class as if
-           * it were "nearer wins".
+          recomp_log("%s\n", line);
+      } }
+}
+
+    /*
+     * The far crowd is not floating. It is far away, at ground level, and
+     * drawn on top of the nearer buildings that should hide it.
+     *
+     * Cropping one frame into near and far halves made it plain. Near:
+     * everything correct. Far: a horizontal line of pedestrians at
+     * mid-frame overlapping the building facades, buses in a line above
+     * them. For a camera at street level, distant ground projects to the
+     * horizon and the horizon is mid-frame -- so a line of people at
+     * mid-frame is exactly what a crowd on a distant street looks like.
+     * They are placed right. They are simply not being occluded.
+     *
+     * Buildings occlude each other correctly, which is what hid this all
+     * day: I checked that the depth RANGE was uniform and never checked
+     * whether the world and the entities are drawn with the same depth
+     * STATE. The world drawn without writing depth, or the buffer cleared
+     * between the world pass and the entity pass, or the entities drawn
+     * with the test off -- any of those gives this picture and leaves
+     * building-on-building occlusion intact.
+     *
+     * Two things here. RECOMP_GL_DEPTHCENSUS counts draws and triangles
+     * by the depth state the title actually asked for, split by whether
+     * the program indexes the constant palette (entities) or not (mostly
+     * world). RECOMP_GL_FORCE_DEPTH ignores the title and turns the test
+     * and the write on for every draw: if the far crowd goes behind the
+     * buildings, the state is the bug and the census says which draws.
+     */
+static void draw_depth_views(Nv2aRenderState *rs, int slot, uint32_t out_n)
+{
+    { const int census = sw_given(SW_RECOMP_GL_DEPTHCENSUS),
+                force  = sw_given(SW_RECOMP_GL_FORCE_DEPTH);
+      if (census) {
+          /* And WHICH SURFACE each class is drawn into.
            *
-           * Tinted red, that class does not appear in a single frame -- and
-           * a sixth of the run's triangles do not vanish by accident. With
-           * their z not inverted, GEQUAL passes only where the fragment is
-           * FARTHER than what the buffer already holds, which against a
-           * buffer cleared to far and filled by nearer LEQUAL geometry is
-           * almost nowhere. So the whole class is being thrown away. If it
-           * is the road decks, this puts them back under the buses. */
-          { const int ge2le = sw_given(SW_RECOMP_GL_GEQUAL_AS_LEQUAL);
-            if (ge2le && rs.depth_func == 0x206) rs.depth_func = 0x203; }
-        }
-        rs.blend_enable = S.blend_enable;
-        rs.blend_src    = S.blend_src;
-        rs.blend_dst    = S.blend_dst;
-        rs.alpha_test   = S.alpha_test;
-        rs.cull_enable  = S.cull_enable;
-        rs.color_mask   = S.color_mask;
-        rs.zclamp       = S.zminmax;
-        rs.w_buffer     = S.psh.w_buffer;
-        rs.cull_face    = S.cull_face;
-        rs.front_face   = S.front_face;
-        /* Stencil. */
-        rs.stencil_test  = S.stencil_en ? 1 : 0;
-        rs.stencil_func  = S.stencil_func;
-        rs.stencil_ref   = S.stencil_ref;
-        rs.stencil_rmask = S.stencil_fmask;
-        rs.stencil_wmask = S.stencil_wmask;
-        rs.stencil_op[0] = S.stencil_op[0];
-        rs.stencil_op[1] = S.stencil_op[1];
-        rs.stencil_op[2] = S.stencil_op[2];
-        rs.poly_offset = S.poly_fill_en ? 1 : 0;
-        poly_offset_gl(&rs.poly_factor, &rs.poly_units);
-        /* The window clip. A rectangle that covers the surface is the same as
-         * none and costs a state change per draw to say so, which is why the
-         * test is here and not in a backend. */
-        { /* In the title's pixels, the far edges exclusive. */
-          uint32_t cx0 = 0, cy0 = 0, cx1 = g_fbo_w, cy1 = g_fbo_h;
-          int clip = 0;
-          if (S.wclip_valid && S.wclip_type == 0) {
-              uint32_t x0 =  S.wclip_h[0]        & 0xFFFu;
-              uint32_t x1 = (S.wclip_h[0] >> 16) & 0xFFFu;
-              uint32_t y0 =  S.wclip_v[0]        & 0xFFFu;
-              uint32_t y1 = (S.wclip_v[0] >> 16) & 0xFFFu;
-              if (x1 > x0 && y1 > y0
-               && (x0 > 0 || y0 > 0 || x1 + 1 < g_fbo_w || y1 + 1 < g_fbo_h)) {
-                  /* Inclusive corners: the far edges one further. */
-                  cx0 = x0; cy0 = y0; cx1 = x1 + 1; cy1 = y1 + 1;
-                  clip = 1;
-                  S.wclip_applied++;
-              }
+           * Forcing the depth state on for every draw changed nothing,
+           * so the state is not it. But the frame is built off-screen
+           * and composited into the display by a full-screen quad -- and
+           * a quad copies colour, not depth. If the world goes into one
+           * surface and the entities into another, the display's depth
+           * buffer never holds the world's depth, the entities are tested
+           * against an empty buffer, and nothing ever occludes them. That
+           * is this bug exactly, and it survives any depth STATE because
+           * the two classes are never in the same buffer to be compared.
+           * The surface offset in the key says whether that is what is
+           * happening. */
+          enum { DC = 32 };
+          static struct { int t, f, m, a0, wb; uint32_t surf, cm;
+                          uint64_t draws, tris; } dc[DC];
+          static int ndc; static uint32_t last;
+          int a0 = (slot >= 0 && nv2a_gl_pcache[slot].uses_a0) ? 1 : 0, i;
+          for (i = 0; i < ndc; i++)
+              if (dc[i].t == S.depth_test && dc[i].f == S.depth_func
+               && dc[i].m == S.depth_mask && dc[i].a0 == a0
+               && dc[i].surf == S.color_offset
+               && dc[i].cm == S.color_mask
+               && dc[i].wb == (int)S.psh.w_buffer) break;
+          if (i == ndc && ndc < DC) { dc[ndc].t = S.depth_test;
+              dc[ndc].f = S.depth_func; dc[ndc].m = S.depth_mask;
+              dc[ndc].a0 = a0; dc[ndc].surf = S.color_offset;
+              dc[ndc].cm = S.color_mask; dc[ndc].wb = (int)S.psh.w_buffer;
+              ndc++; }
+          if (i < ndc) { dc[i].draws++; dc[i].tris += out_n / 3; }
+          if (S.draws - last >= 150000u) {
+              last = S.draws;
+              recomp_log("  [DCENSUS] depth state by draw class and "
+                      "surface:\n");
+              for (i = 0; i < ndc; i++)
+                  recomp_log("  [DCENSUS]   surface %08X  %-3s %s test=%d "
+                          "func=0x%03X zwrite=%2d colour=%08X   %8llu draws %10llu tris\n",
+                          dc[i].surf, dc[i].a0 ? "A0" : "  ",
+                          dc[i].wb ? "W-BUF" : "z    ",
+                          dc[i].t, dc[i].f, dc[i].m, dc[i].cm,
+                          (unsigned long long)dc[i].draws,
+                          (unsigned long long)dc[i].tris);
           }
-          /* Widescreen: what moved toward the centre takes its rectangle
-           * with it, and an overlay stays inside the 4:3 screen it was
-           * drawn for -- the title parks some just past its edges, out of
-           * sight on the console and in plain view once squeezed. */
-          if (g_wide_hud != NV2A_WIDE_HUD_NONE) {
-              /* A HUD piece's: squeezed, then moved with it to its edge,
-               * where the screen's edge does what the 4:3 edge did. Its
-               * first draw is logged, once a piece. */
-              static unsigned char told[256];
-              uint32_t was0 = cx0, was1 = cx1;
-              nv2a_wide_hud_clip_x(g_fbo_w, g_wide_s, g_wide_hud, &cx0, &cx1);
-              clip = 1;
-              if (!told[g_hud_piece & 0xFFu]) {
-                  told[g_hud_piece & 0xFFu] = 1;
-                  recomp_log("[WIDE] HUD piece %u: drawn at the %s edge, %s, moved %.1f "
-                          "title pixels; clip x %u..%u -> %u..%u\n", g_hud_piece,
-                          g_wide_hud < 0 ? "left" : "right",
-                          !g_wide_squeeze ? "3D" : (g_hud_flags & NV2A_WIDE_HUD_OWN_VIEW)
-                              ? "2D squeezed in its own viewport" : "2D squeezed",
-                          (double)fabsf(g_wide_shift), was0, was1, cx0, cx1);
-              }
-          } else if ((g_wide_squeeze || g_wide_shift != 0.0f) && !g_wide_whole
-                     && g_wide_half == NV2A_WIDE_HUD_NONE) {
-              nv2a_wide_clip_x(g_fbo_w, g_wide_s, &cx0, &cx1);
-              clip = 1;
-          }
-          /* A HUD piece at HUD scale's size (do_draw, hudSize): its clip
-           * sized with it, about the same point, so a strip that cuts off
-           * what moves past its edges still does. */
-          if (g_hud_size[0] != 0.0f) {
-              nv2a_hud_clip(g_fbo_w, g_fbo_h, 1.0f + g_hud_size[0], g_hud_size[1],
-                            g_hud_size[2], &cx0, &cy0, &cx1, &cy1);
-              clip = 1;
-          }
-          /* A menu's 3D map, its yellow lines with it: from the grey bar's
-           * top down, in the light grid, not over the dark grid above it. */
-          if (g_wide_map) {
-              if (cy0 < NV2A_WIDE_LINES_TOP) cy0 = NV2A_WIDE_LINES_TOP;
-              if (cy1 < cy0) cy1 = cy0;
-              clip = 1;
-          }
-          /* A copy of a menu's backdrop, moved out: its half of the screen,
-           * to the screen's edge. A part's grid is drawn as both copies, the
-           * right one after (wide_slab_right), with the right half's clip. */
-          if (g_wide_half != NV2A_WIDE_HUD_NONE) {
-              if (g_wide_slab) {
-                  uint32_t rx0 = cx0, rx1 = cx1;
-                  nv2a_wide_half_clip_x(g_fbo_w, g_wide_s, NV2A_WIDE_HUD_RIGHT_HALF, &rx0, &rx1);
-                  g_wide_slab_clip[0] = raster_x(rx0); g_wide_slab_clip[1] = raster_y(cy0);
-                  g_wide_slab_clip[2] = raster_x(rx1); g_wide_slab_clip[3] = raster_y(cy1);
-              }
-              nv2a_wide_half_clip_x(g_fbo_w, g_wide_s, g_wide_half, &cx0, &cx1);
-              clip = 1;
-          }
-          if (clip) {
-              /* The device takes raster pixels. */
-              rs.scissor_enable = 1;
-              rs.scissor[0] = raster_x(cx0); rs.scissor[1] = raster_y(cy0);
-              rs.scissor[2] = raster_x(cx1); rs.scissor[3] = raster_y(cy1);
-          }
-          /* The side fill drawn draw by draw: the draw itself in the middle,
-           * from source column to source column, inside its own clip, which
-           * its copies on the sides keep (wide_fill_copies). */
-          if (g_wide_copy) {
-              uint32_t mx0, mx1, src;
-              float k, off;
-              if (clip) memcpy(g_wide_copy_clip, rs.scissor, sizeof g_wide_copy_clip);
-              else {
-                  g_wide_copy_clip[0] = 0; g_wide_copy_clip[1] = 0;
-                  g_wide_copy_clip[2] = g_fbo_pw; g_wide_copy_clip[3] = g_fbo_ph;
-              }
-              if (nv2a_wide_fill_copy(g_fbo_pw, nv2a_wide_squeeze_of(nv2a_gl_surf[g_cur_surf].shape),
-                                      NV2A_WIDE_HUD_NONE, &mx0, &mx1, &src, &k, &off)) {
-                  if (mx0 < g_wide_copy_clip[0]) mx0 = g_wide_copy_clip[0];
-                  if (mx1 > g_wide_copy_clip[2]) mx1 = g_wide_copy_clip[2];
-                  if (mx1 < mx0) mx1 = mx0;
-                  rs.scissor_enable = 1;
-                  rs.scissor[0] = mx0; rs.scissor[1] = g_wide_copy_clip[1];
-                  rs.scissor[2] = mx1; rs.scissor[3] = g_wide_copy_clip[3];
-              } else {
-                  g_wide_copy = 0;
-              }
-          } }
-        g_draw_rs = rs;
-        G->state(&rs);
+      }
+      if (force) { rs->depth_test = 1; rs->depth_write = 1;
+                   rs->depth_func = 0x203; /* LEQUAL */ }
+      /* RECOMP_GL_GEQUAL_AS_LEQUAL: draw the "farther wins" class as if
+       * it were "nearer wins".
+       *
+       * Tinted red, that class does not appear in a single frame -- and
+       * a sixth of the run's triangles do not vanish by accident. With
+       * their z not inverted, GEQUAL passes only where the fragment is
+       * FARTHER than what the buffer already holds, which against a
+       * buffer cleared to far and filled by nearer LEQUAL geometry is
+       * almost nowhere. So the whole class is being thrown away. If it
+       * is the road decks, this puts them back under the buses. */
+      { const int ge2le = sw_given(SW_RECOMP_GL_GEQUAL_AS_LEQUAL);
+        if (ge2le && rs->depth_func == 0x206) rs->depth_func = 0x203; }
     }
-    PROF_STEP(STEP_STATE);
+}
 
-    if (inl) S.draws_inline++; else S.draws_array++;
-    S.draws_xf[S.xf_mode & 3]++;
-    if (S.ff_skin_mode && S.xf_mode == NV2A_XF_MODE_FIXED)
-        S.draws_skinned++;
-    if (S.depth_test) S.draws_depth_on++;
-    if (g_cur_surf >= 0) {
-        if (S.depth_test || S.stencil_en) nv2a_gl_surf[g_cur_surf].dtest++;
-        else nv2a_gl_surf[g_cur_surf].dother++;
-    }
+/* The first array batches' extents, and their first attribute, with
+ * nv2a_gl_verbose(). */
+static void probe_array_batch(const float *vbuf, uint32_t out_n, int inl, uint32_t stride_floats)
+{
     {
         static int shown;
         if (nv2a_gl_verbose() && !inl && shown < 8) {
@@ -2985,14 +1896,18 @@ static void do_draw_body(void)
                     S.clear_zstencil);
         }
     }
-    /* RECOMP_GL_DUMP_Z=1: what the transform actually produces, in numbers.
-     *
-     * The depth buffer holds the whole scene inside a millionth of its range,
-     * and there are two ways that happens: the composite matrix leaves z in
-     * D3D's [0,1] clip range while the epilogue divides it by the viewport's
-     * z scale of 16,777,215 as though it were already in screen units, or the
-     * matrix really does scale it and something else loses it. Multiplying one
-     * real vertex by the matrix on the CPU says which, and costs one line. */
+}
+
+/* RECOMP_GL_DUMP_Z=1: what the transform actually produces, in numbers.
+ *
+ * The depth buffer holds the whole scene inside a millionth of its range,
+ * and there are two ways that happens: the composite matrix leaves z in
+ * D3D's [0,1] clip range while the epilogue divides it by the viewport's
+ * z scale of 16,777,215 as though it were already in screen units, or the
+ * matrix really does scale it and something else loses it. Multiplying one
+ * real vertex by the matrix on the CPU says which, and costs one line. */
+static void probe_dump_z(const float *vbuf, uint32_t out_n, uint32_t stride_floats, const int *attr_at)
+{
     { const int dz = sw_given(SW_RECOMP_GL_DUMP_Z); static int shown;
       if (dz && shown < 10 && out_n > 16 && attr_at[0] == 0
           && S.xf_mode == NV2A_XF_MODE_FIXED && S.draws > 20000) {
@@ -3058,19 +1973,23 @@ static void do_draw_body(void)
                   pw != 0 ? pz/pw : 0.0f,
                   pw != 0 ? 2.0f * (pz/pw) / 16777215.0f - 1.0f : 0.0f);
       } }
-    /* The full-screen black curtain.
-     *
-     * One draw is responsible for the black tutorial: four vertices covering
-     * exactly the viewport, no texture on any stage, diffuse RGB zero, alpha
-     * around 0.93, blended SRC_ALPHA/ONE_MINUS_SRC_ALPHA. It takes the frame
-     * from a mean of 80 to a mean of 5, which is black to the eye, and the
-     * HUD drawn after it survives -- exactly what the picture shows.
-     *
-     * What is wanted here is what its alpha does over time: a fade that
-     * ramps and stops is a different bug from one that never ramps.
-     *
-     * RECOMP_GL_CURTAIN=log   report the alpha once a second
-     */
+}
+
+/* The full-screen black curtain.
+ *
+ * One draw is responsible for the black tutorial: four vertices covering
+ * exactly the viewport, no texture on any stage, diffuse RGB zero, alpha
+ * around 0.93, blended SRC_ALPHA/ONE_MINUS_SRC_ALPHA. It takes the frame
+ * from a mean of 80 to a mean of 5, which is black to the eye, and the
+ * HUD drawn after it survives -- exactly what the picture shows.
+ *
+ * What is wanted here is what its alpha does over time: a fade that
+ * ramps and stops is a different bug from one that never ramps.
+ *
+ * RECOMP_GL_CURTAIN=log   report the alpha once a second
+ */
+static void probe_curtain(const float *vbuf, uint32_t out_n, uint32_t stride_floats, const int *attr_at)
+{
     { const int mode_c = sw_given(SW_RECOMP_GL_CURTAIN);
       if (mode_c && out_n == 4 && S.blend_enable
           && !S.tex[0].enabled && !S.tex[1].enabled
@@ -3134,31 +2053,38 @@ static void do_draw_body(void)
               }
           }
       } }
-    /* Draws per program, for THIS frame.
-     *
-     * The question that should have been asked first: which programs draw in
-     * the attract scene and not in the tutorial? The slots present in one and
-     * missing in the other name the missing objects directly. Counting per
-     * frame rather than per run is what makes the comparison honest -- runs
-     * diverge, so two runs compared by dump number are two different scenes,
-     * which is exactly the mistake that cost a day. Written out beside the
-     * screenshot, so the census and the picture are the same frame. */
-    if (slot >= 0 && slot < SLOTCENSUS_MAX) g_slot_draws[slot]++;
+}
 
-    /* Which surface each CLASS of geometry is drawn into.
-     *
-     * The characters in the tutorial are submitted, positioned sensibly,
-     * correctly transformed, textured and blended -- and invisible. Every one
-     * of those checks verifies that a draw is well formed; none of them asks
-     * whether it is going to the surface that ends up on screen. Every
-     * character draw logged so far says surf=00084000, and the display
-     * framebuffer in the same run is 0x001B2000. If the world goes to one and
-     * the movers to another, that is the entire bug and nothing else needs
-     * explaining.
-     *
-     * Split by mover vs world, because that is the split that matters, and
-     * printed every five seconds so a playthrough produces it without any
-     * switches. */
+/* Draws per program, for THIS frame.
+ *
+ * The question that should have been asked first: which programs draw in
+ * the attract scene and not in the tutorial? The slots present in one and
+ * missing in the other name the missing objects directly. Counting per
+ * frame rather than per run is what makes the comparison honest -- runs
+ * diverge, so two runs compared by dump number are two different scenes,
+ * which is exactly the mistake that cost a day. Written out beside the
+ * screenshot, so the census and the picture are the same frame. */
+static void probe_slot_census(int slot)
+{
+    if (slot >= 0 && slot < SLOTCENSUS_MAX) g_slot_draws[slot]++;
+}
+
+/* Which surface each CLASS of geometry is drawn into.
+ *
+ * The characters in the tutorial are submitted, positioned sensibly,
+ * correctly transformed, textured and blended -- and invisible. Every one
+ * of those checks verifies that a draw is well formed; none of them asks
+ * whether it is going to the surface that ends up on screen. Every
+ * character draw logged so far says surf=00084000, and the display
+ * framebuffer in the same run is 0x001B2000. If the world goes to one and
+ * the movers to another, that is the entire bug and nothing else needs
+ * explaining.
+ *
+ * Split by mover vs world, because that is the split that matters, and
+ * printed every five seconds so a playthrough produces it without any
+ * switches. */
+static void probe_surfaces(int slot)
+{
     { static struct { uint32_t surf; unsigned long mover, world; } cls[8];
       static int ncls; static double last_cls;
       int mover = (slot >= 0 && nv2a_gl_pcache[slot].uses_a0
@@ -3174,21 +2100,25 @@ static void do_draw_body(void)
               recomp_log("  [SURFACE] %08X: %lu mover draws, %lu world "
                       "draws\n", cls[ci].surf, cls[ci].mover, cls[ci].world);
       } }
+}
 
-    /* Where the movers are being PUT, once every few seconds, always on.
-     *
-     * The player's reading of the tutorial is that the characters are in the
-     * wrong place rather than missing, and that is a different bug from
-     * everything tested so far -- every check to date has verified that the
-     * machinery is correct, never that the answer it produces is sensible.
-     * The object matrix's fourth column is the world position, so printing it
-     * for a few movers says immediately whether they are standing next to the
-     * camera or a kilometre underground.
-     *
-     * Always on and rate-limited rather than behind a switch, because the
-     * scripted input reaches the tutorial perhaps one run in four while he
-     * reaches it every time. Instrumentation he can produce by playing is
-     * worth more than instrumentation only I can trigger. */
+/* Where the movers are being PUT, once every few seconds, always on.
+ *
+ * The player's reading of the tutorial is that the characters are in the
+ * wrong place rather than missing, and that is a different bug from
+ * everything tested so far -- every check to date has verified that the
+ * machinery is correct, never that the answer it produces is sensible.
+ * The object matrix's fourth column is the world position, so printing it
+ * for a few movers says immediately whether they are standing next to the
+ * camera or a kilometre underground.
+ *
+ * Always on and rate-limited rather than behind a switch, because the
+ * scripted input reaches the tutorial perhaps one run in four while he
+ * reaches it every time. Instrumentation he can produce by playing is
+ * worth more than instrumentation only I can trigger. */
+static void probe_mover_pos(uint32_t out_n, int slot, const VtxLive *live, int nlive,
+                            const int *attr_at)
+{
     if (slot >= 0 && nv2a_gl_pcache[slot].uses_a0 && out_n >= 3
         && S.xf_mode != NV2A_XF_MODE_FIXED) {
         static double last_pos; static int per_burst;
@@ -3251,53 +2181,25 @@ static void do_draw_body(void)
             }
         }
     }
-    /* ---- [MOVERBOX] and RECOMP_GL_XRAY ---------------------------------
-     *
-     * Every theory so far rested on one premise: that programs 343, 525 and
-     * 1893 draw VISIBLE characters on the attract screen, so the machinery
-     * must work and only the tutorial's state can be wrong. The attract
-     * reference run settles that the premise is false. It compiles four
-     * programs, not one of which indexes the constant palette, and its
-     * surface census counts zero palette-indexed draws in the entire run.
-     * Nothing in this port has ever rendered a skinned mesh visibly. The
-     * skinning path itself is the suspect; the tutorial is simply the first
-     * scene that uses it, which is also why it would fail on every level.
-     *
-     * Two measurements, in one run, that cannot both come back ambiguous.
-     *
-     * [MOVERBOX] runs the CPU interpreter over a sample of the draw's REAL
-     * vertices rather than vertex zero alone. The generated GLSL is checked
-     * against that interpreter instruction by instruction, so it is a
-     * faithful stand-in for what the GPU computes. It reports the clip-space
-     * box the whole mesh occupies, how many vertices fall behind the eye, how
-     * many land on screen, and how many distinct addresses the ARL produces
-     * across the sample. Vertex zero cannot distinguish a correctly placed
-     * mesh from one whose every other vertex is flung across the map by a bad
-     * bone index; the box can. A world draw is measured identically in the
-     * same burst, as a control.
-     *
-     * RECOMP_GL_XRAY (1 by default here) draws every palette-indexed batch
-     * with blending off, alpha test off, culling off and the depth comparison
-     * always passing -- every way a fragment can be discarded, removed. If
-     * the characters appear, the geometry was always right and the loss is in
-     * the pixel path. If they still do not, no pixel state was ever the
-     * problem. One glance answers it.
-     */
-    /* [SINTAB] -- is the game's sine table still a sine table?
-     *
-     * Every joint rotation in this title goes through a 4096-entry table of
-     * (sin, cos) pairs that sub_0014C910 builds once at start-up, in memory
-     * it gets from VirtualAlloc, and whose address it leaves at 0x264BA4.
-     * The characters' skeletons come out folded -- a spine bent a hundred
-     * and thirteen degrees -- in the tutorial but not on the title screen,
-     * and the player sees them twitch. A table that something else later writes
-     * over produces exactly that: correct early, garbage afterwards, and a
-     * different garbage every frame as the other owner keeps writing.
-     *
-     * Two checks. Every five seconds, compare all 4096 entries with the true
-     * values and say how many are wrong. And the first time the table exists,
-     * arm the store watch on it (RECOMP_WATCH_SINTAB=1): the generator has
-     * finished by then, so any writer the watch reports is the culprit. */
+}
+
+/* [SINTAB] -- is the game's sine table still a sine table?
+ *
+ * Every joint rotation in this title goes through a 4096-entry table of
+ * (sin, cos) pairs that sub_0014C910 builds once at start-up, in memory
+ * it gets from VirtualAlloc, and whose address it leaves at 0x264BA4.
+ * The characters' skeletons come out folded -- a spine bent a hundred
+ * and thirteen degrees -- in the tutorial but not on the title screen,
+ * and the player sees them twitch. A table that something else later writes
+ * over produces exactly that: correct early, garbage afterwards, and a
+ * different garbage every frame as the other owner keeps writing.
+ *
+ * Two checks. Every five seconds, compare all 4096 entries with the true
+ * values and say how many are wrong. And the first time the table exists,
+ * arm the store watch on it (RECOMP_WATCH_SINTAB=1): the generator has
+ * finished by then, so any writer the watch reports is the culprit. */
+static void probe_sine_table(void)
+{
     { static double last_st; static int armed_st;
       extern uint32_t g_recomp_watch_lo, g_recomp_watch_span;
       uint32_t tab = *(const uint32_t *)nv2a_gl_guest(0x264BA4);
@@ -3327,26 +2229,32 @@ static void do_draw_body(void)
                       cos(2.0 * 3.14159265358979323846 * first / 4096.0));
           recomp_log("\n");
       } }
+}
 
-    /* [PIPE] -- how much geometry each transform path draws, and how big.
-     *
-     * Every probe in this file skips fixed-function draws, so that half of
-     * the renderer has never been measured at all. It also has a known hole:
-     * a batch the title asks the hardware to LIGHT gets `oD0 = v3.rgb +
-     * litAmbient`, and litAmbient is zero unless someone sets an environment
-     * variable -- there is no lighting in the fixed-function path. Anything
-     * substantial drawn that way would come out unlit, which for a character
-     * means a dark silhouette. Whether that matters depends entirely on
-     * whether characters are ever drawn this way, and nothing so far has
-     * asked. Count the draws and their sizes on both paths. */
-    /* Character batches in the frame being built, for a capture that aims
-     * itself. Guessing a present number to dump at has now missed twice --
-     * 9000 was the title screen, 16000 a loading screen -- and each miss
-     * costs a three-minute run. A frame with several big skinned batches in
-     * it IS the tutorial, so let the frame say so. */
+/* Character batches in the frame being built, for a capture that aims
+ * itself. Guessing a present number to dump at has now missed twice --
+ * 9000 was the title screen, 16000 a loading screen -- and each miss
+ * costs a three-minute run. A frame with several big skinned batches in
+ * it IS the tutorial, so let the frame say so. */
+static void probe_frame_chars(uint32_t n, int slot)
+{
     if (slot >= 0 && nv2a_gl_pcache[slot].uses_a0 && n >= 150
         && S.xf_mode != NV2A_XF_MODE_FIXED) g_frame_chars++;
+}
 
+/* [PIPE] -- how much geometry each transform path draws, and how big.
+ *
+ * Every probe in this file skips fixed-function draws, so that half of
+ * the renderer has never been measured at all. It also has a known hole:
+ * a batch the title asks the hardware to LIGHT gets `oD0 = v3.rgb +
+ * litAmbient`, and litAmbient is zero unless someone sets an environment
+ * variable -- there is no lighting in the fixed-function path. Anything
+ * substantial drawn that way would come out unlit, which for a character
+ * means a dark silhouette. Whether that matters depends entirely on
+ * whether characters are ever drawn this way, and nothing so far has
+ * asked. Count the draws and their sizes on both paths. */
+static void probe_pipes(uint32_t n)
+{
     { static double last_pipe; static unsigned long fixed_n, prog_n;
       static unsigned long fixed_big, prog_big;
       double now_pipe = g_probe_now;
@@ -3361,7 +2269,44 @@ static void do_draw_body(void)
                   " verts) | programmable %lu draws (%lu of them 150+ verts)\n",
                   fixed_n, fixed_big, prog_n, prog_big);
       } }
+}
 
+/* ---- [MOVERBOX] and RECOMP_GL_XRAY ---------------------------------
+ *
+ * Every theory so far rested on one premise: that programs 343, 525 and
+ * 1893 draw VISIBLE characters on the attract screen, so the machinery
+ * must work and only the tutorial's state can be wrong. The attract
+ * reference run settles that the premise is false. It compiles four
+ * programs, not one of which indexes the constant palette, and its
+ * surface census counts zero palette-indexed draws in the entire run.
+ * Nothing in this port has ever rendered a skinned mesh visibly. The
+ * skinning path itself is the suspect; the tutorial is simply the first
+ * scene that uses it, which is also why it would fail on every level.
+ *
+ * Two measurements, in one run, that cannot both come back ambiguous.
+ *
+ * [MOVERBOX] runs the CPU interpreter over a sample of the draw's REAL
+ * vertices rather than vertex zero alone. The generated GLSL is checked
+ * against that interpreter instruction by instruction, so it is a
+ * faithful stand-in for what the GPU computes. It reports the clip-space
+ * box the whole mesh occupies, how many vertices fall behind the eye, how
+ * many land on screen, and how many distinct addresses the ARL produces
+ * across the sample. Vertex zero cannot distinguish a correctly placed
+ * mesh from one whose every other vertex is flung across the map by a bad
+ * bone index; the box can. A world draw is measured identically in the
+ * same burst, as a control.
+ *
+ * RECOMP_GL_XRAY (1 by default here) draws every palette-indexed batch
+ * with blending off, alpha test off, culling off and the depth comparison
+ * always passing -- every way a fragment can be discarded, removed. If
+ * the characters appear, the geometry was always right and the loss is in
+ * the pixel path. If they still do not, no pixel state was ever the
+ * problem. One glance answers it.
+ */
+/* 1 when the x-ray drew the draw, which is then not drawn again. */
+static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
+                        uint32_t stride_floats, const int *attr_at)
+{
     { int is_mover = (slot >= 0 && nv2a_gl_pcache[slot].uses_a0
                       && S.xf_mode != NV2A_XF_MODE_FIXED);
       static double last_box; static int box_mover, box_world;
@@ -4012,89 +2957,25 @@ static void do_draw_body(void)
             PROF_T0(); G->draw(mode, out_n); PROF_ADD(draw);
             G->state_invalidate();
             nv2a_gl_last.alpha_func   = -1;
-            goto xray_done;
+            return 1;
         } }
     }
-    PROF_STEP(STEP_PROBES);
-    if (!g_surf_lost) {
-        /* The see-through fix (nv2a_seethru.h): a see-through draw that
-         * writes depth is split by its pixels' alpha (nv2a_psh.h), with the
-         * alpha test the title asked for kept: its opaque pixels first, in
-         * place, as the title draws them; then its see-through ones, with no
-         * depth writes, held back to the end of the pass. A draw after it
-         * that writes no depth is held back whole. An outline after split
-         * pieces is drawn only where the fix hasn't marked their see-through
-         * pixels, and the mark is cleared after it. A skinned mesh no outline
-         * follows, over such pieces, is drawn twice: where they aren't marked,
-         * as the title draws it; where they are, with no depth writes. The
-         * widescreen copies take each half's state from g_draw_rs, and its
-         * uniforms as set. */
-        Nv2aRenderState keep = g_draw_rs;
-        Nv2aSeeDraw see;
-        int how, held = 0;
-        see.surf = S.color_offset;
-        see.frame = S.frames;
-        see.draw = S.draws;
-        see.pos = inl ? 0 : S.attr[0].offset;
-        see.verts = out_n;
-        see.slot = slot;
-        see.textured = (uint8_t)(S.tex[0].enabled != 0);
-        see.skinned = (uint8_t)(slot >= 0 && nv2a_gl_pcache[slot].uses_a0 && S.xf_mode != NV2A_XF_MODE_FIXED);
-        see.alpha_uniforms = (uint8_t)nv2a_gl_uses(slot, NV2A_U_ALPHAFUNC);
-        how = nv2a_seethru_draw(&g_draw_rs, &see);
-        PROF_T0();
-        if (how == NV2A_SEE_SPLIT || how == NV2A_SEE_TWICE) S.see_second++;
-        if (how == NV2A_SEE_SPLIT) {
-            G->uniform_i(NV2A_U_ALPHAFUNC, nv2a_gl_last.alpha_func | NV2A_PSH_ALPHA_OPAQUE);
-            if (vc_vb && !vc_seq) G->draw_indexed(mode, out_n, vc_i32);
-            else                  G->draw(mode, out_n);
-            if (g_wide_copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
-            if (g_wide_slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
-            g_draw_rs.depth_write = 0;
-            G->state(&g_draw_rs);
-            G->uniform_i(NV2A_U_ALPHAFUNC, nv2a_gl_last.alpha_func | NV2A_PSH_ALPHA_SEE);
-        }
-        if (how == NV2A_SEE_MASK) {
-            nv2a_seethru_mask(&g_draw_rs);
-            G->state(&g_draw_rs);
-        }
-        if (how == NV2A_SEE_TWICE) {
-            nv2a_seethru_twice(&g_draw_rs, 0);
-            G->state(&g_draw_rs);
-            if (vc_vb && !vc_seq) G->draw_indexed(mode, out_n, vc_i32);
-            else                  G->draw(mode, out_n);
-            if (g_wide_copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
-            if (g_wide_slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
-            g_draw_rs = keep;
-            nv2a_seethru_twice(&g_draw_rs, 1);
-            G->state(&g_draw_rs);
-        }
-        if (how == NV2A_SEE_SPLIT || how == NV2A_SEE_HOLD) held = nv2a_seethru_hold_begin();
-        if (vc_vb && !vc_seq) G->draw_indexed(mode, out_n, vc_i32);
-        else                  G->draw(mode, out_n);
-        if (g_wide_copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
-        if (g_wide_slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
-        if (held) nv2a_seethru_hold_end();
-        if (how == NV2A_SEE_MASK) nv2a_seethru_mask_end();
-        if (how == NV2A_SEE_SPLIT || how == NV2A_SEE_MASK || how == NV2A_SEE_TWICE) {
-            if (how == NV2A_SEE_SPLIT) G->uniform_i(NV2A_U_ALPHAFUNC, nv2a_gl_last.alpha_func);
-            g_draw_rs = keep;
-            G->state(&g_draw_rs);
-        }
-        PROF_ADD(draw);
-    }
-    xray_done: ;
-    PROF_STEP(STEP_DRAW);
-    /*
-     * RECOMP_GL_DARKHUNT=<n>: which draw makes the frame dark.
-     *
-     * This scene renders about two and a half times darker than the reference
-     * footage, and displacing the programmable geometry brightens it -- but
-     * the programmable path is a hundred and twelve thousand draws, so that
-     * narrows it to half the frame. Reading the picture back after every draw
-     * for one frame and reporting where the average falls off a cliff narrows
-     * it to one. Ruinously slow, which is why it runs for a single frame.
-     */
+    return 0;
+}
+
+/*
+ * RECOMP_GL_DARKHUNT=<n>: which draw makes the frame dark.
+ *
+ * This scene renders about two and a half times darker than the reference
+ * footage, and displacing the programmable geometry brightens it -- but
+ * the programmable path is a hundred and twelve thousand draws, so that
+ * narrows it to half the frame. Reading the picture back after every draw
+ * for one frame and reporting where the average falls off a cliff narrows
+ * it to one. Ruinously slow, which is why it runs for a single frame.
+ */
+static void probe_dark_hunt(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
+                            const int *attr_at)
+{
     { const char *h = sw_text(SW_RECOMP_GL_DARKHUNT), *ht = sw_text(SW_RECOMP_GL_DARKHUNT_TRIS);
       const int hunt = h ? atoi(h) : -1;
       int hunt_tris = ht ? atoi(ht) : -1;
@@ -4231,47 +3112,32 @@ static void do_draw_body(void)
                       hunt_frame, m);
 #undef hunt_at
       } }
-    /*
-     * RECOMP_GL_SKINDBG=1: where a skinned draw's constant reads land.
-     *
-     * The characters come apart into spikes, and the programs that draw them
-     * pick a bone matrix out of the constant file through the address
-     * register. Two earlier versions of this check guessed at which vertex
-     * attribute held the index and which constant scaled it, and both guessed
-     * wrong -- the first read the position as an index, the second used one
-     * program's scale for every program's indices. Neither is knowable from
-     * the outside: different programs put the index in different registers
-     * and scale it by different constants.
-     *
-     * So run the program. The CPU interpreter already exists for checking the
-     * translation against the shader, and it can report every address its ARL
-     * instructions set, which is exactly the number in question. A draw is
-     * reported only when one of those addresses reaches outside the file, or
-     * lands on four constants whose last row is not (0,0,0,1) -- which every
-     * affine transform's is.
-     */
-    /*
-     * RECOMP_GL_OBJMAT=1: the matrix each program actually uses to place its
-     * object, printed once per program.
-     *
-     * The player's description split the bug cleanly in two: buildings and roads
-     * are in the right place, and people, buses and everything else are not.
-     * Static world geometry carries its position in its vertices; everything
-     * that floats is placed by a per-object transform that lives in the
-     * constant file and is uploaded before the draw. So the question is not
-     * how the vertices are decoded or how the program is translated -- both
-     * of those would break the buildings too -- it is whether the matrix the
-     * program reads is the matrix the title uploaded, at the index the title
-     * uploaded it to.
-     *
-     * Which constants those are is not a guess: a program builds oPos with
-     * four DP4s against four consecutive constants, and the instruction
-     * stream says which. The last row of any affine transform is (0,0,0,1)
-     * and the translation is the fourth column, so a matrix that is stale,
-     * missing, or read one slot off announces itself immediately -- and a
-     * translation of exactly zero on something that is visibly not at the
-     * world origin is the whole bug in one line.
-     */
+}
+
+/*
+ * RECOMP_GL_OBJMAT=1: the matrix each program actually uses to place its
+ * object, printed once per program.
+ *
+ * The player's description split the bug cleanly in two: buildings and roads
+ * are in the right place, and people, buses and everything else are not.
+ * Static world geometry carries its position in its vertices; everything
+ * that floats is placed by a per-object transform that lives in the
+ * constant file and is uploaded before the draw. So the question is not
+ * how the vertices are decoded or how the program is translated -- both
+ * of those would break the buildings too -- it is whether the matrix the
+ * program reads is the matrix the title uploaded, at the index the title
+ * uploaded it to.
+ *
+ * Which constants those are is not a guess: a program builds oPos with
+ * four DP4s against four consecutive constants, and the instruction
+ * stream says which. The last row of any affine transform is (0,0,0,1)
+ * and the translation is the fourth column, so a matrix that is stale,
+ * missing, or read one slot off announces itself immediately -- and a
+ * translation of exactly zero on something that is visibly not at the
+ * world origin is the whole bug in one line.
+ */
+static void probe_object_matrices(uint32_t out_n, int slot)
+{
     { const int on = sw_given(SW_RECOMP_GL_OBJMAT); static uint32_t seen[64]; static int nseen;
       if (on && slot >= 0 && nseen < 64 && out_n >= 3
              && S.xf_mode != NV2A_XF_MODE_FIXED) {
@@ -4325,92 +3191,26 @@ static void do_draw_body(void)
               }
           }
       } }
-    /* A rate, not four examples.
-     *
-     * The cap of four was right while the question was "does this ever
-     * happen". It is wrong now: with the address resolver fixed, the
-     * question is whether it still happens and how often, and four samples
-     * taken from the first few seconds cannot answer either. Every draw that
-     * uses the address register is counted, and the ones that go wrong are
-     * counted separately, so the summary is a proportion. The detail is
-     * still capped, because twelve of these is already more than anyone
-     * reads. */
-    /*
-     * RECOMP_GL_POSRANGE=1: what space the program actually leaves oPos in.
-     *
-     * Two attempts at the depth fix have now been guesses about that, and
-     * both produced a black screen -- which is the cost of reasoning about
-     * a coordinate space from a projection matrix instead of measuring the
-     * numbers the program emits. The interpreter that found the bone
-     * indices can answer this directly: run the title's own program on a
-     * few vertices and print the range of each component of oPos.
-     *
-     * The four cases are distinguishable at a glance and want different
-     * fixes. x and y spanning 0..640 and 0..480 with w near 1 means screen
-     * space, and z should span the declared clip range. x and y in -1..1
-     * means normalised device coordinates. x and y large with w large means
-     * homogeneous clip space, and everything needs dividing by w. And z
-     * spanning 0..1 while x and y span the screen means exactly the mismatch
-     * this is chasing: a title that applied the viewport to x and y and left
-     * z alone.
-     */
-    /*
-     * RECOMP_GL_DISTCENSUS=1: triangles by distance from the camera, world
-     * against entity.
-     *
-     * The clearest frame of the day: traffic in a line continuing the
-     * highway's curve, at its exact height, receding into the distance --
-     * and the deck simply stops while the vehicles carry on along where it
-     * should be. Near road is drawn. Far road is not. Entities at every
-     * distance are. So the question is no longer where anything is; it is
-     * whether the distant world geometry reaches this renderer at all.
-     *
-     * The interpreter gives each draw's w, which is its distance. Bucket the
-     * triangles by it, split by class. If world triangles fall to nothing
-     * beyond some distance while entity triangles continue, the far world is
-     * never submitted and the cause is upstream -- the game's own visibility
-     * logic on the recompiled CPU, or a clip this renderer applies. If world
-     * triangles ARE there at far distance, they are submitted and something
-     * downstream makes them invisible: fog, a decode that collapses them, a
-     * texture. Opposite ends of the port, and the buckets say which.
-     *
-     * Every fourth draw, vertex zero only: enough to bucket by, cheap enough
-     * to leave on for a whole run.
-     */
-    /*
-     * RECOMP_GL_WORLDY: the world height of every dynamic object, from its
-     * own transform.
-     *
-     * The whole GPU raster pipeline is eliminated -- nothing is clipped,
-     * culled, depth-tested or w-buffered away -- so a floating vehicle is
-     * placed where its transform puts it, and the transform is computed by
-     * the recompiled CPU and uploaded as constants. A dynamic object reads a
-     * bone/object matrix at c[A0+base]; when that matrix is a genuine affine
-     * world transform (last row 0,0,0,1) its fourth column is the object's
-     * world position, and column Y is its height. On the ground that is
-     * small. If the floaters cluster at a large Y, the CPU is computing their
-     * height wrong -- which is the bug, located, on the correct side of the
-     * emulator at last.
-     *
-     * Histogram the height across all such draws, sampled, so the shape of
-     * the distribution shows whether objects sit at a sensible spread of
-     * ground and rooftop heights or pile up at an impossible one.
-     */
-    /* RECOMP_GL_MOVERS=<n>: where the things that move actually end up.
-     *
-     * Two runs over the same frames settled that everything visible is drawn
-     * WITHOUT the constant palette, and everything drawn WITH it -- which is
-     * how this title places anything that moves -- renders nothing at all.
-     * That is the missing characters. It leaves exactly one fork: either the
-     * transform sends them somewhere off screen, or the transform is fine and
-     * the pixels are lost afterwards.
-     *
-     * The CPU interpreter answers it directly. Run the program over real
-     * vertices of a real mover draw, divide by w the way the hardware does,
-     * and print where it lands next to the state that decides whether a pixel
-     * survives. On-screen coordinates with nothing visible means the loss is
-     * in the pixel path; coordinates off in the weeds means it is the matrix.
-     */
+}
+
+/* RECOMP_GL_MOVERS=<n>: where the things that move actually end up.
+ *
+ * Two runs over the same frames settled that everything visible is drawn
+ * WITHOUT the constant palette, and everything drawn WITH it -- which is
+ * how this title places anything that moves -- renders nothing at all.
+ * That is the missing characters. It leaves exactly one fork: either the
+ * transform sends them somewhere off screen, or the transform is fine and
+ * the pixels are lost afterwards.
+ *
+ * The CPU interpreter answers it directly. Run the program over real
+ * vertices of a real mover draw, divide by w the way the hardware does,
+ * and print where it lands next to the state that decides whether a pixel
+ * survives. On-screen coordinates with nothing visible means the loss is
+ * in the pixel path; coordinates off in the weeds means it is the matrix.
+ */
+static void probe_movers_placed(const float *vbuf, uint32_t out_n, int slot,
+                                uint32_t stride_floats, const int *attr_at)
+{
     { const int mv = sw_int(SW_RECOMP_GL_MOVERS); static int shown; static uint32_t last_frame = ~0u;
       if (S.frames != last_frame) { last_frame = S.frames; }
       if (mv > 0 && shown < mv && slot >= 0 && nv2a_gl_pcache[slot].uses_a0
@@ -4507,7 +3307,30 @@ static void do_draw_body(void)
                   S.tex[0].enabled, S.tex[0].format);
             (void)on; (void)behind; }
       } }
+}
 
+/*
+ * RECOMP_GL_WORLDY: the world height of every dynamic object, from its
+ * own transform.
+ *
+ * The whole GPU raster pipeline is eliminated -- nothing is clipped,
+ * culled, depth-tested or w-buffered away -- so a floating vehicle is
+ * placed where its transform puts it, and the transform is computed by
+ * the recompiled CPU and uploaded as constants. A dynamic object reads a
+ * bone/object matrix at c[A0+base]; when that matrix is a genuine affine
+ * world transform (last row 0,0,0,1) its fourth column is the object's
+ * world position, and column Y is its height. On the ground that is
+ * small. If the floaters cluster at a large Y, the CPU is computing their
+ * height wrong -- which is the bug, located, on the correct side of the
+ * emulator at last.
+ *
+ * Histogram the height across all such draws, sampled, so the shape of
+ * the distribution shows whether objects sit at a sensible spread of
+ * ground and rooftop heights or pile up at an impossible one.
+ */
+static void probe_world_heights(const float *vbuf, uint32_t out_n, int slot,
+                                uint32_t stride_floats, const int *attr_at)
+{
     { const int wy = sw_given(SW_RECOMP_GL_WORLDY); static uint64_t hist[12]; static uint32_t wlast;
       static const float edges[11] = { -100,-20,-5,0,5,20,50,100,200,500,1000 };
       if (wy && slot >= 0 && nv2a_gl_pcache[slot].uses_a0 && out_n >= 3
@@ -4553,25 +3376,29 @@ static void do_draw_body(void)
                                            (unsigned long long)hist[b]);
           recomp_log("\n");
       } }
+}
 
-    /*
-     * RECOMP_GL_DUMP_WORLD=1: the scene in world space, once per frame dump.
-     *
-     * Every picture so far is the camera's. This is the map. For each draw
-     * of the frame after a framebuffer dump, take a sample of its vertices,
-     * put each through the object matrix the program would use -- the four
-     * rows at c[A0+base] for a palette draw, c[107..110] for a fixed one --
-     * and write the world position, alongside the screen position the whole
-     * program produces. Plotted from above, the road network is a road
-     * network and a bus is a dot that is either on it or not; plotted from
-     * the side, a vehicle is either at the height of the road under it or
-     * hanging above nothing. No reference needed for that comparison: the
-     * road and the bus are in the same file in the same coordinates.
-     *
-     * The frame's camera goes in too (c[103..106]) so the view can be
-     * reconstructed, and each draw carries its slot, texture and matrix
-     * kind so the dots can be coloured by what drew them.
-     */
+/*
+ * RECOMP_GL_DUMP_WORLD=1: the scene in world space, once per frame dump.
+ *
+ * Every picture so far is the camera's. This is the map. For each draw
+ * of the frame after a framebuffer dump, take a sample of its vertices,
+ * put each through the object matrix the program would use -- the four
+ * rows at c[A0+base] for a palette draw, c[107..110] for a fixed one --
+ * and write the world position, alongside the screen position the whole
+ * program produces. Plotted from above, the road network is a road
+ * network and a bus is a dot that is either on it or not; plotted from
+ * the side, a vehicle is either at the height of the road under it or
+ * hanging above nothing. No reference needed for that comparison: the
+ * road and the bus are in the same file in the same coordinates.
+ *
+ * The frame's camera goes in too (c[103..106]) so the view can be
+ * reconstructed, and each draw carries its slot, texture and matrix
+ * kind so the dots can be coloured by what drew them.
+ */
+static void probe_dump_world(const float *vbuf, uint32_t out_n, int slot,
+                             uint32_t stride_floats, const int *attr_at)
+{
     { const int wd = sw_given(SW_RECOMP_GL_DUMP_WORLD); static FILE *fp; static uint32_t start_flip; static int shot;
       extern int g_world_dump_pending;
       if (wd && g_world_dump_pending && !fp) {
@@ -4653,27 +3480,19 @@ static void do_draw_body(void)
               }
           }
       } }
+}
 
-    /*
-     * RECOMP_GL_HUGE=1: small program draws that land far outside the screen.
-     *
-     * The title screen flashes: whole frames where the 2D elements come out
-     * as screen-wide black bars and white slabs -- a logo or a line of text
-     * magnified until only its strokes are visible. A draw of a few vertices
-     * whose screen box is several times the surface is that draw, so print
-     * everything about it: which program, which texture, the viewport it
-     * was given, the raw vertex, the w it produced. The first few say
-     * whether it is a wrong constant, a wrong viewport, or the title
-     * genuinely drawing off-screen and relying on a clip we do not apply.
-     */
-    /* RECOMP_GL_CHARLOG=<dir>: the characters' draws -- programmable ones
-     * that pick their matrices with the address register -- one entry per
-     * distinct program, combiner and set of textures (the first 40): every
-     * texture stage's words, the combiners, what the program writes for the
-     * first three vertices (run on the CPU), the program and the fragment
-     * shader once each, and each texture written into the directory as it
-     * sits in memory, level 0. Which texture a skin samples, and where, is
-     * what this answers. */
+/* RECOMP_GL_CHARLOG=<dir>: the characters' draws -- programmable ones
+ * that pick their matrices with the address register -- one entry per
+ * distinct program, combiner and set of textures (the first 40): every
+ * texture stage's words, the combiners, what the program writes for the
+ * first three vertices (run on the CPU), the program and the fragment
+ * shader once each, and each texture written into the directory as it
+ * sits in memory, level 0. Which texture a skin samples, and where, is
+ * what this answers. */
+static void probe_char_log(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
+                           const int *attr_at, uint32_t vc_vb)
+{
     { const char *dir = sw_text(SW_RECOMP_GL_CHARLOG); static uint32_t seen[64]; static int nseen;
       static uint32_t seen_prog[64], seen_psh[64]; static int nprog, npsh;
       if (dir && nseen < 40 && slot >= 0 && S.xf_mode != NV2A_XF_MODE_FIXED
@@ -4760,11 +3579,16 @@ static void do_draw_body(void)
               }
           }
       } }
-    /* RECOMP_GL_SPY_TEX=<hex offset>: everything about the first draws that
-     * sample the texture at that address -- combiner words, texture words,
-     * blend and test state, the vertex program, and the fragment shader as
-     * emitted. For a draw that comes out opaque black where the title meant
-     * a soft streak, one of these is where the alpha went. */
+}
+
+/* RECOMP_GL_SPY_TEX=<hex offset>: everything about the first draws that
+ * sample the texture at that address -- combiner words, texture words,
+ * blend and test state, the vertex program, and the fragment shader as
+ * emitted. For a draw that comes out opaque black where the title meant
+ * a soft streak, one of these is where the alpha went. */
+static void probe_spy_tex(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
+                          const int *attr_at)
+{
     { const char *v = sw_text(SW_RECOMP_GL_SPY_TEX);
       const uint32_t spy = v ? (uint32_t)strtoul(v, 0, 16) : 0; static int shown;
       if (spy && shown < 4 && slot >= 0 && S.tex[0].offset == spy
@@ -4834,7 +3658,23 @@ static void do_draw_body(void)
             } }
           spy_done: ;
       } }
+}
 
+/*
+ * RECOMP_GL_HUGE=1: small program draws that land far outside the screen.
+ *
+ * The title screen flashes: whole frames where the 2D elements come out
+ * as screen-wide black bars and white slabs -- a logo or a line of text
+ * magnified until only its strokes are visible. A draw of a few vertices
+ * whose screen box is several times the surface is that draw, so print
+ * everything about it: which program, which texture, the viewport it
+ * was given, the raw vertex, the w it produced. The first few say
+ * whether it is a wrong constant, a wrong viewport, or the title
+ * genuinely drawing off-screen and relying on a clip we do not apply.
+ */
+static void probe_huge(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
+                       const int *attr_at)
+{
     { const int hg = sw_given(SW_RECOMP_GL_HUGE); static int shown;
       if (hg && shown < 40 && slot >= 0 && out_n >= 3 && out_n <= 96
              && S.xf_mode != NV2A_XF_MODE_FIXED) {
@@ -4880,7 +3720,34 @@ static void do_draw_body(void)
               }
           }
       } }
+}
 
+/*
+ * RECOMP_GL_DISTCENSUS=1: triangles by distance from the camera, world
+ * against entity.
+ *
+ * The clearest frame of the day: traffic in a line continuing the
+ * highway's curve, at its exact height, receding into the distance --
+ * and the deck simply stops while the vehicles carry on along where it
+ * should be. Near road is drawn. Far road is not. Entities at every
+ * distance are. So the question is no longer where anything is; it is
+ * whether the distant world geometry reaches this renderer at all.
+ *
+ * The interpreter gives each draw's w, which is its distance. Bucket the
+ * triangles by it, split by class. If world triangles fall to nothing
+ * beyond some distance while entity triangles continue, the far world is
+ * never submitted and the cause is upstream -- the game's own visibility
+ * logic on the recompiled CPU, or a clip this renderer applies. If world
+ * triangles ARE there at far distance, they are submitted and something
+ * downstream makes them invisible: fog, a decode that collapses them, a
+ * texture. Opposite ends of the port, and the buckets say which.
+ *
+ * Every fourth draw, vertex zero only: enough to bucket by, cheap enough
+ * to leave on for a whole run.
+ */
+static void probe_distances(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
+                            const int *attr_at)
+{
     { const int dcen = sw_given(SW_RECOMP_GL_DISTCENSUS);
       static uint64_t dw[2][8], dn[2][8]; static uint32_t dlast;
       static const float edges[7] = { 50, 100, 200, 400, 800, 1600, 3200 };
@@ -4960,7 +3827,30 @@ static void do_draw_body(void)
               recomp_log(")\n");
           }
       } }
+}
 
+/*
+ * RECOMP_GL_POSRANGE=1: what space the program actually leaves oPos in.
+ *
+ * Two attempts at the depth fix have now been guesses about that, and
+ * both produced a black screen -- which is the cost of reasoning about
+ * a coordinate space from a projection matrix instead of measuring the
+ * numbers the program emits. The interpreter that found the bone
+ * indices can answer this directly: run the title's own program on a
+ * few vertices and print the range of each component of oPos.
+ *
+ * The four cases are distinguishable at a glance and want different
+ * fixes. x and y spanning 0..640 and 0..480 with w near 1 means screen
+ * space, and z should span the declared clip range. x and y in -1..1
+ * means normalised device coordinates. x and y large with w large means
+ * homogeneous clip space, and everything needs dividing by w. And z
+ * spanning 0..1 while x and y span the screen means exactly the mismatch
+ * this is chasing: a title that applied the viewport to x and y and left
+ * z alone.
+ */
+static void probe_pos_range(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
+                            const int *attr_at)
+{
     { const int on = sw_given(SW_RECOMP_GL_POSRANGE); static int shown_pr;
       static uint32_t pr_seen[12]; static int pr_nseen;
       int pr_fresh = 1, pr_i;
@@ -5025,7 +3915,40 @@ static void do_draw_body(void)
               }
           }
       } }
+}
 
+/*
+ * RECOMP_GL_SKINDBG=1: where a skinned draw's constant reads land.
+ *
+ * The characters come apart into spikes, and the programs that draw them
+ * pick a bone matrix out of the constant file through the address
+ * register. Two earlier versions of this check guessed at which vertex
+ * attribute held the index and which constant scaled it, and both guessed
+ * wrong -- the first read the position as an index, the second used one
+ * program's scale for every program's indices. Neither is knowable from
+ * the outside: different programs put the index in different registers
+ * and scale it by different constants.
+ *
+ * So run the program. The CPU interpreter already exists for checking the
+ * translation against the shader, and it can report every address its ARL
+ * instructions set, which is exactly the number in question. A draw is
+ * reported only when one of those addresses reaches outside the file, or
+ * lands on four constants whose last row is not (0,0,0,1) -- which every
+ * affine transform's is.
+ */
+/* A rate, not four examples.
+ *
+ * The cap of four was right while the question was "does this ever
+ * happen". It is wrong now: with the address resolver fixed, the
+ * question is whether it still happens and how often, and four samples
+ * taken from the first few seconds cannot answer either. Every draw that
+ * uses the address register is counted, and the ones that go wrong are
+ * counted separately, so the summary is a proportion. The detail is
+ * still capped, because twelve of these is already more than anyone
+ * reads. */
+static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, int slot,
+                       uint32_t stride_floats, const VtxLive *live, int nlive, const int *attr_at)
+{
     { const int on = sw_given(SW_RECOMP_GL_SKINDBG); static int shown;
       static uint64_t a0_draws, a0_bad; static uint32_t last_report;
       static uint64_t g_a0_hist[9];
@@ -5305,15 +4228,14 @@ static void do_draw_body(void)
               skin_done: ;
           }
       } }
-    nv2a_prof.n_draws++;
-    S.since_present++;
-    /* The draw's GL errors: once a frame, in nv2a_present (see
-     * gl_error_check). */
-    if (gl_errors_per_draw()) gl_error_check(1, out_n);
-    /* RECOMP_GL_STATE_AT=<draw number>: the full per-draw state for a few
-     * draws at a chosen point in the run. Early draws answer questions about
-     * bring-up; a title that renders its logos and then goes blank needs the
-     * state from where it went blank. */
+}
+
+/* RECOMP_GL_STATE_AT=<draw number>: the full per-draw state for a few
+ * draws at a chosen point in the run. Early draws answer questions about
+ * bring-up; a title that renders its logos and then goes blank needs the
+ * state from where it went blank. */
+static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
+{
     {
         static long at = -2, at3d = -2, atflip = -2, atverts = -2; static int shown;
         if (at == -2) { const char *v = sw_text(SW_RECOMP_GL_STATE_AT);
@@ -5485,13 +4407,16 @@ static void do_draw_body(void)
             }
         }
     }
+}
 
-    /* RECOMP_GL_CAPTURE=<prefix>: everything one draw needs, to a file.
-     *
-     * Written so a draw can be replayed outside the game: the microcode, the
-     * whole constant bank, the viewport, and the packed vertices. Each
-     * hypothesis about why a frame is wrong otherwise costs a five-minute run
-     * of the title to reach the same draw again. */
+/* RECOMP_GL_CAPTURE=<prefix>: everything one draw needs, to a file.
+ *
+ * Written so a draw can be replayed outside the game: the microcode, the
+ * whole constant bank, the viewport, and the packed vertices. Each
+ * hypothesis about why a frame is wrong otherwise costs a five-minute run
+ * of the title to reach the same draw again. */
+static void probe_capture(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats)
+{
     {
         static int caps;
         static const char *cpfx; static int cinit;
@@ -5534,30 +4459,38 @@ static void do_draw_body(void)
             }
         }
     }
+}
 
-    /* RECOMP_GL_DUMP_DRAW=<prefix>: the surface as it stands after a draw,
-     * which is the only way to tell geometry that never rasterised from
-     * geometry that was overwritten before the frame ended. */
+/* RECOMP_GL_DUMP_DRAW=<prefix>: the surface as it stands after a draw,
+ * which is the only way to tell geometry that never rasterised from
+ * geometry that was overwritten before the frame ended. */
+static void probe_dump_draw(void)
+{
     {
         static int shots;
         const char *pfx = sw_text(SW_RECOMP_GL_DUMP_DRAW);
         if (pfx && (S.draws % 4000) == 3999) dump_fbo(nv2a_gl_cur_rt, pfx, &shots, 12);
     }
-    /* RECOMP_GL_DRAW_LOG=<n>: one line per draw for the first frame that
-     * contains at least n of them.
-     *
-     * The identity buffer names the draw that owns the screen by its index
-     * within the frame, so the log has to start at that frame's first draw
-     * for the indices to line up. Latching on a running total instead --
-     * draws so far, frames so far -- needs a number guessed in advance, and
-     * the pace of a run here varies threefold with whatever else is using the
-     * two cores; most of those guesses missed the phase in one direction or
-     * the other. How many draws are in a frame is a property of the phase
-     * rather than of how far the run got. */
-    /* Six frames, not one: the frame after a busy one is often a single
-     * full-screen fade, and latching onto exactly the next frame kept
-     * catching that instead. Each line carries its frame number so the busy
-     * one can be picked out afterwards. */
+}
+
+/* RECOMP_GL_DRAW_LOG=<n>: one line per draw for the first frame that
+ * contains at least n of them.
+ *
+ * The identity buffer names the draw that owns the screen by its index
+ * within the frame, so the log has to start at that frame's first draw
+ * for the indices to line up. Latching on a running total instead --
+ * draws so far, frames so far -- needs a number guessed in advance, and
+ * the pace of a run here varies threefold with whatever else is using the
+ * two cores; most of those guesses missed the phase in one direction or
+ * the other. How many draws are in a frame is a property of the phase
+ * rather than of how far the run got. */
+/* Six frames, not one: the frame after a busy one is often a single
+ * full-screen fade, and latching onto exactly the next frame kept
+ * catching that instead. Each line carries its frame number so the busy
+ * one can be picked out afterwards. */
+static void probe_draw_log(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
+                           const int *attr_at)
+{
     if (g_draw_log_flip >= 0 && (long)S.flips >= g_draw_log_flip
      && (long)S.flips < g_draw_log_flip + 6) {
         /* The texture coordinate as it comes out of the vertex buffer.
@@ -5673,11 +4606,14 @@ static void do_draw_body(void)
               }
           } }
     }
+}
 
-    /* Record what this draw was, for the order dump. The extent only while
-     * a dump can print it: it was a pass over every vertex of every draw.
-     * A draw from the vertex cache has no converted vertices to pass over,
-     * and is listed without one. */
+/* Record what this draw was, for the order dump. The extent only while
+ * a dump can print it: it was a pass over every vertex of every draw.
+ * A draw from the vertex cache has no converted vertices to pass over,
+ * and is listed without one. */
+static void probe_ring(const float *vbuf, uint32_t out_n, uint32_t stride_floats, uint32_t vc_vb)
+{
     {
         uint32_t k = nv2a_gl_ring_n % DRAW_RING, v;
         float mnx = 1e30f, mxx = -1e30f, mny = 1e30f, mxy = -1e30f;
@@ -5702,10 +4638,13 @@ static void do_draw_body(void)
         nv2a_gl_ring[k].miny = mny; nv2a_gl_ring[k].maxy = mxy;
         nv2a_gl_ring_n++;
     }
-    S.draws++;
-    /* RECOMP_GL_LITLOG=<s>: from s seconds after the renderer started, the
-     * lighting state of each lit fixed-function draw whenever it changes
-     * (first 80 changes; directions and matrices are shown, not compared). */
+}
+
+/* RECOMP_GL_LITLOG=<s>: from s seconds after the renderer started, the
+ * lighting state of each lit fixed-function draw whenever it changes
+ * (first 80 changes; directions and matrices are shown, not compared). */
+static void probe_lights(uint32_t out_n)
+{
     { static int on = -1, n; static float last[64]; static double from, t0;
       if (on < 0) { const char *v = sw_text(SW_RECOMP_GL_LITLOG);
                     on = v ? 1 : 0; from = v ? atof(v) : 0.0; t0 = mono_now(); }
@@ -5755,12 +4694,16 @@ static void do_draw_body(void)
                       S.specular_params[3], S.specular_params[4], S.specular_params[5]);
           }
       } }
-    /* RECOMP_GL_FOGLOG=1: each distinct fog state draws run with, the first
-     * time one does (up to 256 of them) -- enable, mode, how the distance is
-     * made, colour, the three parameters, the plane, and which pipeline
-     * drew. Distinct states rather than changes: this title switches fog on
-     * and off between neighbouring batches, and a log of changes was used up
-     * on the first level frames. */
+}
+
+/* RECOMP_GL_FOGLOG=1: each distinct fog state draws run with, the first
+ * time one does (up to 256 of them) -- enable, mode, how the distance is
+ * made, colour, the three parameters, the plane, and which pipeline
+ * drew. Distinct states rather than changes: this title switches fog on
+ * and off between neighbouring batches, and a log of changes was used up
+ * on the first level frames. */
+static void probe_fog(void)
+{
     { static int n; static uint32_t seen[256][12];
       if (sw_given(SW_RECOMP_GL_FOGLOG) && n < 256) {
           uint32_t cur[12]; int k;
@@ -5778,31 +4721,21 @@ static void do_draw_body(void)
                       S.xf_mode == NV2A_XF_MODE_FIXED ? "fixed-function" : "program");
           }
       } }
-    /* The title alternates viewports within a frame: a half-pixel offset for
-     * its screen-space passes, a centred one for the scene. Counting the
-     * centred ones is the cheapest "are we in 3D yet" signal there is, and it
-     * is what the frame dumper triggers on -- guessing a flip number for a
-     * phase that arrives minutes in wastes a whole run per guess. */
-    if (S.u.vp_off[0] > 100.0f) S.draws_3d++;
-    S.tris += out_n / 3;
-    /* Which pipeline is drawing the picture.
-     *
-     * Displacing the programmable geometry made the city two and a half times
-     * brighter, which only makes sense if the programmable path is drawing
-     * more of the scene than the traffic and the interface. Counting settles
-     * it: "the characters are programmable and the scenery is fixed-function"
-     * is an assumption, and this is the first line that checks it. */
-    /*
-     * RECOMP_GL_INTERP=1: run the title's own vertex program on the CPU and
-     * compare with where the shader put the vertex.
-     *
-     * Everything cheap has been eliminated. What remains is that either the
-     * translation of this program is wrong or the constants it reads are, and
-     * those two produce the same picture. This interpreter is written from the
-     * decoded instruction stream rather than from the generated shader, so a
-     * mistake would have to be made twice, independently; if it agrees with
-     * what is on screen, the translation is right and the data is wrong.
-     */
+}
+
+/*
+ * RECOMP_GL_INTERP=1: run the title's own vertex program on the CPU and
+ * compare with where the shader put the vertex.
+ *
+ * Everything cheap has been eliminated. What remains is that either the
+ * translation of this program is wrong or the constants it reads are, and
+ * those two produce the same picture. This interpreter is written from the
+ * decoded instruction stream rather than from the generated shader, so a
+ * mistake would have to be made twice, independently; if it agrees with
+ * what is on screen, the translation is right and the data is wrong.
+ */
+static void probe_interp(const float *vbuf, uint32_t out_n, const int *attr_at)
+{
     { static int shown;
       if (sw_given(SW_RECOMP_GL_INTERP) && shown < 6 && out_n >= 3 && S.xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
@@ -5846,14 +4779,17 @@ static void do_draw_body(void)
               }
           }
       } }
+}
 
-    /* RECOMP_GL_ATTRFMT=1: which vertex formats each pipeline uses.
-     *
-     * A position decoded in the wrong format is displaced rather than
-     * destroyed, which is exactly what the traffic and the characters look
-     * like -- and they are the programmable pipeline's geometry. If they are
-     * arriving in a format this decoder guesses at, that is the bug; if they
-     * are plain floats, it is not. */
+/* RECOMP_GL_ATTRFMT=1: which vertex formats each pipeline uses.
+ *
+ * A position decoded in the wrong format is displaced rather than
+ * destroyed, which is exactly what the traffic and the characters look
+ * like -- and they are the programmable pipeline's geometry. If they are
+ * arriving in a format this decoder guesses at, that is the bug; if they
+ * are plain floats, it is not. */
+static void probe_attr_formats(const VtxLive *live, int nlive)
+{
     { const int on = sw_given(SW_RECOMP_GL_ATTRFMT);
       static uint32_t seen[2][8];
       static uint32_t n;
@@ -5876,9 +4812,1518 @@ static void do_draw_body(void)
               }
           }
       } }
-    if (S.xf_mode == NV2A_XF_MODE_FIXED) { S.tris_ff += out_n / 3;
-                                           if (S.ff_lighting) S.tris_ff_lit += out_n / 3; }
-    else                                 S.tris_pm += out_n / 3;
+}
+
+/* The probes at each point of the draw, in its order. Once its last
+ * vertex's attributes are fetched. */
+static void draw_probes_fetched(const Nv2aDraw *d)
+{
+    probe_sticky_unset(d->n);
+}
+
+/* Once the layout of what the program reads is known. */
+static void draw_probes_layout(const Nv2aDraw *d)
+{
+    probe_sticky_inherited(d->n, d->slot, d->const_mask);
+    probe_dma_census(d->out_n, d->inl);
+}
+
+/* Once the vertices are gathered. */
+static void draw_probes_gathered(const Nv2aDraw *d)
+{
+    probe_program_dump(d->vbuf, d->out_n, d->slot);
+    probe_first_draws(d->vbuf, d->out_n, d->slot, d->inl, d->stride_floats);
+}
+
+/* Once the viewport is known. */
+static void draw_probes_viewport(void)
+{
+    probe_depth_ranges();
+    probe_viewports();
+}
+
+/* Just before the draw is drawn. 1 when the x-ray drew it (probe_movers). */
+static int draw_probes_before(const Nv2aDraw *d)
+{
+    probe_array_batch(d->vbuf, d->out_n, d->inl, d->stride_floats);
+    probe_dump_z(d->vbuf, d->out_n, d->stride_floats, d->attr_at);
+    probe_curtain(d->vbuf, d->out_n, d->stride_floats, d->attr_at);
+    probe_slot_census(d->slot);
+    probe_surfaces(d->slot);
+    probe_mover_pos(d->out_n, d->slot, d->live, d->nlive, d->attr_at);
+    probe_sine_table();
+    probe_frame_chars(d->n, d->slot);
+    probe_pipes(d->n);
+    return probe_movers(d->vbuf, d->out_n, d->mode, d->slot, d->stride_floats, d->attr_at);
+}
+
+/* Once it is drawn. */
+static void draw_probes_drawn(const Nv2aDraw *d)
+{
+    probe_dark_hunt(d->vbuf, d->out_n, d->slot, d->stride_floats, d->attr_at);
+    probe_object_matrices(d->out_n, d->slot);
+    probe_movers_placed(d->vbuf, d->out_n, d->slot, d->stride_floats, d->attr_at);
+    probe_world_heights(d->vbuf, d->out_n, d->slot, d->stride_floats, d->attr_at);
+    probe_dump_world(d->vbuf, d->out_n, d->slot, d->stride_floats, d->attr_at);
+    probe_char_log(d->vbuf, d->out_n, d->slot, d->stride_floats, d->attr_at, d->vc_vb);
+    probe_spy_tex(d->vbuf, d->out_n, d->slot, d->stride_floats, d->attr_at);
+    probe_huge(d->vbuf, d->out_n, d->slot, d->stride_floats, d->attr_at);
+    probe_distances(d->vbuf, d->out_n, d->slot, d->stride_floats, d->attr_at);
+    probe_pos_range(d->vbuf, d->out_n, d->slot, d->stride_floats, d->attr_at);
+    probe_skin(d->vbuf, d->out_n, d->fan_expand, d->slot, d->stride_floats, d->live, d->nlive, d->attr_at);
+}
+
+/* Once it is counted in the profile and the frame. */
+static void draw_probes_counted(const Nv2aDraw *d)
+{
+    probe_state_at(d->vbuf, d->out_n, d->slot);
+    probe_capture(d->vbuf, d->out_n, d->slot, d->stride_floats);
+    probe_dump_draw();
+    probe_draw_log(d->vbuf, d->out_n, d->slot, d->stride_floats, d->attr_at);
+    probe_ring(d->vbuf, d->out_n, d->stride_floats, d->vc_vb);
+}
+
+/* Once it has its number (S.draws). */
+static void draw_probes_numbered(const Nv2aDraw *d)
+{
+    probe_lights(d->out_n);
+    probe_fog();
+}
+
+/* Once its triangles are counted. */
+static void draw_probes_last(const Nv2aDraw *d)
+{
+    probe_interp(d->vbuf, d->out_n, d->attr_at);
+    probe_attr_formats(d->live, d->nlive);
+}
+
+/* Indices: an explicit list, a DRAW_ARRAYS range, or the implicit
+ * 0..n-1 of an inline batch.
+ *
+ * 0 when there is nothing to draw. */
+static int draw_indices(Nv2aDraw *d)
+{
+    const int inl = d->inl;
+    uint32_t n, i;
+    if (inl) {
+        uint32_t vsize = 0;
+        for (i = 0; i < NUM_ATTRS; i++) {
+            const Attr *a = &S.attr[i];
+            uint32_t bytes = !a->size ? 0
+                           : (a->type == 0) ? 4
+                           : (a->type == 2) ? 4 * a->size
+                           : (a->type == 1 || a->type == 5) ? 2 * a->size
+                           : (a->type == 6) ? 4 : a->size;
+            if (!bytes) continue;
+            bytes = (bytes + 3) & ~3u;
+            S.attr[i].offset = vsize;
+            vsize += bytes;
+        }
+        if (!vsize) return 0;
+        for (i = 0; i < NUM_ATTRS; i++)
+            if (S.attr[i].size) S.attr[i].stride = vsize;
+        n = S.inline_count * 4 / vsize;
+        if (n > MAX_INDICES) n = MAX_INDICES;
+        for (i = 0; i < n; i++) S.idx[i] = i;
+        S.idx_count = n;
+    } else {
+        /* Both kinds of batch arrive here now: NV097_ARRAY_ELEMENT appends
+         * indices, and NV097_DRAW_ARRAYS appends the ranges it names. */
+        n = S.idx_count;
+    }
+    batch_size_note(inl, n);
+    d->n = n;
+    return n >= 1;
+}
+
+/* The attributes this draw fetched from arrays keep its last vertex's
+ * values (Sticky vertex attributes, above). Done before anything below
+ * can drop the draw, because the hardware would have fetched it
+ * regardless; the draw's own constant attributes are the ones with no
+ * array, which this leaves alone. */
+static void draw_sticky(const Nv2aDraw *d)
+{
+    const uint32_t n = d->n;
+    const int inl = d->inl;
+    uint32_t i;
+    {
+        uint32_t last = S.idx[n - 1];
+        for (i = 0; i < NUM_ATTRS; i++) {
+            const Attr *a = &S.attr[i];
+            if (!a->size || !a->stride || (!inl && !a->offset)) continue;
+            /* This reads arrays the draw's program may not read -- the
+             * hardware fetches every enabled one -- so an array left enabled
+             * with a stale address is read here and nowhere else. Only
+             * where guest memory is known to be: RAM, the contiguous
+             * window, the tiled alias. */
+            if (!inl) {
+                uint32_t va = nv2a_gl_resolve(a->offset);
+                uint64_t end = (uint64_t)va + (uint64_t)(last + 1) * a->stride;
+                if (!((end <= 0x04000000u)
+                      || (va >= XBOX_CONTIG_BASE && end <= (uint64_t)XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE)
+                      || (va >= 0xF0000000u && end <= 0xF4000000u)))
+                    continue;
+            }
+            fetch(a, last, S.const_attr[i], inl);
+        }
+    }
+}
+
+/* Display > HUD > Disable HUD (nv2a_hud_scale.h), or photo mode's hold:
+ * nothing between the marks of a HUD piece the HUD scale sizes is drawn,
+ * 2D, 3D and text alike, in any view. After the sticky attributes above,
+ * which the hardware fetches whether or not the draw is made. The first
+ * draw left out of each piece is logged.
+ *
+ * 1 when the draw is left out. */
+static int draw_hud_hidden(void)
+{
+    if ((g_hud_flags & NV2A_WIDE_HUD_SIZED) && (g_hud_off || g_hud_held)) {
+        static unsigned char told[256];
+        if (!told[g_hud_piece & 0xFFu]) {
+            told[g_hud_piece & 0xFFu] = 1;
+            recomp_log("[HUD] piece %u: not drawn (HUD %s)\n", g_hud_piece,
+                    g_hud_off ? "disabled" : "hidden for photo mode");
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* Quad expansion: 0,1,2 2,3,0 per quad; a strip pairs successive edges.
+ *
+ * The vertices drawn for n indices: n, or a quad list's or strip's as
+ * triangles. */
+static uint32_t draw_out_count(uint32_t n, uint32_t fan_expand)
+{
+    uint32_t out_n;
+    out_n = n;
+    if (fan_expand == 1) out_n = (n / 4) * 6;
+    if (fan_expand == 2) out_n = (n >= 4) ? ((n - 2) / 2) * 6 : 0;
+    return out_n;
+}
+
+/*
+ * The vertex layout, cut down to what this draw actually needs.
+ *
+ * Every vertex used to be expanded to all sixteen attributes, four floats
+ * each, whether the program read them or not: 256 bytes a vertex and
+ * sixteen decode calls a vertex regardless. Measured on an M2 Pro in the
+ * title-screen level, that was 39 MB of vertex data and 32 million decode
+ * calls a second -- and the profile said 93% of the frame was spent
+ * outside the GL calls entirely, which is where those decode calls live.
+ *
+ * Three things come out of it:
+ *
+ *   - An attribute the program does not read is not fetched at all.
+ *   - An attribute the program reads but the title supplies no array for
+ *     is a constant for the whole draw, so it goes in with
+ *     glVertexAttrib4f once instead of being written into every vertex.
+ *   - The base pointer, stride, type and size are resolved once per draw
+ *     rather than recomputed per vertex per attribute. The address
+ *     translation alone was running thirty-two million times a second.
+ *
+ * A JSRF vertex reads four or five attributes, so this is the difference
+ * between 256 bytes a vertex and about 80.
+ */
+static void draw_layout(Nv2aDraw *d)
+{
+    const int inl = d->inl, slot = d->slot;
+    VtxLive *live = d->live;
+    int *attr_at = d->attr_at;
+    int nlive = 0;
+    uint32_t const_mask = 0, stride_floats, i;
+    {
+        uint32_t inputs = nv2a_gl_pcache[slot].inputs;
+        for (i = 0; i < NUM_ATTRS; i++) {
+            const Attr *a = &S.attr[i];
+            attr_at[i] = -1;
+            if (!(inputs & (1u << i))) continue;
+            if (!a->size || !a->stride || (!inl && !a->offset)) {
+                const_mask |= 1u << i;
+                continue;
+            }
+            live[nlive].base = inl
+                ? (const uint8_t *)S.inline_buf + a->offset
+                : nv2a_gl_guest(nv2a_gl_resolve(a->offset));
+            live[nlive].stride = a->stride;
+            live[nlive].type   = (uint8_t)a->type;
+            live[nlive].size   = (uint8_t)(a->size > 4 ? 4 : a->size);
+            live[nlive].idx    = (uint8_t)i;
+            attr_at[i] = nlive * 4;
+            nlive++;
+        }
+        stride_floats = (uint32_t)nlive * 4;
+        if (!stride_floats) stride_floats = 4;   /* a stride of zero is not a
+                                                  * layout GL will accept */
+    }
+    d->nlive = nlive;
+    d->const_mask = const_mask;
+    d->stride_floats = stride_floats;
+}
+
+/* The vertices: from the vertex cache's kept buffer, or converted into
+ * vbuf. 0 when vbuf can't be had. */
+static int draw_gather(Nv2aDraw *d)
+{
+    static float *vbuf;
+    static uint32_t vbuf_cap;
+    const uint32_t n = d->n, out_n = d->out_n, fan_expand = d->fan_expand, stride_floats = d->stride_floats;
+    const int mode = d->mode, slot = d->slot, inl = d->inl, nlive = d->nlive;
+    const VtxLive *live = d->live;
+    const int *attr_at = d->attr_at;
+    uint32_t vc_vb = 0, k;
+    int vc_i32 = 0, vc_seq = 0, wide2d;
+    /* The 2D draws the widescreen squeeze measures (below): it reads their
+     * converted positions back, so they take the old path. */
+    wide2d = nv2a_wide_scene() && draw_screen_space(slot) && attr_at[0] >= 0
+          && nv2a_wide_frame_sized(S.clip_w, S.clip_h);
+
+    { double vbo0 = nv2a_prof.vbo;   /* vc_prepare's uploads count as vbo */
+      PROF_T0();
+    /* The pause map's (NV2A_WIDE_HUD_LINES) too, whose lines' positions are
+     * made longer in place (below). */
+    /* And the prompts' textures' (prompts_upright_draw), whose button faces it moves. */
+    if (!inl && out_n >= VC_MIN_N && !wide2d && g_hud_side != NV2A_WIDE_HUD_LINES && vc_on()
+     && !prompts_upright_wanted())
+        vc_vb = vc_prepare(live, nlive, stride_floats, n, fan_expand, out_n,
+                           &vc_i32, &vc_seq);
+    if (!vc_vb) {
+        if (nv2a_vc) g_vc_st.old_path++;
+        if (vbuf_cap < out_n * stride_floats) {
+            vbuf_cap = out_n * stride_floats + 4096;
+            free(vbuf);
+            vbuf = (float *)malloc(vbuf_cap * sizeof(float));
+            if (!vbuf) { vbuf_cap = 0; return 0; }
+        }
+        for (k = 0; k < out_n; k++) {
+            uint32_t src_i;
+            if (fan_expand == 1) {
+                static const uint32_t q[6] = { 0, 1, 2, 2, 3, 0 };
+                src_i = S.idx[(k / 6) * 4 + q[k % 6]];
+            } else if (fan_expand == 2) {
+                static const uint32_t q[6] = { 0, 1, 3, 3, 2, 0 };
+                src_i = S.idx[(k / 6) * 2 + q[k % 6]];
+            } else {
+                src_i = S.idx[k];
+            }
+            vtx_convert(live, nlive, src_i, &vbuf[k * stride_floats]);
+        }
+        /* A pack's button pictures on the menus' turned buttons, upright. */
+        prompts_upright_draw(vbuf, out_n, stride_floats, attr_at, mode, slot);
+    }
+    if (PROF_ON()) nv2a_prof.verts += prof_now() - _t0 - (nv2a_prof.vbo - vbo0); }
+    d->vbuf = vbuf;
+    d->vc_vb = vc_vb;
+    d->vc_i32 = vc_i32;
+    d->vc_seq = vc_seq;
+    return 1;
+}
+
+/* Widescreen's 2D squeeze (nv2a_wide.h): whether this draw's 2D is
+ * squeezed into the 4:3 screen, from its extent. */
+static void draw_wide_squeeze(const Nv2aDraw *d)
+{
+    const float *vbuf = d->vbuf;
+    const uint32_t out_n = d->out_n, stride_floats = d->stride_floats;
+    const int slot = d->slot;
+    const int *attr_at = d->attr_at;
+    g_wide_squeeze = 0;
+    memset(g_wide_ext, 0, sizeof g_wide_ext);
+    if (nv2a_wide_scene() && draw_screen_space(slot) && attr_at[0] >= 0
+        && nv2a_wide_frame_sized(S.clip_w, S.clip_h)) {
+        float lo = 1e30f, hi = -1e30f, ylo = 1e30f, yhi = -1e30f;
+        uint32_t k3;
+        for (k3 = 0; k3 < out_n; k3++) {
+            const float *p3 = &vbuf[(size_t)k3 * stride_floats + (uint32_t)attr_at[0]];
+            if (p3[0] < lo) lo = p3[0];
+            if (p3[0] > hi) hi = p3[0];
+            if (p3[1] < ylo) ylo = p3[1];
+            if (p3[1] > yhi) yhi = p3[1];
+        }
+        /* In NDC, through the viewport the epilogue divides by: D3D's own
+         * copy of the scene to the display works in the surface's scaled
+         * pixels (0..2560 at 4x), the title's overlays in 640x480 ones. */
+        g_wide_ext[0] = lo; g_wide_ext[1] = hi; g_wide_ext[2] = ylo; g_wide_ext[3] = yhi;
+        nv2a_wide_extent_ndc(g_wide_ext, S.u.vp_off, S.u.vp_scale);
+        /* Spanning (nearly) the whole width or the whole height: a backdrop,
+         * a fade, a frame -- left to fill the 16:9 screen. Anything smaller
+         * is an overlay and keeps its shape. */
+        if (nv2a_wide_overlay(g_wide_ext)) g_wide_squeeze = 1;
+        /* On a frame a plain menu draws in (the side fill, nv2a_wide.h), from
+         * its mark on, or from the start of the frame after a filled one:
+         * its full-screen art, textured and no copy of the frame, is fitted
+         * into the 4:3 screen with the rest of the menu, keeping its shape;
+         * the fill carries its edges out to the screen's at the flip. */
+        if ((g_wide_fill || g_wide_fill_last || g_hud_side == NV2A_WIDE_HUD_BARS)
+            && !g_wide_squeeze) {
+            int st, textured = 0, copy = 0, tst = -1;
+            for (st = 0; st < 4; st++) {
+                if (!S.psh.tex_bound[st]) continue;
+                textured = 1;
+                if (tst < 0) tst = st;
+                if (surface_find(S.tex[st].offset, 0, 0, 1) >= 0) copy = 1;
+            }
+            if (nv2a_wide_fill_fits(g_wide_ext, textured, copy)) g_wide_squeeze = 1;
+            /* A part whose bars go across (NV2A_WIDE_HUD_BARS, the title's
+             * own draws) is fitted the same way: its full-screen art
+             * squeezed, keeping its shape; an untextured layer (a fade, a
+             * flash) or a copy of the frame left full width. */
+            /* The first few full-screen draws on filled frames, each kind
+             * once, with what decided it: what each plain menu's frames
+             * hold is known from the game's log, not the code. */
+            if (g_wide_fill || g_wide_fill_last) { static unsigned told[8]; static int lines;
+              unsigned kind = (unsigned)(g_wide_squeeze ? 1 : 0) | (copy ? 2u : textured ? 4u : 0u);
+              if (lines < 12 && !(told[kind] & (1u << (g_wide_fill ? 1 : 0)))) {
+                  told[kind] |= 1u << (g_wide_fill ? 1 : 0);
+                  lines++;
+                  recomp_log("[WIDE] piece %u: full-screen %s (x %.2f..%.2f, y %.2f..%.2f in "
+                          "NDC, texture %ux%u, stencil %s) %s, %s\n", g_wide_fill_piece,
+                          copy ? "copy of the frame" : textured ? "art" : "layer, untextured",
+                          (double)g_wide_ext[0], (double)g_wide_ext[1], (double)g_wide_ext[2],
+                          (double)g_wide_ext[3], tst >= 0 ? (unsigned)S.tex[tst].width : 0u,
+                          tst >= 0 ? (unsigned)S.tex[tst].height : 0u, S.stencil_en ? "on" : "off",
+                          g_wide_squeeze ? "fitted into the 4:3 screen for the side fill"
+                                         : "left full width",
+                          g_wide_fill ? "after the menu's mark"
+                                      : "before the menu's mark, on the frame after a filled one");
+              } }
+        }
+        /* RECOMP_WIDE_NOSQUEEZE=1 (test only): measure, never squeeze. */
+        { const int nosq = sw_given(SW_RECOMP_WIDE_NOSQUEEZE);
+          if (nosq) g_wide_squeeze = 0; }
+    }
+    /* A menu part drawn across the width (nv2a_wide.h, NV2A_WIDE_HUD_ACROSS):
+     * its 2D is left unsqueezed, which stretches it across with the frame,
+     * as its 3D is below. Text that runs the whole width (_WHOLE), a
+     * ticker, is squeezed whatever its span: a long line spans more than an
+     * overlay does, and would be stretched. */
+    if (g_hud_side == NV2A_WIDE_HUD_ACROSS || g_hud_side == NV2A_WIDE_HUD_OVER) g_wide_squeeze = 0;
+    if (g_hud_side == NV2A_WIDE_HUD_WHOLE && nv2a_wide_scene() && draw_screen_space(slot)
+        && nv2a_wide_frame_sized(S.clip_w, S.clip_h))
+        g_wide_squeeze = 1;
+}
+
+/*
+ * A 3D view inside a 2D frame -- the character select's two windows onto
+ * the stage, a split screen. The title points it at a part of the screen
+ * with a window clip rectangle (and a viewport to match). Widened, its
+ * picture comes out 4:3-shaped once the window stretches it again, as
+ * everything 3D does; but its rectangle is where the title put it on a
+ * 4:3 screen, while the frame around it is an overlay and was squeezed
+ * toward the centre -- so the stretch carried the picture out from under
+ * its frame: the character slid out of his window, and the select screen
+ * drew a strip of the stage outside the panel altogether. Moved toward
+ * the centre by the same 3/4 as the frame, and clipped to the frame's
+ * squeezed rectangle, the view lines up and shows what the console's did
+ * -- the wider camera fills a narrower window. A view that fills the
+ * width is the scene itself and is left alone.
+ *
+ * It returns the framed rule's move, before any other.
+ */
+static float draw_wide_framed(int slot)
+{
+    g_wide_shift = 0.0f;
+    if (nv2a_wide_scene() && !g_wide_squeeze && nv2a_wide_frame_sized(S.clip_w, S.clip_h)
+        && !draw_screen_space(slot)
+        && S.wclip_valid && S.wclip_type == 0) {
+        uint32_t x0 =  S.wclip_h[0]        & 0xFFFu;
+        uint32_t x1 = (S.wclip_h[0] >> 16) & 0xFFFu;
+        uint32_t y0 =  S.wclip_v[0]        & 0xFFFu;
+        uint32_t y1 = (S.wclip_v[0] >> 16) & 0xFFFu;
+        g_wide_shift = nv2a_wide_shift(x0, x1, y0, y1, g_wide_s);
+    }
+    float framed = g_wide_shift;   /* the framed rule's move, before any other */
+    /*
+     * A squeezed overlay in a viewport narrower than the frame -- a split
+     * screen's HUD, in its player's viewport -- squeezed about the frame's
+     * centre, not its viewport's (nv2a_wide_overlay_shift): its x are the
+     * frame's pixels, and its clip, below, is squeezed about the frame's
+     * centre. Squeezed about its viewport's, each player's HUD sat 40 title
+     * pixels outward of its view at 16:9, and was cut at the view's edge.
+     * One player's viewport is the frame, and moves nothing. A HUD piece
+     * moved to its edge, below, takes the place of this.
+     */
+    if (g_wide_squeeze) {
+        float centre = S.u.vp_off[0] - NV2A_D3D_NUDGE;
+        g_wide_shift = nv2a_wide_overlay_shift(centre, S.u.vp_scale[0], g_wide_s);
+        if (g_wide_shift != 0.0f) {
+            /* Each viewport's first, up to eight of them. */
+            static float told[8];
+            static unsigned n_told;
+            unsigned k = 0;
+            while (k < n_told && told[k] != centre) k++;
+            if (k == n_told && n_told < 8) {
+                told[n_told++] = centre;
+                recomp_log("[WIDE] 2D in a viewport centred at %.1f, %.1f wide: squeezed "
+                        "about the frame's centre, moved %.1f title pixels\n",
+                        (double)centre, 2.0 * (double)S.u.vp_scale[0], (double)g_wide_shift);
+            }
+        }
+    }
+    return framed;
+}
+
+/*
+ * The HUD at the screen's edges (nv2a_wide.h): between a HUD piece's
+ * marks, its draws -- its squeezed 2D and its 3D alike -- move to the
+ * edge of its side, by what the squeeze left between the 4:3 edge and
+ * the screen's, and their clip moves with them (the window clip, below).
+ * Only on the frame of a widened scene, and only where the piece has the
+ * whole view: a screen-space draw that isn't squeezed (a backdrop) stays,
+ * and so does a split screen's HUD, in its player's narrower viewport
+ * (lined up with it, above) or framed view. A piece in a viewport of its
+ * own (NV2A_WIDE_HUD_OWN_VIEW, a strip its digits roll through) fills
+ * that viewport, so its 2D is squeezed whatever its span, and moves from
+ * that viewport's centre: its x is the frame's, but the shader squeezes
+ * it about the viewport's. A menu's part on a backdrop drawn in two
+ * copies (NV2A_WIDE_HUD_ON_GRID) moves with its side's copy, by whole
+ * steps of the grid (nv2a_wide_hud_grid_shift), so it keeps its cell.
+ *
+ * A menu part drawn across the width (NV2A_WIDE_HUD_ACROSS), a
+ * background grid or bar the game laid out for the 4:3 screen, isn't
+ * moved but stretched: its 3D, which the widened projection leaves in
+ * the middle 4:3 at its shape, is stretched about the screen's centre
+ * until that 4:3 fills the screen (nv2a_wide_across_stretch), and its 2D
+ * was left unsqueezed (above), which does the same. Neither is clipped
+ * to the 4:3 screen. The first draw of each part is logged. Its grid, a
+ * 3D mesh of many vertices (nv2a_wide_slab), isn't stretched but drawn
+ * as the backdrop's two copies, so its cells keep the backdrop's lines;
+ * a plain part (NV2A_WIDE_HUD_PLAIN) has no grid, and all of it is
+ * stretched. Text that
+ * runs the whole width (NV2A_WIDE_HUD_WHOLE) is squeezed (above) and
+ * neither moved nor clipped to the 4:3 screen: the game side spread it
+ * out from the centre, so it shows across the whole screen. A copy of a
+ * menu's backdrop (NV2A_WIDE_HUD_LEFT_HALF or _RIGHT_HALF), which the
+ * game side draws twice, is moved out by whole steps of its grid, the
+ * left copy left and the right one right (nv2a_wide_half_shift), and
+ * clipped to its half of the screen (the window clip, below), not to
+ * the 4:3 screen; a screen-space draw in it that isn't squeezed (a
+ * backdrop of its own) is only clipped, as the HUD's stays. A part
+ * whose bars go across (NV2A_WIDE_HUD_BARS) is drawn as it is, not
+ * clipped to the 4:3 screen, but a bar in its 3D (nv2a_wide_bar, from
+ * the positions as they come in) is stretched about the screen's centre
+ * as a part drawn across is: one the game parks just past a 4:3 edge is
+ * parked past the screen's edge, and sweeps in from there.
+ */
+static void draw_wide_hud(const Nv2aDraw *d, float framed)
+{
+    float *vbuf = d->vbuf;
+    const uint32_t out_n = d->out_n, stride_floats = d->stride_floats, vc_vb = d->vc_vb;
+    const int slot = d->slot;
+    const int *attr_at = d->attr_at;
+    g_wide_hud = NV2A_WIDE_HUD_NONE;
+    g_wide_across = 0.0f;
+    g_wide_off = 0.0f;
+    g_wide_whole = 0;
+    g_wide_half = NV2A_WIDE_HUD_NONE;
+    g_wide_bar = 0;
+    g_wide_slab = 0;
+    g_wide_lines = 0;
+    g_wide_map = 0;
+    if ((g_hud_side == NV2A_WIDE_HUD_ACROSS || g_hud_side == NV2A_WIDE_HUD_OVER)
+        && nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
+        static unsigned char told[256];
+        int screen = draw_screen_space(slot);
+        int over = g_hud_side == NV2A_WIDE_HUD_OVER;
+        if (!screen && !over && !(g_hud_flags & NV2A_WIDE_HUD_PLAIN) && nv2a_wide_slab(out_n, g_wide_s)) {
+            /* The part's grid: not stretched, but drawn as a backdrop's two
+             * copies are, the left one here and the right one after it
+             * (wide_slab_right), each on its half of the screen. */
+            static unsigned char slab_told[256];
+            g_wide_slab = 1;
+            g_wide_half = NV2A_WIDE_HUD_LEFT_HALF;
+            g_wide_shift = nv2a_wide_half_shift(NV2A_WIDE_HUD_LEFT_HALF, g_wide_s, 0);
+            if (!slab_told[g_hud_piece & 0xFFu]) {
+                slab_told[g_hud_piece & 0xFFu] = 1;
+                recomp_log("[WIDE] piece %u: its grid (%u vertices) drawn as the backdrop's "
+                        "two copies, each moved %.1f title pixels out, not stretched\n",
+                        g_hud_piece, out_n, (double)nv2a_wide_half_move(g_wide_s));
+            }
+        } else if (!screen) g_wide_across = nv2a_wide_across_stretch(g_wide_s) - 1.0f;
+        /* A chain of sliding parts over the sides: about its anchor. */
+        if (over && !screen) wide_chain_anchor();
+        /* Over a filled frame's sides: they're filled draw by draw, under it. */
+        if (over && g_wide_fill && !g_wide_moved) g_wide_over = 1;
+        if (!g_wide_slab && !told[g_hud_piece & 0xFFu]) {
+            told[g_hud_piece & 0xFFu] = 1;
+            recomp_log("[WIDE] piece %u: drawn across the width%s, %s, %.3f times as wide\n",
+                    g_hud_piece, !over ? "" : g_wide_fill ? ", over the filled sides"
+                                                           : ", over the sides (no fill this frame)",
+                    screen ? "2D unsqueezed" : "3D stretched",
+                    (double)nv2a_wide_across_stretch(g_wide_s));
+        }
+    } else if (g_hud_side == NV2A_WIDE_HUD_LEFT_HALF || g_hud_side == NV2A_WIDE_HUD_RIGHT_HALF) {
+        if (nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
+            static unsigned char told[2][256];
+            int screen = draw_screen_space(slot);
+            int right = g_hud_side == NV2A_WIDE_HUD_RIGHT_HALF;
+            g_wide_half = g_hud_side;
+            if (!screen || g_wide_squeeze)
+                g_wide_shift = nv2a_wide_half_shift(g_hud_side, g_wide_s, g_wide_squeeze);
+            if (!told[right][g_hud_piece & 0xFFu]) {
+                told[right][g_hud_piece & 0xFFu] = 1;
+                recomp_log("[WIDE] piece %u: a copy moved %.1f title pixels %s, %s, "
+                        "shown on the screen's %s half\n", g_hud_piece, (double)fabsf(g_wide_shift),
+                        right ? "right" : "left", !screen ? "3D" : g_wide_squeeze
+                            ? "2D squeezed" : "2D unsqueezed, not moved", right ? "right" : "left");
+            }
+        }
+    } else if (g_hud_side == NV2A_WIDE_HUD_WHOLE) {
+        /* In the whole view, or in a viewport of its own that the game
+         * side says is its window across the frame (NV2A_WIDE_HUD_OWN_VIEW,
+         * the graffiti editor's ticker): the window stays where it is on
+         * the frame, with the bar stretched under it. */
+        if (g_wide_squeeze && (nv2a_wide_hud_whole_view(S.u.vp_scale[0])
+                               || (g_hud_flags & NV2A_WIDE_HUD_OWN_VIEW))) {
+            static unsigned char told[256];
+            g_wide_whole = 1;
+            if (!told[g_hud_piece & 0xFFu]) {
+                told[g_hud_piece & 0xFFu] = 1;
+                recomp_log("[WIDE] piece %u: text across the whole width, squeezed, "
+                        "not clipped to 4:3\n", g_hud_piece);
+            }
+        }
+    } else if (g_hud_side == NV2A_WIDE_HUD_LINES) {
+        /* A menu's 3D map (the pause menus', the race preview's): drawn as
+         * it is, widened with the scene, but shown only from the grey bar's
+         * top down, in the light grid (the clip, below), and its yellow
+         * lines made longer, as thin, to run past the screen's edges. */
+        if (nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
+            static unsigned char map_told[256];
+            g_wide_map = 1;
+            if (!map_told[g_hud_piece & 0xFFu]) {
+                map_told[g_hud_piece & 0xFFu] = 1;
+                recomp_log("[WIDE] piece %u: a menu's map, shown from row %u down, in the "
+                        "light grid\n", g_hud_piece, NV2A_WIDE_LINES_TOP);
+            }
+        }
+        if (g_wide_map && !vc_vb && attr_at[0] >= 0 && out_n) {
+            float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f }, span = 0.0f;
+            uint32_t k3;
+            int c3;
+            for (k3 = 0; k3 < out_n; k3++) {
+                const float *p3 = &vbuf[(size_t)k3 * stride_floats + (uint32_t)attr_at[0]];
+                for (c3 = 0; c3 < 3; c3++) {
+                    if (p3[c3] < lo[c3]) lo[c3] = p3[c3];
+                    if (p3[c3] > hi[c3]) hi[c3] = p3[c3];
+                }
+            }
+            for (c3 = 0; c3 < 3; c3++) if (hi[c3] - lo[c3] > span) span = hi[c3] - lo[c3];
+            if (nv2a_wide_lines(span)) {
+                static unsigned lines_told;
+                g_wide_lines = 1;
+                for (k3 = 0; k3 < out_n; k3++) {
+                    float *p3 = &vbuf[(size_t)k3 * stride_floats + (uint32_t)attr_at[0]];
+                    for (c3 = 0; c3 < 3; c3++) p3[c3] = nv2a_wide_lines_coord(p3[c3], span);
+                }
+                if (lines_told < 2) {
+                    lines_told++;
+                    recomp_log("[WIDE] piece %u: the map's yellow lines (%u vertices, %.1f "
+                            "long as they come in): %.0f times as long, shown from row %u down\n",
+                            g_hud_piece, out_n, (double)span, (double)NV2A_WIDE_LINES_LONGER,
+                            NV2A_WIDE_LINES_TOP);
+                }
+            }
+        }
+    } else if (g_hud_side == NV2A_WIDE_HUD_BARS) {
+        if (nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
+            static unsigned char told[2][256];
+            static unsigned bars_told;
+            int screen = draw_screen_space(slot);
+            float bw = 0.0f, bh = 0.0f;
+            if (!screen && attr_at[0] >= 0 && out_n && out_n <= NV2A_WIDE_BAR_VERTS) {
+                float lo = 1e30f, hi = -1e30f, ylo = 1e30f, yhi = -1e30f;
+                uint32_t k3;
+                for (k3 = 0; k3 < out_n; k3++) {
+                    const float *p3 = &vbuf[(size_t)k3 * stride_floats + (uint32_t)attr_at[0]];
+                    if (p3[0] < lo) lo = p3[0];
+                    if (p3[0] > hi) hi = p3[0];
+                    if (p3[1] < ylo) ylo = p3[1];
+                    if (p3[1] > yhi) yhi = p3[1];
+                }
+                bw = hi - lo; bh = yhi - ylo;
+                g_wide_bar = nv2a_wide_bar(out_n, bw, bh);
+            }
+            if (g_wide_bar) {
+                g_wide_across = nv2a_wide_across_stretch(g_wide_s) - 1.0f;
+                /* The first few bars, with their sizes. */
+                if (bars_told < 6) {
+                    bars_told++;
+                    recomp_log("[WIDE] piece %u: a bar (%u vertices, %.3f wide, %.3f tall as "
+                            "they come in), 3D stretched across, %.3f times as wide\n",
+                            g_hud_piece, out_n, (double)bw, (double)bh,
+                            (double)nv2a_wide_across_stretch(g_wide_s));
+                }
+            } else if (!told[screen][g_hud_piece & 0xFFu]) {
+                told[screen][g_hud_piece & 0xFFu] = 1;
+                recomp_log("[WIDE] piece %u: %s, not clipped to the 4:3 screen\n",
+                        g_hud_piece, screen ? (g_wide_squeeze ? "2D squeezed" : "2D left full width")
+                                            : "3D drawn as it is");
+            }
+        }
+    } else if (g_hud_side != NV2A_WIDE_HUD_NONE && g_hud_side != NV2A_WIDE_HUD_MIDDLE
+        && nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
+        int screen = draw_screen_space(slot);
+        int own = screen && (g_hud_flags & NV2A_WIDE_HUD_OWN_VIEW)
+               && fabsf(S.u.vp_scale[0]) > 1e-6f;
+        if (own) g_wide_squeeze = 1;
+        if (!screen || (g_wide_squeeze && (own || nv2a_wide_hud_whole_view(S.u.vp_scale[0])))) {
+            float centre = own ? S.u.vp_off[0] - NV2A_D3D_NUDGE : 0.5f * (float)NV2A_SCALE_FRAME_W;
+            g_wide_hud = g_hud_side;
+            g_wide_shift = (g_hud_flags & NV2A_WIDE_HUD_ON_GRID)
+                ? nv2a_wide_hud_grid_shift(g_hud_side, g_wide_s, g_wide_squeeze, centre)
+                : nv2a_wide_hud_shift(g_hud_side, g_wide_s, g_wide_squeeze, centre);
+        }
+    }
+}
+
+/*
+ * Display > HUD > HUD scale (nv2a_hud_scale.h): between the marks of a
+ * HUD piece it sizes, in one player's view, each draw -- 2D and 3D
+ * alike, after any move to its edge above -- is drawn at its size about
+ * the inner corner of the HUD's margin on the piece's side, at the top
+ * or the bottom (the screen's centre for a piece in the middle), by the
+ * shader's hudSize, and its window clip with it (below). The margin
+ * across is the squeeze's share of the title's where the piece was moved
+ * to the wide screen's edge. Each piece is logged at each size, with its
+ * first screen-space draw's extent, so a log shows each piece's corner.
+ */
+static void draw_hud_size(const Nv2aDraw *d)
+{
+    const float *vbuf = d->vbuf;
+    const uint32_t out_n = d->out_n, stride_floats = d->stride_floats, vc_vb = d->vc_vb;
+    const int slot = d->slot;
+    const int *attr_at = d->attr_at;
+    g_hud_size[0] = g_hud_size[1] = g_hud_size[2] = 0.0f;
+    if ((g_hud_flags & NV2A_WIDE_HUD_SIZED) && g_hud_whole
+        && nv2a_wide_frame_sized(S.clip_w, S.clip_h)) {
+        int tenths = g_hud_tenths;
+        float k = nv2a_hud_size(tenths);
+        if (k != 1.0f) {
+            static unsigned char told[256];
+            int moved = g_wide_hud == NV2A_WIDE_HUD_LEFT || g_wide_hud == NV2A_WIDE_HUD_RIGHT;
+            nv2a_hud_anchor(g_hud_side, (g_hud_flags & NV2A_WIDE_HUD_LOW) != 0,
+                            moved ? g_wide_s : 1.0f, &g_hud_size[1], &g_hud_size[2]);
+            g_hud_size[0] = k - 1.0f;
+            if (told[g_hud_piece & 0xFFu] != (unsigned char)tenths
+                && (!draw_screen_space(slot) || (!vc_vb && attr_at[0] >= 0))) {
+                char ext[96] = ", 3D";
+                told[g_hud_piece & 0xFFu] = (unsigned char)tenths;
+                if (draw_screen_space(slot)) {
+                    float lo = 1e30f, hi = -1e30f, ylo = 1e30f, yhi = -1e30f;
+                    uint32_t k4;
+                    for (k4 = 0; k4 < out_n; k4++) {
+                        const float *p4 = &vbuf[(size_t)k4 * stride_floats + (uint32_t)attr_at[0]];
+                        if (p4[0] < lo) lo = p4[0];
+                        if (p4[0] > hi) hi = p4[0];
+                        if (p4[1] < ylo) ylo = p4[1];
+                        if (p4[1] > yhi) yhi = p4[1];
+                    }
+                    snprintf(ext, sizeof ext, ", its 2D at x %.0f..%.0f, y %.0f..%.0f",
+                             (double)lo, (double)hi, (double)ylo, (double)yhi);
+                }
+                recomp_log("[HUD] piece %u: drawn at %.1fx about (%.3f, %.3f) in NDC%s%s\n",
+                        g_hud_piece, (double)k, (double)g_hud_size[1],
+                        (double)g_hud_size[2], moved ? ", at the wide screen's edge" : "", ext);
+            }
+        }
+    }
+}
+
+/*
+ * The side fill drawn draw by draw (nv2a_wide_fill_copy): on a filled
+ * frame, from the menu's mark on, each draw on the widened frame that
+ * isn't a part with a side of its own is drawn in the middle, between
+ * the source columns, and again on each side, magnified about its source
+ * (wide_fill_copies), so that a part drawn over the sides (the moving
+ * rectangles) is kept there and the sides show what is under it. A copy
+ * of the frame (a draw that samples one of the title's surfaces) carries
+ * the sides as they are. Until the frame has such a part, the flip still
+ * copies the columns over all of it (nv2a_present), as it did before.
+ */
+static void draw_wide_copy(void)
+{
+    g_wide_copy = 0;
+    if (g_wide_fill && !g_wide_moved && g_hud_side == NV2A_WIDE_HUD_NONE && nv2a_wide_scene()
+        && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && g_cur_surf >= 0
+        && nv2a_gl_surf[g_cur_surf].shape > NV2A_WIDE_4_3 && g_fbo_pw && g_fbo_ph) {
+        int st, copy = 0;
+        for (st = 0; st < 4; st++)
+            if (S.psh.tex_bound[st] && surface_find(S.tex[st].offset, 0, 0, 1) >= 0) copy = 1;
+        g_wide_copy = !copy;
+    }
+}
+
+/* The vertices, where each attribute sits in them, and the value of
+ * each one the program reads that has no array (see the device). */
+static void draw_vertices(const Nv2aDraw *d)
+{
+    const float *vbuf = d->vbuf;
+    const uint32_t out_n = d->out_n, stride_floats = d->stride_floats, const_mask = d->const_mask, vc_vb = d->vc_vb;
+    const int *attr_at = d->attr_at;
+    { PROF_T0();
+      if (vc_vb) {
+          G->vbuf_bind(vc_vb, stride_floats, attr_at, const_mask,
+                       (const float (*)[4])S.const_attr);
+      } else {
+          G->vertices(vbuf, out_n, stride_floats, attr_at, const_mask,
+                      (const float (*)[4])S.const_attr);
+          nv2a_prof.vbo_bytes += (unsigned long)out_n * stride_floats * sizeof(float);
+      }
+      PROF_ADD(vbo); }
+}
+
+/* The draw's program, made current. */
+static void draw_program(int slot)
+{
+    if (g_cur_slot != slot) {
+        nv2a_prof.n_prog_switch++;
+        G->prog_use(nv2a_gl_pcache[slot].prog);
+        g_cur_prog = nv2a_gl_pcache[slot].prog;
+        g_cur_slot = slot;
+        /* Uniforms belong to the program object, so a switch invalidates
+         * everything remembered about them. */
+        S.consts_dirty = 1;
+        nv2a_gl_last.tex_enable = -1;
+        nv2a_gl_last.alpha_func = -1;
+        nv2a_gl_last.vp_scale[0] = 1e30f;
+        nv2a_gl_last.psh_ok = 0;
+    }
+}
+
+/* The viewport the shader's epilogue divides by. The title programs it
+ * into the hardware registers and, separately, into the constants its own
+ * program multiplies by (c[58]/c[59] in JSRF's case) -- they come from one
+ * SetViewport, so they agree, and the registers are the ones that are
+ * meaningful even for a program that skips the transform. Falling back to
+ * the surface size keeps a title that never sets them from collapsing
+ * every vertex onto the origin. */
+static void draw_viewport_default(void)
+{
+    if (S.u.vp_scale[0] == 0.0f && S.u.vp_scale[1] == 0.0f) {
+        S.u.vp_scale[0] = (float)g_fbo_w * 0.5f;
+        S.u.vp_scale[1] = (float)g_fbo_h * -0.5f;
+        S.u.vp_scale[2] = 1.0f; S.u.vp_scale[3] = 1.0f;
+        S.u.vp_off[0] = (float)g_fbo_w * 0.5f;
+        S.u.vp_off[1] = (float)g_fbo_h * 0.5f;
+        S.u.vp_off[2] = 0.0f; S.u.vp_off[3] = 0.0f;
+    }
+}
+
+/*
+ * Which space the program left its position in.
+ *
+ * Mode 0 says screen pixels and un-applies the viewport; mode 1 says clip
+ * space and passes it through. The fixed-function path is definitely
+ * mode 0 -- the composite matrix has the viewport multiplied into it, as
+ * one vertex's z of exactly 16,777,215 proved. Whether a title's own
+ * vertex program is in the same space depends on whether the driver folded
+ * the viewport into that program's constants or left it to the hardware
+ * stage after the program, and those two produce identical pictures for
+ * anything drawn in screen space to begin with -- which the interface is.
+ *
+ * The geometry that is neither is exactly the geometry that is in the
+ * wrong place: the traffic and the characters. RECOMP_GL_POSMODE=9 asks
+ * for one mode per pipeline so the two can be compared in one frame.
+ */
+static void draw_pos_fog_uniforms(int slot)
+{
+    if (nv2a_gl_uses(slot, NV2A_U_POSMODE))
+        G->uniform_i(NV2A_U_POSMODE, draw_pos_mode());
+    /* Whether the fog register carries a real factor or a flat 1.0, and how
+     * a fog distance becomes that factor. Uniforms belong to the program
+     * object, so these go in per draw like the rest -- the last three only
+     * with fog on, since with it off the shader never reads them. */
+    if (nv2a_gl_uses(slot, NV2A_U_FOGENABLE))
+        G->uniform_i(NV2A_U_FOGENABLE, S.fog_enable ? 1 : 0);
+    if (S.fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGMODE)) {
+        /* NV097_SET_FOG_MODE, folded for the shader: 0 linear, 1 exp,
+         * 2 exp2, plus 4 for the forms that take the absolute value. */
+        int m;
+        switch (S.fog_mode) {
+        case 0x0800: m = 1; break;   /* EXP */
+        case 0x0801: m = 2; break;   /* EXP2 */
+        case 0x0802: m = 5; break;   /* EXP_ABS */
+        case 0x0803: m = 6; break;   /* EXP2_ABS */
+        case 0x0804: m = 4; break;   /* LINEAR_ABS */
+        default:     m = 0; break;   /* LINEAR (0x2601) */
+        }
+        G->uniform_i(NV2A_U_FOGMODE, m);
+    }
+    if (S.fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGPARAM))
+        nv2a_gl_uni2f(NV2A_U_FOGPARAM, S.fog_params[0], S.fog_params[1]);
+    if (S.fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGPLANE))
+        G->uniform_f(NV2A_U_FOGPLANE, S.fog_plane, 1);
+}
+
+/* The fixed-function transform, for the shaders that use it. Uploaded
+ * whenever it changed or the program did, since uniforms belong to the
+ * program object. */
+static void draw_ff_uniforms(int slot)
+{
+    if (nv2a_gl_uses(slot, NV2A_U_ZCLIP))
+        nv2a_gl_uni2f(NV2A_U_ZCLIP, S.u.z_clip[0], S.u.z_clip[1]);
+    if (nv2a_gl_uses(slot, NV2A_U_LITAMBIENT)) {
+        /* RECOMP_GL_FF_LIGHT=<f>: how much light to add to a batch the title
+         * asked the hardware to light. 0 keeps today's behaviour exactly. */
+        const char *v = sw_text(SW_RECOMP_GL_FF_LIGHT);
+        const float amt = v ? (float)atof(v) : 0.0f;
+        nv2a_gl_uni1f(NV2A_U_LITAMBIENT, amt);
+    }
+    /* The fixed-function lighting's state, for a lit batch. Uploaded every
+     * draw: the title changes the light's colour between batches (its pause
+     * map colours each element that way), and uniforms are per program. */
+    /* Model-view 0: the lighting's eye space, and the fog distance's. */
+    if (nv2a_gl_uses(slot, NV2A_U_FFMV))
+        G->uniform_f(NV2A_U_FFMV, &S.ff_mv[0][0], 4);
+    /* Its inverse: the lighting's normals, and the generated texture
+     * coordinates' of an unlit batch. */
+    if (nv2a_gl_uses(slot, NV2A_U_FFIMV))
+        G->uniform_f(NV2A_U_FFIMV, &S.ff_imv[0][0], 4);
+    if (nv2a_gl_uses(slot, NV2A_U_LTSCENEAMB)) {
+        G->uniform_f(NV2A_U_LTSCENEAMB, S.scene_ambient, 1);
+        G->uniform_f(NV2A_U_LTMATEM, S.material_emission, 1);
+        nv2a_gl_uni1f(NV2A_U_LTMATALPHA, S.material_alpha);
+        G->uniform_f(NV2A_U_LTAMB, &S.light_amb[0][0], 8);
+        G->uniform_f(NV2A_U_LTDIF, &S.light_dif[0][0], 8);
+        G->uniform_f(NV2A_U_LTSPC, &S.light_spc[0][0], 8);
+        G->uniform_f(NV2A_U_LTDIR, &S.light_dir[0][0], 8);
+        G->uniform_f(NV2A_U_LTHALF, &S.light_half[0][0], 8);
+        G->uniform_f(NV2A_U_LTPOS, &S.light_pos[0][0], 8);
+        G->uniform_f(NV2A_U_LTATT, &S.light_att[0][0], 8);
+        G->uniform_f(NV2A_U_LTRANGE, S.light_range, 8);
+        G->uniform_f(NV2A_U_LTSPOTDIR, &S.light_spot_dir[0][0], 8);
+        { float eye[4]; memcpy(eye, S.eye_position, sizeof eye);
+          if (eye[3] == 0.0f) eye[3] = 1.0f;
+          G->uniform_f(NV2A_U_LTEYE, eye, 1); }
+        /* The exponent: the title hands the hardware six coefficients of
+         * its own approximation (NV097_SET_SPECULAR_PARAMS), which xemu
+         * fits back to an exponent. Not reconstructed here yet -- every lit
+         * batch this title draws has a black specular colour. */
+        nv2a_gl_uni1f(NV2A_U_LTSPECPOW, 16.0f);
+    }
+    if (nv2a_gl_uses(slot, NV2A_U_FFMAT)) {
+        G->uniform_f(NV2A_U_FFMAT, &S.u.ff_mat[0][0], 4);
+        if (nv2a_gl_uses(slot, NV2A_U_FFREVZ)) {
+            float rr[4];
+            ff_revz_row(rr);
+            G->uniform_f(NV2A_U_FFREVZ, rr, 1);
+        }
+        if (nv2a_gl_uses(slot, NV2A_U_FFVPOFF)) {
+            float off[4];
+            nv2a_vsh_ff_vpoff(S.vp_off_reg, off);
+            G->uniform_f(NV2A_U_FFVPOFF, off, 1);
+        }
+        if (nv2a_gl_uses(slot, NV2A_U_FFTEXMAT))
+            G->uniform_f(NV2A_U_FFTEXMAT, &S.u.ff_texmat[0][0], 16);
+    }
+}
+
+/* The constant file, to the program: whole when the backend takes it
+ * whole, else what changed since the program last had it. */
+static void draw_consts(int slot)
+{
+    if (!G->uniform_f_part) {
+        if (S.consts_dirty) {
+            PROF_T0();
+            G->uniform_f(NV2A_U_C, &S.u.c[0][0], NV2A_VSH_NUM_CONSTS);
+            S.consts_dirty = 0;
+            PROF_ADD(unif);
+            nv2a_prof.n_const_upload++;
+            nv2a_prof.unif_vec4 += NV2A_VSH_NUM_CONSTS;
+        }
+    } else if (nv2a_gl_uses(slot, NV2A_U_C)) {
+        /* What changed since this program last had the constants (see
+         * g_cstamp), in runs; a gap of a few unchanged ones inside a run is
+         * sent along rather than split around. */
+        uint32_t from = nv2a_gl_pcache[slot].csync;
+        PROF_T0();
+        if (from && g_clast >= from) {
+            int i = 0, ok = 1;
+            while (ok && i < NV2A_VSH_NUM_CONSTS) {
+                int j, g;
+                if (g_cstamp[i] < from) { i++; continue; }
+                j = i + 1;
+                for (;;) {
+                    while (j < NV2A_VSH_NUM_CONSTS && g_cstamp[j] >= from) j++;
+                    for (g = j; g < NV2A_VSH_NUM_CONSTS && g < j + 4 && g_cstamp[g] < from; g++) ;
+                    if (g < NV2A_VSH_NUM_CONSTS && g < j + 4) { j = g; continue; }
+                    break;
+                }
+                ok = G->uniform_f_part(NV2A_U_C, i, &S.u.c[i][0], j - i);
+                nv2a_prof.n_const_upload++;
+                nv2a_prof.unif_vec4 += (unsigned long)(j - i);
+                i = j;
+            }
+            if (!ok) from = 0;
+        }
+        if (!from) {
+            G->uniform_f(NV2A_U_C, &S.u.c[0][0], NV2A_VSH_NUM_CONSTS);
+            nv2a_prof.n_const_upload++;
+            nv2a_prof.unif_vec4 += NV2A_VSH_NUM_CONSTS;
+        }
+        /* Up to date now. A change since the clock last ticked moves it on,
+         * so that the next change is told apart from what was just sent. */
+        if (g_clast == g_cclock) {
+            if (++g_cclock == 0xFFFFFFF0u) {
+                /* Four billion uploads in: start the clock again, and every
+                 * program from nothing. */
+                int k;
+                memset(g_cstamp, 0, sizeof g_cstamp);
+                for (k = 0; k < PROG_CACHE; k++) nv2a_gl_pcache[k].csync = 0;
+                g_cclock = 1; g_clast = 0;
+            }
+        }
+        nv2a_gl_pcache[slot].csync = g_cclock;
+        S.consts_dirty = 0;
+        PROF_ADD(unif);
+    }
+}
+
+/* The viewport and widescreen's and HUD scale's moves, to the program,
+ * when one of them or the surface changed. */
+static void draw_viewport_uniforms(void)
+{
+    /* Widescreen's 2D squeeze (see nv2a_widescreen): ndc.x is
+     * (x - vpOff.x) / vpScale.x, so 1/s more scale is s the width (at 16:9,
+     * 4/3 more scale and 3/4 the width). */
+    float vp_scale_eff[4];
+    memcpy(vp_scale_eff, S.u.vp_scale, sizeof vp_scale_eff);
+    if (g_wide_squeeze) vp_scale_eff[0] *= 1.0f / g_wide_s;
+    if (memcmp(nv2a_gl_last.vp_scale, vp_scale_eff, sizeof vp_scale_eff)
+     || memcmp(nv2a_gl_last.vp_off, S.u.vp_off, sizeof S.u.vp_off)
+     || nv2a_gl_last.wide_shift != g_wide_shift
+     || nv2a_gl_last.wide_across != g_wide_across
+     || nv2a_gl_last.wide_off != g_wide_off
+     || memcmp(nv2a_gl_last.hud_size, g_hud_size, sizeof g_hud_size)
+     || nv2a_gl_last.fbo_w != g_fbo_w || nv2a_gl_last.fbo_h != g_fbo_h) {
+        /* The viewport, whenever it or the surface it is on changes: vpSurface
+         * and vpRect hold the surface's size, and a title can draw to a
+         * surface of another size without writing the viewport again.
+         *
+         * The depth buffer was measured holding the entire scene inside one
+         * millionth of its range, which makes depth testing a coin toss and is
+         * exactly what an object hanging in mid-air in front of the building
+         * it should be behind looks like. The epilogue turns screen-space z
+         * into NDC with these two numbers, so they are the first thing to
+         * look at. */
+        static int shown;
+        if (shown < 6) {
+            shown++;
+            recomp_log("  [GL] viewport scale (%.1f %.1f %.1f %.1f) "
+                    "offset (%.1f %.1f %.1f %.1f)  xf_mode=%u\n",
+                    S.u.vp_scale[0], S.u.vp_scale[1], S.u.vp_scale[2], S.u.vp_scale[3],
+                    S.u.vp_off[0], S.u.vp_off[1], S.u.vp_off[2], S.u.vp_off[3],
+                    S.xf_mode);
+        }
+        G->uniform_f(NV2A_U_VPSCALE, vp_scale_eff, 1);
+        G->uniform_f(NV2A_U_VPOFF, S.u.vp_off, 1);
+        nv2a_gl_uni2f(NV2A_U_VPSURFACE, (float)g_fbo_w, (float)g_fbo_h);
+        {   /* Where the viewport is on the surface, for a vertex program's
+             * screen-space oPos (nv2a_vsh_vprect). Unscaled by the widescreen
+             * squeeze, which acts inside the viewport through vpScale. */
+            float r[4];
+            nv2a_vsh_vprect(S.u.vp_off, S.u.vp_scale,
+                            (float)g_fbo_w, (float)g_fbo_h, r);
+            G->uniform_f(NV2A_U_VPRECT, r, 1);
+        }
+        nv2a_gl_uni1f(NV2A_U_WIDESHIFT, g_wide_shift);
+        nv2a_gl_uni1f(NV2A_U_WIDEACROSS, g_wide_across);
+        nv2a_gl_uni1f(NV2A_U_WIDEOFF, g_wide_off);
+        G->uniform_f(NV2A_U_HUDSIZE, g_hud_size, 1);
+        memcpy(nv2a_gl_last.vp_scale, vp_scale_eff, sizeof vp_scale_eff);
+        memcpy(nv2a_gl_last.vp_off, S.u.vp_off, sizeof S.u.vp_off);
+        nv2a_gl_last.wide_shift = g_wide_shift;
+        nv2a_gl_last.wide_across = g_wide_across;
+        nv2a_gl_last.wide_off = g_wide_off;
+        memcpy(nv2a_gl_last.hud_size, g_hud_size, sizeof g_hud_size);
+        nv2a_gl_last.fbo_w = g_fbo_w; nv2a_gl_last.fbo_h = g_fbo_h;
+    }
+}
+
+/* Bind every stage the combiner shader samples.
+ *
+ * Coordinates are normalised for a swizzled or compressed texture and in
+ * texels for a linear one, so the scale that turns them into GL's [0,1]
+ * belongs to the texture and not to the draw. Sampling a surface the
+ * title rendered into a moment ago is render-to-texture, and the live
+ * framebuffer is the answer rather than the bytes at that address. */
+static void draw_textures(const Nv2aDraw *d)
+{
+    const int slot = d->slot, over = d->over;
+    {
+        int st, srcslot[4] = { -1, -1, -1, -1 };
+        for (st = 0; st < 4; st++) {
+            uint32_t tex = 0;
+            float sx = 1.0f, sy = 1.0f;
+            int flip;
+            Nv2aSampler bsmp;                   /* how the draw samples a texture */
+            const Nv2aSampler *bound = NULL;    /* ... NULL for a surface's own */
+
+            int sslot = -1;
+
+            if (S.psh.tex_bound[st]) {
+                tex = surface_texture_for(&S.tex[st], &sx, &sy, &sslot);
+                if (tex && sslot >= 0 && up_log() > 0)
+                    up_seen(nv2a_gl_surf[sslot].offset, nv2a_gl_surf[sslot].w, nv2a_gl_surf[sslot].h, 1, 0);
+                if (!tex) {
+                    sx = sy = 1.0f;
+                    g_upload_bias_bg = (S.psh.tex_signed[st] & 0x10) != 0;
+                    tex = upload_texture(&S.tex[st]);
+                    g_upload_bias_bg = 0;
+                    if (tex) {
+                        up_note(g_tex_slot, draw_screen_space(slot), over,
+                                S.psh.tex_mode[st], S.psh.tex_alpha_only[st],
+                                (nv2a_gl_pcache[slot].tex_made >> st) & 1);
+                        /* A graffiti copy made for this draw (upg_capture). */
+                        if (g_tex_slot >= 0 && nv2a_gl_tcache[g_tex_slot].tex)
+                            tex = nv2a_gl_tcache[g_tex_slot].tex;
+                        /* Sampled as the draw asks, over a copy's levels
+                         * where the entry holds one. */
+                        bsmp = g_tex_smp;
+                        bsmp.above = g_tex_slot >= 0 ? nv2a_gl_tcache[g_tex_slot].above : 0;
+                        bound = &bsmp;
+                        up_other_way(g_tex_slot);
+                        if (g_tex_slot >= 0 && up_log() > 0
+                         && (nv2a_gl_tcache[g_tex_slot].w > NV2A_UP_SIDE_MAX
+                          || nv2a_gl_tcache[g_tex_slot].h > NV2A_UP_SIDE_MAX))
+                            up_seen(nv2a_gl_tcache[g_tex_slot].offset, nv2a_gl_tcache[g_tex_slot].w,
+                                    nv2a_gl_tcache[g_tex_slot].h, 0, nv2a_gl_tcache[g_tex_slot].upg);
+                    }
+                    if (tex && !fmt_is_swz(S.tex[st].color)
+                            && !fmt_is_dxt(S.tex[st].color)) {
+                        sx = 1.0f / (float)S.tex[st].width;
+                        sy = 1.0f / (float)S.tex[st].height;
+                    }
+                }
+            }
+            G->texture(st, tex, bound);
+            /* A surface sampled as a format with no alpha bits reads alpha 1
+             * on the console, as decode_texel gives it from memory. Our
+             * targets are RGBA8 and keep the alpha every draw wrote, which
+             * the console's R5G6B5 surface has no bits for. The boost dash
+             * samples its 512x512 copy as R5G6B5 and lays it over the frame
+             * by that alpha, so the stray alpha let the frame under it show
+             * through in hard-edged patches. */
+            if (sslot >= 0 && tex && G->texture_opaque)
+                G->texture_opaque(st, fmt_opaque(S.tex[st].color));
+            /* A surface this backend rendered holds its picture the GL way
+             * up: the vertex stage sends screen y = 0 to NDC +1, so the top
+             * row of the picture is the LAST row of the framebuffer. A
+             * texture decoded from guest memory is the other way up (row 0
+             * is the top), and the coordinates are the title's, so sampling
+             * a surface has to turn t around: t' = 1 - t (see rt_bottom_up).
+             *
+             * Without it every render-to-texture pass turned the picture
+             * over. JSRF's normal frame passes through exactly one (the
+             * off-screen frame copied into the display buffer), which the
+             * window and the BMP writer had been compensating for by showing
+             * framebuffers upside down. The boost dash adds a second pass --
+             * the world rendered to a 512x512 and a 128x128 target and
+             * copied into the frame -- so during a boost the world was drawn
+             * upside down under a HUD that was the right way up. */
+            if (nv2a_gl_uses(slot, (NV2A_U_TEX0 + st)))
+                G->uniform_i((NV2A_U_TEX0 + st), st);
+            flip = (sslot >= 0 && G->rt_bottom_up);
+            if (nv2a_gl_uses(slot, (NV2A_U_TEXSCALE0 + st)))
+                nv2a_gl_uni2f((NV2A_U_TEXSCALE0 + st), sx, flip ? -sy : sy);
+            if (nv2a_gl_uses(slot, (NV2A_U_TEXOFF0 + st)))
+                nv2a_gl_uni2f((NV2A_U_TEXOFF0 + st), 0.0f, flip ? 1.0f : 0.0f);
+            if (nv2a_gl_uses(slot, (NV2A_U_BUMPMAT0 + st)))
+                G->uniform_f((NV2A_U_BUMPMAT0 + st), S.tex[st].bump_mat, 1);
+            if (nv2a_gl_uses(slot, (NV2A_U_BUMPSCALE0 + st)))
+                nv2a_gl_uni1f((NV2A_U_BUMPSCALE0 + st), S.tex[st].bump_scale);
+            if (nv2a_gl_uses(slot, (NV2A_U_BUMPOFF0 + st)))
+                nv2a_gl_uni1f((NV2A_U_BUMPOFF0 + st), S.tex[st].bump_off);
+            srcslot[st] = sslot;
+        }
+        nv2a_gl_last.tex0 = 0;    /* unit 0 is no longer what the cache remembers */
+        PROF_STEP(STEP_TEX);
+
+        draw_probes_textures(srcslot);
+    }
+}
+
+/* The fog's colour, the combiner's constants, the W-buffer's polygon
+ * offset and the alpha test, to the program. */
+static void draw_pixel_uniforms(int slot)
+{
+    if (nv2a_gl_uses(slot, NV2A_U_FOGCOLOR))
+        nv2a_gl_uni4f(NV2A_U_FOGCOLOR,
+                    (S.fog_color & 0xFF) / 255.0f,          /* R: low byte */
+                    ((S.fog_color >> 8) & 0xFF) / 255.0f,
+                    ((S.fog_color >> 16) & 0xFF) / 255.0f,  /* B */
+                    ((S.fog_color >> 24) & 0xFF) / 255.0f);
+    psh_consts_send(slot);
+    /* The W-buffer variant writes its own depth, which GL's polygon offset
+     * never reaches, so that shader adds the offset itself (nv2a_psh.c): the
+     * bias goes over in depth units, one step of a 24-bit buffer each. */
+    if (nv2a_gl_uses(slot, NV2A_U_POLYOFF)) {
+        float factor, units;
+        poly_offset_gl(&factor, &units);
+        nv2a_gl_uni2f(NV2A_U_POLYOFF, factor, units / (float)(1u << DEPTH_BITS));
+    }
+    {
+        /* RECOMP_GL_NOALPHATEST=1 passes every fragment.
+         *
+         * The props are drawn and the surface they stand on is not, and the
+         * surface is static world geometry that the world-only render shows
+         * arriving correctly elsewhere. So the deck is probably being
+         * submitted and then thrown away per-fragment, and alpha test is the
+         * only thing in this pipeline that throws away a fragment of an
+         * otherwise perfect triangle. A road texture whose alpha decodes to
+         * zero would vanish completely while every bollard and bus standing
+         * on it stayed exactly where it is -- which is the picture. */
+        const int noalpha = sw_given(SW_RECOMP_GL_NOALPHATEST);
+        int af;
+        af = (S.alpha_test && !noalpha) ? (S.alpha_func - 0x0200 + 1) : 0;
+        if (af != nv2a_gl_last.alpha_func || S.alpha_ref != nv2a_gl_last.alpha_ref) {
+            G->uniform_i(NV2A_U_ALPHAFUNC, af);
+            nv2a_gl_uni1f(NV2A_U_ALPHAREF, S.alpha_ref);
+            nv2a_gl_last.alpha_func = af; nv2a_gl_last.alpha_ref = S.alpha_ref;
+        }
+    }
+}
+
+    /* The window clip. A rectangle that covers the surface is the same as
+     * none and costs a state change per draw to say so, which is why the
+     * test is here and not in a backend. */
+static void draw_clip(Nv2aRenderState *rs)
+{
+    { /* In the title's pixels, the far edges exclusive. */
+      uint32_t cx0 = 0, cy0 = 0, cx1 = g_fbo_w, cy1 = g_fbo_h;
+      int clip = 0;
+      if (S.wclip_valid && S.wclip_type == 0) {
+          uint32_t x0 =  S.wclip_h[0]        & 0xFFFu;
+          uint32_t x1 = (S.wclip_h[0] >> 16) & 0xFFFu;
+          uint32_t y0 =  S.wclip_v[0]        & 0xFFFu;
+          uint32_t y1 = (S.wclip_v[0] >> 16) & 0xFFFu;
+          if (x1 > x0 && y1 > y0
+           && (x0 > 0 || y0 > 0 || x1 + 1 < g_fbo_w || y1 + 1 < g_fbo_h)) {
+              /* Inclusive corners: the far edges one further. */
+              cx0 = x0; cy0 = y0; cx1 = x1 + 1; cy1 = y1 + 1;
+              clip = 1;
+              S.wclip_applied++;
+          }
+      }
+      /* Widescreen: what moved toward the centre takes its rectangle
+       * with it, and an overlay stays inside the 4:3 screen it was
+       * drawn for -- the title parks some just past its edges, out of
+       * sight on the console and in plain view once squeezed. */
+      if (g_wide_hud != NV2A_WIDE_HUD_NONE) {
+          /* A HUD piece's: squeezed, then moved with it to its edge,
+           * where the screen's edge does what the 4:3 edge did. Its
+           * first draw is logged, once a piece. */
+          static unsigned char told[256];
+          uint32_t was0 = cx0, was1 = cx1;
+          nv2a_wide_hud_clip_x(g_fbo_w, g_wide_s, g_wide_hud, &cx0, &cx1);
+          clip = 1;
+          if (!told[g_hud_piece & 0xFFu]) {
+              told[g_hud_piece & 0xFFu] = 1;
+              recomp_log("[WIDE] HUD piece %u: drawn at the %s edge, %s, moved %.1f "
+                      "title pixels; clip x %u..%u -> %u..%u\n", g_hud_piece,
+                      g_wide_hud < 0 ? "left" : "right",
+                      !g_wide_squeeze ? "3D" : (g_hud_flags & NV2A_WIDE_HUD_OWN_VIEW)
+                          ? "2D squeezed in its own viewport" : "2D squeezed",
+                      (double)fabsf(g_wide_shift), was0, was1, cx0, cx1);
+          }
+      } else if ((g_wide_squeeze || g_wide_shift != 0.0f) && !g_wide_whole
+                 && g_wide_half == NV2A_WIDE_HUD_NONE) {
+          nv2a_wide_clip_x(g_fbo_w, g_wide_s, &cx0, &cx1);
+          clip = 1;
+      }
+      /* A HUD piece at HUD scale's size (do_draw, hudSize): its clip
+       * sized with it, about the same point, so a strip that cuts off
+       * what moves past its edges still does. */
+      if (g_hud_size[0] != 0.0f) {
+          nv2a_hud_clip(g_fbo_w, g_fbo_h, 1.0f + g_hud_size[0], g_hud_size[1],
+                        g_hud_size[2], &cx0, &cy0, &cx1, &cy1);
+          clip = 1;
+      }
+      /* A menu's 3D map, its yellow lines with it: from the grey bar's
+       * top down, in the light grid, not over the dark grid above it. */
+      if (g_wide_map) {
+          if (cy0 < NV2A_WIDE_LINES_TOP) cy0 = NV2A_WIDE_LINES_TOP;
+          if (cy1 < cy0) cy1 = cy0;
+          clip = 1;
+      }
+      /* A copy of a menu's backdrop, moved out: its half of the screen,
+       * to the screen's edge. A part's grid is drawn as both copies, the
+       * right one after (wide_slab_right), with the right half's clip. */
+      if (g_wide_half != NV2A_WIDE_HUD_NONE) {
+          if (g_wide_slab) {
+              uint32_t rx0 = cx0, rx1 = cx1;
+              nv2a_wide_half_clip_x(g_fbo_w, g_wide_s, NV2A_WIDE_HUD_RIGHT_HALF, &rx0, &rx1);
+              g_wide_slab_clip[0] = raster_x(rx0); g_wide_slab_clip[1] = raster_y(cy0);
+              g_wide_slab_clip[2] = raster_x(rx1); g_wide_slab_clip[3] = raster_y(cy1);
+          }
+          nv2a_wide_half_clip_x(g_fbo_w, g_wide_s, g_wide_half, &cx0, &cx1);
+          clip = 1;
+      }
+      if (clip) {
+          /* The device takes raster pixels. */
+          rs->scissor_enable = 1;
+          rs->scissor[0] = raster_x(cx0); rs->scissor[1] = raster_y(cy0);
+          rs->scissor[2] = raster_x(cx1); rs->scissor[3] = raster_y(cy1);
+      }
+      /* The side fill drawn draw by draw: the draw itself in the middle,
+       * from source column to source column, inside its own clip, which
+       * its copies on the sides keep (wide_fill_copies). */
+      if (g_wide_copy) {
+          uint32_t mx0, mx1, src;
+          float k, off;
+          if (clip) memcpy(g_wide_copy_clip, rs->scissor, sizeof g_wide_copy_clip);
+          else {
+              g_wide_copy_clip[0] = 0; g_wide_copy_clip[1] = 0;
+              g_wide_copy_clip[2] = g_fbo_pw; g_wide_copy_clip[3] = g_fbo_ph;
+          }
+          if (nv2a_wide_fill_copy(g_fbo_pw, nv2a_wide_squeeze_of(nv2a_gl_surf[g_cur_surf].shape),
+                                  NV2A_WIDE_HUD_NONE, &mx0, &mx1, &src, &k, &off)) {
+              if (mx0 < g_wide_copy_clip[0]) mx0 = g_wide_copy_clip[0];
+              if (mx1 > g_wide_copy_clip[2]) mx1 = g_wide_copy_clip[2];
+              if (mx1 < mx0) mx1 = mx0;
+              rs->scissor_enable = 1;
+              rs->scissor[0] = mx0; rs->scissor[1] = g_wide_copy_clip[1];
+              rs->scissor[2] = mx1; rs->scissor[3] = g_wide_copy_clip[3];
+          } else {
+              g_wide_copy = 0;
+          }
+      } }
+}
+
+/* Everything about this draw that is neither a shader nor a uniform,
+ * handed over in the console's own terms. What OpenGL does with it is in
+ * nv2a_gfx_gl.c. */
+static void draw_state(const Nv2aDraw *d)
+{
+    const int slot = d->slot;
+    const uint32_t out_n = d->out_n;
+    {
+        Nv2aRenderState rs;
+        memset(&rs, 0, sizeof rs);
+        rs.depth_test  = S.depth_test;
+        rs.depth_write = S.depth_mask;
+        rs.depth_func  = S.depth_func;
+
+        draw_depth_views(&rs, slot, out_n);
+        rs.blend_enable = S.blend_enable;
+        rs.blend_src    = S.blend_src;
+        rs.blend_dst    = S.blend_dst;
+        rs.alpha_test   = S.alpha_test;
+        rs.cull_enable  = S.cull_enable;
+        rs.color_mask   = S.color_mask;
+        rs.zclamp       = S.zminmax;
+        rs.w_buffer     = S.psh.w_buffer;
+        rs.cull_face    = S.cull_face;
+        rs.front_face   = S.front_face;
+        /* Stencil. */
+        rs.stencil_test  = S.stencil_en ? 1 : 0;
+        rs.stencil_func  = S.stencil_func;
+        rs.stencil_ref   = S.stencil_ref;
+        rs.stencil_rmask = S.stencil_fmask;
+        rs.stencil_wmask = S.stencil_wmask;
+        rs.stencil_op[0] = S.stencil_op[0];
+        rs.stencil_op[1] = S.stencil_op[1];
+        rs.stencil_op[2] = S.stencil_op[2];
+        rs.poly_offset = S.poly_fill_en ? 1 : 0;
+        poly_offset_gl(&rs.poly_factor, &rs.poly_units);
+        draw_clip(&rs);
+        g_draw_rs = rs;
+        G->state(&rs);
+    }
+}
+
+/* The draw counted, by kind, and on its surface. */
+static void draw_counts(int inl)
+{
+    if (inl) S.draws_inline++; else S.draws_array++;
+    S.draws_xf[S.xf_mode & 3]++;
+    if (S.ff_skin_mode && S.xf_mode == NV2A_XF_MODE_FIXED)
+        S.draws_skinned++;
+    if (S.depth_test) S.draws_depth_on++;
+    if (g_cur_surf >= 0) {
+        if (S.depth_test || S.stencil_en) nv2a_gl_surf[g_cur_surf].dtest++;
+        else nv2a_gl_surf[g_cur_surf].dother++;
+    }
+}
+
+/* The draw, drawn: through the see-through fix, and widescreen's copies. */
+static void draw_issue(const Nv2aDraw *d)
+{
+    const uint32_t out_n = d->out_n, vc_vb = d->vc_vb;
+    const int mode = d->mode, slot = d->slot, inl = d->inl, vc_i32 = d->vc_i32, vc_seq = d->vc_seq;
+    if (!g_surf_lost) {
+        /* The see-through fix (nv2a_seethru.h): a see-through draw that
+         * writes depth is split by its pixels' alpha (nv2a_psh.h), with the
+         * alpha test the title asked for kept: its opaque pixels first, in
+         * place, as the title draws them; then its see-through ones, with no
+         * depth writes, held back to the end of the pass. A draw after it
+         * that writes no depth is held back whole. An outline after split
+         * pieces is drawn only where the fix hasn't marked their see-through
+         * pixels, and the mark is cleared after it. A skinned mesh no outline
+         * follows, over such pieces, is drawn twice: where they aren't marked,
+         * as the title draws it; where they are, with no depth writes. The
+         * widescreen copies take each half's state from g_draw_rs, and its
+         * uniforms as set. */
+        Nv2aRenderState keep = g_draw_rs;
+        Nv2aSeeDraw see;
+        int how, held = 0;
+        see.surf = S.color_offset;
+        see.frame = S.frames;
+        see.draw = S.draws;
+        see.pos = inl ? 0 : S.attr[0].offset;
+        see.verts = out_n;
+        see.slot = slot;
+        see.textured = (uint8_t)(S.tex[0].enabled != 0);
+        see.skinned = (uint8_t)(slot >= 0 && nv2a_gl_pcache[slot].uses_a0 && S.xf_mode != NV2A_XF_MODE_FIXED);
+        see.alpha_uniforms = (uint8_t)nv2a_gl_uses(slot, NV2A_U_ALPHAFUNC);
+        how = nv2a_seethru_draw(&g_draw_rs, &see);
+        PROF_T0();
+        if (how == NV2A_SEE_SPLIT || how == NV2A_SEE_TWICE) S.see_second++;
+        if (how == NV2A_SEE_SPLIT) {
+            G->uniform_i(NV2A_U_ALPHAFUNC, nv2a_gl_last.alpha_func | NV2A_PSH_ALPHA_OPAQUE);
+            if (vc_vb && !vc_seq) G->draw_indexed(mode, out_n, vc_i32);
+            else                  G->draw(mode, out_n);
+            if (g_wide_copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
+            if (g_wide_slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
+            g_draw_rs.depth_write = 0;
+            G->state(&g_draw_rs);
+            G->uniform_i(NV2A_U_ALPHAFUNC, nv2a_gl_last.alpha_func | NV2A_PSH_ALPHA_SEE);
+        }
+        if (how == NV2A_SEE_MASK) {
+            nv2a_seethru_mask(&g_draw_rs);
+            G->state(&g_draw_rs);
+        }
+        if (how == NV2A_SEE_TWICE) {
+            nv2a_seethru_twice(&g_draw_rs, 0);
+            G->state(&g_draw_rs);
+            if (vc_vb && !vc_seq) G->draw_indexed(mode, out_n, vc_i32);
+            else                  G->draw(mode, out_n);
+            if (g_wide_copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
+            if (g_wide_slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
+            g_draw_rs = keep;
+            nv2a_seethru_twice(&g_draw_rs, 1);
+            G->state(&g_draw_rs);
+        }
+        if (how == NV2A_SEE_SPLIT || how == NV2A_SEE_HOLD) held = nv2a_seethru_hold_begin();
+        if (vc_vb && !vc_seq) G->draw_indexed(mode, out_n, vc_i32);
+        else                  G->draw(mode, out_n);
+        if (g_wide_copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
+        if (g_wide_slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
+        if (held) nv2a_seethru_hold_end();
+        if (how == NV2A_SEE_MASK) nv2a_seethru_mask_end();
+        if (how == NV2A_SEE_SPLIT || how == NV2A_SEE_MASK || how == NV2A_SEE_TWICE) {
+            if (how == NV2A_SEE_SPLIT) G->uniform_i(NV2A_U_ALPHAFUNC, nv2a_gl_last.alpha_func);
+            g_draw_rs = keep;
+            G->state(&g_draw_rs);
+        }
+        PROF_ADD(draw);
+    }
+}
+
+static void do_draw_body(void)
+{
+    Nv2aDraw d = { 0 };
+    float framed;
+
+    d.inl = (S.inline_count != 0);
+    d.stride_floats = NUM_ATTRS * 4;
+    if (!nv2a_gl_ready || !S.prim) return;
+    surface_sync();
+
+    d.mode = nv2a_prim(S.prim, &d.fan_expand);
+    if (d.mode == NV2A_PRIM_POINTS) points_note(d.inl);
+    /* Points included: this tested a GLenum against zero, and GL_POINTS is
+     * zero, so point lists have never been drawn. Kept that way here so the
+     * two backends agree; drawing them is a change to make on purpose. */
+    if (!d.mode || d.mode == NV2A_PRIM_POINTS) return;
+
+    if (!draw_indices(&d)) return;
+    draw_sticky(&d);
+    draw_probes_fetched(&d);
+    if (draw_hud_hidden()) return;
+
+    if (!S.attr[0].size) { S.skipped_no_pos++; return; }
+    if (draw_left_out(d.n)) return;
+
+    d.slot = program_for_current();
+    if (d.slot < 0) return;
+    if (draw_left_out_slot(d.slot)) return;
+
+    d.out_n = draw_out_count(d.n, d.fan_expand);
+    if (!d.out_n) return;
+    draw_layout(&d);
+    draw_probes_layout(&d);
+
+    /* An open line of text's letters (g_prompt_line): their depth, for its
+     * pictures. Its draws are its pieces' alone, the font's, by a vertex
+     * program (the screen-space pass-through: draw_screen_space). */
+    if (g_prompt_line.open && d.n && S.xf_mode != NV2A_XF_MODE_FIXED)
+        prompts_line_depth(d.live, d.nlive, d.attr_at, d.slot);
+
+    PROF_STEP(STEP_SETUP);
+    if (!draw_gather(&d)) return;
+    draw_probes_gathered(&d);
+
+    draw_wide_squeeze(&d);
+    framed = draw_wide_framed(d.slot);
+    draw_wide_hud(&d, framed);
+    draw_hud_size(&d);
+    draw_wide_copy();
+
+    draw_vertices(&d);
+    PROF_STEP(STEP_VERTS);
+
+    draw_program(d.slot);
+    draw_viewport_default();
+    draw_probes_viewport();
+    draw_pos_fog_uniforms(d.slot);
+    draw_tint(d.vbuf, d.out_n, d.slot, d.stride_floats, d.attr_at);
+    draw_ff_uniforms(d.slot);
+    draw_consts(d.slot);
+    draw_viewport_uniforms();
+
+    PROF_STEP(STEP_UNIF);
+    d.over = up_over_draw();
+    draw_textures(&d);
+    draw_pixel_uniforms(d.slot);
+    draw_state(&d);
+    PROF_STEP(STEP_STATE);
+
+    draw_counts(d.inl);
+    if (!draw_probes_before(&d)) {
+        PROF_STEP(STEP_PROBES);
+        draw_issue(&d);
+    }
+    PROF_STEP(STEP_DRAW);
+    draw_probes_drawn(&d);
+    nv2a_prof.n_draws++;
+    S.since_present++;
+    /* The draw's GL errors: once a frame, in nv2a_present (see
+     * gl_error_check). */
+    if (gl_errors_per_draw()) gl_error_check(1, d.out_n);
+    draw_probes_counted(&d);
+    S.draws++;
+    draw_probes_numbered(&d);
+    /* The title alternates viewports within a frame: a half-pixel offset for
+     * its screen-space passes, a centred one for the scene. Counting the
+     * centred ones is the cheapest "are we in 3D yet" signal there is, and it
+     * is what the frame dumper triggers on -- guessing a flip number for a
+     * phase that arrives minutes in wastes a whole run per guess. */
+    if (S.u.vp_off[0] > 100.0f) S.draws_3d++;
+    S.tris += d.out_n / 3;
+    draw_probes_last(&d);
+    /* Which pipeline is drawing the picture.
+     *
+     * Displacing the programmable geometry made the city two and a half times
+     * brighter, which only makes sense if the programmable path is drawing
+     * more of the scene than the traffic and the interface. Counting settles
+     * it: "the characters are programmable and the scenery is fixed-function"
+     * is an assumption, and this is the first line that checks it. */
+    if (S.xf_mode == NV2A_XF_MODE_FIXED) { S.tris_ff += d.out_n / 3;
+                                           if (S.ff_lighting) S.tris_ff_lit += d.out_n / 3; }
+    else                                 S.tris_pm += d.out_n / 3;
 }
 
 /* ---- clear and present -------------------------------------------------- */
