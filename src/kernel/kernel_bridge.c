@@ -283,7 +283,12 @@ ULONG g_slot_ordinals[XBOX_KERNEL_THUNK_TABLE_SIZE];
 static unsigned long long g_ordinal_calls[XBOX_KERNEL_THUNK_TABLE_SIZE];
 /* Each ordinal's first call said in the log (kernel_thunk_dispatch). */
 static unsigned char g_ordinal_seen[XBOX_KERNEL_THUNK_TABLE_SIZE];
-int g_kernel_call_count = 0;
+static int g_kernel_call_count = 0;
+
+int kernel_call_count(void)
+{
+    return g_kernel_call_count;
+}
 
 /* How many kernel calls get logged before the log goes quiet.
  *
@@ -344,7 +349,7 @@ RECOMP_TLS uint32_t g_xbox_kernel_caller;
  * instead of a thousand. RECOMP_APU_NO_IRQ=1 restores the old behaviour. */
 /* Interrupts raised, and ISRs that claimed one. File scope so the freeze
  * watchdog can say whether the line was silent or merely ignored. */
-unsigned g_apu_raised, g_apu_claimed;
+static unsigned g_apu_raised, g_apu_claimed;
 
 void kernel_apu_tick(void)
 {
@@ -422,6 +427,12 @@ void kernel_apu_tick(void)
     }
     if (claimed <= 0) backoff = 16;
 #undef raised
+}
+
+void kernel_apu_counts(unsigned *raised, unsigned *claimed)
+{
+    *raised = g_apu_raised;
+    *claimed = g_apu_claimed;
 }
 
 /* What CRI's file device is doing, once a second.
@@ -1324,8 +1335,8 @@ static void kernel_thunk_dispatch(void)
         k->calls++;
         kthread_note_stack(k);
         if (!t_in_callback && lock_watch())
-            kernel_sched_guest_thread = 1;
-        if (guest_lock_on() && !kernel_sched_guest_holds)
+            kernel_sched_note_guest_thread();
+        if (guest_lock_on() && !xbox_guest_lock_held())
             kernel_call_unlocked(ordinal, k->caller);
     }
 
@@ -1503,7 +1514,7 @@ static void kernel_thunk_dispatch(void)
             long long wl_now = (long long)GetTickCount64();
             if (wl_now - wl_last >= 1000) { wl_last = wl_now; xbox_waitlog_report(); }
         }
-        { KThreadState *k = kernel_sched_kthread;
+        { KThreadState *k = kthread_current();
           if (k) k->left_ms = (long long)GetTickCount64(); }
     } else {
         /* No specific bridge - return 0. Warn once per ordinal rather than

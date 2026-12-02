@@ -39,7 +39,10 @@ void xbox_ContiguousUsage(uint32_t *live, uint32_t *peak, uint32_t *high, uint32
 uint32_t xbox_ThreadStackSize(void) { return 512u * 1024u; }
 
 /* The counts the freeze report prints. */
-unsigned g_apu_raised, g_apu_claimed;
+void kernel_apu_counts(unsigned *raised, unsigned *claimed)
+{
+    *raised = 0; *claimed = 0;
+}
 void kernel_dpc_counts(unsigned long *queued, unsigned long *run, long *waiting)
 {
     *queued = 0; *run = 0; *waiting = 0;

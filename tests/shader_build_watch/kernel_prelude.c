@@ -16,7 +16,10 @@ int  xbox_guest_lock_drop(void) { return 1; }
 void xbox_guest_lock_retake(int held) { (void)held; }
 
 /* The counts the freeze report prints. */
-static unsigned g_apu_raised, g_apu_claimed;
+static void kernel_apu_counts(unsigned *raised, unsigned *claimed)
+{
+    *raised = 0; *claimed = 0;
+}
 static void kernel_dpc_counts(unsigned long *queued, unsigned long *run, long *waiting)
 {
     *queued = 0; *run = 0; *waiting = 0;

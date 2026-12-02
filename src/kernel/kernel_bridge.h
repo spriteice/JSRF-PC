@@ -165,18 +165,20 @@ void kernel_swm_counts(unsigned long *raised, unsigned long *waiting, int *in_fl
 
 #define STATUS_USER_APC_VALUE 0x000000C0u
 
-#define KERNEL_LOG_ON()      (g_kernel_call_count <= kernel_log_budget())
+#define KERNEL_LOG_ON()      (kernel_call_count() <= kernel_log_budget())
 /* Some sites logged at a tighter cap than the rest; keep them proportional. */
-#define KERNEL_LOG_ON_HALF() (g_kernel_call_count <= kernel_log_budget() / 2)
+#define KERNEL_LOG_ON_HALF() (kernel_call_count() <= kernel_log_budget() / 2)
 
 #define APU_VECTOR 5u
 
-extern int g_kernel_call_count;
+/* Kernel calls since the start. */
+int kernel_call_count(void);
 long kernel_log_budget(void);
 int kernel_io_on(void);
 extern RECOMP_TLS uint32_t g_xbox_kernel_caller;
-extern unsigned g_apu_raised;
-extern unsigned g_apu_claimed;
+/* The APU's interrupts since the start: raised, and claimed by the title's
+ * ISR. */
+void kernel_apu_counts(unsigned *raised, unsigned *claimed);
 
 /* kernel_sched.c */
 
@@ -216,7 +218,8 @@ typedef struct {
 
 int lock_watch(void);
 int xbox_guest_lock_idle_takes_lock(void);
-extern RECOMP_TLS int kernel_sched_guest_holds;
+/* Whether this thread holds the guest lock. */
+int xbox_guest_lock_held(void);
 int guest_lock_on(void);
 DWORD WINAPI kernel_report_thread(LPVOID unused);
 void guest_lock_hand_over_to_resumed(void);
@@ -230,15 +233,19 @@ void waitlog_record(ULONG ordinal, uint32_t object, uint32_t caller, uint32_t ca
 void waitlog_signal_record(ULONG ordinal, uint32_t object, uint32_t caller);
 void xbox_waitlog_report(void);
 int kernel_call_blocks(ULONG ordinal);
-extern RECOMP_TLS KThreadState *kernel_sched_kthread;
 uint32_t gcs_caller(void);
 KThreadState *kthread_slot(void);
+/* This thread's slot, or NULL before it has one: kthread_slot without
+ * taking one. */
+KThreadState *kthread_current(void);
 void kthread_starting(uint32_t routine, uint32_t ctx1);
 void kthread_note_stack(KThreadState *k);
 void kthread_report(void);
 int kthread_all_stuck_ms(void);
 void kernel_call_unlocked(ULONG ordinal, uint32_t caller);
-extern RECOMP_TLS int kernel_sched_guest_thread;
+/* This thread runs the title's code: it made a kernel call outside an
+ * interrupt, DPC or synchronize routine. */
+void kernel_sched_note_guest_thread(void);
 void xbox_kernel_call_waited(int waited);
 int kernel_call_give_up(KernelCallGiveUp *up);
 void kernel_call_back(ULONG ordinal, const KernelCallGiveUp *up);

@@ -77,7 +77,7 @@ static DWORD WINAPI parks_itself(LPVOID arg)
     call(bridge_NtSuspendThread, 1, g_self_token, count_word(1));
     g_self_eax = g_eax;
     g_self_count = BRIDGE_MEM32(count_word(1));
-    g_self_holds_after = kernel_sched_guest_holds;
+    g_self_holds_after = t_guest_holds;
     g_self_releases = t_releases;
     g_self_acquires = t_acquires;
     __atomic_store_n(&g_returned, 1, __ATOMIC_RELEASE);
@@ -130,7 +130,7 @@ static void self_suspend(int how)
     if (BRIDGE_MEM32(count_word(0)) != 1)
         fail("the resume did not find it parked (its count was not 1)");
     if (g_hand_overs != n) fail("a resume at the same priority handed the lock over");
-    if (!kernel_sched_guest_holds || t_releases) fail("a resume at the same priority gave the lock up");
+    if (!t_guest_holds || t_releases) fail("a resume at the same priority gave the lock up");
     xbox_guest_lock_release();
 
     if (WaitForSingleObject(h, 5000) != WAIT_OBJECT_0) fail("it did not come back");
@@ -163,7 +163,7 @@ static DWORD WINAPI waits(LPVOID arg)
 
 static void kept(const char *what)
 {
-    if (!kernel_sched_guest_holds || t_releases) { printf("%s\n", what); fail("the lock was given up"); }
+    if (!t_guest_holds || t_releases) { printf("%s\n", what); fail("the lock was given up"); }
 }
 
 static void suspend_other(void)
@@ -238,7 +238,7 @@ static void others(void)
     xbox_guest_lock_release();
     call(bridge_NtSuspendThread, 0, g_other, count_word(0));
     if (resume_other(1)) fail("a resume without the lock handed it over");
-    if (kernel_sched_guest_holds) fail("a resume without the lock took it");
+    if (t_guest_holds) fail("a resume without the lock took it");
     xbox_guest_lock_acquire();
     t_releases = t_acquires = 0;
 
