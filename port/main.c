@@ -978,7 +978,7 @@ int main(int argc, char **argv)
         printf("ok\n");
         return 0;
     }
-    restart_argv = argv;
+    restart_init(argv);
     if (argc > 1) g_game_dir_arg = argv[1];
     return host_main();
 }

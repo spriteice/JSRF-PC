@@ -106,7 +106,7 @@ static int first(const char *dir, int fail)
     printf("first run: marked one at a time\n");
 #endif
     setenv("RESTART_TEST_RUN", "2", 1);
-    if (fail) restart_argv = missing;
+    if (fail) restart_init(missing);
     recomp_restart_self();
     if (!fail) {
         printf("FAIL first run: the restart did not happen\n");
@@ -141,7 +141,7 @@ int main(int argc, char **argv)
 {
     const char *dir = getenv("RESTART_TEST_DIR"), *run = getenv("RESTART_TEST_RUN");
     const char *c = argc > 1 ? argv[1] : "";
-    restart_argv = argv;
+    restart_init(argv);
     if (!dir) {
         fprintf(stderr, "no RESTART_TEST_DIR\n");
         return 2;

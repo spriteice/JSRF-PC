@@ -21,7 +21,12 @@
  * cache, all of which are sized once at startup -- so the menu stores the
  * choice and comes back through here rather than tearing the renderer down
  * underneath a frame in flight. */
-char **restart_argv;
+static char **restart_argv;
+
+void restart_init(char **argv)
+{
+    restart_argv = argv;
+}
 
 /* A restart hands the new run this run's standard handles -- the launchers'
  * log, or a console -- and nothing else it has open, which the new run would
