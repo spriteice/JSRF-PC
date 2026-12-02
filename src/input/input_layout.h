@@ -53,13 +53,15 @@ enum {
  * them (SDL_Scancode, which xinput_device.c checks these against), then the
  * mouse's buttons from SDL's first, its left (SDL_BUTTON_LEFT): left,
  * middle, right, back and forward. The keys and buttons the defaults use
- * are named. */
+ * are named, and the menu's own: F1, which opens and shuts it, and F9,
+ * which shuts the window's box (src/menu/menu_window.h). */
 enum {
     INPUT_KEY_A = 4, INPUT_KEY_C = 6, INPUT_KEY_D = 7, INPUT_KEY_E = 8,
     INPUT_KEY_H = 11, INPUT_KEY_J = 13, INPUT_KEY_K = 14,
     INPUT_KEY_Q = 20, INPUT_KEY_R = 21, INPUT_KEY_S = 22, INPUT_KEY_T = 23, INPUT_KEY_U = 24,
     INPUT_KEY_V = 25, INPUT_KEY_W = 26,
     INPUT_KEY_RETURN = 40, INPUT_KEY_ESCAPE = 41, INPUT_KEY_SPACE = 44,
+    INPUT_KEY_F1 = 58, INPUT_KEY_F9 = 66,
     INPUT_KEY_RIGHT = 79, INPUT_KEY_LEFT = 80, INPUT_KEY_DOWN = 81, INPUT_KEY_UP = 82,
     INPUT_KEY_KP_ENTER = 88,
     INPUT_KEY_LCTRL = 224, INPUT_KEY_LSHIFT = 225, INPUT_KEY_RCTRL = 228,

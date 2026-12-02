@@ -1,10 +1,9 @@
 /* Run with: python3 tests/menu/run.py
  *
- * File's rows (src/menu/menu_sdl.cpp), with no window, GPU or SDL: the file
- * is built whole, as it is (included below, for its File section's own
- * names), against stand-ins for SDL and Dear ImGui's SDL and OpenGL backends
- * (tests/menu/sdl); the window's File > Restart and File > Presets > Reset
- * (nv2a_window.c) are stood in for below, counted.
+ * File's rows (src/menu/menu_window.h, menu_window_file_rows), with no
+ * window, GPU or SDL; the window's File > Restart and File > Presets > Reset
+ * (nv2a_window.c), and its close for File > Exit (MENU_WINDOW), are stood in
+ * for below, counted.
  *
  * Checks the rows in order: About, a line, Presets, a submenu, then
  * Restart and Exit after a line; in Presets, a row for each preset: Xbox
@@ -17,9 +16,12 @@
  * and is the one row ticked, with no restart; with the row at none of
  * theirs, none is ticked. Xbox (Restart) and Modern (Restart) ask first, as
  * Reset does, so a path runs none of them; each one's OK sets the row,
- * ticks it, and restarts the game once. Presets alone runs nothing.
+ * ticks it, and restarts the game once. Presets alone runs nothing. And File
+ * > About, laid out from what the window said of itself as the menu started
+ * (menu_window_start), and File > Exit's OK, which closes the window once.
  */
 #include "menu.h"
+#include "menu_window.h"
 #include "platform/recomp_log.h"
 #include "imgui.h"
 #include "backends/imgui_impl_null.h"
@@ -31,15 +33,17 @@ static int g_fail;
 
 /* src/menu/menu_sdl.cpp whole, as it is, with SDL and Dear ImGui's SDL and
  * OpenGL backends stood in for (run.py's include path: sdl/SDL.h and
- * sdl/backends), which count File > Exit's SDL_QUIT. */
+ * sdl/backends): File's rows, through menu_window.h alone. */
 #include "menu_sdl.cpp"
 
-/* The port's and the window's: the version, and the restarts, counted. */
+/* The port's and the window's: the version, the restarts and the close,
+ * counted. */
 extern "C" const char *recomp_version(void) { return "test"; }
 extern "C" void recomp_restart_self(void) { }
-static int s_restarts, s_resets;
+static int s_restarts, s_resets, s_quits;
 extern "C" void nv_window_restart(void) { s_restarts++; }
 extern "C" void nv_window_reset(void) { s_resets++; }
+static void window_quits(void) { s_quits++; }
 
 /* A row each preset sets to its own value, 0 to 4, out of six: the sixth
  * is none of theirs. */
@@ -63,11 +67,15 @@ int main(void)
 {
     static const char *const presets[XBOX_PRESETS] = {
         "Xbox (Restart)", "Modern (Restart)", "Performance", "Balanced", "Quality" };
-    XBOX_MENU_ITEM rows[FILE_ROWS];
+    /* The window, as xbox_MenuInit says it: SDL 2.30.12, built against
+     * 2.30.0, on X11. */
+    static const MENU_WINDOW window = { "Linux", { 2, 30, 12 }, { 2, 30, 0 }, "x11", "Test GPU", "4.6 test",
+                                        window_quits };
+    XBOX_MENU_ITEM rows[MENU_WINDOW_FILE_ROWS];
 
     /* Where the game can't start itself again: no Restart, no Reset, and
      * no line above Reset; the line after Modern stays. */
-    int n = file_rows(rows, 0);
+    int n = menu_window_file_rows(rows, 0);
     CHECK(n == 11);
     if (n == 11) {
         CHECK(row_is(rows[2], XBOX_ITEM_GROUP, "Presets", NULL));
@@ -78,8 +86,8 @@ int main(void)
         CHECK(row_is(rows[10], XBOX_ITEM_ACTION, "Exit", NULL));
     }
 
-    n = file_rows(rows, 1);
-    CHECK(n == 14 && n == FILE_ROWS);
+    n = menu_window_file_rows(rows, 1);
+    CHECK(n == 14 && n == MENU_WINDOW_FILE_ROWS);
     if (n != 14) return 1;
     CHECK(row_is(rows[0], XBOX_ITEM_INFO, "About", NULL));
     CHECK(row_is(rows[1], XBOX_ITEM_SEPARATOR, NULL, NULL));
@@ -109,6 +117,19 @@ int main(void)
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = NULL;
     ImGui_ImplNull_Init();
+    menu_window_start(&window);
+
+    /* File > About: the build, then the window's details, each section as
+     * docs/menu-format.md lays them out, and Dear ImGui's version. */
+    {
+        static const char head[] = "JSRF-PC\n-test\n\nLinux\n-Built with ";
+        static const char rest[] = "\n\nGraphics\n-Test GPU\n\nSDL\n-2.30.12\n-Built against 2.30.0\n-x11 video"
+                                   "\n\nOpenGL\n-4.6 test\n\nDear ImGui\n-" IMGUI_VERSION;
+        const char *about = rows[0].text();
+        const char *at = strstr(about, "\n\nGraphics\n");
+        fprintf(stderr, "file: About reads\n%s\n", about);
+        CHECK(!strncmp(about, head, sizeof head - 1) && at && !strcmp(at, rest));
+    }
 
     /* Performance, Balanced and Quality by their paths: the row at its
      * value, and its row alone ticked, with no restart; chosen again,
@@ -139,6 +160,10 @@ int main(void)
     CHECK(menu_path_run("File > Presets > Reset (Restart)") == MENU_PATH_ASKS);
     CHECK(menu_path_check("File > Presets") == MENU_PATH_NOT_RUN);
     CHECK(s_resets == 0 && s_restarts == 2 && s_quits == 0 && s_level == LEVEL_NONE);
+    /* Exit's OK (its row's run): the window closed, once, as its close button
+     * closes it, and nothing else. */
+    rows[13].run();
+    CHECK(s_quits == 1 && s_restarts == 2 && s_resets == 0);
 
     ImGui_ImplNull_Shutdown();
     ImGui::DestroyContext();

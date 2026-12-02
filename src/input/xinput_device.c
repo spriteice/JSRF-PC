@@ -257,7 +257,8 @@ _Static_assert(SAME_AS_SDL(INPUT_PAD_A, SDL_CONTROLLER_BUTTON_A)
             && SAME_AS_SDL(INPUT_PAD_BUTTONS, SDL_CONTROLLER_BUTTON_MAX),
                "the layout's pad buttons are SDL's, in its order");
 /* And its keys SDL's places for them, then the mouse's buttons, as the
- * window holds them (nv2a_gl.c, nv_window_keys) and the menu hands a bind
+ * window holds them (nv2a_gl.c, nv_window_keys), hands them to the menu
+ * (src/menu/menu_window.h, MENU_WINDOW_EVENT) and the menu hands a bind
  * row them (src/menu/menu.h, XBOX_BIND_TAKES). */
 _Static_assert(SAME_AS_SDL(INPUT_KEY_A, SDL_SCANCODE_A) && SAME_AS_SDL(INPUT_KEY_C, SDL_SCANCODE_C)
             && SAME_AS_SDL(INPUT_KEY_D, SDL_SCANCODE_D) && SAME_AS_SDL(INPUT_KEY_E, SDL_SCANCODE_E)
@@ -270,6 +271,7 @@ _Static_assert(SAME_AS_SDL(INPUT_KEY_A, SDL_SCANCODE_A) && SAME_AS_SDL(INPUT_KEY
             && SAME_AS_SDL(INPUT_KEY_RETURN, SDL_SCANCODE_RETURN)
             && SAME_AS_SDL(INPUT_KEY_ESCAPE, SDL_SCANCODE_ESCAPE)
             && SAME_AS_SDL(INPUT_KEY_SPACE, SDL_SCANCODE_SPACE)
+            && SAME_AS_SDL(INPUT_KEY_F1, SDL_SCANCODE_F1) && SAME_AS_SDL(INPUT_KEY_F9, SDL_SCANCODE_F9)
             && SAME_AS_SDL(INPUT_KEY_RIGHT, SDL_SCANCODE_RIGHT) && SAME_AS_SDL(INPUT_KEY_LEFT, SDL_SCANCODE_LEFT)
             && SAME_AS_SDL(INPUT_KEY_DOWN, SDL_SCANCODE_DOWN) && SAME_AS_SDL(INPUT_KEY_UP, SDL_SCANCODE_UP)
             && SAME_AS_SDL(INPUT_KEY_KP_ENTER, SDL_SCANCODE_KP_ENTER)
