@@ -1,10 +1,12 @@
 """Compile the game thread's wait for a fence and drive it without the game.
 
 Cut by text: from port/overrides/ (gpu.c and runtime.c), with overrides.h's
-GARG and D3D_DEVICE, unchanged, for the second program: none links on its
-own.
+GARG and D3D_DEVICE and the fence header gpu.c includes
+(src/kernel/nv2a_pb_fence.h), unchanged, for the second program: none links
+on its own.
 
-Links the push buffer's fences, src/kernel/nv2a_pb_fence.c, with
+Builds the push buffer's fences, src/kernel/nv2a_pb_fence.c, into
+test_main.c (which reads the unit's own counts), with
 src/platform/win32_compat.c's events (and src/platform/host_info.c's clock,
 which the long waits' note reads), against a GPU thread that writes fences
 the way the executor does (test_main.c, which is also the rest of the
@@ -50,6 +52,7 @@ wrapper_source = ("""
 #include <stdint.h>
 #include <stdio.h>
 #include "platform/recomp_log.h"
+#include "kernel/nv2a_pb_fence.h"
 #include <stdlib.h>
 #include <string.h>
 static ptrdiff_t g_xbox_mem_offset;
@@ -75,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix="fence_wait-") as directory:
                     "src/platform/win32_compat.c", "-o", compat], cwd=root, check=True)
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-pthread",
                     "-I", "src", "-I", "src/platform", "-I", "src/kernel", "-I", "src/nv2a_gl",
-                    "tests/fence_wait/test_main.c", "src/kernel/nv2a_pb_fence.c", compat,
+                    "tests/fence_wait/test_main.c", compat,
                     "src/platform/host_info.c", "src/platform/switches.c",
                     "src/platform/recomp_log.c", "-lm", "-o", wait_exe],
                    cwd=root, check=True)

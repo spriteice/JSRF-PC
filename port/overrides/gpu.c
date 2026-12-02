@@ -3,6 +3,8 @@
  * port/recomp_manual.c as it was. */
 
 #include "overrides.h"
+#include "nv2a_pb_fence.h"       /* nv2a_pb_wait_fence, nv2a_pb_long_wait */
+#include "xbox_memory_layout.h"   /* xbox_nv2a_kick, xbox_nv2a_hurry */
 
 /* ---- sub_001912A0: D3D's KickOff -------------------------------------------
  *
@@ -13,8 +15,6 @@
  * the game thread spent 84% of its time in this spin and the scene ran at
  * 42-56 fps. While KickOff runs the ack thread now polls without sleeping,
  * and it is woken once more for the new DMA_PUT. RECOMP_NV2A_KICK=0 = old. */
-extern void xbox_nv2a_kick(void);
-extern void xbox_nv2a_hurry(int on);
 extern void sub_001912A0_gen(void);
 void sub_001912A0(void)
 {
@@ -72,9 +72,14 @@ void sub_001910E0(void)
  * garage and the menus on the Ally X. So this takes the game's steps up to
  * the spin, the same calls in the same order, and where it would spin it
  * sleeps with the guest lock given up, until the GPU thread writes the
- * number (nv2a_pb_wait_fence, in xboxrecomp's nv2a_pb_exec.c). The game's
+ * number (nv2a_pb_wait_fence, src/kernel/nv2a_pb_fence.c). The game's
  * own code then runs: it finds the word there and returns, or, where the
- * thread can't sleep, spins as before. RECOMP_FENCE_WAIT=0 spins always. */
+ * thread can't sleep, spins as before. RECOMP_FENCE_WAIT=0 spins always.
+ *
+ * The long wait, the game's own (32 KB or more away), is timed for the
+ * executor's report (nv2a_pb_long_wait; b3's baseline, the performance
+ * review's M5): what D3D waited for against where the walk was, and for how
+ * long. */
 #define D3D_NEWEST         0x030u      /* the newest number handed out */
 #define D3D_FENCE_WORD     0x034u      /* the address of the word the fences write */
 #define D3D_WAIT_FAR       0x8000u     /* from this far on, D3D sleeps on NOP(5) */
@@ -84,12 +89,6 @@ void sub_001910E0(void)
 extern void sub_00191440_gen(void);
 extern void sub_00191390(void);
 extern void sub_00191150(void);
-extern int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time);
-/* The long wait, the game's own (32 KB or more away), timed for the
- * executor's report (b3's baseline, the performance review's M5): what D3D
- * waited for against where the walk was, and for how long. */
-extern void nv2a_pb_long_wait(uint32_t top, uint32_t time, uint32_t word, uint32_t behind,
-                              long long t0_us, long long t1_us);
 extern long long host_info_us(void);
 void sub_00191440(void)
 {

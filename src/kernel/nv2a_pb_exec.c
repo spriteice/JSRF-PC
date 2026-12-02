@@ -23,10 +23,20 @@
  * has not given us any vertices". RECOMP_FB_DUMP=<prefix> writes the surface to
  * <prefix>NNN.bmp, so the result can be looked at without a display.
  */
-#include "nv2a_pb_units.h"
-
-extern ptrdiff_t xbox_GetMemoryOffset(void);
-extern uint32_t g_xbox_image_lo, g_xbox_image_hi;
+#include <math.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "kernel.h"   /* XBOX_CONTIG_BASE / XBOX_CONTIG_SIZE */
+#include "xbox_memory_layout.h"
+#include "platform/switches.h"
+#include "nv2a_gl.h"
+#include "platform/host_info.h"
+#include "platform/recomp_log.h"
+#include "nv2a_pb_exec.h"
+#include "nv2a_pb_fence.h"
+#include "nv2a_pb_raster.h"
 
 /* Would writing this surface land on the title's own image?
  *
@@ -45,7 +55,7 @@ extern uint32_t g_xbox_image_lo, g_xbox_image_hi;
  * nothing is strictly better than writing over the guest, and a title that
  * cannot draw is easier to debug than one that has been overwritten.
  */
-int surface_hits_image(uint32_t base, uint32_t bytes)
+int nv2a_pb_surface_hits_image(uint32_t base, uint32_t bytes)
 {
     if (!g_xbox_image_hi || !bytes)
         return 0;
@@ -72,20 +82,15 @@ int surface_hits_image(uint32_t base, uint32_t bytes)
  * physical mirror exactly when it is not. Titles whose surfaces already sit
  * in ordinary RAM (Wreckless renders to the tiled alias of physical
  * 0x01954000) keep the first path and are unaffected.
- */
-/* The same question, asked from the renderer.
  *
- * nv2a_gl.c had its own copy of this and the copy was wrong -- it sent every
- * offset under sixty-four megabytes into the window, which made the
- * contiguous test dead code and read every ordinary vertex buffer out of the
- * wrong memory. One implementation, exported, so the next divergence cannot
- * happen quietly. */
-uint32_t nv2a_dma_resolve(uint32_t offset);
-
-uint32_t dma_resolve(uint32_t offset)
+ * The renderer asks the same question. nv2a_gl.c had its own copy of this
+ * and the copy was wrong -- it sent every offset under sixty-four megabytes
+ * into the window, which made the contiguous test dead code and read every
+ * ordinary vertex buffer out of the wrong memory. One implementation,
+ * exported, so the next divergence cannot happen quietly.
+ */
+uint32_t nv2a_dma_resolve(uint32_t offset)
 {
-    extern uint32_t xbox_ContiguousAllocatedBytes(void);
-
     /* Did this runtime hand the offset out as contiguous memory? Then the
      * bytes live in the window, and that is not a guess: the arena is a bump
      * allocator from XBOX_CONTIG_BASE, so everything below its high-water
@@ -102,20 +107,18 @@ uint32_t dma_resolve(uint32_t offset)
      * framebuffer at 0x80A6C000 stayed untouched and the screen stayed black. */
     if (offset < xbox_ContiguousAllocatedBytes())
         return XBOX_CONTIG_BASE + offset;
-    if (!surface_hits_image(offset, 1))
+    if (!nv2a_pb_surface_hits_image(offset, 1))
         return offset;
     if ((uint64_t)offset < XBOX_CONTIG_SIZE)
         return XBOX_CONTIG_BASE + offset;
     return offset;                         /* nothing better to offer */
 }
 
-uint32_t nv2a_dma_resolve(uint32_t offset) { return dma_resolve(offset); }
-
-int surface_write_refused(uint32_t base, uint32_t bytes, const char *what)
+int nv2a_pb_surface_write_refused(uint32_t base, uint32_t bytes, const char *what)
 {
     static int said;
 
-    if (!surface_hits_image(base, bytes))
+    if (!nv2a_pb_surface_hits_image(base, bytes))
         return 0;
     if (!said) {
         said = 1;

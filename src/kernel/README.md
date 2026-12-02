@@ -53,10 +53,9 @@ Linux, src/platform's `win32_compat.c` gives the same calls on POSIX.
 | `kernel_xbox.c` | The EEPROM's settings, and the network PHY |
 | `kernel_mmio.c` | The devices' registers: each guest load and store in their range, sent to the device that owns it by address |
 | `nv2a_intr.c` | The NV2A's interrupt registers, the display's vertical blank, and the GPU's software methods |
-| `nv2a_pb_scan.c`, `nv2a_pb_exec.c` | The game's NV2A pushbuffer: a read-only survey of it, and the part of it that decides the surface drawn into and clears it |
-| `nv2a_pb_raster.c` | The pushbuffer's software rasteriser |
-| `nv2a_pb_fence.c` | The GPU's semaphores, and the fences the title waits on |
-| `nv2a_pb_units.h` | What `nv2a_pb_exec.c` and the two files split from it share |
+| `nv2a_pb_scan.c`, `nv2a_pb_exec.c`, `.h` | The game's NV2A pushbuffer: a read-only survey of it, and the part of it that decides the surface drawn into and clears it, which hands each method to the two below. Its header has the methods and the report for the survey, and where a DMA offset lands (`nv2a_dma_resolve`) |
+| `nv2a_pb_raster.c`, `.h` | The pushbuffer's software rasteriser, and the state it keeps from the methods |
+| `nv2a_pb_fence.c`, `.h` | The GPU's semaphores, and the fences the title waits on |
 | `icall_feedback.c`, `recomp_icall_feedback.h` | The indirect-call targets the game reaches, kept for the next run of the pipeline |
 | `recomp_trace.c` | Function tracing, for the recompiler's `--trace-functions` (a diagnosis only: project-rules.md, Never do) |
 | `guest_callers.c`, `.h` | The guest's callers, read from its stack: what the crash report, the checks, the heap's and the locks' reports name |

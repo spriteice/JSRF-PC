@@ -1,7 +1,8 @@
 /* Run with: python tests/fence_wait/run.py
  *
  * The game thread's wait for a fence, asleep (nv2a_pb_wait_fence and
- * fence_written in src/kernel/nv2a_pb_fence.c, linked), with the events of
+ * fence_written in src/kernel/nv2a_pb_fence.c, built in below, as the
+ * counts it reads are the unit's own), with the events of
  * src/platform/win32_compat.c. What the unit calls of the rest of the engine
  * is this file's, below: the guest's memory, the thread's IRQL and the guest
  * lock, a plain mutex here. A GPU thread writes the fence word and then
@@ -35,17 +36,21 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include "nv2a_pb_units.h"
+#include "nv2a_pb_fence.c"
 
 /* Port/overrides/gpu.c's declaration of the wait, the one caller's. */
 extern int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time);
 
-/* What nv2a_pb_fence.c calls of the rest of the engine. */
+/* What nv2a_pb_fence.c calls of the rest of the engine. The guest's memory
+ * goes through a pointer the compiler can't follow: with the unit built into
+ * this file, GCC would otherwise find the RAMHT reads of the semaphore method,
+ * which this test never makes, outside g_guest. */
 static uint8_t g_guest[0x2000];
-ptrdiff_t xbox_GetMemoryOffset(void) { return (ptrdiff_t)(uintptr_t)g_guest; }
+uint8_t *g_guest_at = g_guest;
+ptrdiff_t xbox_GetMemoryOffset(void) { return (ptrdiff_t)(uintptr_t)g_guest_at; }
 /* nv2a_pb_fence_method finds the semaphore through the executor's DMA
  * objects. Not called here. */
-uint32_t dma_resolve(uint32_t offset) { return offset; }
+uint32_t nv2a_dma_resolve(uint32_t offset) { return offset; }
 static __thread KIRQL t_irql;
 KIRQL xbox_KeCurrentIrql(void);
 KIRQL xbox_KeCurrentIrql(void) { return t_irql; }
@@ -97,7 +102,7 @@ static double thread_cpu_s(void)
 static volatile uint32_t *word(void) { return (volatile uint32_t *)(g_guest + WORD); }
 
 /* The GPU thread: writes each number the game hands out, in order, then
- * calls fence_written, as nv2a_pb_exec_method does, and notes that it has
+ * calls fence_written, as nv2a_pb_fence_method does, and notes that it has
  * (g_fenced): from then on the wait mustn't decline. g_stop, g_pause_us and
  * g_fenced are read and written atomically, and it draws its own random
  * numbers, apart from the game thread's (g_seed). */
@@ -193,7 +198,7 @@ int main(int argc, char **argv)
 
     /* Frame pacing: 5 ms before each fence. */
     while (*word() != top) sched_yield();
-    pb_fw.slept = 0; pb_fw.us = 0; pb_fw.longest_us = 0;
+    s_fw.slept = 0; s_fw.us = 0; s_fw.longest_us = 0;
     __atomic_store_n(&g_pause_us, 5000, __ATOMIC_RELEASE);
     pthread_create(&o, NULL, other, NULL);
     cpu = thread_cpu_s();
@@ -218,20 +223,20 @@ int main(int argc, char **argv)
            "its fence (half of them), %.0f us at worst; another guest thread got the lock "
            "%lu times; report: %lu asleep, the longest %.1f ms\n",
            100.0 * cpu / waited, late[100] * 1e6, late[199] * 1e6, g_other_ran,
-           pb_fw.slept, pb_fw.longest_us / 1000.0);
+           s_fw.slept, s_fw.longest_us / 1000.0);
     if (cpu > waited * 0.1) fail("the game thread spun while it waited");
     if (late[100] > 0.0003) fail("half the waits woken more than 0.3 ms after their fence");
     if (g_other_ran < 200) fail("no other guest thread got the lock while the game waited");
-    if (pb_fw.slept != 200 || pb_fw.longest_us < 4000) fail("the report's counts are wrong");
+    if (s_fw.slept != 200 || s_fw.longest_us < 4000) fail("the report's counts are wrong");
 
     {
         KIRQL was = t_irql;
         t_irql = DISPATCH_LEVEL;
         if (nv2a_pb_wait_fence(WORD, top + 2, top + 2)) fail("waited at raised IRQL");
         t_irql = was;
-        pb_fw.busy = 1;
+        s_fw.busy = 1;
         if (nv2a_pb_wait_fence(WORD, top + 2, top + 2)) fail("waited while another thread waits");
-        pb_fw.busy = 0;
+        s_fw.busy = 0;
         printf("at raised IRQL, and while another thread waits: declines\n");
     }
     printf("fence_wait: all cases pass\n");

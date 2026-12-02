@@ -27,8 +27,8 @@
 #include <string.h>
 #include "platform/switches.h"
 #include "platform/recomp_log.h"
-
-extern ptrdiff_t xbox_GetMemoryOffset(void);
+#include "xbox_memory_layout.h"
+#include "nv2a_pb_exec.h"
 
 #define PB_MAX_METHODS 4096
 
@@ -43,9 +43,6 @@ static uint32_t s_tot_words, s_tot_unknown, s_tot_jumps, s_tot_segments;
 
 /* Executing is opt-in separately from surveying: a survey is read-only, while
  * the executor writes to guest memory. */
-extern void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param);
-extern void nv2a_pb_exec_indices(uint32_t subch, uint32_t method, const uint32_t *p, uint32_t n);
-extern void nv2a_pb_exec_report(void);
 /* RECOMP_PB_EXEC, on unless =0, and RECOMP_PB_SCAN. */
 static int exec_on(void) { return sw_int(SW_RECOMP_PB_EXEC) != 0; }
 static int scan_on(void) { return sw_given(SW_RECOMP_PB_SCAN); }
