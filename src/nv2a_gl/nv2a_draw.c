@@ -7,6 +7,32 @@
 static uint32_t g_cur_prog;
 static int      g_cur_slot = -1;
 
+/* ---- the probes' gate --------------------------------------------------- */
+
+/* Whether the draw calls its probes and debugging views that do nothing
+ * unless a switch asks (draw_probes_arm). They are in another unit,
+ * nv2a_draw_probes.c, so each is a call the compiler can't put inline; with
+ * the gate shut the draw pays one predictable branch for each instead, as it
+ * did when they were inline in it. The probe points that hold the lines every
+ * run prints (draw_probes_viewport, _before, _counted and _textures) are
+ * called either way. */
+static int g_draw_probes_on;
+
+/* Opens the gate when any of the renderer's switches is given (a name that
+ * starts RECOMP_GL_): every probe and view behind it is behind one of those,
+ * as tests/draw_steps checks of the switches each reads. RECOMP_GL_PROFILE
+ * leaves it shut, so that GLPROF times the draw as it is played. Once, at the
+ * renderer's start (gfx_init), when the run's switches are sealed. */
+void draw_probes_arm(void)
+{
+    int s;
+    g_draw_probes_on = 0;
+    for (s = 0; s < SW_COUNT; s++)
+        if (s != SW_RECOMP_GL_PROFILE && sw_given((RecompSwitch)s)
+            && strncmp(switch_name((RecompSwitch)s), "RECOMP_GL_", 10) == 0)
+            g_draw_probes_on = 1;
+}
+
 /* ---- vertex fetch ------------------------------------------------------- */
 
 static void fetch(const Attr *a, uint32_t index, float out[4], int inl)
@@ -1356,7 +1382,7 @@ static void draw_state(const Nv2aDraw *d)
         rs.depth_write = S.depth_mask;
         rs.depth_func  = S.depth_func;
 
-        draw_depth_views(&rs, slot, out_n);
+        if (g_draw_probes_on) draw_depth_views(&rs, slot, out_n);
         rs.blend_enable = S.blend_enable;
         rs.blend_src    = S.blend_src;
         rs.blend_dst    = S.blend_dst;
@@ -1491,20 +1517,20 @@ static void do_draw_body(void)
 
     if (!draw_indices(&d)) return;
     draw_sticky(&d);
-    draw_probes_fetched(&d);
+    if (g_draw_probes_on) draw_probes_fetched(&d);
     if (draw_hud_hidden()) return;
 
     if (!S.attr[0].size) { S.skipped_no_pos++; return; }
-    if (draw_left_out(d.n)) return;
+    if (g_draw_probes_on && draw_left_out(d.n)) return;
 
     d.slot = program_for_current();
     if (d.slot < 0) return;
-    if (draw_left_out_slot(d.slot)) return;
+    if (g_draw_probes_on && draw_left_out_slot(d.slot)) return;
 
     d.out_n = draw_out_count(d.n, d.fan_expand);
     if (!d.out_n) return;
     draw_layout(&d);
-    draw_probes_layout(&d);
+    if (g_draw_probes_on) draw_probes_layout(&d);
 
     /* An open line of text's letters (g_prompt_line): their depth, for its
      * pictures. Its draws are its pieces' alone, the font's, by a vertex
@@ -1514,7 +1540,7 @@ static void do_draw_body(void)
 
     PROF_STEP(STEP_SETUP);
     if (!draw_gather(&d)) return;
-    draw_probes_gathered(&d);
+    if (g_draw_probes_on) draw_probes_gathered(&d);
 
     draw_wide_squeeze(&d);
     framed = draw_wide_framed(d.slot);
@@ -1529,7 +1555,7 @@ static void do_draw_body(void)
     draw_viewport_default();
     draw_probes_viewport();
     draw_pos_fog_uniforms(d.slot);
-    draw_tint(d.vbuf, d.out_n, d.slot, d.stride_floats, d.attr_at);
+    if (g_draw_probes_on) draw_tint(d.vbuf, d.out_n, d.slot, d.stride_floats, d.attr_at);
     draw_ff_uniforms(d.slot);
     draw_consts(d.slot);
     draw_viewport_uniforms();
@@ -1547,7 +1573,7 @@ static void do_draw_body(void)
         draw_issue(&d);
     }
     PROF_STEP(STEP_DRAW);
-    draw_probes_drawn(&d);
+    if (g_draw_probes_on) draw_probes_drawn(&d);
     nv2a_prof.n_draws++;
     S.since_present++;
     /* The draw's GL errors: once a frame, in nv2a_present (see
@@ -1555,7 +1581,7 @@ static void do_draw_body(void)
     if (gl_errors_per_draw()) gl_error_check(1, d.out_n);
     draw_probes_counted(&d);
     S.draws++;
-    draw_probes_numbered(&d);
+    if (g_draw_probes_on) draw_probes_numbered(&d);
     /* The title alternates viewports within a frame: a half-pixel offset for
      * its screen-space passes, a centred one for the scene. Counting the
      * centred ones is the cheapest "are we in 3D yet" signal there is, and it
@@ -1563,7 +1589,7 @@ static void do_draw_body(void)
      * phase that arrives minutes in wastes a whole run per guess. */
     if (S.u.vp_off[0] > 100.0f) S.draws_3d++;
     S.tris += d.out_n / 3;
-    draw_probes_last(&d);
+    if (g_draw_probes_on) draw_probes_last(&d);
     /* Which pipeline is drawing the picture.
      *
      * Displacing the programmable geometry made the city two and a half times

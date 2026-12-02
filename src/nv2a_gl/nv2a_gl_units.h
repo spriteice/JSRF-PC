@@ -1019,6 +1019,7 @@ void wide_slab_right(int mode, uint32_t n, int indexed, int i32);
 void wide_chain_anchor(void);
 int draw_pos_mode(void);
 int draw_screen_space(int slot);
+void draw_probes_arm(void);
 void prompts_line_depth(const VtxLive *live, int nlive, const int *attr_at, int slot);
 void prompts_upright_draw(float *vbuf, uint32_t out_n, uint32_t stride, const int *attr_at, int mode, int slot);
 int prompts_upright_wanted(void);
@@ -1068,7 +1069,8 @@ void nv2a_gl_uni4f(int id, float a, float b, float c, float d);
 
 extern float g_wide_ext[4];
 
-/* nv2a_draw_probes.c */
+/* nv2a_draw_probes.c: the draw calls each only when draw_probes_arm opened
+ * its gate, but draw_probes_viewport, _before, _counted and _textures. */
 
 int draw_left_out(uint32_t n);
 int draw_left_out_slot(int slot);

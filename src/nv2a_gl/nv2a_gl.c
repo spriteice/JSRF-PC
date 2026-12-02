@@ -2735,6 +2735,7 @@ static int gfx_init(uint32_t w, uint32_t h)
 {
     if (!gl_init(w, h)) return 0;     /* the context, then the device */
     recomp_log("  [GL] backend: %s\n", G->name);
+    draw_probes_arm();
     aa_start();
     shader_cache_start();
     aniso_start();

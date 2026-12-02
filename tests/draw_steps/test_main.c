@@ -21,6 +21,8 @@
  * - draw_issue: the draw call, from the vertices or from the kept buffer's
  *   indices; none on a lost surface; a see-through draw that writes depth
  *   drawn twice, its opaque pixels first, as the see-through fix says.
+ * - draw_probes_arm: the probes' gate shut with none of the renderer's
+ *   switches given, and with RECOMP_GL_PROFILE alone; open with a probe's.
  */
 #include "nv2a_draw.c"
 
@@ -309,6 +311,27 @@ static void test_issue(void)
     expect(g_draw_rs.depth_write == 1, "draw_issue: the state as the title set it after a split");
 }
 
+/* The probes' gate, as the run's switches leave it. */
+static void test_probes_gate(void)
+{
+    int s;
+    for (s = 0; s < SW_COUNT; s++)        /* none of the renderer's from outside */
+        if (strncmp(switch_name((RecompSwitch)s), "RECOMP_GL_", 10) == 0)
+            switches_put((RecompSwitch)s, NULL);
+    draw_probes_arm();
+    expect(!g_draw_probes_on, "draw_probes_arm: shut with none of the renderer's switches");
+    switches_put(SW_RECOMP_GL_PROFILE, "1");
+    draw_probes_arm();
+    expect(!g_draw_probes_on, "draw_probes_arm: shut with RECOMP_GL_PROFILE alone");
+    switches_put(SW_RECOMP_GL_STICKYLOG, "1");
+    draw_probes_arm();
+    expect(g_draw_probes_on, "draw_probes_arm: open with a probe's switch");
+    switches_put(SW_RECOMP_GL_STICKYLOG, NULL);
+    switches_put(SW_RECOMP_GL_PROFILE, NULL);
+    draw_probes_arm();
+    expect(!g_draw_probes_on, "draw_probes_arm: shut again once it is gone");
+}
+
 int main(void)
 {
     switches_put(SW_RECOMP_GL, "1");   /* the renderer on, as RECOMP_GL=1 */
@@ -331,11 +354,12 @@ int main(void)
     test_clip();
     test_wide();
     test_issue();
+    test_probes_gate();
     if (s_fails) {
         printf("draw_steps: %d failed\n", s_fails);
         return 1;
     }
     printf("draw_steps: the indices, the vertex count, the layout, the gather's order, the clip, "
-           "widescreen's decisions and the draw call as do_draw_body takes them\n");
+           "widescreen's decisions, the draw call and the probes' gate as do_draw_body takes them\n");
     return 0;
 }
