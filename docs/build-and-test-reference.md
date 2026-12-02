@@ -578,9 +578,9 @@ builds checked against the kit's hashes.
   the thread's own never stands in for them.
 - Engine tests: `python3 tests/run_all.py`, which runs
   `tests/<name>/run.py` for each folder in `tests/` that has one, or only
-  the tests named. gl_backend, gl_aa, gl_card, index_runs, psh_consts and
-  big_batch need EGL and OpenGL headers, and run only on Linux. The last
-  three also need GCC.
+  the tests named. gl_backend, gl_aa, gl_card, index_runs, psh_consts,
+  big_batch and draw_steps need EGL and OpenGL headers, and run only on
+  Linux. The last four also need GCC.
 - Report what passed, and what didn't run and why. `tests/run_all.py`
   counts a test that can't run on the machine as skipped, apart from those
   that passed: its run.py says why and exits with 77. A test that runs on

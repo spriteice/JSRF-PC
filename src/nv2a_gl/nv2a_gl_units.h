@@ -356,6 +356,8 @@ void vc_report(const char *when);
 int   nv2a_widescreen(void);
 int   nv2a_wide_scene(void);
 float nv2a_wide_aspect(void);
+void  nv2a_set_widescreen(int on);
+void  nv2a_set_wide_scene(int on);
 
 #if defined(NV2A_GL_USE_SDL)
 int  nv2a_wide_shape(void);
@@ -612,8 +614,6 @@ void sdl_menu_display(void);  /* the in-game menu's rows, below */
 
 #if defined(NV2A_GL_USE_SDL)
 void sdl_show_minimized(void);  /* --minimized's window, below */
-
-void nv2a_set_widescreen(int on);
 
 void nv2a_set_wide_shape(int shape);
 
