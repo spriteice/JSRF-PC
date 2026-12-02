@@ -26,6 +26,8 @@ set(NV2A_GL_SOURCES
     nv2a_pace.c                 # the frame pacing
     nv2a_pace_lock.c            # the frame pacing in step with the display: the next frame's deadline
     nv2a_imm.c                  # immediate-mode vertices
+    nv2a_draw.c                 # a draw, step by step: its indices to the draw call
+    nv2a_draw_probes.c          # the draw's probes: the RECOMP_GL_ logs and views, and the lines every run prints
     nv2a_gfx_gl.c
     nv2a_shader_cache.c
     nv2a_smaa.c                 # SMAA's sources and look-up textures (smaa/)

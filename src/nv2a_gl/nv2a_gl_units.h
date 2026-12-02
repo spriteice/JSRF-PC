@@ -1036,4 +1036,53 @@ int imm_method(uint32_t method, uint32_t param);
 void imm_draw(void);
 void nv2a_gl_report(void);
 
+/* nv2a_gl.c */
+
+/* Bits in a depth value: the buffer every backend draws into, and a 16-bit
+ * one the title can ask for. */
+#define DEPTH_BITS                   24
+#define DEPTH_BITS_Z16               16
+
+uint32_t raster_x(uint32_t x);
+uint32_t raster_y(uint32_t y);
+void poly_offset_gl(float *factor, float *units);
+extern uint32_t g_cstamp[NV2A_VSH_NUM_CONSTS];
+extern uint32_t g_cclock;
+extern uint32_t g_clast;
+void nv2a_gl_uni2f(int id, float a, float b);
+void nv2a_gl_uni4f(int id, float a, float b, float c, float d);
+
+/* nv2a_draw.c */
+
+/* Primitive types, numbered from one. */
+#define PRIM_POINTS         1
+#define PRIM_LINES          2
+#define PRIM_LINE_LOOP      3
+#define PRIM_LINE_STRIP     4
+#define PRIM_TRIANGLES      5
+#define PRIM_TRIANGLE_STRIP 6
+#define PRIM_TRIANGLE_FAN   7
+#define PRIM_QUADS          8
+#define PRIM_QUAD_STRIP     9
+#define PRIM_POLYGON        10
+
+extern float g_wide_ext[4];
+
+/* nv2a_draw_probes.c */
+
+int draw_left_out(uint32_t n);
+int draw_left_out_slot(int slot);
+void draw_tint(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats, const int *attr_at);
+void draw_probes_textures(const int srcslot[4]);
+void draw_depth_views(Nv2aRenderState *rs, int slot, uint32_t out_n);
+void draw_probes_fetched(const Nv2aDraw *d);
+void draw_probes_layout(const Nv2aDraw *d);
+void draw_probes_gathered(const Nv2aDraw *d);
+void draw_probes_viewport(void);
+int draw_probes_before(const Nv2aDraw *d);
+void draw_probes_drawn(const Nv2aDraw *d);
+void draw_probes_counted(const Nv2aDraw *d);
+void draw_probes_numbered(const Nv2aDraw *d);
+void draw_probes_last(const Nv2aDraw *d);
+
 #endif /* NV2A_GL_UNITS_H */
