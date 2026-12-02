@@ -12,7 +12,18 @@
  * 4. Set memory protection (read-only for .rdata)
  */
 
-#include "xbox_memory_units.h"
+#include "xbox_memory_layout.h"
+#include "platform/switches.h"
+#include <stdlib.h>
+#include <unistd.h>
+#include "kernel.h"
+#include <stdio.h>
+#include <time.h>
+#include <string.h>
+#include <setjmp.h>
+#include <signal.h>
+#include "platform/recomp_log.h"
+#include "nv2a_device.h"
 
 /* XBE header field offsets (per xboxdevwiki.net/Xbe) */
 #define XBE_MAGIC_OFFSET        0x0000
@@ -31,9 +42,9 @@
 #define SECTHDR_NAME_ADDR   0x14
 #define SECTHDR_SIZE        56
 
-void *g_memory_base = NULL;
-size_t g_memory_size = 0;
-ptrdiff_t g_memory_offset = 0;  /* actual_base - XBOX_BASE_ADDRESS */
+static void *g_memory_base = NULL;
+static size_t g_memory_size = 0;
+static ptrdiff_t g_memory_offset = 0;  /* actual_base - XBOX_BASE_ADDRESS */
 
 /* Actual mapped RAM for this run; see the header. Default retail 64 MB. */
 size_t g_xbox_total_ram = XBOX_TOTAL_RAM;
@@ -64,13 +75,11 @@ static void *g_tiled_view = NULL;
 /* Contiguous / physical memory window (see MemoryLayoutInit).
  * XBOX_CONTIG_BASE / XBOX_CONTIG_SIZE come from kernel.h - the bridges need
  * the same numbers for MmClaimGpuInstanceMemory. */
-void *g_contig_memory = NULL;
+static void *g_contig_memory = NULL;
 
-void *g_nv2a_memory = NULL;
+static void *g_nv2a_memory = NULL;
 
-/* MCPX southbridge register span: APU 0xFE800000 through NIC 0xFEF00000. */
-#define XBOX_MCPX_BASE 0xFE800000u
-#define XBOX_MCPX_SIZE (8u * 1024u * 1024u)
+/* The MCPX southbridge's registers (XBOX_MCPX_BASE). */
 static void *g_mcpx_memory = NULL;
 
 /* Flash ROM. The console's 256 KB flash is mirrored through the top of the
@@ -172,10 +181,6 @@ RECOMP_TLS uint16_t g_fp_control_word = 0x037Fu;
 RECOMP_TLS uint32_t g_mxcsr = 0x1F80u;
 RECOMP_TLS int g_fp_cmp = 0;
 RECOMP_TLS uint16_t g_fp_cc = 0x4000;
-
-/* Defined below, with the other guest registers. */
-extern RECOMP_TLS uint32_t g_ebp;
-extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_ebx, g_esi, g_edi;
 
 /* Watchdog: dump the guest call stack if the title stops making progress.
  *
@@ -966,9 +971,9 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
         );
         /* The pushbuffer survey rides on the same poll, so either
          * variable arms it. */
-        nv2a_device_trace = sw_given(SW_RECOMP_NV2A_TRACE)
-                    || sw_given(SW_RECOMP_PB_SCAN)
-                    || sw_int(SW_RECOMP_PB_EXEC) != 0;   /* on unless =0 */
+        nv2a_device_set_trace(sw_given(SW_RECOMP_NV2A_TRACE)
+                              || sw_given(SW_RECOMP_PB_SCAN)
+                              || sw_int(SW_RECOMP_PB_EXEC) != 0);   /* on unless =0 */
         if (g_nv2a_memory) {
             recomp_log("  NV2A register aperture: %u MB at Xbox VA "
                     "0x%08X (zeroed, no register semantics)\n",
@@ -1009,7 +1014,6 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
             MEM_RESERVE | MEM_COMMIT,
             PAGE_READWRITE
         );
-        g_mcpx_regs = g_mcpx_memory;
         if (g_mcpx_memory) {
             /* AC'97 codec ready.
              *
@@ -1283,12 +1287,7 @@ void xbox_MemoryLayoutShutdown(void)
         VirtualFree(g_kernel_memory, 0, MEM_RELEASE);
         g_kernel_memory = NULL;
     }
-    if (g_nv2a_ack_thread) {
-        InterlockedExchange(&g_nv2a_ack_stop, 1);
-        WaitForSingleObject(g_nv2a_ack_thread, 1000);
-        CloseHandle(g_nv2a_ack_thread);
-        g_nv2a_ack_thread = NULL;
-    }
+    xbox_Nv2aAckStop();
     if (g_nv2a_memory) {
         VirtualFree(g_nv2a_memory, 0, MEM_RELEASE);
         g_nv2a_memory = NULL;
@@ -1328,6 +1327,16 @@ void *xbox_GetMemoryBase(void)
 ptrdiff_t xbox_GetMemoryOffset(void)
 {
     return g_memory_offset;
+}
+
+void *xbox_GetContiguousMemory(void)
+{
+    return g_contig_memory;
+}
+
+void *xbox_GetNv2aMemory(void)
+{
+    return g_nv2a_memory;
 }
 
 void *xbox_McpxPlainAt(uint32_t va, uint32_t bytes)

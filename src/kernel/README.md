@@ -31,11 +31,10 @@ Linux, src/platform's `win32_compat.c` gives the same calls on POSIX.
 | `kernel_sched.c` | The guest lock, its hand-overs and reports, the guest's critical sections, the wait log, what each guest thread is doing, and the freeze watch |
 | `kernel_handle.c` | The guest's handles, and the check a bridge makes before it writes through a pointer the title chose |
 | `kernel_init.c` | The kernel layer's start and end (`xbox_kernel_init`, `xbox_kernel_shutdown`), and its log (`xbox_log`) |
-| `xbox_memory_layout.h`, `.c` | The guest's address space: the XBE's sections at their addresses, RAM's mirrors, the stack, and the guest's registers |
+| `xbox_memory_layout.h`, `.c` | The guest's address space: the XBE's sections at their addresses, RAM's mirrors, the stack, and the guest's registers. The memory it maps is its own: the files split from it (`xbox_contig.c`, `nv2a_device.c`, `recomp_abi.c`) reach it through the header's calls (`xbox_GetMemoryOffset` and the rest) |
 | `xbox_contig.c` | The allocator over the contiguous window |
-| `nv2a_device.c` | The NV2A's side of the address space: the kick, the register queue, the fence and counter mirrors, and the acknowledgement thread |
+| `nv2a_device.c`, `.h` | The NV2A's side of the address space: the kick, the register queue, the fence and counter mirrors, and the acknowledgement thread, which the header starts and stops |
 | `recomp_abi.c` | The recompiled code's ABI check, and the native half of the guest's setjmp and longjmp |
-| `xbox_memory_units.h` | What `xbox_memory_layout.c` and the three files split from it share |
 | `xbox_heap.c` | The guest heap, behind the kernel's memory calls and the runtime's own stacks |
 | `kernel_memory.c` | Memory: MmQueryStatistics, NtFreeVirtualMemory, NtQueryVirtualMemory, page protection |
 | `kernel_file.c` | File I/O: NtCreateFile, NtReadFile, and the rest |

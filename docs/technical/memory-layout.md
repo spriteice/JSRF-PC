@@ -250,7 +250,7 @@ uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment) {
         return 0;  // out of memory
 
     g_heap_next = result + size;
-    memset((void *)((uintptr_t)result + g_memory_offset), 0, size);
+    memset((void *)((uintptr_t)result + xbox_GetMemoryOffset()), 0, size);
     return result;  // returns Xbox VA, not native pointer
 }
 

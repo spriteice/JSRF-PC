@@ -255,6 +255,12 @@ ptrdiff_t xbox_GetMemoryOffset(void);
 /* Bytes of guest address space mapped, for bounds-checking a guest pointer
  * that came out of guest memory rather than from this side. */
 size_t xbox_GetMappedSize(void);
+/* The host memory behind the contiguous window (XBOX_CONTIG_BASE, kernel.h),
+ * or NULL if it isn't mapped. */
+void *xbox_GetContiguousMemory(void);
+/* The host memory behind the NV2A's register aperture (XBOX_NV2A_BASE), or
+ * NULL if it isn't mapped. */
+void *xbox_GetNv2aMemory(void);
 /* The host memory behind guest [va, va + bytes) in the MCPX device
  * aperture: NULL if the aperture isn't mapped, or if the range isn't all
  * in it. */
@@ -391,6 +397,12 @@ typedef union RecompXmm {
 extern RECOMP_TLS uint32_t g_fs_base;
 #define XBOX_FS_BASE        g_fs_base
 
+/* The guest's registers, which the lifted code keeps per thread: defined in
+ * xbox_memory_layout.c, and declared for the generated code by
+ * templates/runtime/recomp_types.h. */
+extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
+extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi, g_ebp, g_seh_ebp;
+
 #define XBOX_STACK_BASE     0x00780000
 
 /** Initial ESP value (top of stack, 16-byte aligned). */
@@ -467,6 +479,15 @@ extern RECOMP_TLS uint32_t g_fs_base;
  * the RAM mapping rather than getting its own storage, because a title writes a
  * surface through the tiled address and reads it back through the normal one. */
 #define XBOX_TILED_BASE     0xF0000000u
+
+/* NV2A GPU register aperture (see MemoryLayoutInit). Backed as plain RAM so
+ * that D3D8 code linked into the title can poke it without faulting. */
+#define XBOX_NV2A_BASE 0xFD000000u
+#define XBOX_NV2A_SIZE (16u * 1024u * 1024u)
+/* MCPX southbridge register span: APU 0xFE800000 through NIC 0xFEF00000
+ * (xbox_McpxPlainAt). */
+#define XBOX_MCPX_BASE 0xFE800000u
+#define XBOX_MCPX_SIZE (8u * 1024u * 1024u)
 
 /**
  * Ready the heap (xbox_heap.c): its lock, before anything allocates. Called by

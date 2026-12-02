@@ -1,7 +1,17 @@
 /* The allocator over the contiguous window at XBOX_CONTIG_BASE. Moved from
  * xbox_memory_layout.c as it was. */
 
-#include "xbox_memory_units.h"
+#include "xbox_memory_layout.h"
+#include "platform/switches.h"
+#include <stdlib.h>
+#include <unistd.h>
+#include "kernel.h"
+#include <stdio.h>
+#include <time.h>
+#include <string.h>
+#include <setjmp.h>
+#include <signal.h>
+#include "platform/recomp_log.h"
 
 /* Allocator over the contiguous window mapped at XBOX_CONTIG_BASE.
  *
@@ -134,7 +144,7 @@ uint32_t xbox_ContiguousAlloc(uint32_t size, uint32_t alignment)
         g_contig_live += size;
         if (g_contig_live > g_contig_peak) g_contig_peak = g_contig_live;
         g_contig_nalloc++; g_contig_nreuse++;
-        memset((void *)((uintptr_t)start + g_memory_offset), 0, size);
+        memset((void *)((uintptr_t)start + xbox_GetMemoryOffset()), 0, size);
         contig_log("alloc (reused)", start, size);
         return start;
     }
@@ -166,7 +176,7 @@ uint32_t xbox_ContiguousAlloc(uint32_t size, uint32_t alignment)
     g_contig_live += size;
     if (g_contig_live > g_contig_peak) g_contig_peak = g_contig_live;
     g_contig_nalloc++;
-    memset((void *)((uintptr_t)result + g_memory_offset), 0, size);
+    memset((void *)((uintptr_t)result + xbox_GetMemoryOffset()), 0, size);
     contig_log("alloc", result, size);
     return result;
 }

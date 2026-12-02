@@ -44,7 +44,9 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
-#include "xbox_memory_units.h"
+#include "xbox_memory_layout.h"
+#include "nv2a_device.h"
+#include "kernel.h"
 #include "recomp_types.h"
 
 /* The NV2A's registers the test uses, as D3D addresses them. */
@@ -53,12 +55,6 @@
 #define NV2A_PFB_WBC       0x100410u
 #define NV2A_PFB_WBC_FLUSH 0x00010000u
 
-/* The guest's memory, which xbox_memory_layout.c keeps in the runtime. */
-void *g_memory_base;
-size_t g_memory_size;
-ptrdiff_t g_memory_offset;
-void *g_contig_memory;
-void *g_nv2a_memory;
 RECOMP_TLS uint32_t g_fs_base;
 
 /* What src/kernel/nv2a_intr.c needs, for interrupts no case raises. */
@@ -68,12 +64,6 @@ uint32_t xbox_GetConnectedInterrupt(uint32_t vector) { (void)vector; return 0; }
 int kernel_raise_interrupt(uint32_t vector);
 int kernel_raise_interrupt(uint32_t vector) { (void)vector; return -1; }
 
-void xbox_Nv2aAckStart(void);
-extern HANDLE g_nv2a_ack_thread;
-extern volatile LONG g_nv2a_ack_stop;
-extern int nv2a_device_trace;
-void xbox_nv2a_kick(void);
-void xbox_nv2a_hurry(int on);
 
 /* The GPU thread's clock: the Win32 layer's, from when the test started
  * (g_clock_from), and moved on by g_clock_ahead_ms. In the runtime it is the
@@ -131,7 +121,15 @@ static uint32_t s_woke_at;               /* GET when the walk ran a NOP(5) */
 #define BUMP(v) __atomic_fetch_add(&(v), 1, __ATOMIC_ACQ_REL)
 static uint32_t s_slow = SLOW;           /* the command that takes SLOW_MS */
 
+/* The guest's memory, which xbox_memory_layout.c keeps in the runtime: the
+ * test's own 4 GB (main), with the NV2A's registers in it, and no
+ * contiguous window or MCPX. */
+void *xbox_GetMemoryBase(void) { return s_guest; }
+size_t xbox_GetMappedSize(void) { return (size_t)1 << 32; }
 ptrdiff_t xbox_GetMemoryOffset(void) { return (ptrdiff_t)(uintptr_t)s_guest; }
+void *xbox_GetContiguousMemory(void) { return NULL; }
+void *xbox_GetNv2aMemory(void) { return s_regs; }
+void *xbox_McpxPlainAt(uint32_t va, uint32_t bytes) { (void)va; (void)bytes; return NULL; }
 void nv2a_pb_time_begin(void) { }
 void nv2a_pb_time_end(unsigned methods) { (void)methods; BUMP(s_walks); }
 void nv2a_pb_exec_report(void) { }
@@ -296,8 +294,7 @@ static void wake_test(void)
 /* The GPU thread stopped, as the runtime stops it. */
 static void stop_gpu(void)
 {
-    __atomic_store_n(&g_nv2a_ack_stop, 1, __ATOMIC_RELEASE);
-    WaitForSingleObject(g_nv2a_ack_thread, INFINITE);
+    xbox_Nv2aAckStop();
 }
 
 int main(void)
@@ -317,15 +314,10 @@ int main(void)
     if (guest == MAP_FAILED) return 2;
     s_guest = guest;
     s_regs = s_guest + XBOX_NV2A_BASE;
-    g_memory_base = s_guest;
-    g_memory_size = (size_t)1 << 32;
-    g_memory_offset = (ptrdiff_t)(uintptr_t)s_guest;
-    g_nv2a_memory = s_regs;
-    nv2a_device_trace = 1;                    /* the executor is on */
+    nv2a_device_set_trace(1);                 /* the executor is on */
     write_nops(SEG1, END);
     __atomic_store_n(&g_clock_from, __real_GetTickCount(), __ATOMIC_RELEASE);
-    xbox_Nv2aAckStart();
-    if (!g_nv2a_ack_thread) return 2;
+    if (!xbox_Nv2aAckStart()) return 2;
 
     if (getenv("QUEUE_TEST_WAKE") || getenv("QUEUE_TEST_RING")) {
         if (getenv("QUEUE_TEST_WAKE")) wake_test();

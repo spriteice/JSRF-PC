@@ -2,7 +2,17 @@
  * the guest's setjmp and longjmp. Moved from xbox_memory_layout.c as it
  * was. */
 
-#include "xbox_memory_units.h"
+#include "xbox_memory_layout.h"
+#include "platform/switches.h"
+#include <stdlib.h>
+#include <unistd.h>
+#include "kernel.h"
+#include <stdio.h>
+#include <time.h>
+#include <string.h>
+#include <setjmp.h>
+#include <signal.h>
+#include "platform/recomp_log.h"
 
 #ifdef RECOMP_ABI_CHECK
 /* Report a lifted function that returned without restoring ebx/esi/edi.
@@ -178,7 +188,7 @@ jmp_buf *recomp_setjmp_slot(uint32_t buf_va)
 
 int recomp_guest_longjmp(uint32_t buf_va, uint32_t value)
 {
-    const uint8_t *mem = (const uint8_t *)g_memory_offset;
+    const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
     int i;
 
     for (i = s_jmp_used - 1; i >= 0; i--) {

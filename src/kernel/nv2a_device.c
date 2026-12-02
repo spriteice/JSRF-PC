@@ -2,10 +2,21 @@
  * the fence, counter and frame-counter mirrors, the framebuffer probe and
  * the acknowledgement thread. Moved from xbox_memory_layout.c as it was. */
 
-#include "xbox_memory_units.h"
+#include "xbox_memory_layout.h"
+#include "platform/switches.h"
+#include <stdlib.h>
+#include <unistd.h>
+#include "kernel.h"
+#include <stdio.h>
+#include <time.h>
+#include <string.h>
+#include <setjmp.h>
+#include <signal.h>
+#include "platform/recomp_log.h"
+#include "nv2a_device.h"
 
-HANDLE g_nv2a_ack_thread = NULL;
-volatile LONG g_nv2a_ack_stop = 0;
+static HANDLE g_nv2a_ack_thread = NULL;
+static volatile LONG g_nv2a_ack_stop = 0;
 
 /*
  * Waking the "GPU" when the title kicks it.
@@ -239,10 +250,11 @@ static struct {
 void xbox_Nv2aRegisterWritten(uint32_t addr, unsigned size)
 {
     uint32_t off = addr - XBOX_NV2A_BASE;
-    if (off >= XBOX_NV2A_SIZE || !g_nv2a_memory || !nv2a_queue_on())
+    if (off >= XBOX_NV2A_SIZE || !xbox_GetNv2aMemory() || !nv2a_queue_on())
         return;
     if (off < NV2A_PFB_WBC + 4u && off + size > NV2A_PFB_WBC) {
-        volatile uint32_t *wbc = (volatile uint32_t *)((char *)g_nv2a_memory + NV2A_PFB_WBC);
+        volatile uint32_t *wbc =
+            (volatile uint32_t *)((char *)xbox_GetNv2aMemory() + NV2A_PFB_WBC);
         if (*wbc & NV2A_PFB_WBC_FLUSH) {
             /* What the flush promises: every write before it is where the
              * GPU will read it, before the title reads anything back. A
@@ -256,8 +268,9 @@ void xbox_Nv2aRegisterWritten(uint32_t addr, unsigned size)
 
 uint32_t xbox_Nv2aDmaPut(void)
 {
-    if (!g_nv2a_memory) return 0;
-    return *(volatile uint32_t *)((char *)g_nv2a_memory + NV2A_USER_DMA_PUT) & 0x0FFFFFFFu;
+    char *regs = xbox_GetNv2aMemory();
+    if (!regs) return 0;
+    return *(volatile uint32_t *)(regs + NV2A_USER_DMA_PUT) & 0x0FFFFFFFu;
 }
 
 static void nv2a_queue_report(void)
@@ -299,8 +312,6 @@ static const uint32_t MCPX_COUNTERS[] = {
     0x020010,   /* APU GP sample counter, DirectSound SetupVoiceProcessor */
 };
 
-void *g_mcpx_regs = NULL;
-
 /*
  * GPU completion fences the title waits on in guest memory rather than in the
  * aperture. See xbox_Nv2aMirrorFence in the header for why this is the same
@@ -340,18 +351,18 @@ static int fence_readable(uint32_t va, uint32_t bytes)
      * just "not null": the device pointer is zero until the title creates the
      * device, and this thread polls from before that. Rejecting only 0 let
      * dev + get_ptr_off through as 0x34 and faulted on the very first tick. */
-    if (g_memory_base == NULL || va < XBOX_FS_BASE)
+    if (xbox_GetMemoryBase() == NULL || va < XBOX_FS_BASE)
         return 0;
     /* The contiguous window is mapped separately and sits far above the main
-     * range, so a size check against g_memory_size rejects it. The fence a
+     * range, so a size check against the mapped size rejects it. The fence a
      * title waits on is exactly the kind of block that lives there --
      * MmAllocateContiguousMemory is where a GPU-written semaphore comes
      * from -- so a chain ending in that window has to be followed, not
      * discarded. */
     if (va >= XBOX_CONTIG_BASE
             && (uint64_t)va + bytes <= (uint64_t)XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE)
-        return g_contig_memory != NULL;
-    return (size_t)va + bytes <= g_memory_size;
+        return xbox_GetContiguousMemory() != NULL;
+    return (size_t)va + bytes <= xbox_GetMappedSize();
 }
 
 /*
@@ -409,17 +420,17 @@ static void counter_mirrors_tick(void)
         if (!fence_readable(g_counter_mirrors[i].device_ptr_va, 4))
             continue;
         dev = *(volatile uint32_t *)((uintptr_t)g_counter_mirrors[i].device_ptr_va
-                                     + g_memory_offset);
+                                     + xbox_GetMemoryOffset());
         if (!fence_readable(dev + g_counter_mirrors[i].src_off, 4)
                 || !fence_readable(dev + g_counter_mirrors[i].dst_off, 4))
             continue;
         {
             volatile uint32_t *dst =
                 (volatile uint32_t *)((uintptr_t)(dev + g_counter_mirrors[i].dst_off)
-                                      + g_memory_offset);
+                                      + xbox_GetMemoryOffset());
             uint32_t src =
                 *(volatile uint32_t *)((uintptr_t)(dev + g_counter_mirrors[i].src_off)
-                                       + g_memory_offset);
+                                       + xbox_GetMemoryOffset());
             if (*dst != src)
                 *dst = src;
         }
@@ -480,11 +491,11 @@ static void frame_counters_tick(void)
         if (!fence_readable(g_frame_counters[i].device_ptr_va, 4))
             continue;
         dev = *(volatile uint32_t *)((uintptr_t)g_frame_counters[i].device_ptr_va
-                                     + g_memory_offset);
+                                     + xbox_GetMemoryOffset());
         if (!fence_readable(dev + g_frame_counters[i].counter_off, 4))
             continue;
         *(volatile uint32_t *)((uintptr_t)(dev + g_frame_counters[i].counter_off)
-                               + g_memory_offset) += 1;
+                               + xbox_GetMemoryOffset()) += 1;
     }
 }
 
@@ -507,20 +518,20 @@ static void fence_mirrors_tick(void)
         if (!fence_readable(g_fence_mirrors[i].device_ptr_va, 4))
             continue;
         dev = *(volatile uint32_t *)((uintptr_t)g_fence_mirrors[i].device_ptr_va
-                                     + g_memory_offset);
+                                     + xbox_GetMemoryOffset());
         if (!fence_readable(dev + g_fence_mirrors[i].get_ptr_off, 4)
                 || !fence_readable(dev + g_fence_mirrors[i].put_off, 4))
             continue;
         get_ptr = *(volatile uint32_t *)((uintptr_t)(dev + g_fence_mirrors[i].get_ptr_off)
-                                         + g_memory_offset);
+                                         + xbox_GetMemoryOffset());
         if (!fence_readable(get_ptr, 4))
             continue;
         {
             volatile uint32_t *fence =
-                (volatile uint32_t *)((uintptr_t)get_ptr + g_memory_offset);
+                (volatile uint32_t *)((uintptr_t)get_ptr + xbox_GetMemoryOffset());
             uint32_t put =
                 *(volatile uint32_t *)((uintptr_t)(dev + g_fence_mirrors[i].put_off)
-                                       + g_memory_offset);
+                                       + xbox_GetMemoryOffset());
             /* RECOMP_PB_SEMLOG=1: where the block is and what is in it,
              * so the semaphore offsets the executor logs can be matched
              * against it. Once a second. */
@@ -535,7 +546,12 @@ static void fence_mirrors_tick(void)
     }
 }
 
-int nv2a_device_trace = 0;
+static int s_nv2a_trace = 0;
+
+void nv2a_device_set_trace(int on)
+{
+    s_nv2a_trace = on;
+}
 
 /* The display framebuffer, as reported by AvSetDisplayMode. Checksummed once a
  * second so a run can answer the only question that matters before building a
@@ -575,14 +591,14 @@ static void framebuffer_probe_tick(void)
     uint32_t sum = 0, nonzero = 0, i, n;
     const uint32_t *p;
 
-    if (!nv2a_device_trace || !s_fb_va || !s_fb_pitch)
+    if (!s_nv2a_trace || !s_fb_va || !s_fb_pitch)
         return;
     if (last_ms && (now - last_ms) < 1000)
         return;
     last_ms = now;
-    if ((size_t)s_fb_va + s_fb_pitch * s_fb_height > g_memory_size)
+    if ((size_t)s_fb_va + s_fb_pitch * s_fb_height > xbox_GetMappedSize())
         return;
-    p = (const uint32_t *)((uintptr_t)s_fb_va + g_memory_offset);
+    p = (const uint32_t *)((uintptr_t)s_fb_va + xbox_GetMemoryOffset());
     n = (s_fb_pitch * s_fb_height) / 4;
     for (i = 0; i < n; i++) {
         sum = sum * 33u + p[i];
@@ -624,7 +640,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                 (volatile uint32_t *)((char *)regs + NV2A_USER_DMA_GET);
             /* With the queue on and the pushbuffer walked, the walk below
              * sets GET, once it has read up to it. */
-            if (*get != *put && !(nv2a_queue_on() && nv2a_device_trace)) {
+            if (*get != *put && !(nv2a_queue_on() && s_nv2a_trace)) {
                 *get = *put;
             }
         }
@@ -640,7 +656,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
          * screen. Nothing here scans out, so this is the one place that says
          * whether the guest is producing an image at all -- and where it is.
          * Gated, because it is a bring-up question, not a runtime one. */
-        if (nv2a_device_trace) {
+        if (s_nv2a_trace) {
             /* Is the title submitting GPU work at all? PUT is where the
              * title's pushbuffer writer has got to; if it never moves, nothing
              * is being drawn and the missing piece is upstream of the GPU. */
@@ -741,7 +757,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                 }
             }
         }
-        if (nv2a_device_trace) {
+        if (s_nv2a_trace) {
             static uint32_t last_start = 0xFFFFFFFFu;
             uint32_t start = *(volatile uint32_t *)((char *)regs + 0x600800);
             if (start != last_start) {
@@ -750,12 +766,10 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
             }
         }
 
-        if (g_mcpx_regs) {
-            for (size_t i = 0; i < sizeof(MCPX_COUNTERS) / sizeof(MCPX_COUNTERS[0]); i++) {
-                volatile uint32_t *c =
-                    (volatile uint32_t *)((char *)g_mcpx_regs + MCPX_COUNTERS[i]);
-                *c += 1;
-            }
+        for (size_t i = 0; i < sizeof(MCPX_COUNTERS) / sizeof(MCPX_COUNTERS[0]); i++) {
+            volatile uint32_t *c = (volatile uint32_t *)
+                xbox_McpxPlainAt(XBOX_MCPX_BASE + MCPX_COUNTERS[i], sizeof *c);
+            if (c) *c += 1;
         }
 
         /* Yield -- or actually sleep, on a host with fewer cores than the
@@ -775,16 +789,27 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
     return 0;
 }
 
-void xbox_Nv2aAckStart(void)
+int xbox_Nv2aAckStart(void)
 {
     g_nv2a_ack_stop = 0;
 #if defined(_WIN32)
     nv2a_kick_open();
 #endif
     g_nv2a_ack_thread = CreateThread(NULL, 0, nv2a_ack_thread,
-                                     g_nv2a_memory, 0, NULL);
+                                     xbox_GetNv2aMemory(), 0, NULL);
     if (g_nv2a_ack_thread) {
         recomp_log("  NV2A busy-bit ack: %zu register(s) acknowledged\n",
                 sizeof(NV2A_ACK) / sizeof(NV2A_ACK[0]));
+    }
+    return g_nv2a_ack_thread != NULL;
+}
+
+void xbox_Nv2aAckStop(void)
+{
+    if (g_nv2a_ack_thread) {
+        InterlockedExchange(&g_nv2a_ack_stop, 1);
+        WaitForSingleObject(g_nv2a_ack_thread, 1000);
+        CloseHandle(g_nv2a_ack_thread);
+        g_nv2a_ack_thread = NULL;
     }
 }
