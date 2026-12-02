@@ -344,7 +344,7 @@ void input_remap_start(void)
  * Each pad's inputs held, a bit each, kept on the window's thread, its only
  * reader and writer once the game runs; pads told apart by SDL's numbers
  * for them, modulo INPUT_REMAP_PADS, as the menu tells their triggers
- * apart (src/menu/menu_sdl.cpp). */
+ * apart (src/menu/menu_window.cpp). */
 #define INPUT_REMAP_PADS 8
 _Static_assert(INPUT_PAD_INPUTS <= 32, "a pad's inputs held are a word's bits");
 static uint32_t g_pad_held[INPUT_REMAP_PADS];

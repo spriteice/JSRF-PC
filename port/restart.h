@@ -1,5 +1,5 @@
 /* The engine starting itself again, as it was started: File > Restart in
- * the in-game menu (src/menu/menu_sdl.cpp), and the settings that take a
+ * the in-game menu (src/menu/menu_window.cpp), and the settings that take a
  * restart. port/restart.c. */
 #ifndef JSRF_RESTART_H
 #define JSRF_RESTART_H

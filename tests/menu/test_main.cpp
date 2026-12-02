@@ -69,7 +69,7 @@
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
 
-/* Every field, in order, as menu_sdl.cpp's File rows: C++11 has no
+/* Every field, in order, as menu_window.cpp's File rows: C++11 has no
  * designated initializers. File's and Developer's rows say nothing about
  * File > Presets, which never sets them. The rows standing in for the other
  * menus' say nothing either, but for the presets' own, at the end: the log
@@ -497,9 +497,9 @@ static void frame(ImGuiKey press = ImGuiKey_None)
 }
 static void frames(int n) { while (n--) frame(); }
 
-/* A frame as the window builds it (menu_sdl.cpp's xbox_MenuFrame) as the
- * menu opens or shuts: the fade first, then the menu at its alpha, until it
- * has faded out. hold: a key the backend reads as held this frame. */
+/* A frame as the window builds it (menu_window.cpp's menu_window_frame) as
+ * the menu opens or shuts: the fade first, then the menu at its alpha, until
+ * it has faded out. hold: a key the backend reads as held this frame. */
 static float g_fade = 1.0f;
 static int   s_built;
 static void fade_frame(int open, ImGuiKey hold = ImGuiKey_None)

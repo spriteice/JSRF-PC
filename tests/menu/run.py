@@ -4,18 +4,18 @@
    menu_style.cpp), driven with a pad: compiled with Dear ImGui's core and
    its null backends (third_party/imgui) as the engine builds them -- no
    exceptions, no RTTI -- and test_main.cpp.
-2. The window's side (xbox_MenuFrame, xbox_MenuDraw and xbox_MenuBusy, with
-   set_open and the state they share, and xbox_MenuEvent with what finds a
-   bind row's press in SDL's events): src/menu/menu_sdl.cpp built whole, as
-   it is, with the same and test_window.cpp, against stand-ins for SDL and
-   Dear ImGui's SDL and OpenGL backends (sdl/, first on the include path).
+2. The menu's rules over the window (src/menu/menu_window.cpp, through
+   menu_window.h: each frame, what is drawn, the busy box, F9's box, and each
+   event, with what finds a bind row's press in the window's events), as the
+   window's glue (menu_sdl.cpp) drives them: linked as it is, with no SDL, with
+   the same and test_window.cpp.
 3. The input layer's gate (src/input/menu_gate.c, as it is), linked with
    test_gate.c.
-5. File's rows (src/menu/menu_sdl.cpp's File section): the file built
-   whole, as for 2, with the same and test_file.cpp, which stands in for the
-   window's restarts: the rows in order, Presets' five with a line after Modern, its
-   line and Reset, the presets chosen by their paths, and Xbox (Restart) and
-   Modern (Restart) by their OK.
+5. File's rows (src/menu/menu_window.cpp's File section): linked as for 2,
+   with the same and test_file.cpp, which stands in for the window's restarts
+   and close: the rows in order, Presets' five with a line after Modern, its
+   line and Reset, the presets chosen by their paths, Xbox (Restart) and
+   Modern (Restart) by their OK, File > About's text, and File > Exit.
 4. The window's submenus (src/nv2a_gl/nv2a_window.c, sdl_menu_display), by
    text: Display's Enhancements, at its foot, then Gameplay's, in their
    order, Skips first, then Graffiti, then Graffiti souls. That the menu
@@ -124,17 +124,18 @@ with tempfile.TemporaryDirectory(prefix="menu-") as tmp:
         if line in run.stderr:
             sys.exit(f"menu: {line!r} is in the log")
 
-    # The window's side and File's: menu_sdl.cpp whole, its SDL and its
-    # backends the stand-ins in sdl/, found before third_party/imgui's.
-    stand_ins = ["-I" + str(here / "sdl")]
+    # The menu's rules over the window, and File's: menu_window.cpp, with no
+    # SDL in it, linked with the same.
+    window = [str(tmp / "menu_window.o")]
+    subprocess.run(cxx + flags + ["-c", str(root / "src/menu/menu_window.cpp"), "-o", window[0]], check=True)
     window_exe = tmp / "window_test"
-    subprocess.run(cxx + stand_ins + flags + ["-o", str(window_exe), str(here / "test_window.cpp")]
-                   + objects + threads, check=True)
+    subprocess.run(cxx + flags + ["-o", str(window_exe), str(here / "test_window.cpp")]
+                   + window + objects + threads, check=True)
     subprocess.run([str(window_exe)], check=True, timeout=60)
 
     file_exe = tmp / "file_test"
-    subprocess.run(cxx + stand_ins + flags + ["-o", str(file_exe), str(here / "test_file.cpp")]
-                   + objects + threads, check=True)
+    subprocess.run(cxx + flags + ["-o", str(file_exe), str(here / "test_file.cpp")]
+                   + window + objects + threads, check=True)
     run = subprocess.run([str(file_exe)], timeout=60, capture_output=True, text=True)
     sys.stderr.write(run.stderr)
     if run.returncode:

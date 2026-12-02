@@ -4,7 +4,7 @@ Every row, box, and line of text in the in-game menu (Dear ImGui, F1 or Back
 on a controller) follows these rules, and so does anything added to it later.
 The rows are declared in `src/menu/menu.h` and drawn by `src/menu/menu.cpp`;
 each menu's rows live with the setting they change (File in
-`src/menu/menu_sdl.cpp`, Display, Graphics and Purge shaders in
+`src/menu/menu_window.cpp`, Display, Graphics and Purge shaders in
 `src/nv2a_gl/nv2a_gl.c`, Display's Draw distance and Building distance, with
 Far buildings and Far shadows, in `port/draw_distance.c` and Music info in
 pause in `port/music_info.c`, Audio in `port/audio.c`, Input's Controller
@@ -160,7 +160,8 @@ in a submenu of its own.
 - The next press it takes is the row's, handed to its `bind`, and reaches
   neither the menu nor the game: a pad's button, or a trigger pressed past
   half way, on any pad; or a key, by its place, or a mouse button. The
-  window finds it in SDL's events (`xbox_MenuEvent` in `menu_sdl.cpp`).
+  menu finds it in the window's events (`menu_window_event` in
+  `menu_window.cpp`, handed SDL's by `xbox_MenuEvent` in `menu_sdl.cpp`).
   A press the row can't have leaves the box waiting, with "That one can't
   be used." under its message.
 - The pad's Back and F1 are none (`XBOX_BIND_NO_INPUT`, handed to the row

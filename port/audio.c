@@ -106,7 +106,7 @@ void audio_start(void)
               /* File > Presets > Xbox (Restart) and Modern (Restart) turn
                * them on, as the Xbox's own sound has them, kept for the
                * next start (keep) and the game restarted once
-               * (menu_sdl.cpp, preset_pick); the other presets leave it,
+               * (menu_window.cpp, preset_pick); the other presets leave it,
                * the player's own, as Mute is (spriteice, 23 November
                * 2026). */
               .presets = XBOX_PRESETS_SET, .preset = { 1, 1, 0, 0, 0 }, .leave = XBOX_PRESETS_LEVELS,

@@ -914,7 +914,7 @@ extern "C" void menu_build(int just_opened, int pad)
     }
     if (ImGui::BeginMainMenuBar()) {
         bar = ImGui::GetCurrentWindow();
-        /* The menu stays until F1 or Back (menu_sdl.cpp). B is a cancel, a
+        /* The menu stays until F1 or Back (menu_window.cpp). B is a cancel, a
          * level at a time: it shuts a box, as Cancel does (below); ImGui
          * shuts a choice list, back to its menu, and a menu -- but leaves the
          * pad nowhere, so the pad goes to that menu's title on the bar

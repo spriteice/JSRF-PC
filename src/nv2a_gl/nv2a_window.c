@@ -384,8 +384,8 @@ void sdl_toggle_widescreen(void)
     sdl_aspect_pick(nv2a_wide_f10(sdl_aspect_now()));
 }
 
-/* File > Restart (src/menu/menu_sdl.cpp): the game started again as it is,
- * for what waits for the next start, such as Developer's switches. */
+/* File > Restart (src/menu/menu_window.cpp): the game started again as it
+ * is, for what waits for the next start, such as Developer's switches. */
 void nv_window_restart(void);
 void nv_window_restart(void)
 {
@@ -394,7 +394,7 @@ void nv_window_restart(void)
     sdl_restart(sdl_is_fullscreen());
 }
 
-/* File > Presets > Reset (src/menu/menu_sdl.cpp): the game started again at
+/* File > Presets > Reset (src/menu/menu_window.cpp): the game started again at
  * every setting's default, full screen as a new install starts. The new
  * start is told by SDL_RESET_ENV, as it is told full screen, and clears the
  * settings before anything reads one (nv_window_reset_at_start, which

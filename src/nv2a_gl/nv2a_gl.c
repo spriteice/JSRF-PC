@@ -7302,7 +7302,7 @@ static void sdl_menu_shaders(void)
 {
     const XBOX_MENU_ITEM rows[] = {
         /* File > Presets leave it, so that none restarts the game
-         * (menu_sdl.cpp, preset_pick): it changes nothing on screen, and
+         * (menu_window.cpp, preset_pick): it changes nothing on screen, and
          * off only stutters, as the Xbox never did. */
         { .menu = XBOX_MENU_GRAPHICS, .kind = XBOX_ITEM_TOGGLE, .label = "Shader cache (Restart)",
           .state = shader_cache_on, .run = shader_cache_toggle,

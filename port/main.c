@@ -113,7 +113,8 @@ extern ptrdiff_t g_xbox_mem_offset;
  */
 static const char *g_game_dir_arg;
 
-/* The version, for the in-game menu's File > About (src/menu/menu_sdl.cpp). */
+/* The version, for the in-game menu's File > About
+ * (src/menu/menu_window.cpp). */
 const char *recomp_version(void);
 const char *recomp_version(void) { return JSRF_VERSION; }
 

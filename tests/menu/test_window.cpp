@@ -42,15 +42,12 @@
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail = 1; } } while (0)
 
-/* src/menu/menu_sdl.cpp whole, as it is, with SDL and Dear ImGui's SDL and
- * OpenGL backends stood in for (run.py's include path: sdl/SDL.h and
- * sdl/backends): the rules, driven below through menu_window.h alone. */
-#include "menu_sdl.cpp"
+/* The rules are src/menu/menu_window.cpp, linked as it is (run.py), with no
+ * SDL in it, driven below through menu_window.h alone. */
 
 /* File's rows' calls to the window and the port: not made here (test_file.cpp
  * makes them), but File's rows are built into the menu. */
 extern "C" const char *recomp_version(void) { return "test"; }
-extern "C" void recomp_restart_self(void) { }
 extern "C" void nv_window_restart(void) { }
 extern "C" void nv_window_reset(void) { }
 

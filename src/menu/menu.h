@@ -114,8 +114,8 @@ typedef enum {
  * (SDL_GameControllerButton), or a trigger pressed past half way, the left
  * SDL_CONTROLLER_BUTTON_MAX and the right one past it. The keyboard's and
  * the mouse's: a key, by its place (SDL_Scancode), or a mouse button,
- * SDL_NUM_SCANCODES and on, from SDL's first button. menu_sdl.cpp finds
- * them in SDL's events; the owner names them. */
+ * SDL_NUM_SCANCODES and on, from SDL's first button. menu_window.cpp finds
+ * them in the window's events (menu_window.h); the owner names them. */
 typedef enum {
     XBOX_BIND_NONE,         /* not a bind row                                 */
     XBOX_BIND_PAD,          /* any pad's buttons and triggers                 */
@@ -291,7 +291,7 @@ typedef struct XBOX_MENU_ITEM {
  * adds its rows in one call. */
 void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count);
 
-/* The window's side (menu_sdl.cpp, and tests/menu): one frame of the menu,
+/* The window's side (menu_window.cpp, and tests/menu): one frame of the menu,
  * with the game dimmed behind it and a strip along the bottom, between
  * ImGui::NewFrame() and ImGui::Render(), on the window's thread. It stays
  * until the window shuts it (F1, Back). just_opened: the first frame after
@@ -300,7 +300,7 @@ void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count);
  * the strip shows the pad's buttons, not the keys. */
 void menu_build(int just_opened, int pad);
 
-/* File > Presets (menu_sdl.cpp, and tests/menu), on the window's thread:
+/* File > Presets (menu_window.cpp, and tests/menu), on the window's thread:
  * the preset whose value every row it sets has now, or -1 for none; and
  * preset p, each row it sets (not one that leaves it) put at its value
  * through its own pick, run or set, or keep for a (Restart) row, saying so
@@ -349,7 +349,7 @@ const char *menu_path_why(int result);
  * a box. Read by tests/menu. */
 const char *menu_hint(void);
 
-/* A bind row's box (XBOX_ITEM_BIND), for the window's events (menu_sdl.cpp,
+/* A bind row's box (XBOX_ITEM_BIND), for the window's events (menu_window.cpp,
  * and tests/menu), on the window's thread, before the next menu_build:
  * what the row waiting takes, or 0 when none is; the input pressed, handed
  * to its bind(), or at a row's second press (bind_second) to that; and
