@@ -325,8 +325,8 @@ static uint32_t raster_px(uint32_t v, uint32_t logical, uint32_t raster)
     if (!logical || !raster) return nv2a_scale_px(v, gl_lines());
     return (uint32_t)(((uint64_t)v * raster + logical / 2) / logical);
 }
-uint32_t raster_x(uint32_t x) { return raster_px(x, g_fbo_w, g_fbo_pw); }
-uint32_t raster_y(uint32_t y) { return raster_px(y, g_fbo_h, g_fbo_ph); }
+uint32_t nv2a_gl_raster_x(uint32_t x) { return raster_px(x, g_fbo_w, g_fbo_pw); }
+uint32_t nv2a_gl_raster_y(uint32_t y) { return raster_px(y, g_fbo_h, g_fbo_ph); }
 
 /* How many of the raster's pixels one of the current surface's is across,
  * on the axis that has more of them: the resolution's lines over 480. */
@@ -396,13 +396,13 @@ uint32_t g_vsh_gen = 1;
  * twenty times a frame, and re-sending the whole file each time was three
  * hundred 3 KB uploads a frame -- most of it values the program already had.
  */
-uint32_t g_cstamp[NV2A_VSH_NUM_CONSTS];
-uint32_t g_cclock = 1;    /* the stamp a change gets now */
-uint32_t g_clast;         /* the newest stamp given out */
+uint32_t nv2a_gl_cstamp[NV2A_VSH_NUM_CONSTS];
+uint32_t nv2a_gl_cclock = 1;    /* the stamp a change gets now */
+uint32_t nv2a_gl_clast;         /* the newest stamp given out */
 static void const_changed(uint32_t i)
 {
-    g_cstamp[i] = g_cclock;
-    g_clast = g_cclock;
+    nv2a_gl_cstamp[i] = nv2a_gl_cclock;
+    nv2a_gl_clast = nv2a_gl_cclock;
 }
 
 /* Uniforms, by name (nv2a_backend.h), for the program in use.
@@ -1046,7 +1046,8 @@ static void do_clear(uint32_t param)
     /* A clear is bounded by the clear rectangle, not by the surface -- the
      * device applies it. An empty rectangle means the whole surface, which
      * the interface spells as no rectangle at all. In raster pixels: the
-     * title's own, times the internal resolution (raster_x, raster_y).
+     * title's own, times the internal resolution (nv2a_gl_raster_x,
+     * nv2a_gl_raster_y).
      *
      * The rectangle's far corner is INCLUSIVE, as the console has it (xemu
      * clears xmax - xmin + 1 pixels): this title clears 0..639 x 0..479.
@@ -1054,8 +1055,8 @@ static void do_clear(uint32_t param)
      * cleared and kept whatever the target was made with -- the "1-pixel
      * dark line along the right edge" (and the bottom one, less seen). */
     if (S.clear_x1 > S.clear_x0 && S.clear_y1 > S.clear_y0) {
-        rect[0] = raster_x(S.clear_x0);     rect[1] = raster_y(S.clear_y0);
-        rect[2] = raster_x(S.clear_x1 + 1); rect[3] = raster_y(S.clear_y1 + 1);
+        rect[0] = nv2a_gl_raster_x(S.clear_x0);     rect[1] = nv2a_gl_raster_y(S.clear_y0);
+        rect[2] = nv2a_gl_raster_x(S.clear_x1 + 1); rect[3] = nv2a_gl_raster_y(S.clear_y1 + 1);
         rectp = rect;
     }
     if (!g_surf_lost) {

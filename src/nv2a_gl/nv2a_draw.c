@@ -985,19 +985,19 @@ static void draw_consts(int slot)
         }
     } else if (nv2a_gl_uses(slot, NV2A_U_C)) {
         /* What changed since this program last had the constants (see
-         * g_cstamp), in runs; a gap of a few unchanged ones inside a run is
-         * sent along rather than split around. */
+         * nv2a_gl_cstamp), in runs; a gap of a few unchanged ones inside a
+         * run is sent along rather than split around. */
         uint32_t from = nv2a_gl_pcache[slot].csync;
         PROF_T0();
-        if (from && g_clast >= from) {
+        if (from && nv2a_gl_clast >= from) {
             int i = 0, ok = 1;
             while (ok && i < NV2A_VSH_NUM_CONSTS) {
                 int j, g;
-                if (g_cstamp[i] < from) { i++; continue; }
+                if (nv2a_gl_cstamp[i] < from) { i++; continue; }
                 j = i + 1;
                 for (;;) {
-                    while (j < NV2A_VSH_NUM_CONSTS && g_cstamp[j] >= from) j++;
-                    for (g = j; g < NV2A_VSH_NUM_CONSTS && g < j + 4 && g_cstamp[g] < from; g++) ;
+                    while (j < NV2A_VSH_NUM_CONSTS && nv2a_gl_cstamp[j] >= from) j++;
+                    for (g = j; g < NV2A_VSH_NUM_CONSTS && g < j + 4 && nv2a_gl_cstamp[g] < from; g++) ;
                     if (g < NV2A_VSH_NUM_CONSTS && g < j + 4) { j = g; continue; }
                     break;
                 }
@@ -1015,17 +1015,17 @@ static void draw_consts(int slot)
         }
         /* Up to date now. A change since the clock last ticked moves it on,
          * so that the next change is told apart from what was just sent. */
-        if (g_clast == g_cclock) {
-            if (++g_cclock == 0xFFFFFFF0u) {
+        if (nv2a_gl_clast == nv2a_gl_cclock) {
+            if (++nv2a_gl_cclock == 0xFFFFFFF0u) {
                 /* Four billion uploads in: start the clock again, and every
                  * program from nothing. */
                 int k;
-                memset(g_cstamp, 0, sizeof g_cstamp);
+                memset(nv2a_gl_cstamp, 0, sizeof nv2a_gl_cstamp);
                 for (k = 0; k < PROG_CACHE; k++) nv2a_gl_pcache[k].csync = 0;
-                g_cclock = 1; g_clast = 0;
+                nv2a_gl_cclock = 1; nv2a_gl_clast = 0;
             }
         }
-        nv2a_gl_pcache[slot].csync = g_cclock;
+        nv2a_gl_pcache[slot].csync = nv2a_gl_cclock;
         S.consts_dirty = 0;
         PROF_ADD(unif);
     }
@@ -1305,8 +1305,8 @@ static void draw_clip(Nv2aRenderState *rs)
           if (g_wide_slab) {
               uint32_t rx0 = cx0, rx1 = cx1;
               nv2a_wide_half_clip_x(g_fbo_w, g_wide_s, NV2A_WIDE_HUD_RIGHT_HALF, &rx0, &rx1);
-              g_wide_slab_clip[0] = raster_x(rx0); g_wide_slab_clip[1] = raster_y(cy0);
-              g_wide_slab_clip[2] = raster_x(rx1); g_wide_slab_clip[3] = raster_y(cy1);
+              g_wide_slab_clip[0] = nv2a_gl_raster_x(rx0); g_wide_slab_clip[1] = nv2a_gl_raster_y(cy0);
+              g_wide_slab_clip[2] = nv2a_gl_raster_x(rx1); g_wide_slab_clip[3] = nv2a_gl_raster_y(cy1);
           }
           nv2a_wide_half_clip_x(g_fbo_w, g_wide_s, g_wide_half, &cx0, &cx1);
           clip = 1;
@@ -1314,8 +1314,8 @@ static void draw_clip(Nv2aRenderState *rs)
       if (clip) {
           /* The device takes raster pixels. */
           rs->scissor_enable = 1;
-          rs->scissor[0] = raster_x(cx0); rs->scissor[1] = raster_y(cy0);
-          rs->scissor[2] = raster_x(cx1); rs->scissor[3] = raster_y(cy1);
+          rs->scissor[0] = nv2a_gl_raster_x(cx0); rs->scissor[1] = nv2a_gl_raster_y(cy0);
+          rs->scissor[2] = nv2a_gl_raster_x(cx1); rs->scissor[3] = nv2a_gl_raster_y(cy1);
       }
       /* The side fill drawn draw by draw: the draw itself in the middle,
        * from source column to source column, inside its own clip, which

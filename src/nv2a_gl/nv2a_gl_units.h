@@ -1043,12 +1043,12 @@ void nv2a_gl_report(void);
 #define DEPTH_BITS                   24
 #define DEPTH_BITS_Z16               16
 
-uint32_t raster_x(uint32_t x);
-uint32_t raster_y(uint32_t y);
+uint32_t nv2a_gl_raster_x(uint32_t x);
+uint32_t nv2a_gl_raster_y(uint32_t y);
 void poly_offset_gl(float *factor, float *units);
-extern uint32_t g_cstamp[NV2A_VSH_NUM_CONSTS];
-extern uint32_t g_cclock;
-extern uint32_t g_clast;
+extern uint32_t nv2a_gl_cstamp[NV2A_VSH_NUM_CONSTS];
+extern uint32_t nv2a_gl_cclock;
+extern uint32_t nv2a_gl_clast;
 void nv2a_gl_uni2f(int id, float a, float b);
 void nv2a_gl_uni4f(int id, float a, float b, float c, float d);
 
