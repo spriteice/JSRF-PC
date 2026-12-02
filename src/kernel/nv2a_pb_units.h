@@ -195,4 +195,11 @@ extern struct PbFenceWait pb_fw;
 extern struct PbLongWaits pb_lw;
 void fence_written(uint32_t value);
 
+/* The executor's parts, called from nv2a_pb_exec.c. */
+void nv2a_pb_fence_method(uint32_t subch, uint32_t method, uint32_t param);
+void nv2a_pb_raster_method(uint32_t subch, uint32_t method, uint32_t param);
+void nv2a_pb_fence_wait_report(void);
+void nv2a_pb_long_wait_report(void);
+void nv2a_pb_raster_report(void);
+
 #endif /* NV2A_PB_UNITS_H */

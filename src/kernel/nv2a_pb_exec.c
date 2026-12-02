@@ -137,13 +137,10 @@ int surface_write_refused(uint32_t base, uint32_t bytes, const char *what)
  * report says whether and how often the title relies on them. */
 static unsigned long g_swm_count[17];
 
-void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+/* The GPU's semaphores: where the next release goes, and the release
+ * itself, written as the walk reaches it (nv2a_pb_fence.c's model). */
+void nv2a_pb_fence_method(uint32_t subch, uint32_t method, uint32_t param)
 {
-    if (method == 0x0100 && param) {
-        extern void xbox_nv2a_software_method(uint32_t subch, uint32_t param);
-        g_swm_count[param < 16 ? param : 16]++;
-        xbox_nv2a_software_method(subch, param);
-    }
     if (subch == 0 && (method == 0x1D6C || method == 0x1D70 || method == 0x01A4)) {
         static int shown;
         const int lg = sw_given(SW_RECOMP_PB_SEMLOG);
@@ -172,6 +169,16 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
             }
         }
     }
+}
+
+void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+{
+    if (method == 0x0100 && param) {
+        extern void xbox_nv2a_software_method(uint32_t subch, uint32_t param);
+        g_swm_count[param < 16 ? param : 16]++;
+        xbox_nv2a_software_method(subch, param);
+    }
+    nv2a_pb_fence_method(subch, method, param);
     /* The OpenGL backend keeps its own state machine and sees every method,
      * including the ones this executor has no use for (vertex programs,
      * viewport, depth). Deliberately before the subchannel check: it needs the
@@ -180,9 +187,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
     if (nv2a_gl_enabled() && subch == 0) {
         nv2a_gl_method(method, param);
         /*
-         * With GL rendering, everything below this line is dead weight.
+         * With GL rendering, nv2a_pb_raster_method is dead weight.
          *
-         * This function is the software rasteriser's state machine: it tracks
+         * It is the software rasteriser's state machine: it tracks
          * surfaces, vertex attributes, indices and textures so that
          * raster_batch() can draw triangles into guest memory. raster_batch()
          * already returns immediately when GL is on, so all of that state is
@@ -194,7 +201,13 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          */
         if (!sw_given(SW_RECOMP_PB_SOFT)) return;
     }
+    nv2a_pb_raster_method(subch, method, param);
+}
 
+/* The software rasteriser's state machine: each method of the 3D class
+ * that it draws from, kept for raster_batch (nv2a_pb_raster.c). */
+void nv2a_pb_raster_method(uint32_t subch, uint32_t method, uint32_t param)
+{
     static int inited;
     if (!inited) {
         inited = 1;
@@ -569,15 +582,7 @@ void nv2a_pb_exec_report(void)
             recomp_log("%s; delivered %lu, dropped %lu\n", line, raised, dropped);
         }
     }
-    {
-        unsigned long slept = __atomic_exchange_n(&pb_fw.slept, 0, __ATOMIC_RELAXED);
-        unsigned long spun = __atomic_exchange_n(&pb_fw.spun, 0, __ATOMIC_RELAXED);
-        unsigned long long us = __atomic_exchange_n(&pb_fw.us, 0, __ATOMIC_RELAXED);
-        unsigned long long most = __atomic_exchange_n(&pb_fw.longest_us, 0, __ATOMIC_RELAXED);
-        if (slept || spun)
-            recomp_log("  [NV2A] waits for a fence: %lu asleep, %.0f ms in all, the longest "
-                    "%.1f ms; %lu spun\n", slept, us / 1000.0, most / 1000.0, spun);
-    }
+    nv2a_pb_fence_wait_report();
     {   /* PFIFO's CACHE1_STATUS, read through the MMIO path (kernel_mmio.c). */
         extern unsigned long kernel_mmio_cache1_status_reads(void);
         unsigned long reads = kernel_mmio_cache1_status_reads();
@@ -585,25 +590,7 @@ void nv2a_pb_exec_report(void)
             recomp_log("  [NV2A] PFIFO's CACHE1_STATUS read %lu times since the last "
                     "report (it reads empty here, always)\n", reads);
     }
-    {   /* D3D's long waits, beside the short ones (nv2a_pb_long_wait). */
-        unsigned long n = __atomic_exchange_n(&pb_lw.n, 0, __ATOMIC_RELAXED);
-        unsigned long early = __atomic_exchange_n(&pb_lw.early, 0, __ATOMIC_RELAXED);
-        unsigned long unseen = __atomic_exchange_n(&pb_lw.unseen, 0, __ATOMIC_RELAXED);
-        unsigned long long us = __atomic_exchange_n(&pb_lw.us, 0, __ATOMIC_RELAXED);
-        unsigned long long most = __atomic_exchange_n(&pb_lw.longest_us, 0, __ATOMIC_RELAXED);
-        unsigned long long ahead = __atomic_exchange_n(&pb_lw.ahead, 0, __ATOMIC_RELAXED);
-        unsigned long long bytes = __atomic_exchange_n(&pb_lw.bytes, 0, __ATOMIC_RELAXED);
-        unsigned long long before = __atomic_exchange_n(&pb_lw.early_us, 0, __ATOMIC_RELAXED);
-        unsigned long long before_most = __atomic_exchange_n(&pb_lw.early_most_us, 0, __ATOMIC_RELAXED);
-        if (n)
-            recomp_log("  [NV2A] D3D's long waits, to NOP(5): %lu, %.0f ms in all, the longest "
-                    "%.1f ms; each for a number %.1f ahead of the walk's and %.0f KB of the push "
-                    "buffer, on average; that number written %.1f ms before the wait ended, on "
-                    "average (the most %.1f ms, %lu of them over 1 ms), %lu not seen\n",
-                    n, us / 1000.0, most / 1000.0, (double)ahead / n, bytes / 1024.0 / n,
-                    n > unseen ? before / 1000.0 / (double)(n - unseen) : 0.0,
-                    before_most / 1000.0, early, unseen);
-    }
+    nv2a_pb_long_wait_report();
 
     peek_addresses();
     peek_chain();
@@ -617,6 +604,47 @@ void nv2a_pb_exec_report(void)
         static int done;
         if (!done) { done = 1; find_quad_vertices(); }
     }
+    nv2a_pb_raster_report();
+}
+
+/* The short waits for a fence since the last report (nv2a_pb_wait_fence). */
+void nv2a_pb_fence_wait_report(void)
+{
+    unsigned long slept = __atomic_exchange_n(&pb_fw.slept, 0, __ATOMIC_RELAXED);
+    unsigned long spun = __atomic_exchange_n(&pb_fw.spun, 0, __ATOMIC_RELAXED);
+    unsigned long long us = __atomic_exchange_n(&pb_fw.us, 0, __ATOMIC_RELAXED);
+    unsigned long long most = __atomic_exchange_n(&pb_fw.longest_us, 0, __ATOMIC_RELAXED);
+    if (slept || spun)
+        recomp_log("  [NV2A] waits for a fence: %lu asleep, %.0f ms in all, the longest "
+                "%.1f ms; %lu spun\n", slept, us / 1000.0, most / 1000.0, spun);
+}
+
+/* D3D's long waits, beside the short ones (nv2a_pb_long_wait). */
+void nv2a_pb_long_wait_report(void)
+{
+    unsigned long n = __atomic_exchange_n(&pb_lw.n, 0, __ATOMIC_RELAXED);
+    unsigned long early = __atomic_exchange_n(&pb_lw.early, 0, __ATOMIC_RELAXED);
+    unsigned long unseen = __atomic_exchange_n(&pb_lw.unseen, 0, __ATOMIC_RELAXED);
+    unsigned long long us = __atomic_exchange_n(&pb_lw.us, 0, __ATOMIC_RELAXED);
+    unsigned long long most = __atomic_exchange_n(&pb_lw.longest_us, 0, __ATOMIC_RELAXED);
+    unsigned long long ahead = __atomic_exchange_n(&pb_lw.ahead, 0, __ATOMIC_RELAXED);
+    unsigned long long bytes = __atomic_exchange_n(&pb_lw.bytes, 0, __ATOMIC_RELAXED);
+    unsigned long long before = __atomic_exchange_n(&pb_lw.early_us, 0, __ATOMIC_RELAXED);
+    unsigned long long before_most = __atomic_exchange_n(&pb_lw.early_most_us, 0, __ATOMIC_RELAXED);
+    if (n)
+        recomp_log("  [NV2A] D3D's long waits, to NOP(5): %lu, %.0f ms in all, the longest "
+                "%.1f ms; each for a number %.1f ahead of the walk's and %.0f KB of the push "
+                "buffer, on average; that number written %.1f ms before the wait ended, on "
+                "average (the most %.1f ms, %lu of them over 1 ms), %lu not seen\n",
+                n, us / 1000.0, most / 1000.0, (double)ahead / n, bytes / 1024.0 / n,
+                n > unseen ? before / 1000.0 / (double)(n - unseen) : 0.0,
+                before_most / 1000.0, early, unseen);
+}
+
+/* The software rasteriser's lines: the surface, the draws and the textures,
+ * and the methods it does not handle. */
+void nv2a_pb_raster_report(void)
+{
     int i, j;
 
     recomp_log("[GPU] surface 0x%08X pitch %u clip %ux%u+%u+%u"
