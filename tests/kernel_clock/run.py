@@ -38,3 +38,5 @@ with tempfile.TemporaryDirectory(prefix="kernel_clock-") as directory:
         sys.exit(f"kernel_clock: exit {run.returncode}")
     if "[CHECK] kernel_timer.c:" not in text or "a KTIMER at guest address 0" not in text:
         sys.exit("kernel_clock: no [CHECK] line for the timer at guest address 0")
+    subprocess.run([exe], env=dict(os.environ, TEST_CAPTURE_CLOCK="1", JSRF_PLAY_STRICT="1",
+                                  JSRF_CAPTURE_DIR=directory), timeout=60, check=True)

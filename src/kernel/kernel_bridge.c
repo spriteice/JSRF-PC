@@ -6775,8 +6775,16 @@ static void kernel_thunk_dispatch(void)
          * waits. D3DDevice_BlockUntilVerticalBlank has just cleared its
          * event at this call site. Let the real interrupt and DPC satisfy it. */
         extern int jsrf_capture_vblank_wait(void) __attribute__((weak));
-        int captured_blank = ordinal == 159 && g_xbox_kernel_caller == 0x0018CE73u &&
-                             jsrf_capture_vblank_wait && jsrf_capture_vblank_wait();
+        int captured_blank = 0;
+        if (ordinal == 159 && g_xbox_kernel_caller == 0x0018CE73u && jsrf_capture_vblank_wait) {
+            /* The display wait is a leaf. Its caller follows KeWaitForSingleObject's
+             * five arguments. These return sites are the two CRI vblank loops. */
+            const uint32_t caller = STACK_ARG(5);
+            extern int kernel_capture_worker_wait(unsigned);
+            if (caller == 0x0013B1D5u || caller == 0x0013B245u)
+                captured_blank = kernel_capture_worker_wait(caller == 0x0013B245u);
+            else captured_blank = jsrf_capture_vblank_wait();
+        }
         if (blocks) xbox_guest_lock_release();
         if (captured_blank) g_eax = 0;
         else bridge();

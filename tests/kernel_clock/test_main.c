@@ -97,6 +97,9 @@ int xbox_worker_stack_alloc(void)
 /* The timer thread's other work, each pass. */
 static volatile LONG s_passes;
 void kernel_vblank_tick(void) { __atomic_add_fetch(&s_passes, 1, __ATOMIC_RELAXED); }
+void kernel_vblank_deliver(void) { kernel_vblank_tick(); }
+void xbox_guest_lock_release(void) {}
+void xbox_guest_lock_acquire(void) {}
 void kernel_pgraph_tick(void) { }
 void kernel_apu_tick(void) { }
 void kernel_cvfs_watch(void) { }
@@ -292,6 +295,37 @@ static void a_null_timer_is_turned_away(void)
         fail("KeInitializeTimerEx wrote a timer at guest address 0");
 }
 
+extern int kernel_capture_vblank(void);
+extern int kernel_capture_worker_wait(unsigned slot);
+static unsigned completed[2];
+
+static DWORD WINAPI audio_worker(LPVOID arg)
+{
+    unsigned slot = (unsigned)(uintptr_t)arg;
+    while (kernel_capture_worker_wait(slot))
+        __atomic_add_fetch(&completed[slot], 1, __ATOMIC_RELEASE);
+    return 0;
+}
+
+static int capture_clock_test(void)
+{
+    kernel_timer_start();
+    if (!kernel_capture_vblank()) return 1;
+    for (unsigned i = 0; i < 2; i++)
+        CloseHandle(CreateThread(NULL, 0, audio_worker, (LPVOID)(uintptr_t)i, 0, NULL));
+    long long start = GetTickCount64();
+    while (!__atomic_load_n(&completed[0], __ATOMIC_ACQUIRE) ||
+           !__atomic_load_n(&completed[1], __ATOMIC_ACQUIRE))
+        if (!kernel_capture_vblank() || (long long)GetTickCount64() - start > MAX_MS) return 1;
+    for (unsigned pass = 0; pass < 20; pass++) {
+        unsigned a = __atomic_load_n(&completed[0], __ATOMIC_ACQUIRE);
+        unsigned b = __atomic_load_n(&completed[1], __ATOMIC_ACQUIRE);
+        if (!kernel_capture_vblank() || __atomic_load_n(&completed[0], __ATOMIC_ACQUIRE) != a + 1 ||
+            __atomic_load_n(&completed[1], __ATOMIC_ACQUIRE) != b + 1) return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     /* Under the thread sanitizer (tests/run_all.py --tsan) the checks of
@@ -305,6 +339,7 @@ int main(void)
     g_xbox_mem_offset = (ptrdiff_t)(uintptr_t)s_guest;
     slot = xbox_worker_stack_alloc();
     g_esp = XBOX_WORKER_STACK_TOP(slot);
+    if (getenv("TEST_CAPTURE_CLOCK")) _exit(capture_clock_test());
 
     the_clock_moves(!(sanitizer && *sanitizer));
     a_timer_fires();

@@ -86,7 +86,26 @@ static uint32_t g_timer_esp, g_timer_tib;
 static pthread_mutex_t capture_vblank_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t capture_vblank_done = PTHREAD_COND_INITIALIZER;
 static unsigned capture_vblank_request, capture_vblank_ack;
+/* The two CRI vblank threads return to their display wait after each
+ * server step. Finish both steps before the main thread resumes. */
+static struct { int present; unsigned granted, finished; } capture_worker[2];
+static int capture_timer_active;
 extern void kernel_vblank_deliver(void);
+
+int kernel_capture_worker_wait(unsigned slot)
+{
+    if (!__atomic_load_n(&capture_timer_active, __ATOMIC_ACQUIRE)) return 0;
+    xbox_guest_lock_release();
+    pthread_mutex_lock(&capture_vblank_lock);
+    capture_worker[slot].present = 1;
+    capture_worker[slot].finished = capture_worker[slot].granted;
+    pthread_cond_broadcast(&capture_vblank_done);
+    while (capture_worker[slot].granted == capture_worker[slot].finished)
+        pthread_cond_wait(&capture_vblank_done, &capture_vblank_lock);
+    pthread_mutex_unlock(&capture_vblank_lock);
+    xbox_guest_lock_acquire();
+    return 1;
+}
 
 /* One vblank per pass, delivered on the real ISR/DPC thread. Drop the
  * guest lock while it runs, then reacquire it before touching guest state. */
@@ -101,6 +120,14 @@ int kernel_capture_vblank(void)
     while (capture_vblank_ack != seq)
         if (pthread_cond_timedwait(&capture_vblank_done, &capture_vblank_lock, &limit)) break;
     int ok = capture_vblank_ack == seq;
+    for (unsigned i = 0; ok && i < 2; i++) {
+        if (!capture_worker[i].present) continue;
+        capture_worker[i].granted = seq;
+        pthread_cond_broadcast(&capture_vblank_done);
+        while (capture_worker[i].finished != seq)
+            if (pthread_cond_timedwait(&capture_vblank_done, &capture_vblank_lock, &limit)) break;
+        ok = capture_worker[i].finished == seq;
+    }
     pthread_mutex_unlock(&capture_vblank_lock);
     xbox_guest_lock_acquire();
     return ok;
@@ -113,6 +140,7 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
     g_fs_base = g_timer_tib;
     const char *strict = getenv("JSRF_PLAY_STRICT");
     int capture = strict && !strcmp(strict, "1") && getenv("JSRF_CAPTURE_DIR");
+    __atomic_store_n(&capture_timer_active, capture, __ATOMIC_RELEASE);
 
     for (;;) {
         long long now;
@@ -210,7 +238,7 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
         if (capture && request != capture_vblank_ack) {
             pthread_mutex_lock(&capture_vblank_lock);
             capture_vblank_ack = request;
-            pthread_cond_signal(&capture_vblank_done);
+            pthread_cond_broadcast(&capture_vblank_done);
             pthread_mutex_unlock(&capture_vblank_lock);
         }
         now = (long long)GetTickCount64();
