@@ -378,8 +378,16 @@ void mcpx_apu_monitor_finalize(MCPXAPUState *d)
             g_waveout.frames_written);
 }
 
+/* In a reference capture the guest's logic clock owns sample production.
+ * The worker and the game thread transfer ownership under the APU lock. */
+static int capture_clock;
+static int16_t capture_block[NUM_SAMPLES_PER_FRAME][2];
+static size_t capture_left;
+static uint64_t capture_samples;
+
 void mcpx_apu_monitor_frame(MCPXAPUState *d)
 {
+    if (capture_clock) return; /* capture mixes each DSP slice, before device mute */
     if ((d->ep_frame_div + 1) % 8) {
         return;
     }
@@ -698,6 +706,52 @@ static void se_frame(MCPXAPUState *d)
     mcpx_debug_end_frame();
 }
 
+int apu_capture_start(void)
+{
+    MCPXAPUState *d = g_apu_state;
+    if (!d) return 0;
+    qemu_mutex_lock(&d->lock);
+    capture_clock = 1;
+    qemu_cond_signal(&d->cond);
+    qemu_mutex_unlock(&d->lock);
+    return 1;
+}
+
+/* One nominal NTSC logic step is 1001/60000 seconds. Keep the fractional
+ * sample and unfinished DSP slice across pass boundaries. */
+int apu_capture_pass(uint32_t tick, FILE *out)
+{
+    const uint64_t end = ((uint64_t)tick + 1) * 48000 * 1001 / 60000;
+    MCPXAPUState *d = g_apu_state;
+    int ok = 1;
+    qemu_mutex_lock(&d->lock);
+    while (capture_samples < end && ok) {
+        if (!capture_left) {
+            uint32_t counter = GET_MASK(qatomic_read(&d->regs[NV_PAPU_SECTL]), NV_PAPU_SECTL_XCNTMODE);
+            uint32_t mode = qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE;
+            if (counter != NV_PAPU_SECTL_XCNTMODE_OFF &&
+                (mode == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING || mode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED)) {
+                unsigned offset = (d->ep_frame_div % 8) * NUM_SAMPLES_PER_FRAME;
+                se_frame(d);
+                memcpy(capture_block, &d->monitor.frame_buf[offset], sizeof capture_block);
+            } else {
+                extern void mcpx_apu_dsp_ack_tick(MCPXAPUState *);
+                mcpx_apu_dsp_ack_tick(d);
+                memset(capture_block, 0, sizeof capture_block);
+                d->ep_frame_div++;
+            }
+            mixer_render(capture_block, NUM_SAMPLES_PER_FRAME);
+            capture_left = NUM_SAMPLES_PER_FRAME;
+        }
+        size_t count = end - capture_samples < capture_left ? (size_t)(end - capture_samples) : capture_left;
+        ok = fwrite(capture_block + NUM_SAMPLES_PER_FRAME - capture_left, sizeof capture_block[0], count, out) == count;
+        capture_samples += count;
+        capture_left -= count;
+    }
+    qemu_mutex_unlock(&d->lock);
+    return ok;
+}
+
 /* ============================================================
  * APU frame thread (background processing)
  * ============================================================ */
@@ -719,7 +773,7 @@ static void *mcpx_apu_frame_thread(void *arg)
     qemu_mutex_lock(&d->lock);
 
     while (!qatomic_read(&d->exiting)) {
-        if (d->pause_requested && !g_test_tone.active && !g_mixer_active_count) {
+        if (capture_clock || (d->pause_requested && !g_test_tone.active && !g_mixer_active_count)) {
             d->is_idle = true;
             qemu_cond_signal(&d->idle_cond);
             qemu_cond_wait(&d->cond, &d->lock);
@@ -776,6 +830,7 @@ static void *mcpx_apu_frame_thread(void *arg)
          * need continuous frame delivery regardless of APU register state.
          * The VP/DSP pipeline (se_frame) only runs when registers allow it. */
         throttle(d);
+        if (capture_clock) continue; /* ownership changed while throttle released the lock */
 
         int xcntmode = GET_MASK(qatomic_read(&d->regs[NV_PAPU_SECTL]),
                                 NV_PAPU_SECTL_XCNTMODE);

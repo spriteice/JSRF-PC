@@ -117,6 +117,7 @@ set(JSRF_SOURCES
     recomp_manual.c
     pad.c
     playback.c
+    capture.c
     freecam.c
     camera_walls.c
     camera_scenes.c

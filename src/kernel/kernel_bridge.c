@@ -6771,8 +6771,15 @@ static void kernel_thunk_dispatch(void)
         }
         KernelCallGiveUp up;
         int counted = blocks && kernel_call_give_up(&up);
+        /* A capture advances the display when its main thread explicitly
+         * waits. D3DDevice_BlockUntilVerticalBlank has just cleared its
+         * event at this call site. Let the real interrupt and DPC satisfy it. */
+        extern int jsrf_capture_vblank_wait(void) __attribute__((weak));
+        int captured_blank = ordinal == 159 && g_xbox_kernel_caller == 0x0018CE73u &&
+                             jsrf_capture_vblank_wait && jsrf_capture_vblank_wait();
         if (blocks) xbox_guest_lock_release();
-        bridge();
+        if (captured_blank) g_eax = 0;
+        else bridge();
         if (blocks) xbox_guest_lock_acquire();
         if (counted) kernel_call_back(ordinal, &up);
         if (wl) {

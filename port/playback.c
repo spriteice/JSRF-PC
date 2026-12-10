@@ -88,7 +88,7 @@ typedef struct { int set, load, mission, skater, photo; uint32_t progress; } PbS
 /* A run's step (steps.txt): at an idle moment of the recording (idle, at
  * its number from 1) or at a recorded frame, a menu row, a mark or a
  * screenshot, with its line in the file. */
-enum { PB_STEP_MENU, PB_STEP_MARK, PB_STEP_SHOT };
+enum { PB_STEP_MENU, PB_STEP_MARK, PB_STEP_SHOT, PB_STEP_CAPTURE };
 typedef struct { int line, idle, what; uint32_t at; char text[PB_STEP_TEXT]; } PbStep;
 
 static const char *const k_kind[PLAYBACK_ANCHOR_KINDS] = {
@@ -245,6 +245,7 @@ static uint32_t s_hold_from;
 static char s_play_dir[1100], s_play_for[1024];
 static int s_profile, s_profile_bad;
 static int s_exit_at_end, s_drift_run, s_armed[PLAYBACK_PORTS];
+static int s_strict, s_input_only;
 static float s_drift_said = -1;
 static uint32_t s_packet[PLAYBACK_PORTS];
 /* The random generator at the checks: whether the recording keeps it, the
@@ -504,6 +505,10 @@ static void play_over(PLAYBACK_STATE state)
     s_res.state = state;
     summary();
     settings_back();
+    if (s_strict && s_exit_at_end && state != PLAYBACK_FINISHED) {
+        fflush(stderr);
+        _Exit(EXIT_FAILURE);
+    }
     playback_mark_end(&s_mark, mark_how(state), pad_now());
     if (!s_exit_at_end || state == PLAYBACK_HANDED_BACK) return;
 #if defined(NV2A_GL_USE_SDL)
@@ -847,6 +852,7 @@ static int load(const char *path)
     FILE *f = fopen(path, "r");
     forget();
     s_end = 0;
+    s_input_only = 0;
     memset(&s_start, 0, sizeof s_start);
     if (!f) { fprintf(stderr, "[PLAYBACK] can't read %s: nothing is played\n", path); return 0; }
     while (fgets(line, sizeof line, f)) {
@@ -864,6 +870,14 @@ static int load(const char *path)
         }
         if (sscanf(s, "%15s %n", word, &used) != 1) { ok = 0; goto bad; }
         s += used;
+        if (!strcmp(word, "input-only")) {
+            if (!(ok = s_strict && !framed && !s_input_only && !*s)) goto bad;
+            s_input_only = 1;
+            /* Use the same slot-ready timing as a freshly recorded route. */
+            s_sound_passes = PLAYBACK_SOUND_PASSES;
+            continue;
+        }
+        if (s_input_only && strcmp(word, "pad") && strcmp(word, "end")) { ok = 0; goto bad; }
         if (!strcmp(word, "version")) {
             if (sscanf(s, "%63s %15s", version, platform) == 2)
                 fprintf(stderr, "[PLAYBACK] recorded on JSRF-PC %s, %s; this is %s, " PB_PLATFORM "\n",
@@ -990,6 +1004,7 @@ bad:
         return 0;
     }
     if (!ended) {
+        if (s_strict) { fprintf(stderr, "[PLAYBACK] strict recording lacks its end line\n"); return 0; }
         s_end = last;
         fprintf(stderr, "[PLAYBACK] %s has no end line (the game closed while recording?):"
                 " played to its last, frame %u\n", path, last);
@@ -1222,6 +1237,14 @@ static int load_steps(const char *run)
             }
             last = st.idle ? PB_IDLE[v - 1].frame : st.at;
             if (!strcmp(s, "screenshot")) st.what = PB_STEP_SHOT, s += 10;
+            else if (!strcmp(s, "capture")) {
+                st.what = PB_STEP_CAPTURE;
+                s += 7;
+                if (!s_strict || st.idle || !st.at || !getenv("JSRF_CAPTURE_DIR")) {
+                    why = "capture needs a positive frame, JSRF_PLAY_STRICT=1 and JSRF_CAPTURE_DIR";
+                    goto said;
+                }
+            }
             else if (!strncmp(s, "mark ", 5)) st.what = PB_STEP_MARK, s += 5;
             else if (!strncmp(s, "menu ", 5)) st.what = PB_STEP_MENU, s += 5;
             else { why = "not a step"; goto said; }
@@ -1231,7 +1254,7 @@ static int load_steps(const char *run)
             if (st.what == PB_STEP_MENU && !s_profile)
                 why = "a menu row changes settings: it needs a copy of the run's " PLAYBACK_PROFILE "/, which only"
                       " --play makes";
-            else if (st.what != PB_STEP_SHOT && !*s)
+            else if (st.what != PB_STEP_SHOT && st.what != PB_STEP_CAPTURE && !*s)
                 why = "nothing after it";
             else if (strlen(s) >= sizeof st.text)
                 why = "too long";
@@ -1266,8 +1289,10 @@ said:
 int playback_play(const char *folder, int exit_at_end)
 {
     char path[sizeof s_folder + 32];
+    const char *strict = getenv("JSRF_PLAY_STRICT");
     int p, pads = 0;
     pb_lock();
+    s_strict = strict && !strcmp(strict, "1");
     snprintf(s_folder, sizeof s_folder, "%s", folder);
     snprintf(path, sizeof path, "%s/" PLAYBACK_FILE, folder);
     run_start();
@@ -1416,12 +1441,23 @@ static void play_settings(uint32_t f)
 static void play_pass(void)
 {
     uint32_t f = recorded_frame();
+    if (s_strict && ((s_trace_next < s_traces.n && PB_TRACE[s_trace_next].frame < f) ||
+                     (s_check_next < s_checks.n && PB_CHECK[s_check_next].frame < f) ||
+                     (s_follow_next < s_follows.n && PB_FOLLOW[s_follow_next].frame < f))) {
+        off_route("strict playback: missed recorded state check before pass %u", f);
+        return;
+    }
+    if (s_strict && s_res.state == PLAYBACK_WAITING) {
+        off_route("strict playback: anchor missing at pass %u", s_frame - 1);
+        return;
+    }
     if (s_start_check) {
         s_start_check = 0;
         if (!play_started_there()) return;
     }
     play_settings(f);
     if (s_res.state == PLAYBACK_PLAYING && steps_hold()) {
+        if (s_strict) { off_route("strict playback: a step would hold the recording"); return; }
         if (!s_holding) { s_holding = 1; s_hold_from = s_frame; }
         s_window_held = 1;
         s_offset++;
@@ -1457,6 +1493,12 @@ static void play_pass(void)
         return;
     }
     if (f > s_end) {
+        if (s_strict && (s_step_next != s_steps.n || s_trace_next != s_traces.n ||
+                         s_anchor_next != s_anchors.n || s_check_next != s_checks.n ||
+                         s_idle_next != s_idles.n || s_follow_next != s_follows.n)) {
+            off_route("strict playback: unfinished checkpoint or step");
+            return;
+        }
         fprintf(stderr, "[PLAYBACK] frame %u: past the recording's end, frame %u\n", s_frame, s_end);
         play_over(PLAYBACK_FINISHED);
         return;
@@ -1481,6 +1523,11 @@ static void play_anchor(PLAYBACK_ANCHOR kind, uint32_t value, uint32_t *random)
     /* Reached late, the pad was held for it (recorded_frame); reached
      * early, the recording skips to it. Either way it goes on from there. */
     off = s_res.state == PLAYBACK_WAITING ? s_frame - s_wait_from : PB_ANCHOR[j].frame - was;
+    if (s_strict && (s_frame != PB_ANCHOR[j].frame || j != s_anchor_next ||
+                     (random && *random != PB_ANCHOR[j].random))) {
+        off_route("strict playback: anchor %d differs at pass %u", j + 1, s_frame);
+        return;
+    }
     if (kind != PLAYBACK_FLOW || off || j > s_anchor_next)
         fprintf(stderr, "[PLAYBACK] frame %u: anchor %d of %d met (%s %08X), recorded at frame %u: %u frames"
                 " %s%s\n", s_frame, j + 1, s_anchors.n, k_kind[kind], value, PB_ANCHOR[j].frame, off,
@@ -1623,6 +1670,10 @@ static void play_random(const PbSpot *c, uint32_t *random)
     drawn_take(n, sites, sizeof sites);
     s_window_held = 0;
     if (!c->has_random || !random) return;
+    if (s_strict && (held || *random != c->random || n[1] != c->drawn || n[0] != c->others)) {
+        off_route("strict playback: random check differs at pass %u", s_frame);
+        return;
+    }
     if (!held) {
         s_res.random_checks++;
         if (*random == c->random && n[1] == c->drawn && n[0] == c->others)
@@ -1662,6 +1713,7 @@ static void play_freecam_check(const PbSpot *c)
         return;
     }
     if (s_res.freecam_checks - s_res.freecam_same == 1) s_res.freecam_apart_at = c->frame;
+    if (s_strict) { off_route("strict playback: camera angles differ"); return; }
     if (on && c->view_on) freecam_put(c->yaw, c->pitch);
     if (s_freecam_said++ >= PLAYBACK_SAY) return;
     if (on && c->view_on)
@@ -1774,6 +1826,7 @@ static void play_trace(const float position[3], uint32_t turn, uint32_t camera, 
         }
     }
     if (!said[0]) { s_res.trace_same++; return; }
+    if (s_strict) { off_route("strict playback: trace differs%s", said); return; }
     if (s_res.trace_frames - s_res.trace_same == 1) s_res.trace_apart_at = t->frame;
     if (s_trace_said++ < PLAYBACK_SAY)
         fprintf(stderr, "[PLAYBACK] frame %u: trace at recorded frame %u: not as recorded%s%s\n", s_frame,
@@ -1786,10 +1839,18 @@ static void play_view(float position[3], uint32_t *turn, uint32_t camera, const 
     uint32_t f = recorded_frame();
     int last = -1;
     play_trace(position, *turn, camera, look, eye, skater);
+    if (!playing()) return;
     while (s_check_next < s_checks.n && PB_CHECK[s_check_next].frame <= f) last = s_check_next++;
     if (last >= 0 && f == PB_CHECK[last].frame) {
         play_random(&PB_CHECK[last], random);
+        if (!playing()) return;
         play_freecam_check(&PB_CHECK[last]);
+        if (!playing()) return;
+        if (s_strict && (memcmp(position, PB_CHECK[last].pos, sizeof PB_CHECK[last].pos) ||
+                         camera != PB_CHECK[last].camera)) {
+            off_route("strict playback: position or camera differs");
+            return;
+        }
     }
     else if (last >= 0) {
         uint32_t n[2];
@@ -1819,6 +1880,15 @@ static void play_view(float position[3], uint32_t *turn, uint32_t camera, const 
     while (s_idle_next < s_idles.n && f >= PB_IDLE[s_idle_next].frame) {
         const PbSpot *i = &PB_IDLE[s_idle_next];
         float d = distance(position, i->pos);
+        if (s_strict) {
+            if (f != i->frame || !still || memcmp(position, i->pos, sizeof i->pos) ||
+                camera != i->camera || *turn != i->turn || (i->has_random && (!random || *random != i->random))) {
+                off_route("strict playback: idle state differs");
+                return;
+            }
+            s_idle_next++;
+            continue;
+        }
         if (f - i->frame >= PLAYBACK_CHECK_EVERY) {
             fprintf(stderr, "[PLAYBACK] frame %u: idle moment %d (recorded frame %u) passed without the skater"
                     " still: not put back\n", s_frame, s_idle_next + 1, i->frame);
@@ -1889,7 +1959,8 @@ void playback_flip(int (*shot)(const char *path))
         return;
     }
 #endif
-    if (s_step_next >= s_steps.n || !step_due(&PB_STEP[s_step_next])) { pb_unlock(); return; }
+    if (s_step_next >= s_steps.n || PB_STEP[s_step_next].what == PB_STEP_CAPTURE ||
+        !step_due(&PB_STEP[s_step_next])) { pb_unlock(); return; }
     if (s_step_settle) { s_step_settle--; pb_unlock(); return; }
     st = PB_STEP[s_step_next];
     frame = s_frame;
@@ -1948,6 +2019,34 @@ static void record_settings(void)
     }
 }
 
+/* Called on the game thread after playback_pass. The first pass plays frame 1. */
+int playback_capture_clock(uint32_t *tick)
+{
+    pb_lock();
+    int active = s_strict && playing() && getenv("JSRF_CAPTURE_DIR") != NULL;
+    if (active) *tick = s_frame - 1;
+    pb_unlock();
+    return active;
+}
+
+int playback_capture_due(uint32_t *tick)
+{
+    int due = 0;
+    pb_lock();
+    if (playing() && s_step_next < s_steps.n && PB_STEP[s_step_next].what == PB_STEP_CAPTURE) {
+        uint32_t wanted = PB_STEP[s_step_next].at;
+        if (wanted < s_frame) off_route("strict playback: missed checkpoint at frame %u", wanted);
+        else if (wanted == s_frame) {
+            *tick = s_frame - 1;
+            s_step_next++;
+            s_steps_run++;
+            due = 1;
+        }
+    }
+    pb_unlock();
+    return due;
+}
+
 void playback_pass(void)
 {
     pb_lock();
@@ -1962,7 +2061,7 @@ int playback_mark(double now, PbMarkShape *s)
 {
     int shown;
     pb_lock();
-    shown = playback_mark_frame(&s_mark, now, s);
+    shown = s_strict && playing() ? 0 : playback_mark_frame(&s_mark, now, s);
     pb_unlock();
     return shown;
 }
@@ -1994,12 +2093,22 @@ void playback_freecam_took(double *yaw, double *pitch)
         while (s_follow_next < s_follows.n && PB_FOLLOW[s_follow_next].frame < f) s_follow_next++;
         e = s_follow_next < s_follows.n && PB_FOLLOW[s_follow_next].frame == f ? &PB_FOLLOW[s_follow_next++] : NULL;
         if (!e) {
+            if (s_strict && !s_input_only) {
+                off_route("strict playback: unexpected camera takeover at pass %u", f);
+                pb_unlock();
+                return;
+            }
             if (s_follows.n && s_follow_said++ < PLAYBACK_SAY)
                 fprintf(stderr, "[PLAYBACK] frame %u: the free camera took over at recorded frame %u, heading"
                         " %.6f degrees, pitch %.6f, where the recording has it take over at no frame:"
                         " left as it is\n", s_frame, f, degrees(*yaw), degrees(*pitch));
         } else {
             int same = *yaw == e->yaw && *pitch == e->pitch;
+            if (s_strict && !same) {
+                off_route("strict playback: camera takeover differs");
+                pb_unlock();
+                return;
+            }
             s_res.follows++;
             s_res.follows_same += same;
             if (s_follow_said++ < PLAYBACK_SAY)
@@ -2072,7 +2181,7 @@ void playback_anchor(PLAYBACK_ANCHOR kind, uint32_t value, uint32_t *random)
     if (s_out) {
         fprintf(rec(), "anchor %u %s %08X %08X\n", s_frame, k_kind[kind], value, random ? *random : 0u);
         fflush(s_out);
-    } else if (playing() && (kind != PLAYBACK_FLOW || s_flow_kept))
+    } else if (playing() && !s_input_only && (kind != PLAYBACK_FLOW || s_flow_kept))
         play_anchor(kind, value, random);
     pb_unlock();
 }

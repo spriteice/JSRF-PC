@@ -1333,6 +1333,12 @@ static void by_hand(void)
               "by hand, the mouse past an early anchor: %.4f then %.4f degrees, state %d",
               (h5 - h4) * 180 / 3.14159265358979, (h6 - h5) * 180 / 3.14159265358979, playback_state());
         freecam_frame();
+        setenv("JSRF_PLAY_STRICT", "1", 1);
+        CHECK(playback_play(folder, 0), "strict recording refused");
+        run(&g_play, &early);
+        CHECK(playback_state() == PLAYBACK_OFF_ROUTE && strstr(playback_result()->why, "strict playback: anchor"),
+              "strict replay accepted an early anchor: %s", playback_result()->why);
+        unsetenv("JSRF_PLAY_STRICT");
     }
     write_file(folder, "pad 5 0 0010 0000000000000000 0 0 0 0\n");
     CHECK(!playback_play(folder, 0) && playback_state() == PLAYBACK_OFF, "not a recording, played");

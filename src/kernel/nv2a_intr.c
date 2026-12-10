@@ -196,6 +196,8 @@ unsigned long g_vblank_count;
  * Only the timer thread writes these. */
 static unsigned long g_vblank_claimed, g_vblank_declined_since_claim;
 
+void kernel_vblank_deliver(void);
+
 void kernel_vblank_tick(void)
 {
     static int enabled = -1;
@@ -237,6 +239,11 @@ void kernel_vblank_tick(void)
                                                           : now + period;
     }
 
+    kernel_vblank_deliver();
+}
+
+void kernel_vblank_deliver(void)
+{
     if (!xbox_GetConnectedInterrupt(NV2A_VECTOR))
         return;
 

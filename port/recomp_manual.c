@@ -1308,6 +1308,7 @@ void sub_0017CAB0(void)
 #include "random_graffiti.h"
 #include "soul_indicator.h"
 #include "sound_keep.h"
+#include "capture.h"
 
 static struct { double t, dur; uint16_t buttons; uint8_t analog[8];
                 int16_t axis[4]; int has_axis; char name[16]; int said; } s_pad_script[64];
@@ -2577,6 +2578,16 @@ void sub_00191440(void)
  * (+0x94), and the vblank counter the game keeps at 0x265174. Input playback
  * keys the pad to these passes, the game's own frames (port/playback.c). */
 static unsigned s_loop_passes;  /* the main loop's passes so far */
+static RECOMP_TLS int capture_main_thread;
+extern int kernel_capture_vblank(void);
+
+int jsrf_capture_vblank_wait(void)
+{
+    if (!capture_main_thread) return 0;
+    if (!kernel_capture_vblank()) _Exit(EXIT_FAILURE);
+    return 1;
+}
+static int jsrf_snap_write(const char *, const char *, uint32_t, uint32_t, uint32_t, uint32_t);
 static void photo_frame(uint32_t gm);
 extern void sub_00013A80_gen(void);
 void sub_00013A80(void)
@@ -2588,9 +2599,32 @@ void sub_00013A80(void)
     s_game_thread = 1;
     s_loop_passes++;
     playback_pass();
+    uint32_t capture_tick = 0;
+    int clocked = playback_capture_clock(&capture_tick);
+    capture_main_thread = clocked;
+    if (clocked) {
+        if (!kernel_capture_vblank()) {
+            fprintf(stderr, "[CAPTURE] tick %u: vblank delivery timed out\n", capture_tick);
+            _Exit(EXIT_FAILURE);
+        }
+    }
+    int capturing = clocked && playback_capture_due(&capture_tick);
+    if (clocked) capture_audio_begin(capture_tick);
+    if (capturing) capture_begin(capture_tick);
     photo_frame(o);             /* before the pass takes up the holds asked for */
     if (on < 0) on = getenv("JSRF_FRAME_LOG") ? 1 : 0;
     sub_00013A80_gen();
+    if (clocked) capture_audio_end(capture_tick, capturing);
+    if (capturing) {
+        char name[40];
+        snprintf(name, sizeof name, "%u.snap", capture_tick);
+        if (!jsrf_snap_write(getenv("JSRF_CAPTURE_DIR"), name, 0, 1, nv2a_gl_flips(), capture_tick)) {
+            fprintf(stderr, "[CAPTURE] tick %u: state snapshot failed\n", capture_tick);
+            fflush(stderr);
+            _Exit(EXIT_FAILURE);
+        }
+        capture_end(capture_tick);
+    }
     if (!on || o < 0x10000u || o >= (64u << 20)) return;
     n++;
     if (*(uint32_t *)(m + o + 0x74)) nopres++;
@@ -2995,7 +3029,7 @@ uint32_t recomp_atomic_cas32_unaligned(void *p, uint32_t cmp, uint32_t val)
 #include <string.h>
 extern size_t g_xbox_total_ram;
 
-static void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
+static int jsrf_snap_write(const char *dir, const char *name, uint32_t va,
                             uint32_t phase, uint32_t flip, uint32_t idx)
 {
     char path[1024];
@@ -3006,9 +3040,10 @@ static void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
                               &g_xmm4, &g_xmm5, &g_xmm6, &g_xmm7 };
     FILE *f;
     int i;
-    snprintf(path, sizeof path, "%s/%s", dir, name);
+    int len = snprintf(path, sizeof path, "%s/%s", dir, name);
+    if (len < 0 || (size_t)len >= sizeof path) return 0;
     f = fopen(path, "wb");
-    if (!f) { fprintf(stderr, "[SNAP] cannot write %s\n", path); return; }
+    if (!f) { fprintf(stderr, "[SNAP] cannot write %s\n", path); return 0; }
     memset(hdr, 0, sizeof hdr);
     memcpy(hdr, "JSRFSNAP", 8);
     w[0] = 1; w[1] = va; w[2] = phase; w[3] = (uint32_t)ram;
@@ -3018,8 +3053,7 @@ static void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
     memcpy(hdr + 8, w, sizeof w);                 /* 8 .. 72   */
     memcpy(hdr + 72, (const void *)g_fp_stack, 64);  /* 72 .. 136 */
     for (i = 0; i < 8; i++) memcpy(hdr + 136 + 16 * i, x[i], 16);  /* .. 264 */
-    fwrite(hdr, 1, sizeof hdr, f);
-    fflush(f);
+    if (fwrite(hdr, 1, sizeof hdr, f) != sizeof hdr || fflush(f)) { fclose(f); return 0; }
     /* Page by page with pwrite: a page the runtime has decommitted cannot be
      * read, and one fwrite of the whole span stops dead at the first such
      * page (the first rudie snapshot came out 37 MB of 64). Unreadable pages
@@ -3035,16 +3069,17 @@ static void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
             const uint8_t *src = (const uint8_t *)g_xbox_mem_offset + pg * 4096;
             off_t off = (off_t)sizeof hdr + (off_t)pg * 4096;
             if (pwrite(fd, src, 4096, off) != 4096) {
-                (void)pwrite(fd, zero, 4096, off);
+                if (pwrite(fd, zero, 4096, off) != 4096) { fclose(f); return 0; }
                 bad++;
             } else if (pg / 8 < sizeof bitmap) {
                 bitmap[pg / 8] |= (uint8_t)(1u << (pg & 7));
             }
         }
-        (void)pwrite(fd, bitmap, npages / 8, (off_t)sizeof hdr + (off_t)ram);
+        if (pwrite(fd, bitmap, npages / 8, (off_t)sizeof hdr + (off_t)ram) != (ssize_t)(npages / 8))
+            { fclose(f); return 0; }
         if (bad) fprintf(stderr, "[SNAP] %s: %zu unreadable page(s) written as zeros\n", name, bad);
     }
-    fclose(f);
+    return fclose(f) == 0;
 }
 
 static void jsrf_pose_census(uint32_t flip, uint32_t idx, uint32_t obj,

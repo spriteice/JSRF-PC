@@ -14085,6 +14085,30 @@ static void wide_fill_strip(uint32_t rt, uint32_t pw, uint32_t ph, float shape, 
  * tests that build the renderer without port/. */
 extern void playback_flip(int (*shot)(const char *path)) __attribute__((weak));
 static uint32_t g_shot_rt, g_shot_w, g_shot_h;
+extern void capture_present(int (*write_rgb)(const char *)) __attribute__((weak));
+
+static int capture_rgb(const char *path)
+{
+    enum { width = 640, height = 480 }; /* Xbox preset */
+    if (!g_shot_rt || g_shot_w != width || g_shot_h != height) return 0;
+    uint8_t *bgra = malloc(width * height * 4);
+    int ok = bgra && G->target_read(g_shot_rt, 0, 0, width, height, 1, bgra);
+    FILE *out = ok ? fopen(path, "wb") : NULL;
+    ok = out != NULL;
+    for (int y = height - 1; ok && y >= 0; y--) {
+        uint8_t row[width * 3];
+        const uint8_t *p = bgra + y * width * 4;
+        for (int x = 0; x < width; x++, p += 4) {
+            row[x * 3] = p[2];
+            row[x * 3 + 1] = p[1];
+            row[x * 3 + 2] = p[0];
+        }
+        ok = fwrite(row, 1, sizeof row, out) == sizeof row;
+    }
+    if (out && fclose(out)) ok = 0;
+    free(bgra);
+    return ok;
+}
 
 static int shot_write(const char *path)
 {
@@ -14210,6 +14234,7 @@ static void present(int is_frame)
             g_shot_rt = prt;
             g_shot_w = pw;
             g_shot_h = ph;
+            if (capture_present) capture_present(capture_rgb);
             playback_flip(shot_write);
         }
 #if defined(NV2A_GL_USE_SDL)

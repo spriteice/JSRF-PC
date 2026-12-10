@@ -674,6 +674,30 @@ static void fence_mirrors_tick(void)
 
 static int s_nv2a_trace = 0;
 
+/* An ordered end-of-submission barrier for the capture build. GET can
+ * advance before execution finishes. Acknowledge a request only after a
+ * complete scan whose PUT was read after observing the request. */
+static unsigned capture_request, capture_done;
+static pthread_mutex_t capture_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t capture_changed = PTHREAD_COND_INITIALIZER;
+
+int xbox_capture_drain(void)
+{
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 10; /* report a stalled GPU rather than accepting a stale image */
+    pthread_mutex_lock(&capture_lock);
+    unsigned request = __atomic_add_fetch(&capture_request, 1, __ATOMIC_RELEASE);
+    xbox_nv2a_kick();
+    while (capture_done != request) {
+        if (pthread_cond_timedwait(&capture_changed, &capture_lock, &deadline) && capture_done != request)
+            break;
+    }
+    int done = capture_done == request;
+    pthread_mutex_unlock(&capture_lock);
+    return done;
+}
+
 /* The display framebuffer, as reported by AvSetDisplayMode. Checksummed once a
  * second so a run can answer the only question that matters before building a
  * presenter: is the guest putting pixels anywhere at all, and do they change
@@ -785,6 +809,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
             static DWORD  last_put_ms;
             static uint32_t last_put;
             DWORD now_ms = GetTickCount();
+            unsigned capture = __atomic_load_n(&capture_request, __ATOMIC_ACQUIRE);
             uint32_t put = *(volatile uint32_t *)((char *)regs + NV2A_USER_DMA_PUT);
             if (put != last_put || (now_ms - last_put_ms) > 2000) {
                 int idle = put == last_put, reported = 0;
@@ -880,6 +905,12 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                         fflush(stderr);
                     }
                 }
+            }
+            if (capture != capture_done) {
+                pthread_mutex_lock(&capture_lock);
+                capture_done = capture;
+                pthread_cond_signal(&capture_changed);
+                pthread_mutex_unlock(&capture_lock);
             }
         }
         if (s_nv2a_trace) {

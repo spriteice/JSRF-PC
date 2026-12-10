@@ -81,11 +81,38 @@ static int g_timer_started;
 /* The thread's guest stack and TIB, which kernel_timer_start takes for it. */
 static uint32_t g_timer_esp, g_timer_tib;
 
+#include <pthread.h>
+#include <time.h>
+static pthread_mutex_t capture_vblank_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t capture_vblank_done = PTHREAD_COND_INITIALIZER;
+static unsigned capture_vblank_request, capture_vblank_ack;
+extern void kernel_vblank_deliver(void);
+
+/* One vblank per pass, delivered on the real ISR/DPC thread. Drop the
+ * guest lock while it runs, then reacquire it before touching guest state. */
+int kernel_capture_vblank(void)
+{
+    struct timespec limit;
+    clock_gettime(CLOCK_REALTIME, &limit);
+    limit.tv_sec += 10;
+    xbox_guest_lock_release();
+    pthread_mutex_lock(&capture_vblank_lock);
+    unsigned seq = __atomic_add_fetch(&capture_vblank_request, 1, __ATOMIC_RELEASE);
+    while (capture_vblank_ack != seq)
+        if (pthread_cond_timedwait(&capture_vblank_done, &capture_vblank_lock, &limit)) break;
+    int ok = capture_vblank_ack == seq;
+    pthread_mutex_unlock(&capture_vblank_lock);
+    xbox_guest_lock_acquire();
+    return ok;
+}
+
 static DWORD WINAPI kernel_timer_thread(LPVOID unused)
 {
     (void)unused;
     g_esp = g_timer_esp;
     g_fs_base = g_timer_tib;
+    const char *strict = getenv("JSRF_PLAY_STRICT");
+    int capture = strict && !strcmp(strict, "1") && getenv("JSRF_CAPTURE_DIR");
 
     for (;;) {
         long long now;
@@ -173,11 +200,19 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
                 prev_valid = 1;
             }
         }
-        kernel_vblank_tick();  /* the GPU's frame clock */
+        unsigned request = __atomic_load_n(&capture_vblank_request, __ATOMIC_ACQUIRE);
+        if (!capture) kernel_vblank_tick();
+        else if (request != capture_vblank_ack) kernel_vblank_deliver();
         kernel_pgraph_tick();  /* the GPU's software methods */
         kernel_apu_tick();     /* the APU's interrupt line */
         kernel_cvfs_watch();   /* CRI's streaming file device */
         kernel_drain_dpcs();   /* deferred work, before due timers */
+        if (capture && request != capture_vblank_ack) {
+            pthread_mutex_lock(&capture_vblank_lock);
+            capture_vblank_ack = request;
+            pthread_cond_signal(&capture_vblank_done);
+            pthread_mutex_unlock(&capture_vblank_lock);
+        }
         now = (long long)GetTickCount64();
 
         for (i = 0; i < XBOX_MAX_TIMERS; i++) {
