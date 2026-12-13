@@ -28,7 +28,8 @@
  *   waits on there -- a flow's step, the course's start sign's speech line
  *   -- comes on the same pass in a play as in its recording, and its flow
  *   anchors are met on their frame. A recording made before (no sounds
- *   line) is played without it, its flow anchors lining up what they can.
+ *   line) is played without it, its flow anchors lining up what they can,
+ *   and so is one whose sounds line says 0.
  * - Checks: once a second of frames, the player's skater: where it is and
  *   which way it faces, and the camera's mode. Playback measures how far the
  *   skater is from that spot; past PLAYBACK_DRIFT_LIMIT for
@@ -118,7 +119,8 @@
  *
  *   jsrf-pc-recording 1                     the format, first
  *   version <version> <linux|windows>       the build it was made on
- *   sounds <passes>                         the sound's slots kept to the passes, before any frame
+ *   sounds <passes>                         the sound's slots kept to the passes (0: not kept), before any frame
+ *   input-only                              the pads alone, strict playback only, before any frame
  *   start mission <CCNN> <skater> <photo> <progress>
  *   start load <photo>                      where the run started, before any frame
  *   pad <frame>[.<read>] <port> <buttons> <analog> <lx> <ly> <rx> <ry>
@@ -175,7 +177,11 @@
  * generator in eight hex digits; a recording with no flow anchor (made
  * before them) is played without them. A sounds line says the sound's slots
  * were ready that many passes after they started loading (sound_keep.h), and
- * a play of it keeps them so. turn is the skater's turn, 0x10000 a
+ * a play of it keeps them so; 0 says they were ready when their data was, and
+ * a play of it doesn't keep them. An input-only recording (JSRF_PLAY_STRICT=1)
+ * holds only pad lines and its end after the input-only line; its play
+ * ignores the anchors and keeps the slots to its sounds line, or to
+ * PLAYBACK_SOUND_PASSES, a freshly recorded route's, when it has none. turn is the skater's turn, 0x10000 a
  * whole turn, in eight hex digits; camera the camera's mode. A check's random is the
  * generator in eight hex digits, drawn the times it was drawn since the
  * check before (or the run's start) on the game's own thread, the main
@@ -384,7 +390,8 @@ void playback_flow(uint32_t flow, uint32_t mission, uint32_t step, uint32_t *ran
 
 /* The passes the sound's slots are kept to (sound_keep.h): while recording,
  * PLAYBACK_SOUND_PASSES; while playing, the recording's sounds line's, or 0
- * for one made before; otherwise 0. Asked once a pass, before the sound
+ * for one made before (an input-only one's PLAYBACK_SOUND_PASSES); otherwise
+ * 0. Asked once a pass, before the sound
  * manager's slot step. */
 int playback_sound_kept(void);
 

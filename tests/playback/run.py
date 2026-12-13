@@ -144,6 +144,7 @@ with tempfile.TemporaryDirectory(prefix="playback-") as directory:
             "the sound kept to 60 passes: 1 slots ready on their pass, their data there 60 to 60 passes after they"
             " began loading; 1 waited for at their pass (at most 0.4",
             "recorded before the sound was kept to the passes: played without it",
+            "the sound not kept to any passes, as its sounds line says",
             "the sound: the music not there 10 s after its pass (3840 samples of 8192): ready on its own time",
             "a sounds line that can't be read, comes twice or after a frame",
             "summary: off route", "summary: handed back",

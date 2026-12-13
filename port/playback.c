@@ -255,7 +255,8 @@ static uint32_t s_packet[PLAYBACK_PORTS];
 static int s_random_kept, s_random_said, s_window_held;
 static int s_flow_kept;                     /* the recording has the flow's anchors */
 static int s_sound_passes;                  /* the sound kept to the passes: this recording's, or the one
-                                            * played's sounds line (0: none, made before) */
+                                            * played's sounds line (0: none, made before, or sounds 0) */
+static int s_sounds_said;                   /* the recording played has a sounds line */
 #define PB_RANDOM_SAY 5
 
 #define PB_PADS(p)  ((PbPad *)s_pads[p].at)
@@ -840,6 +841,7 @@ static void forget(void)
     s_random_kept = 0;
     s_flow_kept = 0;
     s_sound_passes = 0;
+    s_sounds_said = 0;
 }
 
 /* The recording in folder, every line checked: 0, saying where, at the
@@ -873,8 +875,8 @@ static int load(const char *path)
         if (!strcmp(word, "input-only")) {
             if (!(ok = s_strict && !framed && !s_input_only && !*s)) goto bad;
             s_input_only = 1;
-            /* Use the same slot-ready timing as a freshly recorded route. */
-            s_sound_passes = PLAYBACK_SOUND_PASSES;
+            /* The sounds line before it, or else a freshly recorded route's slot-ready timing. */
+            if (!s_sounds_said) s_sound_passes = PLAYBACK_SOUND_PASSES;
             continue;
         }
         if (s_input_only && strcmp(word, "pad") && strcmp(word, "end")) { ok = 0; goto bad; }
@@ -890,9 +892,10 @@ static int load(const char *path)
             continue;
         }
         if (!strcmp(word, "sounds")) {
-            int v = 0;
-            if (!(ok = !framed && !s_sound_passes && sscanf(s, "%d", &v) == 1 && v >= 1 && v <= PLAYBACK_SOUND_MOST))
+            int v = -1;
+            if (!(ok = !framed && !s_sounds_said && sscanf(s, "%d", &v) == 1 && v >= 0 && v <= PLAYBACK_SOUND_MOST))
                 goto bad;
+            s_sounds_said = 1;
             s_sound_passes = v;
             continue;
         }
@@ -1346,6 +1349,8 @@ int playback_play(const char *folder, int exit_at_end)
             exit_at_end ? "; the game closes at its end" : "; the game is yours at its end");
     if (s_sound_passes)
         fprintf(stderr, "[PLAYBACK] the sound kept to %d passes, as it was recorded\n", s_sound_passes);
+    else if (s_sounds_said)
+        fprintf(stderr, "[PLAYBACK] the sound not kept to any passes, as its sounds line says\n");
     else
         fprintf(stderr, "[PLAYBACK] recorded before the sound was kept to the passes: played without it\n");
     pb_unlock();

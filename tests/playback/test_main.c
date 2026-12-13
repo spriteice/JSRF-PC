@@ -924,7 +924,9 @@ static void write_file(const char *folder, const char *text);
  * its pass) and sooner, the slot is ready on the recorded pass every time,
  * the sign lets the skater go on the recorded frame, and the trace is as
  * recorded throughout. The same recording without its sounds line, as one
- * made before, plays with the slot ready when its data is. */
+ * made before, plays with the slot ready when its data is. An input-only
+ * recording keeps the slots to its sounds line, 0 not at all, and to
+ * PLAYBACK_SOUND_PASSES without one. */
 static void play_sound(void)
 {
     How rec = { .frames = FRAMES, .skip_anchor = -1, .wrong_anchor = -1, .recording = 1, .sound = 20 };
@@ -998,13 +1000,13 @@ static void play_sound(void)
               g_play.sound_ready_at, SOUND_LOAD + 1 + 21, res->trace_same, res->trace_frames);
     }
 
-    /* By hand: once, before any frame, 1 to PLAYBACK_SOUND_MOST. */
+    /* By hand: once, before any frame, 0 to PLAYBACK_SOUND_MOST. */
     {
         static const struct { const char *text; int ok; } hand[] = {
             { "jsrf-pc-recording 1\nversion x linux\nsounds 30\nend 20\n", 1 },
             { "jsrf-pc-recording 1\npad 0 0 0000 0000000000000000 0 0 0 0\nsounds 60\nend 20\n", 0 },
             { "jsrf-pc-recording 1\nsounds 60\nsounds 60\nend 20\n", 0 },
-            { "jsrf-pc-recording 1\nsounds 0\nend 20\n", 0 },
+            { "jsrf-pc-recording 1\nsounds 0\nend 20\n", 1 },
             { "jsrf-pc-recording 1\nsounds 3601\nend 20\n", 0 },
             { "jsrf-pc-recording 1\nsounds\nend 20\n", 0 },
         };
@@ -1013,6 +1015,31 @@ static void play_sound(void)
             write_file(old, hand[i].text);
             CHECK(playback_play(old, 0) == hand[i].ok, "%s %s", hand[i].ok ? "refused:" : "played:", hand[i].text);
         }
+    }
+
+    /* Input-only, under strict playback: its sounds line comes before the
+     * input-only line, and with none the slots are kept as a freshly
+     * recorded route's. */
+    {
+        static const struct { const char *text; int ok, kept; } only[] = {
+            { "jsrf-pc-recording 1\ninput-only\nend 20\n", 1, PLAYBACK_SOUND_PASSES },
+            { "jsrf-pc-recording 1\nsounds 0\ninput-only\nend 20\n", 1, 0 },
+            { "jsrf-pc-recording 1\nsounds 30\ninput-only\nend 20\n", 1, 30 },
+            { "jsrf-pc-recording 1\ninput-only\nsounds 0\nend 20\n", 0, 0 },
+        };
+        snprintf(old, sizeof old, "%s/sound-input-only", g_dir);
+        setenv("JSRF_PLAY_STRICT", "1", 1);
+        for (i = 0; i < (int)(sizeof only / sizeof only[0]); i++) {
+            int played, kept;
+            write_file(old, only[i].text);
+            played = playback_play(old, 0);
+            kept = playback_sound_kept();
+            CHECK(played == only[i].ok && kept == (played ? only[i].kept : 0),
+                  "input-only: %s, the sound kept to %d (expected %s, %d): %s", played ? "played" : "refused", kept,
+                  only[i].ok ? "played" : "refused", only[i].kept, only[i].text);
+            playback_stop();
+        }
+        unsetenv("JSRF_PLAY_STRICT");
     }
 }
 
