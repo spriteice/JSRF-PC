@@ -17,9 +17,10 @@
 #if defined(_WIN32)
 #  include <direct.h>
 #  define mkdir(path, mode) _mkdir(path)
-/* Windows has no setenv: _putenv_s, as tests/setup and playback.c's own
- * set_env use. */
+/* Windows has no setenv or unsetenv: _putenv_s, as tests/setup and
+ * playback.c's own set_env use; an empty value takes the variable out. */
 #  define setenv(name, value, overwrite) _putenv_s(name, value)
+#  define unsetenv(name) _putenv_s(name, "")
 #endif
 
 #include "freecam.h"
