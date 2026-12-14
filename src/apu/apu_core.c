@@ -381,9 +381,27 @@ void mcpx_apu_monitor_finalize(MCPXAPUState *d)
 /* In a reference capture the guest's logic clock owns sample production.
  * The worker and the game thread transfer ownership under the APU lock. */
 static int capture_clock;
-static int16_t capture_block[NUM_SAMPLES_PER_FRAME][2];
+/* At 48 kHz a nominal NTSC step of 1001/60000 s can write at most
+ * ceil(48000 * 1001 / 60000) samples. Only whole frames can be made
+ * early, after whatever remains of the previous pass's last frame. */
+enum {
+    CAPTURE_RATE = 48000,
+    CAPTURE_STEP_NUM = 1001,
+    CAPTURE_STEP_DEN = 60000,
+    CAPTURE_MAX_SAMPLES = (CAPTURE_RATE * CAPTURE_STEP_NUM + CAPTURE_STEP_DEN - 1) / CAPTURE_STEP_DEN,
+    CAPTURE_MAX_FRAMES = CAPTURE_MAX_SAMPLES / NUM_SAMPLES_PER_FRAME
+};
+typedef int16_t CaptureBlock[NUM_SAMPLES_PER_FRAME][2]; /* stereo */
+static CaptureBlock capture_block, capture_fifo[CAPTURE_MAX_FRAMES];
+static size_t capture_held;
 static size_t capture_left;
-static uint64_t capture_samples;
+static uint64_t capture_samples, capture_due;
+static uint32_t capture_tick;
+/* Asked for by a guest VOICE_OFF, for the next IRQL drop of the thread that
+ * wrote it (apu_capture_early_frame). Thread-local, so another thread that
+ * lowers IRQL in between can't take it: the frame comes at the same point of
+ * the stopping thread's own code, however the threads interleave. */
+static _Thread_local int capture_requested;
 
 void mcpx_apu_monitor_frame(MCPXAPUState *d)
 {
@@ -706,48 +724,122 @@ static void se_frame(MCPXAPUState *d)
     mcpx_debug_end_frame();
 }
 
+static uint64_t capture_end(uint32_t tick)
+{
+    return ((uint64_t)tick + 1) * CAPTURE_RATE * CAPTURE_STEP_NUM / CAPTURE_STEP_DEN;
+}
+
 int apu_capture_start(void)
 {
     MCPXAPUState *d = g_apu_state;
     if (!d) return 0;
     qemu_mutex_lock(&d->lock);
+    capture_tick = 0;
+    capture_due = capture_end(capture_tick);
+    capture_samples = capture_left = capture_held = 0;
+    capture_requested = 0;
     capture_clock = 1;
     qemu_cond_signal(&d->cond);
     qemu_mutex_unlock(&d->lock);
     return 1;
 }
 
-/* One nominal NTSC logic step is 1001/60000 seconds. Keep the fractional
- * sample and unfinished DSP slice across pass boundaries. */
+/* The guest lock serializes VOICE_OFF, the IRQL drop and the end of the
+ * pass. Most drops have nothing to do, even in capture. Keep that check
+ * to one load without taking the APU lock. */
+void apu_capture_request_frame(void)
+{
+    if (capture_clock) capture_requested = 1;
+}
+
+int apu_capture_armed(void)
+{
+    return capture_requested;
+}
+
+void apu_capture_disarm(void)
+{
+    capture_requested = 0;
+}
+
+/* Mix exactly one VP slice, before device mute, wherever in the pass
+ * the guest needs it. se_frame advances the encode processor's index. */
+static void capture_frame(MCPXAPUState *d, CaptureBlock block)
+{
+    uint32_t counter = GET_MASK(qatomic_read(&d->regs[NV_PAPU_SECTL]), NV_PAPU_SECTL_XCNTMODE);
+    uint32_t mode = qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE;
+    if (counter != NV_PAPU_SECTL_XCNTMODE_OFF &&
+        (mode == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING || mode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED)) {
+        unsigned offset = (d->ep_frame_div % VP_FRAMES_PER_EP_FRAME) * NUM_SAMPLES_PER_FRAME;
+        se_frame(d);
+        memcpy(block, &d->monitor.frame_buf[offset], sizeof(CaptureBlock));
+    } else {
+        extern void mcpx_apu_dsp_ack_tick(MCPXAPUState *);
+        mcpx_apu_dsp_ack_tick(d);
+        memset(block, 0, sizeof(CaptureBlock));
+        d->ep_frame_div++;
+    }
+    mixer_render(block, NUM_SAMPLES_PER_FRAME);
+}
+
+/* As in port/capture.c, a failed capture must never finish its interval. */
+static void capture_fail(uint32_t tick, const char *why)
+{
+    fprintf(stderr, "[CAPTURE] tick %u: %s\n", tick, why);
+    fflush(stderr);
+    _Exit(EXIT_FAILURE);
+}
+
+int apu_capture_early_frame(void)
+{
+    extern bool mcpx_apu_vp_has_idle_voice(MCPXAPUState *);
+    MCPXAPUState *d = g_apu_state;
+    if (!apu_capture_armed()) return 0;
+    qemu_mutex_lock(&d->lock);
+    if (!capture_clock ||
+        GET_MASK(d->regs[NV_PAPU_SECTL], NV_PAPU_SECTL_XCNTMODE) == NV_PAPU_SECTL_XCNTMODE_OFF ||
+        (d->regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE) != NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING ||
+        !(d->regs[NV_PAPU_FETFORCE1] & NV_PAPU_FETFORCE1_SE2FE_IDLE_VOICE) ||
+        !mcpx_apu_vp_has_idle_voice(d)) {
+        apu_capture_disarm();
+        qemu_mutex_unlock(&d->lock);
+        return 0;
+    }
+    /* A trap holds one report. The guest can clear it and ask again,
+     * but it must never spend any of the next pass's samples. */
+    if (capture_left + NUM_SAMPLES_PER_FRAME * (capture_held + 1) > capture_due - capture_samples)
+        capture_fail(capture_tick, "idle voice report due but no whole APU frame fits");
+    capture_frame(d, capture_fifo[capture_held++]);
+    qemu_mutex_unlock(&d->lock);
+    return 1;
+}
+
+/* The budget admits only frames this pass will drain in full. Keep the
+ * fractional sample and unfinished DSP slice across pass boundaries. */
 int apu_capture_pass(uint32_t tick, FILE *out)
 {
-    const uint64_t end = ((uint64_t)tick + 1) * 48000 * 1001 / 60000;
     MCPXAPUState *d = g_apu_state;
+    size_t next = 0;
     int ok = 1;
     qemu_mutex_lock(&d->lock);
-    while (capture_samples < end && ok) {
+    if (tick != capture_tick)
+        capture_fail(tick, "nonconsecutive audio pass");
+    while (capture_samples < capture_due && ok) {
         if (!capture_left) {
-            uint32_t counter = GET_MASK(qatomic_read(&d->regs[NV_PAPU_SECTL]), NV_PAPU_SECTL_XCNTMODE);
-            uint32_t mode = qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE;
-            if (counter != NV_PAPU_SECTL_XCNTMODE_OFF &&
-                (mode == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING || mode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED)) {
-                unsigned offset = (d->ep_frame_div % 8) * NUM_SAMPLES_PER_FRAME;
-                se_frame(d);
-                memcpy(capture_block, &d->monitor.frame_buf[offset], sizeof capture_block);
-            } else {
-                extern void mcpx_apu_dsp_ack_tick(MCPXAPUState *);
-                mcpx_apu_dsp_ack_tick(d);
-                memset(capture_block, 0, sizeof capture_block);
-                d->ep_frame_div++;
-            }
-            mixer_render(capture_block, NUM_SAMPLES_PER_FRAME);
+            if (next < capture_held)
+                memcpy(capture_block, capture_fifo[next++], sizeof capture_block);
+            else
+                capture_frame(d, capture_block);
             capture_left = NUM_SAMPLES_PER_FRAME;
         }
-        size_t count = end - capture_samples < capture_left ? (size_t)(end - capture_samples) : capture_left;
+        size_t remaining = (size_t)(capture_due - capture_samples);
+        size_t count = remaining < capture_left ? remaining : capture_left;
         ok = fwrite(capture_block + NUM_SAMPLES_PER_FRAME - capture_left, sizeof capture_block[0], count, out) == count;
         capture_samples += count;
         capture_left -= count;
     }
+    capture_held = 0;
+    capture_due = capture_end(++capture_tick);
     qemu_mutex_unlock(&d->lock);
     return ok;
 }

@@ -1355,9 +1355,51 @@ static void bridge_KfRaiseIrql(void)
     g_eax = (uint32_t)xbox_KfRaiseIrql((UCHAR)g_ecx);
 }
 
+#define APU_VECTOR 5u /* DirectSound's interrupt line */
+static int kernel_raise_interrupt_here(uint32_t vector);
+
 static void bridge_KfLowerIrql(void)
 {
-    xbox_KfLowerIrql((UCHAR)g_ecx);
+    extern unsigned char xbox_KeCurrentIrql(void);
+    extern int apu_capture_armed(void) __attribute__((weak));
+    extern int apu_capture_early_frame(void) __attribute__((weak));
+    extern void apu_capture_disarm(void) __attribute__((weak));
+    extern int mcpx_apu_irq_pending_global(void) __attribute__((weak));
+    static RECOMP_TLS int retiring;
+    UCHAR to = (UCHAR)g_ecx;
+    UCHAR from = xbox_KeCurrentIrql();
+    xbox_KfLowerIrql(to);
+
+    /* A capture's stopped voice, retired where the guest waits for it.
+     *
+     * On the Xbox the voice processor runs on its own, a frame every 32
+     * samples, so the frame after a VOICE_OFF reports the voice idle and
+     * DirectSound's handler retires it, which is what a stop's caller polls
+     * for (CRI's mwSndStop polls with a limit that never runs out). A
+     * capture makes frames only at the end of each pass, on the game thread,
+     * so a stop on another thread waited for a frame that waited for it.
+     * Here the frame comes early, out of the pass in progress
+     * (apu_capture_early_frame), at a fixed point of the stopping thread:
+     * the first drop below DISPATCH_LEVEL after its VOICE_OFF. That is where
+     * DirectSound has dropped its busy count back to 0, the first point its
+     * handler will unlink the voice; not the VOICE_OFF write, nor the timer
+     * thread, whose wall clock no two runs share. The interrupt is taken on
+     * this thread, which may still own DirectSound's critical section
+     * (kernel_raise_interrupt_here), once per voice the front end reports.
+     * Both the handler and its DPC lower IRQL again: hence retiring. */
+    if (from >= DISPATCH_LEVEL && to < DISPATCH_LEVEL && !retiring &&
+        apu_capture_armed && apu_capture_armed()) {
+        retiring = 1;
+        while (apu_capture_early_frame()) {
+            if (!mcpx_apu_irq_pending_global || !xbox_GetConnectedInterrupt(APU_VECTOR) ||
+                !mcpx_apu_irq_pending_global()) {
+                apu_capture_disarm();
+                break;
+            }
+            kernel_raise_interrupt_here(APU_VECTOR);
+        }
+        retiring = 0;
+    }
     g_eax = 0;
 }
 
@@ -2125,7 +2167,6 @@ static void bridge_HalReadSMCTrayState(void)
  * that declines is logged the first few times rather than spamming a line a
  * millisecond, and backed off so a misunderstanding costs 16 calls a second
  * instead of a thousand. RECOMP_APU_NO_IRQ=1 restores the old behaviour. */
-#define APU_VECTOR 5u
 /* Interrupts raised, and ISRs that claimed one. File scope so the freeze
  * watchdog can say whether the line was silent or merely ignored. */
 static unsigned g_apu_raised, g_apu_claimed;

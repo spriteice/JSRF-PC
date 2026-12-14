@@ -47,6 +47,9 @@ static const struct {
     { NV_PAPU_TVLMP, NV_PAPU_CVLMP, NV_PAPU_NVLMP }, /* MP */
 };
 
+/* All ones in the next voice handle ends a list. */
+enum { VOICE_LIST_END = UINT16_MAX };
+
 /* ============================================================
  * Notify status helper
  * ============================================================ */
@@ -428,9 +431,15 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         break;
     }
 
-    case NV1BA0_PIO_VOICE_OFF:
+    case NV1BA0_PIO_VOICE_OFF: {
+        /* Only a guest stop can have a caller waiting for retirement.
+         * voice_off also runs when a voice runs out of samples. The VP
+         * can be built on its own, without apu_core.c. */
+        extern void apu_capture_request_frame(void) __attribute__((weak));
         voice_off(d, (uint16_t)(argument & NV1BA0_PIO_VOICE_OFF_HANDLE));
+        if (apu_capture_request_frame) apu_capture_request_frame();
         break;
+    }
 
     case NV1BA0_PIO_VOICE_PAUSE:
         voice_set_mask(d, (uint16_t)(argument & NV1BA0_PIO_VOICE_PAUSE_HANDLE),
@@ -1616,6 +1625,23 @@ static void voice_process(MCPXAPUState *d,
  * Simplified single-threaded version (no worker threads initially)
  * ============================================================ */
 
+/* Would the next frame find an idle voice? Follow the same links and
+ * length bound as the frame, without moving the guest's list cursors. */
+bool mcpx_apu_vp_has_idle_voice(MCPXAPUState *d)
+{
+    for (size_t list = 0; list < ARRAY_SIZE(voice_list_regs); list++) {
+        uint32_t v = d->regs[voice_list_regs[list].top];
+        for (int i = 0; i < MCPX_HW_MAX_VOICES && v != VOICE_LIST_END; i++) {
+            if (!voice_get_mask(d, (uint16_t)v, NV_PAVS_VOICE_PAR_STATE,
+                                NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE))
+                return true;
+            v = voice_get_mask(d, (uint16_t)v, NV_PAVS_VOICE_TAR_PITCH_LINK,
+                               NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE);
+        }
+    }
+    return false;
+}
+
 void mcpx_apu_vp_frame(MCPXAPUState *d,
                         float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
 {
@@ -1634,7 +1660,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
 
         d->regs[current] = d->regs[top];
 
-        for (int i = 0; d->regs[current] != 0xFFFF; i++) {
+        for (int i = 0; d->regs[current] != VOICE_LIST_END; i++) {
             if (i >= MCPX_HW_MAX_VOICES) {
                 DPRINTF("Voice list contains invalid entry!\n");
                 break;
