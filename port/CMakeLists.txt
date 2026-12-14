@@ -118,6 +118,7 @@ set(JSRF_SOURCES
     pad.c
     playback.c
     capture.c
+    heap_zero.c
     freecam.c
     camera_walls.c
     camera_scenes.c

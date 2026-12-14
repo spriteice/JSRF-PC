@@ -261,6 +261,12 @@ void xbox_HeapFree(uint32_t xbox_va) {
 
 The minimum allocation size of 4096 bytes prevents a subtle bug: Xbox D3D8 code sometimes computes resource sizes from GPU capabilities that return 0 (no real NV2A hardware), causing zero-size allocations that all return the same address and overlap.
 
+In a JSRF-PC reference capture (`JSRF_PLAY_STRICT=1` and `JSRF_CAPTURE_DIR`
+set), the game's own `RtlAllocateHeap` hands out every block with the
+requested bytes zeroed, just as the native port does. The game reads some
+fields before writing them, so bytes left from a previous allocation could
+otherwise change the run. Normal play leaves the game's heap unchanged.
+
 ## NV2A GPU Registers
 
 The Xbox GPU (NV2A) has memory-mapped registers at 0xFD000000+. Game code and XDK library code read/write these registers directly. On Windows, these addresses are not mapped by default.

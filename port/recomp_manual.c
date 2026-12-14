@@ -335,6 +335,7 @@ void recomp_unimpl(const char *text, uint32_t va)
 
 
 /* ---- Heap tracing wrappers (bring-up) ---------------------------------- */
+#include "heap_zero.h"
 #define GARG(n) (*(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp + 4 * (n)))
 static int g_heap_trace = -1;
 static uint32_t g_last_freed;
@@ -351,6 +352,10 @@ void sub_00149407(void) { /* RtlCreateHeap */
 void sub_001497DC(void) { /* RtlAllocateHeap(heap, flags, size) */
     uint32_t h=GARG(1), f=GARG(2), sz=GARG(3), ra=GARG(0);
     sub_001497DC_gen();
+    /* The native port zeroes every block the game takes, so a capture
+     * compared with it must do the same. Leave RtlReAllocateHeap alone
+     * because the port's game code never reallocates. */
+    heap_zero_block(g_eax, sz);
     if (g_eax == g_last_freed) g_last_freed = 0;
     if (heap_trace_on()) fprintf(stderr, "[HEAPX]   (alloc from %08X)\n", ra);
     if (heap_trace_on()) fprintf(stderr, "[HEAPX] alloc(h=%08X f=%X size=%X) = %08X\n", h, f, sz, g_eax);
