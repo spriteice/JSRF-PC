@@ -12,6 +12,8 @@
  * - The constants go to the program (psh_consts_send) when they changed
  *   since it last had them, and after a program switch, as pshC[] holds
  *   them; not when nothing changed, nor to a program that doesn't read them.
+ * - CLIPPLANE compare bits reach the fragment shader independently of writes
+ *   to the shadow comparison register.
  * The shader cache and the device are stand-ins here, which keep what they
  * are handed.
  */
@@ -65,6 +67,49 @@ static int sent_as(void)
     nv2a_psh_const_words(w, &nv2a_regs()->psh);
     nv2a_psh_const_values(v, w);
     return s_sent_n == NV2A_PSH_NCONSTS && !memcmp(v, s_sent_v, sizeof v);
+}
+
+static void check_clip_planes(void)
+{
+    const struct Nv2aRegs *regs = nv2a_regs();
+    static char glsl[96 * 1024];
+    static const uint8_t compare[4] = { 1, 2, 4, 8 };
+    uint32_t key;
+    int stage, component;
+
+    /* Use the wire addresses independently of the header under test.
+     * Mode 5 in each five-bit field selects CLIPPLANE on all four stages. */
+    nv2a_gl_method(NV097_SET_SHADER_STAGE_PROGRAM, 5u | (5u << 5) | (5u << 10) | (5u << 15));
+    nv2a_gl_method(0x1E6C, 3);
+    expect(regs->shadow_depth_func == 3 && regs->shader_clip_mode == 0,
+           "shadow depth write leaves the initial clip mode alone");
+    nv2a_gl_method(0x17F8, 0x8421);
+    expect(regs->shadow_depth_func == 3 && regs->shader_clip_mode == 0x8421,
+           "clip mode write leaves shadow depth alone");
+    psh_sync_textures();
+    key = psh_hash();
+
+    nv2a_gl_method(0x1E6C, 6);
+    psh_sync_textures();
+    expect(regs->shadow_depth_func == 6 && regs->shader_clip_mode == 0x8421,
+           "later shadow depth write preserves the clip mode");
+    expect(psh_hash() == key, "shadow depth does not select a new shader");
+    expect(nv2a_psh_emit_glsl(&regs->psh, glsl, sizeof glsl) > 0, "emit CLIPPLANE shader");
+    for (stage = 0; stage < 4; stage++) {
+        expect(regs->psh.tex_mode[stage] == 5 && regs->psh.clip_cmp[stage] == compare[stage],
+               "CLIPPLANE stage gets its own nibble");
+        /* 0x8421 selects >= for x on stage 0, y on 1, z on 2 and w on 3. */
+        for (component = 0; component < 4; component++) {
+            char clause[64];
+            snprintf(clause, sizeof clause, "if (oT%d.%c %s 0.0) NV2A_DISCARD;",
+                     stage, "xyzw"[component], component == stage ? ">=" : "<");
+            expect(strstr(glsl, clause) != NULL, clause);
+        }
+    }
+    nv2a_gl_method(0x17F8, 0);
+    psh_sync_textures();
+    expect(regs->shadow_depth_func == 6 && psh_hash() != key,
+           "clearing clip mode changes the shader independently of shadow depth");
 }
 
 int main(void)
@@ -149,7 +194,8 @@ int main(void)
     psh_consts_send(0);
     expect(s_sent == sent, "not sent to a program that doesn't read them");
 
+    check_clip_planes();
     if (s_fails) { printf("psh_consts: %d case(s) FAIL\n", s_fails); return 1; }
-    printf("psh_consts: the key, the shader cache's state and the constants sent all pass\n");
+    printf("psh_consts: program key, shader cache, constants and clip planes pass\n");
     return 0;
 }

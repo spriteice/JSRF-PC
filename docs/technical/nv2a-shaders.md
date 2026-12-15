@@ -43,6 +43,13 @@ next run built before the game asks for it. Multi-texturing is covered outright.
 Generated texture coordinates (sphere, reflection and normal maps) are made in
 the vertex shader (nv2a_vsh.c).
 
+For a CLIPPLANE texture stage, `NV097_SET_SHADER_CLIP_PLANE_MODE` (0x17F8)
+provides four bits per stage, starting with stage 0 in the low nibble.
+Each bit selects when to discard a fragment for one coordinate in x, y, z, w
+order. A set bit discards on `>= 0`, a clear bit on `< 0`. The renderer
+stores `NV097_SET_SHADOW_DEPTH_FUNC` (0x1E6C) separately. Shadow comparison
+is unimplemented. `tests/psh_consts` checks both writes and the emitted GLSL.
+
 ## Vertex-shader microcode → GLSL vertex shaders
 
 When a game uses programmable vertex shaders — water displacement, skeletal

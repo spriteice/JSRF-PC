@@ -7,8 +7,9 @@ left out and their names left unresolved: anything that reached one would
 crash, and the test would fail. The shader cache and the device are
 stand-ins in test_gl.c. The program key must stay the same through new
 constants, the shader cache must be handed one state for them, and the
-constants must reach the program when they change. tests/gl_backend's
-test_psh_consts.c tests the shaders themselves.
+constants must reach the program when they change. Also check CLIPPLANE
+from method writes through the emitted fragment shader. tests/gl_backend's
+test_psh_consts.c exercises the combiner constants on GL.
 
 Linux, with the EGL and GL headers (libegl-dev, libgl-dev); requires GCC on
 PATH.
@@ -33,6 +34,7 @@ here = root / "tests/psh_consts"
 included = {"nv2a_gl.c", "nv2a_program.c"}
 sources = (here.parent / "renderer_sources.txt").read_text(encoding="utf-8").splitlines()
 units = [root / "src/nv2a_gl" / name for name in sources if name not in included]
+units += [root / "src/nv2a_gl" / name for name in ("nv2a_psh.c", "nv2a_vsh.c")]
 
 with tempfile.TemporaryDirectory(prefix="psh-consts-") as directory:
     exe = str(pathlib.Path(directory) / "gl")

@@ -1554,6 +1554,8 @@ static void gl_method(uint32_t method, uint32_t param)
         }
         s_regs.shader_stage_prog = param; break;
     case NV097_SET_SHADOW_DEPTH_FUNC:
+        s_regs.shadow_depth_func = param; break;
+    case NV097_SET_SHADER_CLIP_PLANE_MODE:
         if (param != s_regs.shader_clip_mode) {
             static int said; if (said++ < 8) recomp_log("  [GL] shader clip plane mode 0x%08X at draw %u\n", param, s_regs.draws); }
         s_regs.shader_clip_mode = param; break;

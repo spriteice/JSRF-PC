@@ -93,6 +93,7 @@ struct Nv2aRegs {
     uint32_t fog_color;
     uint32_t fog_mode, fog_gen_mode, fog_enable;
     uint32_t shader_stage_prog, shader_clip_mode, shader_other_input;
+    uint32_t shadow_depth_func;  /* stored only, outside the pixel shader key */
     float    fog_params[3];
     float    fog_plane[4];       /* NV097_SET_FOG_PLANE: the fixed-function
                                   * transform's planar fog distance */
