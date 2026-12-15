@@ -49,6 +49,7 @@
 #define JSRF_CUTSCENE_SKIP_H
 
 #include <stdint.h>
+#include "game_layout.h"
 
 #define CUTSCENE_SKIP_WINDOW 3.0    /* seconds the prompt waits for the second press */
 #define CUTSCENE_SKIP_FADE   0.25   /* seconds of its fade in, and of its fade out */
@@ -123,14 +124,11 @@ void cutscene_skip_place(float size, const float width[CUTSCENE_SKIP_PIECES],
 
 /* The rivals a mission waits on, for a preview's skip
  * (port/overrides/cutscenes.c): of its trigger list, n entries of
- * CUTSCENE_SKIP_EVENT bytes at list in mem (the guest's memory, addresses as
+ * TRIGGER_SIZE bytes at list in mem (the guest's memory, addresses as
  * offsets into it), the slots of its entries with command
  * CUTSCENE_SKIP_ARRIVED (their first word), each once, in the list's order.
  * Up to max go in slots[]; returns how many. At most CUTSCENE_SKIP_EVENTS
  * entries are looked at. */
-#define CUTSCENE_SKIP_EVENT          0x54u /* conditions and count, flags and count, command, its words */
-#define CUTSCENE_SKIP_EVENT_COMMAND  0x10u /* where an entry's command is, a word */
-#define CUTSCENE_SKIP_EVENT_WORD     0x14u /* the command's first word */
 #define CUTSCENE_SKIP_ARRIVED        27u   /* the trigger "the rival in slot [slot] has arrived" */
 #define CUTSCENE_SKIP_EVENTS         1024u
 int cutscene_skip_rivals(const uint8_t *mem, uint32_t list, uint32_t n, uint32_t *slots, int max);

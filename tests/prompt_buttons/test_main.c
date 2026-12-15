@@ -98,7 +98,7 @@ static void make(void)
     put32(MODELS + 0x6Bu * 4u, MODEL_BANDS);
     put32(MODELS + PROMPT_BUTTONS_START * 4u, MODEL_START);
     put32(MODELS + 0x7Bu * 4u, MODEL_TALK);
-    put32(PROMPT_BUTTONS_MATRIX_TOP, STACK);
+    put32(MATRIX_STACK, STACK);
     put32(STACK, MATRIX);
     /* A rim, the coin (the largest, its middle off the node's origin and
      * moved), and the letter. */
@@ -318,6 +318,10 @@ int main(void)
     CHECK(by_ret.nodes == 3 && by_ret.node == 1 && CLOSE(by_ret.r, 10.0f));
     CHECK(CLOSE(by_ret.mid[0], 11.0f) && CLOSE(by_ret.mid[1], -3.0f) && CLOSE(by_ret.mid[2], 1000.5f));
     CHECK(prompt_buttons_node_ret(&by_ret, mem, TOP, TOP - 8u) == TOP - 4u && by_ret.nodes == 3);
+    put32(0x10000u, NODES);
+    CHECK(prompt_buttons_node_ret(&by_ret, mem, TOP, 0xFFF8u) == 0xFFFCu && by_ret.nodes == 3);
+    put32(TOP - 4u, NODES);
+    CHECK(prompt_buttons_node_ret(&by_ret, mem, TOP - 1u, TOP - 12u) == TOP - 8u && by_ret.nodes == 3);
     by_ret.button = -1;
     CHECK(prompt_buttons_node_ret(&by_ret, mem, TOP, ESP) == ESP + 4u && by_ret.nodes == 3);
 

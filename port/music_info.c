@@ -5,6 +5,7 @@
  * and keeps it in the settings file; it runs on the window's thread, and the
  * pause menus' hooks read it on the game's. Plain C on guest memory, so a
  * test links it (tests/music_info). */
+#include "kernel/xbox_guest_span.h"
 #include <stdio.h>
 #include <string.h>
 #include "music_info.h"
@@ -229,21 +230,14 @@ static uint32_t guest32(const uint8_t *mem, uint32_t va)
     return v;
 }
 
-/* Whether size bytes at va are guest memory, below top and above the
- * first page the game's image starts at. */
-static int in_guest(uint32_t va, uint32_t size, uint32_t top)
-{
-    return va >= 0x10000u && size <= top && va <= top - size;
-}
-
 /* Whether the paths at a and b, two entries of the game's table of music
  * files, are one file's: the same string, or the same text. */
 static int same_path(const uint8_t *mem, uint32_t top, uint32_t a, uint32_t b)
 {
     uint32_t i;
-    if (a == b) return in_guest(a, 1, top);
+    if (a == b) return xbox_guest_span_in(top, a, 1);
     for (i = 0; i < MUSIC_PATH_MAX; i++) {
-        if (!in_guest(a + i, 1, top) || !in_guest(b + i, 1, top) || mem[a + i] != mem[b + i])
+        if (!xbox_guest_span_in(top, a, i + 1u) || !xbox_guest_span_in(top, b, i + 1u) || mem[a + i] != mem[b + i])
             return 0;
         if (!mem[a + i]) return 1;
     }
@@ -257,7 +251,7 @@ static int song_of_file(const uint8_t *mem, uint32_t top, int id)
 {
     uint32_t n, k, path = 0;
     int found = 0;
-    if (!RECOMP_CHECK(in_guest(MUSIC_FILES, MUSIC_FILES_MAX * MUSIC_FILE_SIZE, top),
+    if (!RECOMP_CHECK(xbox_guest_span_in(top, MUSIC_FILES, MUSIC_FILES_MAX * MUSIC_FILE_SIZE),
                       "the music file table at %08X, memory to %08X", MUSIC_FILES, top))
         return MUSIC_NONE;
     for (n = 0; n < MUSIC_FILES_MAX; n++) {
@@ -288,23 +282,23 @@ int music_info_now(const uint8_t *mem, uint32_t top, MusicNow *now)
     int status, song;
     now->id = MUSIC_NONE;
     now->player = 0;
-    if (!in_guest(MUSIC_OBJECTS, 4, top)) return 0;
-    objects = guest32(mem, MUSIC_OBJECTS);
-    if (!RECOMP_CHECK(in_guest(objects + MUSIC_OBJECT_TABLE, 4 * (MUSIC_SOUND_SLOT + 1), top),
+    if (!xbox_guest_span_in(top, GAME_MANAGER, 4)) return 0;
+    objects = guest32(mem, GAME_MANAGER);
+    if (!RECOMP_CHECK(xbox_guest_span_in(top, objects, GM_ACTORS + 4 * (MUSIC_SOUND_SLOT + 1)),
                       "the object manager at %08X", objects))
         return 0;
-    sound = guest32(mem, objects + MUSIC_OBJECT_TABLE + 4 * MUSIC_SOUND_SLOT);
-    if (!RECOMP_CHECK(in_guest(sound, MUSIC_SOUND_SIZE, top), "the sound manager at %08X", sound))
+    sound = guest32(mem, objects + GM_ACTORS + 4 * MUSIC_SOUND_SLOT);
+    if (!RECOMP_CHECK(xbox_guest_span_in(top, sound, MUSIC_SOUND_SIZE), "the sound manager at %08X", sound))
         return 0;
     now->id = (int)guest32(mem, sound + MUSIC_ID);
     if (now->id == MUSIC_NONE) return 0;
     if (!RECOMP_CHECK(known_id(now->id), "music id %X, none the game's file table has", now->id))
         return 0;
-    current = guest32(mem, sound + MUSIC_CURRENT);
+    current = guest32(mem, sound + SNDMGR_MUSIC_PLAYING);
     if (!RECOMP_CHECK(current <= 1, "the music player heard is %u, not 0 or 1", current))
         return 0;
-    player = guest32(mem, sound + MUSIC_PLAYERS + 4 * current);
-    if (!RECOMP_CHECK(in_guest(player, ADXT_SIZE, top), "music player %u at %08X", current, player))
+    player = guest32(mem, sound + SNDMGR_ADXT_MUSIC + 4 * current);
+    if (!RECOMP_CHECK(xbox_guest_span_in(top, player, ADXT_SIZE), "music player %u at %08X", current, player))
         return 0;
     now->player = player;
     /* Before the player is playing (its first frames), or once it has
@@ -394,10 +388,10 @@ int music_info_pick(int menu, int id, int64_t ncount, int64_t tscale, double now
 static int text_lines(const uint8_t *mem, uint32_t top, uint32_t va)
 {
     int lines = 1, i;
-    if (!in_guest(va, 1, top)) return 0;
-    for (i = 0; i < MUSIC_INFO_TEXT && va + (uint32_t)i < top; i++) {
+    if (!xbox_guest_span_in(top, va, 1)) return 0;
+    for (i = 0; i < MUSIC_INFO_TEXT && (uint32_t)i < top - va; i++) {
         if (!mem[va + i]) return lines;
-        if (mem[va + i] == '$' && va + (uint32_t)i + 1 < top && mem[va + i + 1] == 'n') lines++;
+        if (mem[va + i] == '$' && (uint32_t)i + 1 < top - va && mem[va + i + 1] == 'n') lines++;
     }
     return 0;
 }
@@ -408,7 +402,7 @@ int music_info_lines(const uint8_t *mem, uint32_t top, int song, MusicLine line[
     uint32_t title, artist;
     int title_lines, artist_lines;
     float scale = MUSIC_INFO_SCALE, height, room = MUSIC_INFO_BOTTOM - MUSIC_INFO_TOP, y;
-    if (song < 0 || song >= MUSIC_SONGS || !in_guest(MUSIC_ARTISTS, 4 * MUSIC_SONGS, top))
+    if (song < 0 || song >= MUSIC_SONGS || !xbox_guest_span_in(top, MUSIC_ARTISTS, 4 * MUSIC_SONGS))
         return 0;
     title = guest32(mem, MUSIC_TITLES + 4 * (uint32_t)song);
     artist = guest32(mem, MUSIC_ARTISTS + 4 * (uint32_t)song);

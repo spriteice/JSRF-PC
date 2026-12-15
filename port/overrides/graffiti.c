@@ -6,6 +6,11 @@
 #include "random_graffiti_kept.h"
 #include "pad.h"
 
+static RG_MEMORY rg_memory(void)
+{
+    return (RG_MEMORY){ (const uint8_t *)g_xbox_mem_offset, xbox_guest_ram() };
+}
+
 /* ---- graffiti spots ---------------------------------------------------------
  * sub_0003FEC0 is a graffiti spot's per-frame update (ecx = the spot; a
  * switch on +0x60). JSRF_SPOT_LOG=1: each spot the first time it updates --
@@ -29,12 +34,8 @@
 #define GRF_SPOT_DUMPED  0xC0u        /* the spot's bytes its first line shows */
 #define GRF_SPOT_READ    0x100u
 #define GRF_RECORD_SIZE  0xB8u        /* a spot's record, and a part: the stride the update walks */
-#define SPOT_DESCS       0x002314B8u  /* the graffiti manager's (0x2314B0) spot descriptors, a list a bucket, */
-#define SPOT_DESC_BUCKET 0xFFu        /*   the id's low byte the bucket */
 #define SPOT_CHAIN_MOST  256
 #define DESC_PARTS       0x94u        /* a descriptor: -> its parts, GRF_RECORD_SIZE bytes each, */
-#define DESC_PART_COUNT  0x98u        /*   how many, */
-#define DESC_ID          0x9Cu        /*   its spot's id, */
 #define DESC_UNSPRAYED   0xA0u        /*   set while some part is still unsprayed, */
 #define DESC_DESIGNS     0xA4u        /*   3 bits a part: the design sprayed there, 7 none, */
 #define DESC_REPLACED    0xA8u        /*   the same for the designs being replaced, */
@@ -44,7 +45,6 @@
 #define DESC_C4          0xC4u
 #define DESC_E4          0xE4u
 #define DESC_FC          0xFCu
-#define DESC_NEXT        0x104u       /*   -> the next in its bucket */
 #define DESC_SIZE        0x110u
 #define PART_TIMER       0x90u        /* a part: its timer, */
 #define PART_AT          0xA0u        /*   where it is (its first bytes are a zone, as ZONE_) */
@@ -253,7 +253,7 @@ void sub_00042EE0(void)
             const uint32_t size = xbox_guest_span(shape, GRF_SHAPE_SIZE + 4u)
                                 ? MEM32(shape + GRF_SHAPE_SIZE) : RG_NO_KEY;
             id = adx_word(tex + 4);
-            passes = random_graffiti_spot(m, MEM32(spot + GRF_SPOT_ID), id, mesh, MEM32(spot + GRF_SPOT_STAGE),
+            passes = random_graffiti_spot(rg_memory(), MEM32(spot + GRF_SPOT_ID), id, mesh, MEM32(spot + GRF_SPOT_STAGE),
                                           MEM32(spot + GRF_SPOT_NUMBER), size, pad_now(), &draw);
         }
         if (!passes) {
@@ -451,7 +451,6 @@ void sub_00042EE0(void)
  * reset and copy back are where the progress object stops and starts being
  * the save's, so that is where each is hooked (docs/project-rules.md, Where
  * code goes 6). */
-#define RG_FLOW_FILE      0x1040u      /* the flow's mission's file */
 #define RG_FILE_SHEETS    0x1Cu        /* its word the flow asks for the sheet's textures with */
 #define RG_HOLDER_STAGES  0x1C4u       /* the holder's loaded stages, a list (sub_000360B0 walks it) */
 #define RG_LOADED_RA      0x0004AC14u  /* the flow's own "are the textures loaded" call's return */
@@ -520,7 +519,7 @@ void sub_0002D240(void)
  * own answer for the player's row. */
 void sub_0003A820(void)
 {
-    int design = random_graffiti_design((const uint8_t *)g_xbox_mem_offset, GARG(0), GARG(1),
+    int design = random_graffiti_design(rg_memory(), GARG(0), GARG(1),
                                         GARG(2), GARG(3), pad_now());
     if (design == RG_AS_ROW_0) GARG(1) = 0;
     if (design < 0) { sub_0003A820_gen(); return; }
@@ -531,7 +530,7 @@ void sub_0003A820(void)
  * is. */
 void sub_0003A870(void)
 {
-    int design = random_graffiti_design((const uint8_t *)g_xbox_mem_offset, GARG(0), GARG(1),
+    int design = random_graffiti_design(rg_memory(), GARG(0), GARG(1),
                                         GARG(2), GARG(3), pad_now());
     if (design == RG_AS_ROW_0) GARG(1) = 0;
     if (design < 0) { sub_0003A870_gen(); return; }
@@ -656,7 +655,7 @@ void sub_00067940(void)
     sub_00067940_gen();
     if (g_eax != 0 || !random_graffiti_on()) return;
     rg_kept_path(file, sizeof file);
-    random_graffiti_slot((const uint8_t *)g_xbox_mem_offset, slot, 0, file, pad_now());
+    random_graffiti_slot(rg_memory(), slot, 0, file, pad_now());
 }
 /* The save menu saves the progress object to a slot, and then writes the
  * file: the play's kept tags are the slot's once the file is written. */
@@ -675,13 +674,13 @@ void sub_000678B0(void)
     sub_000678B0_gen();
     if (g_eax == 0 || slot < 0 || !random_graffiti_on()) return;    /* 1 is written */
     rg_kept_path(file, sizeof file);
-    random_graffiti_slot((const uint8_t *)g_xbox_mem_offset, (uint32_t)slot, 1, file, pad_now());
+    random_graffiti_slot(rg_memory(), (uint32_t)slot, 1, file, pad_now());
 }
 /* The texture manager lets a texture go, by its own call. */
 static void rg_free(uint32_t id)
 {
     const uint32_t sv_ecx = g_ecx, a[1] = { id };
-    g_ecx = RG_TEXTURES;
+    g_ecx = GAME_TEXTURES;
     guest_call_cdecl(sub_0006E7B0, RG_FREE_RA, 1, a);
     g_ecx = sv_ecx;
 }
@@ -695,7 +694,7 @@ static void rg_free(uint32_t id)
  * are the game's to let go). */
 void rg_sheet(uint32_t sheet)
 {
-    const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
+    const RG_MEMORY m = rg_memory();
     const uint32_t id = random_graffiti_sheet(m, sheet);
     uint32_t bytes, sv_ecx, was, a[2];
     int place;
@@ -715,7 +714,7 @@ void rg_sheet(uint32_t sheet)
     MEM32(RG_SHEET_IDS + sheet * 4u) = id;
     a[0] = sheet;
     a[1] = bytes;
-    g_ecx = RG_TEXTURES;
+    g_ecx = GAME_TEXTURES;
     guest_call_cdecl(sub_0006E660, sheet ? RG_MAKE_RA_XL : RG_MAKE_RA, 2, a);
     g_ecx = sv_ecx;
     MEM32(RG_SHEET_IDS + sheet * 4u) = was;
@@ -734,7 +733,7 @@ void sub_0002D040(void)
     if (random_graffiti_on()) {
         uint32_t n;
         for (n = RG_SHEETS; n < RG_SETS * RG_SHEETS; n++)
-            if (random_graffiti_texture((const uint8_t *)g_xbox_mem_offset, RG_OWN_TEXTURE + n) >= 0)
+            if (random_graffiti_texture(rg_memory(), RG_OWN_TEXTURE + n) >= 0)
                 rg_free(RG_OWN_TEXTURE + n);
         random_graffiti_let_go();
     }
@@ -783,18 +782,18 @@ void sub_00025310(void)
     const uint32_t holder = g_ecx;
     sub_00025310_gen();
     if (random_graffiti_on() && holder && holder == disp_holder())
-        random_graffiti_play(&k_rg_game, (const uint8_t *)g_xbox_mem_offset, pad_now());
+        random_graffiti_play(&k_rg_game, rg_memory(), pad_now());
 }
 /* The flow's step that asks for the sheet's textures. */
 void sub_0004AC00(void)
 {
     const uint32_t flow = g_ecx, holder = disp_holder();
-    const uint32_t file = MEM32(flow + RG_FLOW_FILE);
+    const uint32_t file = MEM32(flow + FLOW_SCRIPT);
 
     if (random_graffiti_on() && holder && file) {
         const uint32_t a[2] = { RG_SHEET_TEXTURES, MEM32(file + RG_FILE_SHEETS) };
         int loaded = guest_call_cdecl(sub_000256C0, RG_LOADED_RA, 2, a) != 0;
-        if (!random_graffiti_area(&k_rg_game, (const uint8_t *)g_xbox_mem_offset, loaded,
+        if (!random_graffiti_area(&k_rg_game, rg_memory(), loaded,
                                   MEM32(holder + RG_HOLDER_STAGES) != 0, MEM32(file), pad_now())) {
             g_esp += 4;     /* ret: the step is held this pass */
             return;

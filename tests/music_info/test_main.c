@@ -53,11 +53,11 @@ static uint32_t put_text(uint32_t *at, const char *text)
 /* The sound manager playing id on player current, whose status is status. */
 static void playing(int id, uint32_t current, int status)
 {
-    put32(MUSIC_OBJECTS, MANAGER);
-    put32(MANAGER + MUSIC_OBJECT_TABLE + 4 * MUSIC_SOUND_SLOT, SOUND);
-    put32(SOUND + MUSIC_PLAYERS, PLAYER_0);
-    put32(SOUND + MUSIC_PLAYERS + 4, PLAYER_1);
-    put32(SOUND + MUSIC_CURRENT, current);
+    put32(GAME_MANAGER, MANAGER);
+    put32(MANAGER + GM_ACTORS + 4 * MUSIC_SOUND_SLOT, SOUND);
+    put32(SOUND + SNDMGR_ADXT_MUSIC, PLAYER_0);
+    put32(SOUND + SNDMGR_ADXT_MUSIC + 4, PLAYER_1);
+    put32(SOUND + SNDMGR_MUSIC_PLAYING, current);
     put32(SOUND + MUSIC_ID, (uint32_t)id);
     mem[PLAYER_0 + ADXT_STATUS] = 3;
     mem[(current ? PLAYER_1 : PLAYER_0) + ADXT_STATUS] = (uint8_t)status;
@@ -150,15 +150,22 @@ static void check_now(void)
     playing(MUSIC_MIX_01A, 2, ADXT_PLAYING);
     CHECK(!music_info_now(mem, TOP, &now));
     playing(MUSIC_MIX_01A, 0, ADXT_PLAYING);
-    put32(SOUND + MUSIC_PLAYERS, TOP - 8);
+    put32(SOUND + SNDMGR_ADXT_MUSIC, TOP - 8);
     CHECK(!music_info_now(mem, TOP, &now));
     playing(MUSIC_MIX_01A, 0, ADXT_PLAYING);
-    put32(MANAGER + MUSIC_OBJECT_TABLE + 4 * MUSIC_SOUND_SLOT, 0);
+    put32(MANAGER + GM_ACTORS + 4 * MUSIC_SOUND_SLOT, 0);
     CHECK(!music_info_now(mem, TOP, &now));
-    put32(MUSIC_OBJECTS, 0);
+    put32(GAME_MANAGER, 0);
+    CHECK(!music_info_now(mem, TOP, &now));
+    playing(MUSIC_MIX_01A, 0, ADXT_PLAYING);
+    CHECK(music_info_now(mem, PLAYER_0 + ADXT_SIZE, &now));
+    CHECK(!music_info_now(mem, PLAYER_0 + ADXT_SIZE - 1u, &now));
+    /* A valid-looking slot cannot make a low manager pointer valid. */
+    put32(GAME_MANAGER, 0xFFFCu);
+    put32(0xFFFCu + GM_ACTORS + 4 * MUSIC_SOUND_SLOT, SOUND);
     CHECK(!music_info_now(mem, TOP, &now));
     /* Guest memory too small to hold the object manager's pointer. */
-    CHECK(!music_info_now(mem, MUSIC_OBJECTS, &now));
+    CHECK(!music_info_now(mem, GAME_MANAGER, &now));
     printf("music_info: the sound manager read\n");
 }
 

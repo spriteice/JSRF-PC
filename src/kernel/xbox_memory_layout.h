@@ -24,6 +24,7 @@
 
 #include "platform/xbox_winnt.h"
 #include <stdint.h>
+#include "xbox_guest_span.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -53,11 +54,6 @@ extern "C" {
  * mirror stride derive from this, not from the compile-time constant. */
 extern size_t g_xbox_total_ram;
 
-/* The lowest address a guest object can be at. Nothing is mapped in the
- * first 64 KB, so a pointer below it, read from the title's data, is a null
- * or a small number, not an object. */
-#define XBOX_GUEST_LOW          0x00010000u
-
 /* The guest's RAM, as the address just past it. */
 static inline uint32_t xbox_guest_ram(void)
 {
@@ -70,8 +66,7 @@ static inline uint32_t xbox_guest_ram(void)
  * object, so a stale or corrupt pointer is passed over, not faulted on. */
 static inline int xbox_guest_span(uint32_t va, uint32_t bytes)
 {
-    uint32_t ram = xbox_guest_ram();
-    return va >= XBOX_GUEST_LOW && va <= ram && bytes <= ram - va;
+    return xbox_guest_span_in(xbox_guest_ram(), va, bytes);
 }
 
 /* How much guest address space to map, when that must exceed RAM.

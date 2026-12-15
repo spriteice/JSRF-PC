@@ -1046,7 +1046,6 @@ void jsrf_cam_counts(void)
 #define DD_K450         0x1CA6BCu   /* 450.0: pickups' fade start */
 #define DD_K1_50        0x1CA6B8u   /* 0.02 = 1 / (500 - 450) */
 #define DD_K600         0x1CED60u   /* 600.0: the attached part's */
-#define MATRIX_TOP      0x264C04u   /* -> the matrix stack's top, -> its matrix */
 #define MATRIX_ORIGIN_Z 0x38u       /* the matrix's translation z: the origin's depth */
 
 /* A crowd's person (vtables 0x1CDC60, 0x1CDCB0, 0x1CDCF8) and its group
@@ -1219,7 +1218,7 @@ void sub_000C3A20(void)
  * is the top matrix's translation z. */
 static float dd_origin_depth(void)
 {
-    uint32_t top = dd_u32(MATRIX_TOP);
+    uint32_t top = dd_u32(MATRIX_STACK);
     if (!xbox_guest_span(top, 4) || !xbox_guest_span(dd_u32(top), MATRIX_ORIGIN_Z + 4)) return 0.0f;
     return *dd_float(dd_u32(top) + MATRIX_ORIGIN_Z);
 }

@@ -31,13 +31,14 @@ source = """
 
 # Each check the game's case makes fail, once: what it says.
 CHECKS = [
-    "in soul_indicator_read: in_guest(flow, SOUL_FLOW_SIZE, top) failed: the mission flow at 003FFFF8",
+    "in soul_indicator_read: xbox_guest_span_in(top, flow, FLOW_SCRIPT_END) failed: the mission flow at 003FFFF8",
     "failed: mission 0009039D's script at 00000000",
     "failed: mission 0009039D's triggers at 00320000, 5000 of them",
-    "in flag_list: n <= SOUL_LIST_MOST && in_guest(*at, 4 * n, top) failed: trigger 00320054's flags at ",
+    "in flag_list: n <= SOUL_LIST_MOST && xbox_guest_span_in(top, *at, 4 * n) failed: trigger 00320054's flags at ",
     "in course_record: c->course < count && c->player < SOUL_PLAYERS failed: course 3 of 1, player 0",
+    "in course_record: xbox_guest_span_in(top, courses, 4ull * count) failed: the courses at 00340000",
     "failed: course 0's record at 003FFFFC",
-    "in first_step_fails: in_guest(entry, 8, top) failed: course 00340100's steps at 00000000",
+    "in first_step_fails: xbox_guest_span_in(top, entry, 8) failed: course 00340100's steps at 00000000",
 ]
 # The hooks' side, in order, each once.
 GAME = [

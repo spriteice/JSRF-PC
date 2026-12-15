@@ -81,16 +81,15 @@
 #define JSRF_PROMPT_BUTTONS_H
 
 #include <stdint.h>
+#include "game_layout.h"
 #include "widescreen_hud.h"   /* widescreen_hud_space_fn, D3D's put and limit */
 
-#define PROMPT_BUTTONS_A          0x69u      /* the display set's models, by id: the A */
-#define PROMPT_BUTTONS_B          0x6Au      /* ... the B */
+#define PROMPT_BUTTONS_B          0x6Au      /* the B model in the display set */
 #define PROMPT_BUTTONS_START      0xFEu      /* ... and the save point's bubble with the Start's ball */
 #define PROMPT_BUTTONS_KINDS      3          /* the A, the B and the Start */
 #define PROMPT_BUTTONS_ALL        (-1)       /* a walk's `only`: every node is the button's */
 #define PROMPT_BUTTONS_LEARN      (-2)       /* ... none is taken: the walk finds which node is */
 #define PROMPT_BUTTONS_TRIES      8          /* walks that find no node before the model is left as it is */
-#define PROMPT_BUTTONS_MATRIX_TOP 0x264C04u  /* -> the matrix stack's top, -> its matrix */
 #define PROMPT_BUTTONS_NODE_MOVE  0x14u      /* a node's: its sphere's move (3 floats) */
 #define PROMPT_BUTTONS_NODE_MID   0x54u      /*   its bounding sphere's middle (3 floats) */
 #define PROMPT_BUTTONS_NODE_R     0x60u      /*   and radius */

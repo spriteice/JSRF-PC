@@ -48,15 +48,15 @@
  * written as that mission's level start, and in a scene with no player in it
  * as where its script gives the rival its start (missions_script). */
 #define _POSIX_C_SOURCE 200112L    /* setenv, unsetenv */
+#include "kernel/xbox_guest_span.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "kernel.h"
 #include "missions.h"
+#include "game_layout.h"
 #include "platform/switches.h"
 #include "platform/recomp_log.h"
-
-#define MSN_GUEST_LOW       0x10000u /* below it, no guest address the game uses */
 
 /* ---- the game flow (sub_0007BDD0's object) ---- */
 #define MSN_FLOW_STATE      0x48u   /* its state, one of 64 at 0x20D2B8 */
@@ -65,9 +65,7 @@
 #define MSN_FLOW_GRAFFITI   0x11u   /* asks for the graffiti's resource, which reads the chapter */
 #define MSN_FLOW_SCENE      0x1Cu   /* makes the scene task, which starts the mission */
 
-/* ---- the game manager's variables: [MSN_GAME] + MSN_GM_VARS + 4 * i ---- */
-#define MSN_GAME            0x0022FCE0u /* -> the game manager */
-#define MSN_GM_VARS         0x7868u
+/* ---- the game manager's variables: [GAME_MANAGER] + GM_VARS + 4 * i ---- */
 #define GV_CHAPTER          0x002u  /* the mission to start: its chapter ... */
 #define GV_NUMBER           0x003u  /* ... and its number, the bare NN */
 #define GV_TITLE_8          0x008u  /* 0 from the title's state (its use not read) */
@@ -83,14 +81,9 @@
 #define CHOICE_LOAD         1u
 
 /* ---- the progress object, the block a save keeps ---- */
-#define MSN_PROGRESS        0x001EFFB0u
 #define PRG_CHAPTER         0x0004u
 #define PRG_SKATERS         0x0014u /* a bit for each skater unlocked */
-#define PRG_FLAGS_CHAPTER   0x0018u /* the flag banks: flag n at dword n >> 5, bit n & 31 */
-#define PRG_FLAGS_GLOBAL    0x0058u
-#define PRG_FLAGS_BANK3     0x0098u
 #define PRG_SOULS_APPEARED  0x00D8u /* the graffiti souls: a bit each, three ways */
-#define PRG_SOULS_GOT       0x00F8u
 #define PRG_SOULS_HELD      0x0118u
 #define PRG_TANKS           0x2A1Cu /* the Noise Tanks' count, a bit each */
 #define PRG_END             (PRG_TANKS + 4u * TANK_DWORDS)
@@ -103,29 +96,21 @@
  * -1 where its place is kept (0x58B30); a start (record 0x4C, 0x59656) puts
  * one at an entry of the mission's start table. The stage's script runner
  * (sub_0005B3F0) has the mission's header at +0x1040. */
-#define MSN_GM_TASKS        0x98u   /* the game manager's task slots, 4 bytes each */
 #define TASK_PLACES         0x0Bu   /* the object holding each character's place */
 #define PLACES_AT           0x544u  /* its places, PLACE_SIZE each */
 #define PLACE_SIZE          0x34u
 #define PLACES              32u
 #define PLACE_SPOT          0x0Cu   /* x, y and z (floats), then the turn about each (ints) */
 #define SPOT_WORDS          6u      /* what a spawn at -1 keeps of the place */
-#define RUN_HEADER          0x1040u /* the runner's mission header */
-#define HDR_ENTRANCES       0x3Cu   /* the entrances: a pointer, then the count */
-#define HDR_STARTS          0xE4u   /* the start table: pointers to places */
-#define HDR_SCRIPT          0x174u  /* the script's records */
 #define ENTRANCE_SIZE       0x2Cu
 #define ENTRANCE_SPOT       0x08u   /* as a place's PLACE_SPOT, for the two kinds below */
 #define ENTRANCE_KIND_SPOT  0u      /* its kind, its first word: a spawn (0x58930) */
 #define ENTRANCE_KIND_SPOT2 2u      /* takes the spot of these two kinds */
-#define RECORD_SIZE         0x54u
-#define RECORD_OP           0x10u
-#define RECORD_SLOT         0x14u
-#define RECORD_ARG          0x18u   /* a start's entry in the start table */
+#define RECORD_ARG          (TRIGGER_ARGS + 4u)   /* a start's entry in the start table */
 #define OP_SPAWN            0x48u
 #define OP_START            0x4Cu
 #define SCRIPT_MOST         4096u   /* more records than any mission's */
-#define FLAG_DWORDS         16u     /* a bank's 512 flags */
+#define FLAG_DWORDS         (FLAG_BANK_BITS / 32u)     /* a bank's 512 flags */
 #define SOUL_DWORDS         8u      /* 256 souls */
 #define TANK_DWORDS         32u     /* 1024 */
 #define SKATERS             32u
@@ -562,10 +547,10 @@ static uint32_t *at(uint8_t *mem, uint32_t va)
 static uint32_t *game_vars(uint8_t *mem, uint32_t size)
 {
     uint32_t gm;
-    if (MSN_GAME + 4u > size) return NULL;
-    gm = *at(mem, MSN_GAME);
-    if (gm < MSN_GUEST_LOW || gm >= size || size - gm < MSN_GM_VARS + 4u * (GV_LAST + 1u)) return NULL;
-    return at(mem, gm + MSN_GM_VARS);
+    if (!xbox_guest_span_in(size, GAME_MANAGER, 4u)) return NULL;
+    gm = *at(mem, GAME_MANAGER);
+    if (!xbox_guest_span_in(size, gm, GM_VARS + 4u * (GV_LAST + 1u))) return NULL;
+    return at(mem, gm + GM_VARS);
 }
 
 /* Souls held up to `want`: the lowest-numbered not yet held, each set
@@ -608,7 +593,7 @@ static uint32_t s_wrote[PRG_END / 4u];
 
 static void write_progress(uint8_t *mem, double t)
 {
-    uint32_t *p = at(mem, MSN_PROGRESS);
+    uint32_t *p = at(mem, GAME_PROGRESS);
     unsigned b, souls = 0, tanks = 0;
     int unlock;
     char skaters[160], said[64] = "";
@@ -651,7 +636,7 @@ static void progress_changes(uint8_t *mem, char *out, size_t n)
         { "the souls", PRG_SOULS_APPEARED, 3 * SOUL_DWORDS },
         { "the Noise Tanks", PRG_TANKS, TANK_DWORDS },
     };
-    const uint32_t *p = at(mem, MSN_PROGRESS);
+    const uint32_t *p = at(mem, GAME_PROGRESS);
     size_t i, used = 0;
     out[0] = '\0';
     for (i = 0; i < sizeof k_parts / sizeof k_parts[0] && used + 1 < n; i++)
@@ -662,8 +647,8 @@ static void progress_changes(uint8_t *mem, char *out, size_t n)
 void missions_flow(uint8_t *mem, uint32_t size, uint32_t flow, missions_title_fn title, double t)
 {
     uint32_t *v, *state;
-    if (!missions_starting() || flow < MSN_GUEST_LOW || flow >= size || size - flow < MSN_FLOW_STATE + 4u
-        || size < MSN_PROGRESS + PRG_END)
+    if (!missions_starting() || !xbox_guest_span_in(size, flow, MSN_FLOW_STATE + 4u)
+        || !xbox_guest_span_in(size, GAME_PROGRESS, PRG_END))
         return;
     state = at(mem, flow + MSN_FLOW_STATE);
     switch (s.step) {
@@ -728,29 +713,29 @@ void missions_flow(uint8_t *mem, uint32_t size, uint32_t flow, missions_title_fn
     }
 }
 
-/* A word of guest memory, 0 outside it. */
-static uint32_t word(const uint8_t *mem, uint32_t size, uint32_t va)
+/* Check from the object base before forming the address. A guest table
+ * index multiplied by a stride can exceed the 32-bit address space. */
+static uint32_t word(const uint8_t *mem, uint32_t size, uint32_t base, uint64_t offset)
 {
     uint32_t v;
-    if (va < MSN_GUEST_LOW || va >= size || size - va < 4u) return 0;
-    memcpy(&v, mem + va, 4u);
+    if (!xbox_guest_span_in(size, base, offset + 4u)) return 0;
+    memcpy(&v, mem + base + offset, 4u);
     return v;
 }
 
-/* A spot (SPOT_WORDS words) at `va` in guest memory, or NULL outside it. */
-static uint32_t *spot_at(uint8_t *mem, uint32_t size, uint32_t va)
+static uint32_t *spot_at(uint8_t *mem, uint32_t size, uint32_t base, uint32_t offset)
 {
-    if (va < MSN_GUEST_LOW || va >= size || size - va < 4u * SPOT_WORDS) return NULL;
-    return at(mem, va);
+    if (!xbox_guest_span_in(size, base, offset + 4u * SPOT_WORDS)) return NULL;
+    return at(mem, base + offset);
 }
 
 /* Player 1's place, or another slot's, in the scene task's object: NULL
  * while it isn't there. */
 static uint32_t *place_spot(uint8_t *mem, uint32_t size, uint32_t slot)
 {
-    const uint32_t gm = word(mem, size, MSN_GAME);
-    const uint32_t places = gm ? word(mem, size, gm + MSN_GM_TASKS + 4u * TASK_PLACES) : 0;
-    return places ? spot_at(mem, size, places + PLACES_AT + slot * PLACE_SIZE + PLACE_SPOT) : NULL;
+    const uint32_t gm = word(mem, size, GAME_MANAGER, 0);
+    const uint32_t places = word(mem, size, gm, GM_ACTORS + 4u * TASK_PLACES);
+    return spot_at(mem, size, places, PLACES_AT + slot * PLACE_SIZE + PLACE_SPOT);
 }
 
 static void say_spot(const char *what, const uint32_t *spot, const char *then, double t)
@@ -765,12 +750,13 @@ static void say_spot(const char *what, const uint32_t *spot, const char *then, d
  * 1's; 0 for none. */
 static uint32_t start_slot(const uint8_t *mem, uint32_t size, uint32_t header)
 {
-    const uint32_t records = word(mem, size, header + HDR_SCRIPT);
-    const uint32_t n = word(mem, size, header + HDR_SCRIPT + 4u);
+    const uint32_t records = word(mem, size, header, MS_SETUP);
+    const uint32_t n = word(mem, size, header, MS_SETUP_COUNT);
     uint32_t i, best = 0;
     for (i = 0; i < n && i < SCRIPT_MOST; i++) {
-        const uint32_t r = records + i * RECORD_SIZE, slot = word(mem, size, r + RECORD_SLOT);
-        if (word(mem, size, r + RECORD_OP) == OP_START && slot > 0 && slot < PLACES && (!best || slot < best))
+        const uint32_t r = i * TRIGGER_SIZE, slot = word(mem, size, records, r + TRIGGER_ARGS);
+        if (word(mem, size, records, r + TRIGGER_OP) == OP_START
+            && slot > 0 && slot < PLACES && (!best || slot < best))
             best = slot;
     }
     return best;
@@ -779,12 +765,14 @@ static uint32_t start_slot(const uint8_t *mem, uint32_t size, uint32_t header)
 /* Whether the script spawns player 1 (a record 0x48 for slot 0). */
 static int spawns_player(const uint8_t *mem, uint32_t size, uint32_t header)
 {
-    const uint32_t records = word(mem, size, header + HDR_SCRIPT);
-    const uint32_t n = word(mem, size, header + HDR_SCRIPT + 4u);
+    const uint32_t records = word(mem, size, header, MS_SETUP);
+    const uint32_t n = word(mem, size, header, MS_SETUP_COUNT);
     uint32_t i;
     for (i = 0; i < n && i < SCRIPT_MOST; i++) {
-        const uint32_t r = records + i * RECORD_SIZE;
-        if (word(mem, size, r + RECORD_OP) == OP_SPAWN && word(mem, size, r + RECORD_SLOT) == 0)
+        const uint32_t r = i * TRIGGER_SIZE;
+        if (!xbox_guest_span_in(size, records, r + TRIGGER_ARGS + 4u)) break;
+        if (word(mem, size, records, r + TRIGGER_OP) == OP_SPAWN
+            && word(mem, size, records, r + TRIGGER_ARGS) == 0)
             return 1;
     }
     return 0;
@@ -794,19 +782,21 @@ static int spawns_player(const uint8_t *mem, uint32_t size, uint32_t header)
  * whose spot the slot's place now holds, or NULL. */
 static const uint32_t *start_given(uint8_t *mem, uint32_t size, uint32_t header, uint32_t slot)
 {
-    const uint32_t records = word(mem, size, header + HDR_SCRIPT);
-    const uint32_t n = word(mem, size, header + HDR_SCRIPT + 4u);
-    const uint32_t table = word(mem, size, header + HDR_STARTS);
-    const uint32_t entries = word(mem, size, header + HDR_STARTS + 4u);
+    const uint32_t records = word(mem, size, header, MS_SETUP);
+    const uint32_t n = word(mem, size, header, MS_SETUP_COUNT);
+    const uint32_t table = word(mem, size, header, MS_STARTS);
+    const uint32_t entries = word(mem, size, header, MS_STARTS + 4u);
     const uint32_t *place = place_spot(mem, size, slot), *start;
     uint32_t i, k;
     if (!place) return NULL;
     for (i = 0; i < n && i < SCRIPT_MOST; i++) {
-        const uint32_t r = records + i * RECORD_SIZE;
-        if (word(mem, size, r + RECORD_OP) != OP_START || word(mem, size, r + RECORD_SLOT) != slot) continue;
-        k = word(mem, size, r + RECORD_ARG);
+        const uint32_t r = i * TRIGGER_SIZE;
+        if (!xbox_guest_span_in(size, records, r + RECORD_ARG + 4u)) break;
+        if (word(mem, size, records, r + TRIGGER_OP) != OP_START
+            || word(mem, size, records, r + TRIGGER_ARGS) != slot) continue;
+        k = word(mem, size, records, r + RECORD_ARG);
         if (k >= entries) continue;
-        start = spot_at(mem, size, word(mem, size, table + 4u * k) + PLACE_SPOT);
+        start = spot_at(mem, size, word(mem, size, table, 4ull * k), PLACE_SPOT);
         /* A start at the map's origin would be no better than none. */
         if (start && (start[0] | start[1] | start[2]) && !memcmp(start, place, 4u * SPOT_WORDS))
             return start;
@@ -818,8 +808,8 @@ void missions_script(uint8_t *mem, uint32_t size, uint32_t runner, int when, dou
 {
     uint32_t header, *p1;
     if (!s_place.armed) return;
-    header = word(mem, size, runner + RUN_HEADER);
-    if (!header) return;
+    header = word(mem, size, runner, FLOW_SCRIPT);
+    if (!xbox_guest_span_in(size, header, MS_ENTRANCES + 8u)) return;
     if (s_place.header && header != s_place.header) {
         /* The first mission is over: from here the game keeps the place. */
         if (s_place.slot)
@@ -830,10 +820,10 @@ void missions_script(uint8_t *mem, uint32_t size, uint32_t runner, int when, dou
     }
     p1 = place_spot(mem, size, 0);
     if (!s_place.header) {
-        const uint32_t entrance = word(mem, size, header + HDR_ENTRANCES);
-        const uint32_t *spot = word(mem, size, header + HDR_ENTRANCES + 4u)
-                             ? spot_at(mem, size, entrance + ENTRANCE_SPOT) : NULL;
-        const uint32_t kind = word(mem, size, entrance);
+        const uint32_t entrance = word(mem, size, header, MS_ENTRANCES);
+        const uint32_t *spot = word(mem, size, header, MS_ENTRANCES + 4u)
+                             ? spot_at(mem, size, entrance, ENTRANCE_SPOT) : NULL;
+        const uint32_t kind = word(mem, size, entrance, 0);
         if (when != MISSIONS_BEFORE) return;
         s_place.header = header;
         s_place.armed = 0;
@@ -849,7 +839,7 @@ void missions_script(uint8_t *mem, uint32_t size, uint32_t runner, int when, dou
         if (!spot || (kind != ENTRANCE_KIND_SPOT && kind != ENTRANCE_KIND_SPOT2)) {
             recomp_log("[MISSION] t=%.2f %04d: its entrance 0 gives no position (%u entrances,"
                     " kind %u); player 1's place left empty\n", t, s.mission,
-                    word(mem, size, header + HDR_ENTRANCES + 4u), kind);
+                    word(mem, size, header, MS_ENTRANCES + 4u), kind);
             return;
         }
         /* A start keeps no place for player 1, where the game's own play

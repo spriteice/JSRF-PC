@@ -25,6 +25,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "game_layout.h"
 
 /* The game's music ids (the sound manager's +0x9C). The 30 songs, one file
  * each, in the order of the game's title and artist tables, so a song's
@@ -77,12 +78,8 @@ enum { MUSIC_FINAL_GRACE = 0x19 };
 #define MUSIC_ARTISTS 0x00225528u
 
 /* Where the sound manager is, and what it holds. */
-#define MUSIC_OBJECTS      0x0022FCE0u  /* the pointer to the game's object manager */
-#define MUSIC_OBJECT_TABLE 0x98u        /* its table of objects, by slot (sub_000128C0) */
 #define MUSIC_SOUND_SLOT   5u           /* the sound manager's slot */
 #define MUSIC_SOUND_SIZE   0x110u       /* the sound manager's fields read here end before this */
-#define MUSIC_PLAYERS      0x68u        /* its two music players (ADXT handles), 4 bytes apart */
-#define MUSIC_CURRENT      0x78u        /* which of the two is heard, 0 or 1 */
 #define MUSIC_ID           0x9Cu        /* the music id on it, or MUSIC_NONE */
 #define ADXT_STATUS        0x01u        /* a player's status byte */
 #define ADXT_SIZE          0x100u       /* a player's fields read here end before this */

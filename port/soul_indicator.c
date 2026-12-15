@@ -5,6 +5,7 @@
  * once and keeps it in the settings file; it runs on the window's thread,
  * and the hooks read it on the game's. Plain C on guest memory, so a test
  * links it (tests/soul_indicator). */
+#include "kernel/xbox_guest_span.h"
 #include <stdio.h>
 #include <string.h>
 #include "soul_indicator.h"
@@ -79,30 +80,20 @@ static uint32_t guest32(const uint8_t *mem, uint32_t va)
     return v;
 }
 
-/* Whether size bytes at va are guest memory, below top and above the
- * first page the game's image starts at. */
-static int in_guest(uint32_t va, uint32_t size, uint32_t top)
-{
-    return va >= 0x10000u && size <= top && va <= top - size;
-}
-
-/* The flag manager's banks, by bank number. */
-static const uint32_t k_bank[SOUL_BANKS] = { 0x6A14u, 0x18u, 0x58u, 0x98u };
-
 /* A flag's value now (0 or 1), or -1 when the word names no flag. */
 static int flag_now(const uint8_t *mem, uint32_t top, uint32_t word)
 {
-    uint32_t bank = SOUL_FLAG_BANK(word), index = SOUL_FLAG_INDEX(word), at;
-    if (bank >= SOUL_BANKS || index >= SOUL_BANK_FLAGS) return -1;
-    at = SOUL_FLAGS + k_bank[bank] + (index >> 5) * 4u;
-    if (!in_guest(at, 4, top)) return -1;
+    uint32_t bank = FLAG_BANK(word), index = FLAG_INDEX(word), at;
+    if (bank >= FLAG_BANKS || index >= FLAG_BANK_BITS) return -1;
+    at = flag_bank(GAME_PROGRESS, bank) + (index >> 5) * 4u;
+    if (!xbox_guest_span_in(top, at, 4)) return -1;
     return (int)((guest32(mem, at) >> (index & 31u)) & 1u);
 }
 
 /* Whether a condition holds: its flag has the value it tests for. */
 static int holds(const uint8_t *mem, uint32_t top, uint32_t word)
 {
-    return flag_now(mem, top, word) == (int)SOUL_FLAG_VALUE(word);
+    return flag_now(mem, top, word) == (int)FLAG_VALUE(word);
 }
 
 /* A trigger's list of flag words at +list (a pointer, then how many): how
@@ -113,7 +104,7 @@ static int flag_list(const uint8_t *mem, uint32_t top, uint32_t trigger, uint32_
     uint32_t n = guest32(mem, trigger + list + 4);
     *at = guest32(mem, trigger + list);
     if (!n) return 0;
-    if (!RECOMP_CHECK(n <= SOUL_LIST_MOST && in_guest(*at, 4 * n, top),
+    if (!RECOMP_CHECK(n <= SOUL_LIST_MOST && xbox_guest_span_in(top, *at, 4 * n),
                       "trigger %08X's flags at %08X, %u of them", trigger, *at, n))
         return -1;
     return (int)n;
@@ -123,11 +114,11 @@ static int flag_list(const uint8_t *mem, uint32_t top, uint32_t trigger, uint32_
 static uint32_t award_of(const uint8_t *mem, uint32_t top, uint32_t trigger)
 {
     uint32_t at, w;
-    int n = flag_list(mem, top, trigger, SOUL_TRIGGER_SETS, &at), k;
+    int n = flag_list(mem, top, trigger, TRIGGER_SETS, &at), k;
     for (k = 0; k < n; k++) {
         w = guest32(mem, at + 4u * (uint32_t)k);
-        if (SOUL_FLAG_BANK(w) == SOUL_BANK_RT && SOUL_FLAG_VALUE(w)
-         && SOUL_FLAG_INDEX(w) >= SOUL_AWARD_FIRST && SOUL_FLAG_INDEX(w) <= SOUL_AWARD_LAST)
+        if (FLAG_BANK(w) == SOUL_BANK_RT && FLAG_VALUE(w)
+         && FLAG_INDEX(w) >= SOUL_AWARD_FIRST && FLAG_INDEX(w) <= SOUL_AWARD_LAST)
             return w;
     }
     return 0;
@@ -139,10 +130,10 @@ static int touch_sets(const uint8_t *mem, uint32_t top, uint32_t base, uint32_t 
 {
     uint32_t i, at;
     for (i = 0; i < n; i++) {
-        uint32_t t = base + i * SOUL_TRIGGER_SIZE;
+        uint32_t t = base + i * TRIGGER_SIZE;
         int k, m;
-        if (guest32(mem, t + SOUL_TRIGGER_OP) != SOUL_OP_TOUCH) continue;
-        m = flag_list(mem, top, t, SOUL_TRIGGER_SETS, &at);
+        if (guest32(mem, t + TRIGGER_OP) != SOUL_OP_TOUCH) continue;
+        m = flag_list(mem, top, t, TRIGGER_SETS, &at);
         for (k = 0; k < m; k++)
             if (guest32(mem, at + 4u * (uint32_t)k) == word) return 1;
     }
@@ -155,21 +146,21 @@ int soul_indicator_read(const uint8_t *mem, uint32_t top, uint32_t flow, SoulCha
     memset(c, 0, sizeof *c);
     c->kind = SOUL_NONE;
     c->flow = flow;
-    if (!RECOMP_CHECK(in_guest(flow, SOUL_FLOW_SIZE, top), "the mission flow at %08X", flow))
+    if (!RECOMP_CHECK(xbox_guest_span_in(top, flow, FLOW_SCRIPT_END), "the mission flow at %08X", flow))
         return 0;
-    c->mission = guest32(mem, flow + SOUL_FLOW_MISSION);
-    c->script = guest32(mem, flow + SOUL_FLOW_SCRIPT);
-    if (!RECOMP_CHECK(in_guest(c->script, SOUL_SCRIPT_SIZE, top),
+    c->mission = guest32(mem, flow + FLOW_MISSION);
+    c->script = guest32(mem, flow + FLOW_SCRIPT);
+    if (!RECOMP_CHECK(xbox_guest_span_in(top, c->script, SOUL_SCRIPT_SIZE),
                       "mission %08X's script at %08X", c->mission, c->script))
         return 0;
-    base = guest32(mem, c->script + SOUL_SCRIPT_TRIGGERS);
-    n = guest32(mem, c->script + SOUL_SCRIPT_TRIGGERS + 4);
+    base = guest32(mem, c->script + MS_TRIGGERS);
+    n = guest32(mem, c->script + MS_TRIGGER_COUNT);
     if (!n) return 0;
-    if (!RECOMP_CHECK(n <= SOUL_TRIGGERS_MOST && in_guest(base, n * SOUL_TRIGGER_SIZE, top),
+    if (!RECOMP_CHECK(n <= SOUL_TRIGGERS_MOST && xbox_guest_span_in(top, base, n * TRIGGER_SIZE),
                       "mission %08X's triggers at %08X, %u of them", c->mission, base, n))
         return 0;
     for (i = 0; i < n; i++) {
-        uint32_t t = base + i * SOUL_TRIGGER_SIZE, op = guest32(mem, t + SOUL_TRIGGER_OP), award;
+        uint32_t t = base + i * TRIGGER_SIZE, op = guest32(mem, t + TRIGGER_OP), award;
         SoulChallenge found = *c;
         int k, m;
         if (op != SOUL_OP_COURSE && op != SOUL_OP_SHEETS) continue;
@@ -177,7 +168,7 @@ int soul_indicator_read(const uint8_t *mem, uint32_t top, uint32_t flow, SoulCha
          * award nothing in the notebook. */
         award = award_of(mem, top, t);
         if (!award) continue;
-        m = flag_list(mem, top, t, SOUL_TRIGGER_IF, &at);
+        m = flag_list(mem, top, t, TRIGGER_IF, &at);
         if (m < 0 || !RECOMP_CHECK(m <= SOUL_CONDITIONS, "mission %08X's award %u has %d "
                                    "conditions", c->mission, i, m))
             continue;
@@ -186,7 +177,7 @@ int soul_indicator_read(const uint8_t *mem, uint32_t top, uint32_t flow, SoulCha
         for (k = 0; k < m; k++) {
             uint32_t w = guest32(mem, at + 4u * (uint32_t)k);
             /* The sheets: the mission flags it waits on that a touch sets. */
-            if (op == SOUL_OP_SHEETS && SOUL_FLAG_BANK(w) == SOUL_BANK_MF && SOUL_FLAG_VALUE(w)
+            if (op == SOUL_OP_SHEETS && FLAG_BANK(w) == SOUL_BANK_MF && FLAG_VALUE(w)
              && touch_sets(mem, top, base, n, w))
                 found.sheet[found.nsheets++] = w;
             else
@@ -194,8 +185,8 @@ int soul_indicator_read(const uint8_t *mem, uint32_t top, uint32_t flow, SoulCha
         }
         if (op == SOUL_OP_COURSE) {
             found.kind = SOUL_COURSE;
-            found.player = guest32(mem, t + SOUL_TRIGGER_ARGS);
-            found.course = guest32(mem, t + SOUL_TRIGGER_ARGS + 4);
+            found.player = guest32(mem, t + TRIGGER_ARGS);
+            found.course = guest32(mem, t + TRIGGER_ARGS + 4);
         } else if (found.nsheets) {
             found.kind = SOUL_SHEETS;
         } else {
@@ -212,22 +203,22 @@ int soul_indicator_read(const uint8_t *mem, uint32_t top, uint32_t flow, SoulCha
 static uint32_t course_record(const uint8_t *mem, uint32_t top, const SoulChallenge *c,
                               uint32_t *course_at)
 {
-    uint32_t courses = guest32(mem, c->flow + SOUL_FLOW_COURSES), count, course, record;
-    count = guest32(mem, c->script + SOUL_SCRIPT_COURSES + 4);
+    uint32_t courses = guest32(mem, c->flow + FLOW_COURSES), count, course, record;
+    count = guest32(mem, c->script + MS_COURSES + 4);
     if (!RECOMP_CHECK(c->course < count && c->player < SOUL_PLAYERS,
                       "course %u of %u, player %u", c->course, count, c->player))
         return 0;
     if (!courses) return 0;
-    if (!RECOMP_CHECK(in_guest(courses, 4 * count, top), "the courses at %08X", courses))
+    if (!RECOMP_CHECK(xbox_guest_span_in(top, courses, 4ull * count), "the courses at %08X", courses))
         return 0;
     course = guest32(mem, courses + 4u * c->course);
     if (!course) return 0;
-    if (!RECOMP_CHECK(in_guest(course, SOUL_COURSE_PLAYERS + 4 * SOUL_PLAYERS, top),
+    if (!RECOMP_CHECK(xbox_guest_span_in(top, course, SOUL_COURSE_PLAYERS + 4 * SOUL_PLAYERS),
                       "course %u at %08X", c->course, course))
         return 0;
     record = guest32(mem, course + SOUL_COURSE_PLAYERS + 4u * c->player);
     if (!record) return 0;
-    if (!RECOMP_CHECK(in_guest(record, SOUL_RECORD_SIZE, top),
+    if (!RECOMP_CHECK(xbox_guest_span_in(top, record, SOUL_RECORD_SIZE),
                       "course %u's record at %08X", c->course, record))
         return 0;
     *course_at = course;
@@ -239,11 +230,11 @@ static uint32_t course_record(const uint8_t *mem, uint32_t top, const SoulChalle
 static int first_step_fails(const uint8_t *mem, uint32_t top, uint32_t course)
 {
     uint32_t entry = guest32(mem, course + SOUL_COURSE_STEPS), steps, count;
-    if (!RECOMP_CHECK(in_guest(entry, 8, top), "course %08X's steps at %08X", course, entry))
+    if (!RECOMP_CHECK(xbox_guest_span_in(top, entry, 8), "course %08X's steps at %08X", course, entry))
         return -1;
     steps = guest32(mem, entry);
     count = guest32(mem, entry + 4);
-    if (!RECOMP_CHECK(count && in_guest(steps, SOUL_STEP_SIZE, top),
+    if (!RECOMP_CHECK(count && xbox_guest_span_in(top, steps, SOUL_STEP_SIZE),
                       "course %08X's first step at %08X, of %u", course, steps, count))
         return -1;
     return guest32(mem, steps + SOUL_STEP_FAILS) != 0;
@@ -254,8 +245,8 @@ int soul_indicator_sample(const uint8_t *mem, uint32_t top, const SoulChallenge 
 {
     unsigned k;
     memset(s, 0, sizeof *s);
-    if (c->kind == SOUL_NONE || !in_guest(c->flow, SOUL_FLOW_SIZE, top)
-     || !in_guest(c->script, SOUL_SCRIPT_SIZE, top))
+    if (c->kind == SOUL_NONE || !xbox_guest_span_in(top, c->flow, FLOW_SCRIPT_END)
+     || !xbox_guest_span_in(top, c->script, SOUL_SCRIPT_SIZE))
         return 0;
     s->awarded = flag_now(mem, top, c->award) == 1;
     s->under_way = 1;
@@ -428,13 +419,13 @@ static void log_found(const SoulChallenge *c, double now)
     if (c->kind == SOUL_COURSE) {
         recomp_log("[SOUL] t=%.1f %s: a course (trigger %u: course %u, player %u), its "
                 "award RT[%X]", now, name, c->trigger, c->course, c->player,
-                SOUL_FLAG_INDEX(c->award));
+                FLAG_INDEX(c->award));
     } else if (c->kind == SOUL_SHEETS) {
         for (k = 0; k < c->nsheets; k++)
             snprintf(flags + strlen(flags), sizeof flags - strlen(flags), " %X",
-                     SOUL_FLAG_INDEX(c->sheet[k]));
+                     FLAG_INDEX(c->sheet[k]));
         recomp_log("[SOUL] t=%.1f %s: %u sheets (trigger %u: MF%s), its award RT[%X]",
-                now, name, c->nsheets, c->trigger, flags, SOUL_FLAG_INDEX(c->award));
+                now, name, c->nsheets, c->trigger, flags, FLAG_INDEX(c->award));
     } else {
         recomp_log("[SOUL] t=%.1f %s: no soul challenge to show\n", now, name);
         return;
@@ -446,9 +437,9 @@ static void log_found(const SoulChallenge *c, double now)
 void soul_indicator_flow(const uint8_t *mem, uint32_t top, uint32_t flow, double now)
 {
     uint32_t state;
-    if (!in_guest(flow, SOUL_FLOW_SIZE, top)) return;
-    state = guest32(mem, flow + SOUL_FLOW_STATE);
-    if (state == SOUL_STATE_SETUP) {
+    if (!xbox_guest_span_in(top, flow, FLOW_SCRIPT_END)) return;
+    state = guest32(mem, flow + FLOW_STATE);
+    if (state == FLOW_SETUP) {
         /* The first frame of its setup: the mission's script is in memory,
          * its setup not yet run. */
         if (flow != s_setup_flow) {
@@ -462,7 +453,7 @@ void soul_indicator_flow(const uint8_t *mem, uint32_t top, uint32_t flow, double
     }
     if (flow == s_setup_flow) s_setup_flow = 0;
     if (s_challenge.kind != SOUL_NONE && flow == s_challenge.flow
-     && (state == SOUL_STATE_NEXT || state == SOUL_STATE_HANDOVER)) {
+     && (state == FLOW_NEXT || state == FLOW_HANDING_OVER)) {
         s_challenge.kind = SOUL_NONE;
         soul_indicator_reset(&s_show);
     }

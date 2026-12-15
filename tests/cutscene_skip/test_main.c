@@ -185,10 +185,10 @@ static void put16(uint32_t at, uint16_t v) { memcpy(s_mem + at, &v, sizeof v); }
 /* Entry i of the list at 0x100: its command and first word. */
 static void trigger(uint32_t i, uint32_t command, uint32_t word0)
 {
-    const uint32_t e = 0x100u + i * CUTSCENE_SKIP_EVENT;
-    memset(s_mem + e, 0, CUTSCENE_SKIP_EVENT);
-    put(e + CUTSCENE_SKIP_EVENT_COMMAND, command);
-    put(e + CUTSCENE_SKIP_EVENT_WORD, word0);
+    const uint32_t e = 0x100u + i * TRIGGER_SIZE;
+    memset(s_mem + e, 0, TRIGGER_SIZE);
+    put(e + TRIGGER_OP, command);
+    put(e + TRIGGER_ARGS, word0);
 }
 static void rivals(void)
 {

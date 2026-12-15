@@ -51,7 +51,6 @@
 #define HUD_BATCH_ADD_QUAD 0u           /* the add's mode: a whole quad, four vertices */
 #define HUD_BATCH_Z        0x20u        /* (batch, z, step): the z its adds take */
 #define HUD_BATCH_DRAW     0x28u        /* (batch, count) */
-#define HUD_TEXTURES       0x00252790u  /* the texture manager, a hash table */
 #define HUD_TEXTURE_NONE   0xFFFFFFFFu  /* what its lookup gives for a hash it hasn't */
 #define D3D_STAGE_STATES   0x0019DEE0u  /* D3D's copy of stage 0's states, a dword each */
 #define D3D_STAGE_OPS      6            /* the states set through DEV_STAGE_OPS: D3D_COLORARG1 to D3D_ALPHAOP */
@@ -236,7 +235,7 @@ void soul_draw(uint32_t pass)
      || !soul_indicator_frame(m, xbox_guest_ram(), jsrf_now(), &q))
         return;
     dev = adx_word(GAME_DEVICE);
-    g_ecx = HUD_TEXTURES;
+    g_ecx = GAME_TEXTURES;
     a[0] = SOUL_BADGE;
     tex = guest_call_cdecl(sub_0006E130, SOUL_LOOKUP_RET, 1, a);
     g_ecx = sv_ecx;
@@ -246,6 +245,7 @@ void soul_draw(uint32_t pass)
                     "%08X\n", SOUL_BADGE, tex, dev);
         return;
     }
+    if (!xbox_guest_span(g_esp - SOUL_SCRATCH, SOUL_SCRATCH)) return;
     g_esp -= SOUL_SCRATCH;
     scratch = g_esp;
     if (!soul_batches(batch, scratch, &ok)) {

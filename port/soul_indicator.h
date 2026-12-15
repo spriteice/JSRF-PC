@@ -53,46 +53,23 @@
 #define JSRF_SOUL_INDICATOR_H
 
 #include <stdint.h>
-
-/* The mission flow (sub_00051FC0's this), one a mission. */
-#define SOUL_FLOW_MISSION  0x58u    /* the mission: chapter << 16 | its file's number (915, mssn0915) */
-#define SOUL_FLOW_STATE    0x5Cu    /* its state, an index into its step table */
-#define SOUL_FLOW_COURSES  0x94u    /* -> the mission's courses, a pointer each */
-#define SOUL_FLOW_SCRIPT   0x1040u  /* -> the mission's script */
-#define SOUL_FLOW_SIZE     0x1044u  /* the flow's fields read here end before this */
-#define SOUL_STATE_SETUP   14u      /* the mission's setup, its script in memory */
-#define SOUL_STATE_NEXT    93u      /* making the next mission's flow */
-#define SOUL_STATE_HANDOVER 94u     /* handing over to it */
+#include "game_layout.h"
 
 /* The script, laid out as the mission file's header: a list (a pointer and
  * a count) for each record type, type t at 0x34 + 8 * t. */
-#define SOUL_SCRIPT_COURSES  0xB4u   /* type 16: the courses (count at +4) */
-#define SOUL_SCRIPT_TRIGGERS 0x17Cu  /* type 41: the detectors, every one each tick (sub_00056990) */
-#define SOUL_SCRIPT_SIZE     0x184u  /* the script's fields read here end before this */
+#define SOUL_SCRIPT_SIZE     (MS_TRIGGER_COUNT + 4u)  /* the script's fields read here end before this */
 
-/* A trigger: 0x54 bytes. */
-#define SOUL_TRIGGER_SIZE  0x54u
-#define SOUL_TRIGGER_IF    0x00u    /* -> its conditions, a flag word each; how many at +4 */
-#define SOUL_TRIGGER_SETS  0x08u    /* -> the flags it sets, a flag word each; how many at +0xC */
-#define SOUL_TRIGGER_OP    0x10u    /* its detector */
-#define SOUL_TRIGGER_ARGS  0x14u    /* the detector's arguments, a dword each */
+/* Mission triggers. */
 #define SOUL_TRIGGERS_MOST 1024u    /* more than any mission has */
 #define SOUL_OP_TOUCH      0x01u    /* the player touched an area */
 #define SOUL_OP_COURSE     0x11u    /* a course done: player, course */
 #define SOUL_OP_SHEETS     0x20u    /* the sheets' award */
 
-/* A flag word: its bank, its index and the value it sets or tests. */
-#define SOUL_FLAG_BANK(w)  ((w) & 7u)
-#define SOUL_FLAG_INDEX(w) (((w) >> 3) & 0xFFFFu)
-#define SOUL_FLAG_VALUE(w) (((w) >> 19) & 1u)
 /* The flag manager and its banks, as JSRF_MSCRIPT_DUMP reads them (the
  * port's [FLAG] log): mission flags (MF), which aren't saved, then CF, GF,
  * and the saved RT, which holds the GG notebook's. */
-#define SOUL_FLAGS         0x001EFFB0u
 #define SOUL_BANK_MF       0u
 #define SOUL_BANK_RT       3u
-#define SOUL_BANKS         4u
-#define SOUL_BANK_FLAGS    0x200u   /* flags in a bank */
 #define SOUL_AWARD_FIRST   0xC0u    /* the notebook's flags: RT[C0] to RT[10F] */
 #define SOUL_AWARD_LAST    0x10Fu
 

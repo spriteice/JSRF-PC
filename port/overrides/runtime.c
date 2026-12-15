@@ -73,7 +73,6 @@ void sub_00012770(void)
 
 /* ---- sub_00011070: the frame's walk of the task tree -----------------------
  * A guest address that can be a node: in RAM and dword aligned. */
-#define TASK_CHILD    0x28u    /* a node's first child */
 #define TASK_NEXT     0x30u    /* the next node at its depth */
 #define TASK_READ     0x34u    /* the node's words read: to its next */
 #define TASK_UPDATE   0x04u    /* in its vtable: the update entry */

@@ -185,11 +185,9 @@ extern void sub_0013A9A0_gen(void);
 /* The sound manager's words that sound_slots reads. A slot's state is 1
  * while it loads. */
 #define SNDMGR_READ           0x200u  /* as far into it as they reach, for the bounds check */
-#define SNDMGR_ADXT_MUSIC     0x68u   /* the music's two ADXTs: this word and the next */
 #define SNDMGR_ADXT_SPEECH_2  0x6Cu   /* the ADXT of speech's second slot and of the other two's second: the music's second */
 #define SNDMGR_ADXT_SPEECH    0x70u   /* the ADXT of speech's first slot */
 #define SNDMGR_ADXT_OTHER     0x74u   /* the ADXT of the other two slots' first */
-#define SNDMGR_MUSIC_PLAYING  0x78u   /* bit 0: which of the music's two ADXTs plays */
 #define SNDMGR_MUSIC_NEXT     0xA4u   /* set while the music's next track loads */
 #define SNDMGR_STATE_MUSIC    0xBCu   /* the music's state */
 #define SNDMGR_STATE_SPEECH   0xC0u   /* speech's first slot's state */

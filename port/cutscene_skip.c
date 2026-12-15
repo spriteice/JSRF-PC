@@ -210,10 +210,10 @@ int cutscene_skip_rivals(const uint8_t *mem, uint32_t list, uint32_t n, uint32_t
     uint32_t i;
     int count = 0, k;
     for (i = 0; list && i < n && i < CUTSCENE_SKIP_EVENTS && count < max; i++) {
-        const uint32_t e = list + i * CUTSCENE_SKIP_EVENT;
+        const uint32_t e = list + i * TRIGGER_SIZE;
         uint32_t slot;
-        if (word_at(mem, e + CUTSCENE_SKIP_EVENT_COMMAND) != CUTSCENE_SKIP_ARRIVED) continue;
-        slot = word_at(mem, e + CUTSCENE_SKIP_EVENT_WORD);
+        if (word_at(mem, e + TRIGGER_OP) != CUTSCENE_SKIP_ARRIVED) continue;
+        slot = word_at(mem, e + TRIGGER_ARGS);
         for (k = 0; k < count && slots[k] != slot; k++) {}
         if (k == count) slots[count++] = slot;
     }

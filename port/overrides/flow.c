@@ -282,16 +282,7 @@ void sub_00067E90(void)
  * JSRF_FLOW_GOTO="t:id" sets the id and state 0 at t seconds -- how a test
  * gets to a later mission without playing the ones before it; it turns the
  * [FLOW] lines on too. */
-#define FLOW_NEXT_CHAPTER 0x4Cu    /* the flow object (sub_00051FC0's this): the next mission's chapter */
-#define FLOW_NEXT_NUMBER  0x54u    /*   and number, */
-#define FLOW_MISSION      0x58u    /*   its mission, chapter << 16 | number (SOUL_FLOW_MISSION), */
-#define FLOW_STATE        0x5Cu    /*   its state (SOUL_FLOW_STATE), */
 #define FLOW_SIZE         0x1100u
-#define FLOW_SETUP        14u      /* the states: the mission's setup commands, */
-#define FLOW_PLAYING      15u      /*   the mission under way, its triggers read each frame, */
-#define FLOW_EVENT_DONE   19u      /*   an event ended, its flags set, */
-#define FLOW_NEXT         93u      /*   the next flow made, and handed over to once it has loaded, */
-#define FLOW_HANDING_OVER 94u      /*   and the handing over */
 #define MISSION_TITLE     0x5Au    /* the title's mission: the opening, the attract demo and its menu */
 #define MS_READ           0x200u   /*   no more of it read than this */
 #define MSCRIPT_MOST      400u     /* commands or triggers listed */
@@ -299,11 +290,6 @@ void sub_00067E90(void)
 /* The story flags: where a bank of them is in the progress object, the word
  * and bit a condition word names (0 when it names no flag in the guest's
  * memory), and whether the condition holds now (-1 when it names none). */
-static uint32_t flag_bank(uint32_t progress, uint32_t bank)
-{
-    static const uint32_t at[FLAG_BANKS] = { 0x6A14u, 0x18u, 0x58u, 0x98u };
-    return progress + at[bank];
-}
 int flag_word(uint32_t progress, uint32_t cond, uint32_t *addr, uint32_t *bit)
 {
     uint32_t bank = FLAG_BANK(cond), idx = FLAG_INDEX(cond);
@@ -398,9 +384,9 @@ __attribute__((constructor)) static void jsrf_wide_boot(void)
  * the anchor lines the presses up with it again. */
 static void flow_anchor(const uint8_t *m, uint32_t flow)
 {
-    if (!xbox_guest_span(flow, SOUL_FLOW_SIZE)) return;
-    playback_flow(flow, *(const uint32_t *)(m + flow + SOUL_FLOW_MISSION),
-                  *(const uint32_t *)(m + flow + SOUL_FLOW_STATE), game_random());
+    if (!xbox_guest_span(flow, FLOW_SCRIPT_END)) return;
+    playback_flow(flow, *(const uint32_t *)(m + flow + FLOW_MISSION),
+                  *(const uint32_t *)(m + flow + FLOW_STATE), game_random());
 }
 extern void sub_00051FC0_gen(void);
 void sub_00051FC0(void)

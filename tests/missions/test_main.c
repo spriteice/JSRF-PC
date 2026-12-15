@@ -416,6 +416,13 @@ int main(int argc, char **argv)
         check("player 1 at the level start before the scene's script runs", p1_at(LEVEL_X, 1));
         missions_script(s_ram, RAM, RUNNER, MISSIONS_AFTER, T);
         check("still there while the rival has no start", p1_at(LEVEL_X, 1));
+        /* A 32-bit multiplication would select start 1 despite the oversized index. */
+        put(SCENE + H_STARTS + 4u, 0x40000002u);
+        put(SCENE + SCRIPT_AT + 3u * 0x54u + 0x18u, 0x40000001u);
+        run_script(SCENE, 1, 1);
+        check("a wrapped start index cannot move player 1", p1_at(LEVEL_X, 1));
+        put(SCENE + H_STARTS + 4u, 3);
+        put(SCENE + SCRIPT_AT + 3u * 0x54u + 0x18u, 1);
         run_script(SCENE, 1, 1);
         check("player 1 at the rival's start, where the scene starts", p1_at(START_X + 100.0f, 0));
         putf(PLACE(1) + SPOT, 9999.0f);

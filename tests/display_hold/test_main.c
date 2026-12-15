@@ -57,10 +57,14 @@ static void check(const char *name, int ok)
 
 int main(void)
 {
-    static uint8_t guest[0x400000];
+    static uint8_t guest[TEST_RAM];
     int32_t off;
     g_xbox_mem_offset = (ptrdiff_t)(uintptr_t)guest;
+    MEM32(GAME_MANAGER) = UINT32_MAX;
+    check("wrapped actor table", disp_holder() == 0);
     MEM32(GAME_MANAGER) = MANAGER;
+    MEM32(MANAGER + GM_ACTORS + DISP_ACTOR * 4u) = TEST_RAM - DISP_SET - 3u;
+    check("truncated display set pointer", disp_holder() == 0);
     MEM32(MANAGER + GM_ACTORS + DISP_ACTOR * 4u) = HOLDER;
     g_esp = STACK;
 

@@ -55,23 +55,13 @@ typedef void (*recomp_func_t)(void);
 #include "xbox_memory_layout.h"   /* xbox_guest_span, the guest's RAM */
 #include "kernel.h"               /* the kernel's and the XDK's constants: file access, the contiguous memory */
 #include <time.h>
+#include "game_layout.h"
 #include "cutscene_skip.h"
 extern ptrdiff_t g_xbox_mem_offset;
 
 #define GARG(n) (*(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp + 4 * (n)))
 
-/* ---- the game's objects, as the overrides read them -------------------------
- * What hooks in more than one section read of the game's own: the game
- * manager and a character's fields, a camera's view, where the code's
- * libraries start, the graphics device with its fields and vtable's slots,
- * D3D's render states and textures as the device has them, the matrix
- * stack, the culling planes, the title's texture table, the font's draws,
- * the pad driver's table, and the progress object with its story flags.
- * A section's own names are in that section. */
-#define GAME_MANAGER     0x0022FCE0u  /* the pointer to the game manager (MUSIC_OBJECTS) */
-#define GM_ACTORS        0x98u        /* the game manager's actors, one pointer each */
-#define GM_VARS          0x7868u      /* its variables, a word each (sub_000127C0 sets one) */
-#define GM_VAR_COUNT     0x800u       /* the variables JSRF_GMVAR_SET may set */
+/* Additional fields used only by the overrides. */
 #define CHR_POSITION     0xCA4u       /* where it is: x, y and z (JSRF_TELEPORT puts the player there) */
 #define CHR_BOOST_TIMER  0xE60u       /* the boost's timer, set from its parameters as B starts one (sub_0009C6A5) */
 #define CHR_CANS         0xFA0u       /* its spray cans: sub_0007FC90 checks them against a boost's cost */
@@ -97,12 +87,8 @@ extern ptrdiff_t g_xbox_mem_offset;
 #define DEV_SET_TEXTURE  0x144u       /*   (device, stage, texture), -1 for none */
 #define DEV_STAGE_OPS    0x148u       /*   (device, stage, -> six states) */
 #define DEV_ALPHA_TEST   0x1C4u       /*   (device, on) */
-#define RS_ZFUNC         0x0019E1C4u  /* D3D's render states as the device has them now: ZFUNC, */
-#define RS_ZWRITE        0x0019E1E0u  /*   and ZWRITEENABLE */
 #define GAME_STAGE0_SET  0x00251D54u  /* the texture the game last set on stage 0 */
 #define GAME_STAGE1_SET  0x00251D58u  /*   and on stage 1 */
-#define MATRIX_STACK     0x00264C04u  /* -> the game's matrix stack: +0 its top, a pointer to the matrix */
-#define MATRIX_SIZE      64u          /* a matrix, 4 by 4 floats */
 #define VIEW_PLANES      0x00264E78u  /* the culling frustum's planes (sub_00153A90), 8 floats: the sides' at [2] to [5] */
 #define TEX_TABLE        0x00264F68u  /* -> the title's textures, a D3D texture for each handle (a place), */
 #define TEX_TABLE_COUNT  0x00264F70u  /*   and its handles */
@@ -119,22 +105,6 @@ extern ptrdiff_t g_xbox_mem_offset;
 #define PAD_ANGLE        0x30u        /* the left stick's angle, 0x10000 a turn */
 #define PAD_FLAGS        0x38u        /* a word of flags (the save menu's log shows its port's) */
 #define PAD_PRESSED      0x00251EE8u  /* the buttons pressed this frame, the main pad's entry's, as the scene's own skip reads them */
-#define GAME_PROGRESS    0x001EFFB0u  /* the progress object: the story flags, and the graffiti designs that are the player's */
-#define FLAG_BANKS       4u           /* its flags: four banks of FLAG_BANK_BITS (flag_bank has where) */
-#define FLAG_BANK_BITS   0x200u
-#define FLAG_BANK(c)     ((c) & 7u)              /* a condition word (sub_00039B50 tests one, sub_00039BE0 */
-#define FLAG_INDEX(c)    (((c) >> 3) & 0xFFFFu)  /* sets one): its bank, its flag, and the value it tests */
-#define FLAG_VALUE(c)    (((c) >> 19) & 1u)      /* for or sets */
-
-#define FLOW_PC           0x2B0u   /*   the setup command it has got to, */
-#define FLOW_SCRIPT       0x1040u  /*   -> the mission's script (SOUL_FLOW_SCRIPT) */
-
-#define MS_SETUP          0x174u   /* the mission's script: its setup commands, */
-#define MS_SETUP_COUNT    0x178u
-#define MS_TRIGGERS       0x17Cu   /*   its triggers, */
-#define MS_TRIGGER_COUNT  0x180u
-
-#define TRIGGER_SIZE      0x54u    /* a command or trigger: tests (a pointer, a count), flags to set (the same), the op and its parameters */
 #define TRIGGER_TESTS_MOST 16u
 
 #define D3D_DEVICE         0x0019DCE0u /* the pointer to D3D's device */
@@ -174,7 +144,6 @@ int text_line_now(void);
 #define SCENE_ACTOR      0x1DDDu      /* the scene's slot in the game manager */
 
 #define FONT_ACTOR       0x1166u      /* the font's slot in the game manager */
-#define FONT_PEN_X       0x0004B118u  /* the font's pen, after a draw at once: its x */
 #define FONT_SPACING     1.1f         /* the font call's third argument, as every menu label passes */
 #define PROMPT_FONT_RA   0x0010057Fu  /* a HUD piece's font call's return: the score's */
 #define PROMPT_SCRATCH   32u          /* below the stack: a piece's text */

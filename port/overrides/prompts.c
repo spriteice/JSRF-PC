@@ -78,7 +78,6 @@
 #define DISP_ASK_RA       0x0007BFF4u /* the flow's own ask's return (its call at 0x0007BFEF) */
 #define DISP_LET_GO_RA    0x0007D29Cu /* the flow's own letting go's return (its call at 0x0007D297) */
 #define A_WAIT            2.0         /* seconds the prompt waits for the set before the font's cap */
-#define A_MODEL           0x69u
 #define A_ANIM            0x11u
 #define A_DEPTH           1201.0f     /* the box's A, beside text at scale 1 */
 #define BOX_ANGLE         0x222u
@@ -117,16 +116,21 @@ static double s_a_since = -1.0;    /* when this showing of the prompt found no s
 static double s_a_asked = -1.0;    /* when the game took the ask, for the set's line; -1 not */
 static int s_a_gave_up;            /* this showing's line said */
 static int s_let_go_held;          /* the game let the set go while it loaded */
+static uint32_t prompt_actor(uint32_t slot)
+{
+    const uint32_t gm = xbox_guest_span(GAME_MANAGER, 4u) ? MEM32(GAME_MANAGER) : 0;
+    return xbox_guest_span(gm, GM_ACTORS + (slot + 1u) * 4u) ? MEM32(gm + GM_ACTORS + slot * 4u) : 0;
+}
 uint32_t disp_holder(void)
 {
-    const uint32_t gm = MEM32(GAME_MANAGER);
-    return gm ? MEM32(gm + GM_ACTORS + DISP_ACTOR * 4u) : 0;
+    const uint32_t holder = prompt_actor(DISP_ACTOR);
+    return xbox_guest_span(holder, DISP_SET + 4u) ? holder : 0;
 }
 uint32_t disp_models(void)
 {
     const uint32_t holder = disp_holder();
     const uint32_t set = holder ? MEM32(holder + DISP_SET) : 0;
-    return set ? MEM32(set + DISP_MODELS) : 0;
+    return xbox_guest_span(set, DISP_MODELS + 4u) ? MEM32(set + DISP_MODELS) : 0;
 }
 /* The game's device's projection now, as prompt_a_draw reads it, for a
  * button drawn flat (sub_00047690, prompt_buttons_place): its focal length,
@@ -180,7 +184,7 @@ void sub_00025740(void)
     }
     sub_00025740_gen();
 }
-/* The display set's A (its model A_MODEL) and its
+/* The display set's A (its model PROMPT_BUTTONS_A) and its
  * animation, asking the game for the set where it isn't loaded, as its
  * flow asks. A_THERE when there; A_WAITING while the set is asked for, up
  * to A_WAIT seconds into this showing; A_NONE when there is none to have. */
@@ -188,11 +192,11 @@ static int prompt_a_find(double now, uint32_t *model, uint32_t *anim)
 {
     const uint32_t holder = disp_holder();
     const uint32_t set = holder ? MEM32(holder + DISP_SET) : 0;
-    const uint32_t models = set ? MEM32(set + DISP_MODELS) : 0;
-    const uint32_t anims = set ? MEM32(set + DISP_ANIMS) : 0;
+    const uint32_t models = xbox_guest_span(set, DISP_MODELS + 4u) ? MEM32(set + DISP_MODELS) : 0;
+    const uint32_t anims = xbox_guest_span(set, DISP_ANIMS + 4u) ? MEM32(set + DISP_ANIMS) : 0;
     static int s_no_model;
-    *model = models ? MEM32(models + A_MODEL * 4u) : 0;
-    *anim = anims ? MEM32(anims + A_ANIM * 4u) : 0;
+    *model = xbox_guest_span(models, (PROMPT_BUTTONS_A + 1u) * 4u) ? MEM32(models + PROMPT_BUTTONS_A * 4u) : 0;
+    *anim = xbox_guest_span(anims, (A_ANIM + 1u) * 4u) ? MEM32(anims + A_ANIM * 4u) : 0;
     if (*model) {
         if (s_a_asked >= 0.0)
             recomp_log("[SKIP] t=%.2f the game's A: its display set loaded %.2f s after the ask (set "
@@ -203,7 +207,7 @@ static int prompt_a_find(double now, uint32_t *model, uint32_t *anim)
     if (!holder || set) {
         if (!s_no_model++)
             recomp_log("[SKIP] t=%.2f the game's A not drawn: no model %X in the display set (holder "
-                    "%08X, set %08X): the font's cap instead\n", now, A_MODEL, holder, set);
+                    "%08X, set %08X): the font's cap instead\n", now, PROMPT_BUTTONS_A, holder, set);
         return A_NONE;
     }
     /* No set: the flow's ask (sub_000256A0 answers 0 while the holder is
@@ -290,7 +294,7 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
         guest_call_cdecl(sub_001BAA50, BOX_POP_RA, 0, NULL);
         if (!s_a_logged++)
             recomp_log("[SKIP] t=%.2f the game's A drawn: model %X at %08X, animation %08X (%d frames), "
-                    "its middle at %.1f, %.1f, %.0f deep (focal %.1f, height %.3f)\n", now, A_MODEL, model,
+                    "its middle at %.1f, %.1f, %.0f deep (focal %.1f, height %.3f)\n", now, PROMPT_BUTTONS_A, model,
                     anim, anim ? (int)(int16_t)MEM16(anim + 2u) : 0, cx, cy, depth, focal, tall);
     } else if (!s_a_logged++) {
         recomp_log("[SKIP] t=%.2f the game's A not drawn: the device's calls aren't the game's code\n", now);
@@ -311,8 +315,8 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
     prompt_device(dev, DEV_PROJECTION, BOX_PROJECTION_RA, 4, a);
     g_esp += 16u;
     /* The next frame's step of its animation. */
-    if (anim) {
-        const int frames = (int)(int16_t)MEM16(anim + 2u);
+    if (xbox_guest_span(anim, WIDE_ANIM_FRAMES + 2u)) {
+        const int frames = (int)(int16_t)MEM16(anim + WIDE_ANIM_FRAMES);
         s_a_frame += 1.0f;
         if (s_a_frame >= (float)frames - 1.0f) s_a_frame = 0.0f;
     }
@@ -324,7 +328,7 @@ static void prompt_draw(void)
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     CutsceneSkipPlace place[CUTSCENE_SKIP_PIECES];
     float alpha, size;
-    uint32_t esp = g_esp, text, gm, font, a_model, a_anim;
+    uint32_t esp = g_esp, text, font, a_model, a_anim;
     int marked, k, font_cap, a_state;
     const double now = jsrf_now();
     static double try_at = PROMPT_TRY_UNREAD;
@@ -343,9 +347,8 @@ static void prompt_draw(void)
         s_a_since = -1.0;
         return;
     }
-    gm = MEM32(GAME_MANAGER);
-    font = gm ? MEM32(gm + GM_ACTORS + FONT_ACTOR * 4u) : 0;
-    if (!font) {
+    font = prompt_actor(FONT_ACTOR);
+    if (!xbox_guest_span(font, FONT_PEN_X + 4u)) {
         if (!s_prompt_no_font++)
             recomp_log("[SKIP] t=%.2f the prompt not drawn: the game manager has no font\n", now);
         return;
@@ -434,8 +437,8 @@ static int text_draw(void *ctx, uint32_t va, float x, float y, float *pen_x, flo
     memcpy(&a[1], &y, sizeof y);
     a[6] = va;
     guest_call_cdecl(sub_0003D610_gen, t->ra, (int)FONT_CALL_ARGS, a);
-    memcpy(pen_x, m + t->font + PROMPT_TEXT_PEN_X, sizeof *pen_x);
-    memcpy(pen_y, m + t->font + PROMPT_TEXT_PEN_Y, sizeof *pen_y);
+    memcpy(pen_x, m + t->font + FONT_PEN_X, sizeof *pen_x);
+    memcpy(pen_y, m + t->font + FONT_PEN_Y, sizeof *pen_y);
     return 1;
 }
 static float text_measure(void *ctx, uint32_t va, float scale)
@@ -511,13 +514,13 @@ static uint32_t talk_window_rest(uint32_t ra, uint32_t text)
     const uint32_t w = text - TALK_WINDOW_TEXT;
     uint32_t pages, page, read, at, typed;
     if (ra != TALK_WINDOW_DRAW_AT && ra != TALK_WINDOW_DRAW_ROW) return 0;
-    if (adx_word(w) != TALK_WINDOW_CLASS) return 0;
+    if (!xbox_guest_span(w, TALK_WINDOW_READ + 4u) || adx_word(w) != TALK_WINDOW_CLASS) return 0;
     pages = adx_word(w + TALK_WINDOW_PAGES);
     page = adx_word(w + TALK_WINDOW_PAGE);
     read = adx_word(w + TALK_WINDOW_READ);
     if (!pages || page >= adx_word(w + TALK_WINDOW_NPAGES) || !read || read >= TALK_WINDOW_PAGE_TEXT) return 0;
+    if (!xbox_guest_span_in(xbox_guest_ram(), pages, (page + 1ull) * TALK_WINDOW_PAGE_SIZE)) return 0;
     at = pages + page * TALK_WINDOW_PAGE_SIZE;
-    if (!xbox_guest_span(at, TALK_WINDOW_PAGE_SIZE)) return 0;
     for (typed = 0; typed < TALK_WINDOW_PAGE_TEXT && MEM8(text + typed); typed++) {}
     if (!typed || MEM8(text + typed - 1u) != MEM8(at + read - 1u)) return 0;
     return at + read;
@@ -613,7 +616,7 @@ void sub_0003D750(void)
     c.ctx = &t;
     left = g_esp;
     g_esp = (esp - (line.len + 16u)) & ~15u;
-    width = prompt_text_width(&line, m, text, g_esp, scale, scale, &c);
+    width = prompt_text_width(&line, m, xbox_guest_ram(), text, g_esp, scale, scale, &c);
     g_esp = left;
     if (!(width > 0.0f)) return;
     g_fp_stack[g_fp_top & 7] = (double)width;
@@ -687,8 +690,7 @@ void sub_001284F0(void)
 extern void sub_0012A640_gen(void);
 void sub_0012A640(void)
 {
-    const uint32_t gm = MEM32(GAME_MANAGER);
-    const uint32_t holder = gm ? MEM32(gm + GM_ACTORS + WIDE_EDITOR_HOLDER * 4u) : 0;
+    const uint32_t holder = prompt_actor(WIDE_EDITOR_HOLDER);
     int began = widescreen_menus_editor_begin((const uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), holder,
                                               nv2a_wide_scene());
     sub_0012A640_gen();
@@ -730,7 +732,7 @@ void sub_0003D610(void)
 {
     static unsigned char told[256];
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    const uint32_t esp = g_esp, gm = MEM32(GAME_MANAGER);
+    const uint32_t esp = g_esp;
     PromptTextCalls c = { text_draw, text_measure, text_mark, NULL };
     TextCall t;
     float f[4];
@@ -742,8 +744,8 @@ void sub_0003D610(void)
         return;
     }
     memset(&t, 0, sizeof t);
-    t.font = gm ? MEM32(gm + GM_ACTORS + FONT_ACTOR * 4u) : 0;
-    if (!t.font) {
+    t.font = prompt_actor(FONT_ACTOR);
+    if (!xbox_guest_span(t.font, FONT_PEN_Y + 4u)) {
         sub_0003D610_gen();
         return;
     }
@@ -762,7 +764,7 @@ void sub_0003D610(void)
      * piece: the renderer draws them at the letters' depth (prompt_text.h). */
     if (MEM32(D3D_DEVICE))
         prompt_buttons_line(m, MEM32(D3D_DEVICE), 1, d3d_make_space);
-    prompt_text_draw(&s_text, m, text, g_esp, f[0], f[1], f[2], f[3], &c);
+    prompt_text_draw(&s_text, m, xbox_guest_ram(), text, g_esp, f[0], f[1], f[2], f[3], &c);
     if (MEM32(D3D_DEVICE))
         prompt_buttons_line(m, MEM32(D3D_DEVICE), 0, d3d_make_space);
     if (line >= 0 && line < (int)sizeof told && !told[line] && t.marks) {
@@ -799,9 +801,9 @@ void sub_000131F0(void)
 static int wide_menu_fill(int plain, uint32_t pass)
 {
     uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
-    if (widescreen_menus_plain_draws(mem, plain, g_ecx, pass))
+    if (widescreen_menus_plain_draws(mem, xbox_guest_ram(), plain, g_ecx, pass))
         playback_menu_drew(widescreen_menus_plain[plain].name, g_ecx);
-    return widescreen_menus_fill(mem, MEM32(D3D_DEVICE), plain, g_ecx, pass, nv2a_wide_scene(),
+    return widescreen_menus_fill(mem, xbox_guest_ram(), MEM32(D3D_DEVICE), plain, g_ecx, pass, nv2a_wide_scene(),
                                  d3d_make_space);
 }
 /* sub_0011DD10: the save and load menu's draw (class 0x1D8CD0). */
@@ -929,7 +931,7 @@ void sub_00071100(void)
 static void wide_result(int which, void (*gen)(void))
 {
     unsigned piece = widescreen_menus_results[which].piece;
-    int began = widescreen_menus_result((uint8_t *)g_xbox_mem_offset, which, g_ecx,
+    int began = widescreen_menus_result((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), which, g_ecx,
                                         MEM32(g_esp + 4), nv2a_wide_scene());
     int marked = began && wide_menu_mark(piece, NV2A_WIDE_HUD_RIGHT);
     gen();
@@ -955,12 +957,12 @@ void sub_0010EC10(void)
     uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
     uint32_t self = g_ecx;
     WideTimePlaces places;
-    int began = widescreen_menus_result(mem, WIDE_RESULT_TIME, self, MEM32(g_esp + 4),
+    int began = widescreen_menus_result(mem, xbox_guest_ram(), WIDE_RESULT_TIME, self, MEM32(g_esp + 4),
                                         nv2a_wide_scene());
     int marked = began && wide_menu_mark(WIDE_MENU_PIECE_TIME, NV2A_WIDE_HUD_RIGHT);
-    int moved = began && widescreen_menus_result_time_begin(mem, self, &places);
+    int moved = began && widescreen_menus_result_time_begin(mem, xbox_guest_ram(), self, &places);
     sub_0010EC10_gen();
-    widescreen_menus_result_time_end(mem, &places, moved);
+    widescreen_menus_result_time_end(mem, xbox_guest_ram(), &places, moved);
     wide_menu_unmark(WIDE_MENU_PIECE_TIME, marked);
     widescreen_menus_result_end(WIDE_RESULT_TIME, began);
 }
@@ -977,8 +979,8 @@ extern void sub_0007DA30_gen(void);
 void sub_0007DA30(void)
 {
     int bars;
-    widescreen_menus_title((uint8_t *)g_xbox_mem_offset, g_ecx, jsrf_now());
-    bars = widescreen_menus_title_bars((uint8_t *)g_xbox_mem_offset, g_ecx, nv2a_wide_scene())
+    widescreen_menus_title((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), g_ecx, jsrf_now());
+    bars = widescreen_menus_title_bars((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), g_ecx, nv2a_wide_scene())
         && wide_menu_mark(WIDE_MENU_PIECE_BARS, NV2A_WIDE_HUD_BARS);
     sub_0007DA30_gen();
     wide_menu_unmark(WIDE_MENU_PIECE_BARS, bars);
@@ -990,8 +992,8 @@ void sub_0007DA30(void)
 extern void sub_0007D8B0_gen(void);
 void sub_0007D8B0(void)
 {
-    int began = widescreen_menus_title_press_begin((uint8_t *)g_xbox_mem_offset, g_ecx,
-                                                   nv2a_wide_scene());
+    int began = widescreen_menus_title_press_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(),
+                                                   g_ecx, nv2a_wide_scene());
     sub_0007D8B0_gen();
     widescreen_menus_title_press_end(began);
 }

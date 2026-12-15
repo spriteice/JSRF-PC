@@ -50,6 +50,7 @@
  * kinds' names are ours, as the game has none: what each rests on is in
  * mission-select/FINDINGS-3.md, section 11, in the project's shared folder. */
 #define _POSIX_C_SOURCE 200112L    /* setenv, unsetenv */
+#include "kernel/xbox_guest_span.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,7 +103,6 @@ extern void nv_window_restart(void);
 #define GARAM_PROGRAM       "Galam"
 #define GARAM_SHOWN         "Garam"
 #define NAME_LONGEST        48          /* a name's most characters */
-#define GUEST_LOWEST        0x10000u    /* below it, no name */
 
 /* The sets the game's table of level names names, in its order: the 14 the
  * story's missions use but the garage's and the scenes' own. That the order
@@ -189,10 +189,10 @@ static void set_env(const char *name, const char *val)
 static int guest_name(const uint8_t *mem, uint32_t size, uint32_t table, int i, char *out)
 {
     uint32_t p, k;
-    if (size < 4u * (uint32_t)(i + 1) || table > size - 4u * (uint32_t)(i + 1)) return 0;
+    if (!xbox_guest_span_in(size, table, 4u * (uint32_t)(i + 1))) return 0;
     memcpy(&p, mem + table + 4u * (uint32_t)i, 4);
-    if (p < GUEST_LOWEST || p >= size) return 0;
-    for (k = 0; k <= NAME_LONGEST && p + k < size; k++) {
+    if (!xbox_guest_span_in(size, p, 1u)) return 0;
+    for (k = 0; k <= NAME_LONGEST && k < size - p; k++) {
         unsigned char c = mem[p + k];
         out[k] = (char)c;
         if (!c) return k > 0;
@@ -222,7 +222,7 @@ static int guest_order(const uint8_t *mem, uint32_t size)
     uint32_t v;
     int i;
     for (i = 0; i < CHARACTER_NAMES; i++) {
-        if (size < 4u * CHARACTER_NAMES || XBE_CHARACTER_ORDER > size - 4u * CHARACTER_NAMES) break;
+        if (!xbox_guest_span_in(size, XBE_CHARACTER_ORDER, 4u * CHARACTER_NAMES)) break;
         memcpy(&v, mem + XBE_CHARACTER_ORDER + 4u * (uint32_t)i, 4);
         if (v >= CHARACTER_NAMES || (seen >> v & 1u)) break;
         seen |= 1u << v;

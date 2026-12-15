@@ -153,6 +153,11 @@ static void case_match(void)
     CHECK(m.line == 0 && m.right && m.n == 1 && m.len == 24);
     CHECK(m.name[0].at == 9 && m.name[0].bytes == 1 && m.name[0].what == PROMPT_TEXT_B && m.name[0].pics == 0);
     CHECK(prompt_text_match(k_lines, NLINES, mem, TOP, LINES, &m) && m.line == 0);
+    CHECK(prompt_text_match(k_lines, NLINES, mem, LINES + 25u, LINES, &m));
+    CHECK(!prompt_text_match(k_lines, NLINES, mem, LINES + 24u, LINES, &m));
+    CHECK(prompt_text_match(k_lines, NLINES, mem, TEXT_AT + 25u, TEXT_AT, &m));
+    CHECK(!prompt_text_match(k_lines, NLINES, mem, TEXT_AT + 24u, TEXT_AT, &m));
+    CHECK(!prompt_text_match(k_lines, NLINES, mem, TOP, UINT32_MAX, &m));
     /* Not it: a byte changed, longer, shorter. */
     put_text(TEXT_AT, "Tap the  B key to leave!");
     CHECK(!prompt_text_match(k_lines, NLINES, mem, TOP, TEXT_AT, &m));
@@ -396,7 +401,7 @@ static int draw_in(const char *text, int art, float x, float y, float s, PromptT
     g_npieces = g_nmarks = 0;
     g_xs = g_ys = s;
     g_end = x;
-    return prompt_text_draw(m, mem, TEXT_AT, SCRATCH, x, y, s, s, &k_font);
+    return prompt_text_draw(m, mem, TOP, TEXT_AT, SCRATCH, x, y, s, s, &k_font);
 }
 
 static int draw(const char *text, float x, float y, float s)
@@ -436,6 +441,10 @@ static void case_draw(void)
      * so its middle is the game's line's; the words before it, the picture,
      * the rest from the picture's right. */
     CHECK(draw("Tap the  B key to leave.", 300.0f, 100.0f, s) == 1);
+    CHECK(prompt_text_match(k_lines, NLINES, mem, TOP, TEXT_AT, &m));
+    CHECK(!prompt_text_draw(&m, mem, SCRATCH + m.len + PROMPT_TEXT_COLOUR, TEXT_AT, SCRATCH,
+                            0.0f, 0.0f, s, s, &k_font));
+    CHECK(prompt_text_width(&m, mem, TOP, TEXT_AT, UINT32_MAX, s, s, &k_font) == 0.0f);
     x = 300.0f - 0.5f * (side + 2.0f * pad - WIDE * s);
     CHECK(g_npieces == 2 && g_nmarks == 1);
     CHECK(piece_is(0, "Tap the  ", x, 100.0f));
@@ -516,7 +525,7 @@ static void case_more(void)
     g_npieces = g_nmarks = 0;
     CHECK(prompt_text_match(k_more, 2, mem, TOP, LINES + 0x500u, &m) && m.n == 2);
     prompt_text_show(&m, PROMPT_ART_XBOX, &lpad, &lkeys);
-    CHECK(prompt_text_draw(&m, mem, LINES + 0x500u, SCRATCH, 10.0f, 20.0f, 1.0f, 1.0f, &k_font) == 2);
+    CHECK(prompt_text_draw(&m, mem, TOP, LINES + 0x500u, SCRATCH, 10.0f, 20.0f, 1.0f, 1.0f, &k_font) == 2);
     CHECK(g_npieces == 2 && g_nmarks == 2);
     CHECK(mark_is(0, INPUT_CTL_A, 10.0f, 20.0f, 1.0f));
     CHECK(piece_is(0, " and ", 10.0f + side + 2.0f * pad, 20.0f));
@@ -528,7 +537,7 @@ static void case_more(void)
     g_npieces = g_nmarks = 0;
     CHECK(prompt_text_match(k_more, 2, mem, TOP, LINES + 0x600u, &m) && m.n == 1);
     prompt_text_show(&m, PROMPT_ART_XBOX, &lpad, &lkeys);
-    CHECK(prompt_text_draw(&m, mem, LINES + 0x600u, SCRATCH, 10.0f, 20.0f, 1.0f, 1.0f, &k_font) == 1);
+    CHECK(prompt_text_draw(&m, mem, TOP, LINES + 0x600u, SCRATCH, 10.0f, 20.0f, 1.0f, 1.0f, &k_font) == 1);
     CHECK(g_npieces == 2 && g_nmarks == 1);
     CHECK(piece_is(0, "Press ", 10.0f, 20.0f));
     CHECK(mark_is(0, INPUT_CTL_A, 10.0f + 6.0f * WIDE, 20.0f, 1.0f));
@@ -552,18 +561,18 @@ static void case_width(void)
     for (i = 0; i < sizeof scales / sizeof scales[0]; i++) {
         const float s = scales[i], x = 78.0f - 31.0f;
         CHECK(draw_in(text, PROMPT_ART_PLAYSTATION, x, 42.0f, s, &m) == 2);
-        pad_w = prompt_text_width(&m, mem, TEXT_AT, SCRATCH, s, s, &k_font);
+        pad_w = prompt_text_width(&m, mem, TOP, TEXT_AT, SCRATCH, s, s, &k_font);
         CHECK(CLOSE(pad_w, g_end - x));
         /* 45 characters less the names' 15, and a picture and its pads for
          * each of the two names. */
         CHECK(CLOSE(pad_w, 30.0f * WIDE * s + 2.0f * (PROMPT_TEXT_SIDE * s + 2.0f * PROMPT_TEXT_PAD * s)));
         CHECK(draw_in(text, PROMPT_ART_KEYS, x, 42.0f, s, &m) == 3);
-        keys_w = prompt_text_width(&m, mem, TEXT_AT, SCRATCH, s, s, &k_font);
+        keys_w = prompt_text_width(&m, mem, TOP, TEXT_AT, SCRATCH, s, s, &k_font);
         CHECK(CLOSE(keys_w, g_end - x) && CLOSE(keys_w - pad_w, PROMPT_TEXT_SIDE * s));
     }
     /* A line that names a letter only: the same rule. */
     CHECK(draw_in("Tap the  B key to leave.", PROMPT_ART_XBOX, 0.0f, 0.0f, 1.0f, &m) == 1);
-    CHECK(CLOSE(prompt_text_width(&m, mem, TEXT_AT, SCRATCH, 1.0f, 1.0f, &k_font),
+    CHECK(CLOSE(prompt_text_width(&m, mem, TOP, TEXT_AT, SCRATCH, 1.0f, 1.0f, &k_font),
                 23.0f * WIDE + PROMPT_TEXT_SIDE + 2.0f * PROMPT_TEXT_PAD));
     printf("prompt_text width: pass\n");
 }
@@ -727,7 +736,7 @@ static int draw_found(const char *text, const char *more, int art, float x, floa
     g_npieces = g_nmarks = 0;
     g_xs = g_ys = s;
     g_end = x;
-    return prompt_text_draw(m, mem, TEXT_AT, SCRATCH, x, y, s, s, &k_font);
+    return prompt_text_draw(m, mem, TOP, TEXT_AT, SCRATCH, x, y, s, s, &k_font);
 }
 
 static void case_colour(void)
@@ -766,11 +775,11 @@ static void case_colour(void)
      * pieces without the colour codes and its pictures' room, where its
      * draw ends; the words' width the picture's less the name's. */
     CHECK(draw_found("Hit $c2\"A button\"$c0 now", NULL, PROMPT_ART_XBOX, 50.0f, 0.0f, 0.5f, &m) == 1);
-    w = prompt_text_width(&m, mem, TEXT_AT, SCRATCH, 0.5f, 0.5f, &k_font);
+    w = prompt_text_width(&m, mem, TOP, TEXT_AT, SCRATCH, 0.5f, 0.5f, &k_font);
     CHECK(CLOSE(w, g_end - 50.0f));
     CHECK(CLOSE(w, 17.0f * WIDE * 0.5f + 0.5f * (side + 2.0f * pad)));
     CHECK(draw_found("Hold the left thumbstick", NULL, PROMPT_ART_KEYS, 0.0f, 0.0f, 1.0f, &m) == 4);
-    w = prompt_text_width(&m, mem, TEXT_AT, SCRATCH, 1.0f, 1.0f, &k_font);
+    w = prompt_text_width(&m, mem, TOP, TEXT_AT, SCRATCH, 1.0f, 1.0f, &k_font);
     CHECK(CLOSE(g_end, 9.0f * WIDE) && CLOSE(w, 9.0f * WIDE + 4.0f * side + 2.0f * pad));   /* a key a way */
     printf("prompt_text colour: pass\n");
 }

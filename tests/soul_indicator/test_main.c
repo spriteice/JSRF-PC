@@ -82,9 +82,9 @@ static uint32_t flag(uint32_t bank, uint32_t index, uint32_t value)
 static void set_flag(uint32_t word)
 {
     static const uint32_t bank[4] = { 0x6A14u, 0x18u, 0x58u, 0x98u };
-    uint32_t i = SOUL_FLAG_INDEX(word), at = SOUL_FLAGS + bank[SOUL_FLAG_BANK(word)] + (i >> 5) * 4;
+    uint32_t i = FLAG_INDEX(word), at = GAME_PROGRESS + bank[FLAG_BANK(word)] + (i >> 5) * 4;
     uint32_t w = get32(at);
-    put32(at, SOUL_FLAG_VALUE(word) ? w | 1u << (i & 31) : w & ~(1u << (i & 31)));
+    put32(at, FLAG_VALUE(word) ? w | 1u << (i & 31) : w & ~(1u << (i & 31)));
 }
 
 static uint32_t list(const uint32_t *words, unsigned n)
@@ -101,28 +101,28 @@ static void mission(uint32_t flow, uint32_t id)
 {
     memset(mem + SCRIPT, 0, 0x200);
     memset(mem + TRIGGERS, 0, 0x10000);
-    memset(mem + SOUL_FLAGS, 0, 0x6A14 + 0x40);
+    memset(mem + GAME_PROGRESS, 0, 0x6A14 + 0x40);
     s_lists = LISTS;
     s_triggers = 0;
-    put32(flow + SOUL_FLOW_MISSION, id);
-    put32(flow + SOUL_FLOW_STATE, SOUL_STATE_SETUP);
-    put32(flow + SOUL_FLOW_SCRIPT, SCRIPT);
-    put32(flow + SOUL_FLOW_COURSES, 0);
-    put32(SCRIPT + SOUL_SCRIPT_TRIGGERS, TRIGGERS);
+    put32(flow + FLOW_MISSION, id);
+    put32(flow + FLOW_STATE, FLOW_SETUP);
+    put32(flow + FLOW_SCRIPT, SCRIPT);
+    put32(flow + FLOW_COURSES, 0);
+    put32(SCRIPT + MS_TRIGGERS, TRIGGERS);
 }
 
 static void trigger(uint32_t op, const uint32_t *cond, unsigned ncond, const uint32_t *sets,
                     unsigned nsets, uint32_t arg0, uint32_t arg1)
 {
-    uint32_t t = TRIGGERS + s_triggers * SOUL_TRIGGER_SIZE;
-    put32(t + SOUL_TRIGGER_IF, ncond ? list(cond, ncond) : 0);
-    put32(t + SOUL_TRIGGER_IF + 4, ncond);
-    put32(t + SOUL_TRIGGER_SETS, nsets ? list(sets, nsets) : 0);
-    put32(t + SOUL_TRIGGER_SETS + 4, nsets);
-    put32(t + SOUL_TRIGGER_OP, op);
-    put32(t + SOUL_TRIGGER_ARGS, arg0);
-    put32(t + SOUL_TRIGGER_ARGS + 4, arg1);
-    put32(SCRIPT + SOUL_SCRIPT_TRIGGERS + 4, ++s_triggers);
+    uint32_t t = TRIGGERS + s_triggers * TRIGGER_SIZE;
+    put32(t + TRIGGER_IF, ncond ? list(cond, ncond) : 0);
+    put32(t + TRIGGER_IF + 4, ncond);
+    put32(t + TRIGGER_SETS, nsets ? list(sets, nsets) : 0);
+    put32(t + TRIGGER_SETS + 4, nsets);
+    put32(t + TRIGGER_OP, op);
+    put32(t + TRIGGER_ARGS, arg0);
+    put32(t + TRIGGER_ARGS + 4, arg1);
+    put32(SCRIPT + MS_TRIGGER_COUNT, ++s_triggers);
 }
 
 /* Shibuya Terminal's platforms, as mssn0910 has them. */
@@ -166,8 +166,8 @@ static void course(uint32_t flow, uint32_t first_fails)
     mission(flow, first_fails ? 0x0009039Du : 0x00090393u);     /* 925, 915 */
     trigger(0x12, cond, 1, NULL, 0, 0, 0);      /* clears failed */
     trigger(SOUL_OP_COURSE, cond, 3, &award, 1, 0, 0);
-    put32(SCRIPT + SOUL_SCRIPT_COURSES, ENTRIES);
-    put32(SCRIPT + SOUL_SCRIPT_COURSES + 4, 1);
+    put32(SCRIPT + MS_COURSES, ENTRIES);
+    put32(SCRIPT + MS_COURSES + 4, 1);
     memset(mem + COURSES, 0, 0x500);
     put32(ENTRIES, STEPS);
     put32(ENTRIES + 4, 3);
@@ -229,13 +229,13 @@ static void check_read(void)
     /* What the game never holds: each a [CHECK] line, once (run.py). */
     CHECK(!soul_indicator_read(mem, TOP, TOP - 8, &c));
     course(FLOW, FAIL_BOXES);
-    put32(FLOW + SOUL_FLOW_SCRIPT, 0);
+    put32(FLOW + FLOW_SCRIPT, 0);
     CHECK(!soul_indicator_read(mem, TOP, FLOW, &c));
     course(FLOW, FAIL_BOXES);
-    put32(SCRIPT + SOUL_SCRIPT_TRIGGERS + 4, 5000);
+    put32(SCRIPT + MS_TRIGGER_COUNT, 5000);
     CHECK(!soul_indicator_read(mem, TOP, FLOW, &c));
     course(FLOW, FAIL_BOXES);
-    put32(TRIGGERS + SOUL_TRIGGER_SIZE + SOUL_TRIGGER_IF + 4, 200);
+    put32(TRIGGERS + TRIGGER_SIZE + TRIGGER_IF + 4, 200);
     CHECK(!soul_indicator_read(mem, TOP, FLOW, &c));
     printf("soul_indicator: the reader\n");
 }
@@ -337,7 +337,7 @@ static void check_course(void)
     soul_indicator_reset(&show);
     /* Before the setup makes the course: nothing, and no check. */
     CHECK(step(&show, &c, 20.0) == SOUL_SAME && show.phase == SOUL_HIDDEN);
-    put32(FLOW + SOUL_FLOW_COURSES, COURSES);
+    put32(FLOW + FLOW_COURSES, COURSES);
     CHECK(step(&show, &c, 20.1) == SOUL_SAME);
     put32(COURSES, COURSE);
     /* Progress before the start detector's MF[5C]: not under way. */
@@ -385,6 +385,14 @@ static void check_course(void)
     set_flag(GF(0x14, 0));
     /* What the game never holds: a course past the script's count, and a
      * record outside memory. Each a [CHECK] line, once (run.py); nothing. */
+    {
+        SoulSample sample;
+        /* The count times four would wrap to one entry in 32 bits. */
+        put32(SCRIPT + MS_COURSES + 4, 0x40000001u);
+        CHECK(soul_indicator_sample(mem, TOP, &c, &sample) && !sample.progress);
+        put32(SCRIPT + MS_COURSES + 4, 1);
+        CHECK(soul_indicator_sample(mem, TOP, &c, &sample) && sample.step == 3);
+    }
     c.course = 3;
     CHECK(step(&show, &c, 27.0) == SOUL_SAME);
     c.course = 0;
@@ -399,7 +407,7 @@ static void check_course(void)
      * the game's fail there turns it red (spriteice, 11:42 UTC). */
     course(FLOW, 0);
     CHECK(soul_indicator_read(mem, TOP, FLOW, &c) && c.kind == SOUL_COURSE);
-    put32(FLOW + SOUL_FLOW_COURSES, COURSES);
+    put32(FLOW + FLOW_COURSES, COURSES);
     put32(COURSES, COURSE);
     set_flag(MF(0x5C, 1));
     soul_indicator_reset(&show);
@@ -432,7 +440,7 @@ static void check_hooks(void)
     platforms(FLOW);
     soul_indicator_flow(mem, TOP, FLOW, 1.0);
     soul_indicator_flow(mem, TOP, FLOW, 1.1);
-    put32(FLOW + SOUL_FLOW_STATE, 15);
+    put32(FLOW + FLOW_STATE, 15);
     soul_indicator_flow(mem, TOP, FLOW, 1.2);
     CHECK(!soul_indicator_frame(mem, TOP, 2.0, &q));
     set_flag(MF(0x33, 1));
@@ -444,7 +452,7 @@ static void check_hooks(void)
     CHECK(soul_indicator_frame(mem, TOP, 5.0, &q));
     CHECK(soul_indicator_frame(mem, TOP, 5.5, &q) && q.red_colour == 0x80FF0000u);
     /* Handing over to the next mission: dropped. */
-    put32(FLOW + SOUL_FLOW_STATE, SOUL_STATE_NEXT);
+    put32(FLOW + FLOW_STATE, FLOW_NEXT);
     soul_indicator_flow(mem, TOP, FLOW, 6.0);
     set_flag(MF(0x35, 1));
     CHECK(!soul_indicator_frame(mem, TOP, 6.5, &q));
@@ -453,9 +461,9 @@ static void check_hooks(void)
     course(FLOW_2, FAIL_BOXES);
     soul_indicator_flow(mem, TOP, FLOW_2, 7.0);
     soul_indicator_flow(mem, TOP, FLOW, 7.0);
-    put32(FLOW_2 + SOUL_FLOW_STATE, 15);
+    put32(FLOW_2 + FLOW_STATE, 15);
     soul_indicator_flow(mem, TOP, FLOW_2, 7.1);
-    put32(FLOW_2 + SOUL_FLOW_COURSES, COURSES);
+    put32(FLOW_2 + FLOW_COURSES, COURSES);
     put32(COURSES, COURSE);
     set_flag(MF(0x5C, 1));
     record(1, 0, 0, 0, 0);
@@ -530,7 +538,7 @@ static void check_off(void)
     CHECK(!soul_indicator_once(1, 3));
     platforms(FLOW);
     soul_indicator_flow(mem, TOP, FLOW, 1.0);
-    put32(FLOW + SOUL_FLOW_STATE, 15);
+    put32(FLOW + FLOW_STATE, 15);
     set_flag(MF(0x33, 1));
     CHECK(!soul_indicator_frame(mem, TOP, 2.0, &q));
     CHECK(!soul_indicator_frame(mem, TOP, 3.0, &q));

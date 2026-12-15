@@ -167,11 +167,11 @@
 #define BUFFER 0x1000u
 #define LIMIT  0x2000u
 #define ROOM   0x1800u     /* where make-space puts the pointer, below the limit */
-#define MENU   0x4000u     /* a menu's object */
+#define MENU   0x24000u     /* a menu's object */
 #define MODELS 0x5000u     /* its models, 0x10 apart */
-#define SIGN   0x6000u     /* a sign */
-#define ARROW  0x6080u     /* the arrow's object, the banner's parent */
-#define HEADER 0x6100u     /* the other pause menu's header */
+#define SIGN   0x26000u     /* a sign */
+#define ARROW  0x26080u     /* the arrow's object, the banner's parent */
+#define HEADER 0x26100u     /* the other pause menu's header */
 
 #define HOLDER 0x30000u    /* the graffiti editor's holder, its 128 models from +0x2498 */
 #define RIG    0x10000u    /* a model and its animation, where a pointer can be */
@@ -384,7 +384,7 @@ static void before(void)
     fresh();
     set(SIGN + WIDE_MENU_SIGN_FLAGS, WIDE_MENU_AREA_SIGN_FLAG);
     CHECK(sign_left(SIGN, 10.0));             /* on its own */
-    CHECK(!widescreen_menus_child(mem(), HEADER, 10.0));
+    CHECK(!widescreen_menus_child(mem(), GUEST, HEADER, 10.0));
 }
 
 static void not_begun(void)
@@ -393,16 +393,16 @@ static void not_begun(void)
     fresh();
     menu_object(WIDE_MENU_STREET_PAUSE);
     set(MENU, 0x001D2AA8u);                           /* the other menu's class */
-    CHECK(!widescreen_menus_begin(mem(), WIDE_MENU_STREET_PAUSE, MENU, 1, 1.0));
-    CHECK(!widescreen_menus_begin(mem(), WIDE_MENU_STREET_PAUSE, MENU, 1, 1.0));
-    CHECK(widescreen_menus_part(mem(), model(0), &piece) == NV2A_WIDE_HUD_NONE);
+    CHECK(!widescreen_menus_begin(mem(), GUEST, WIDE_MENU_STREET_PAUSE, MENU, 1, 1.0));
+    CHECK(!widescreen_menus_begin(mem(), GUEST, WIDE_MENU_STREET_PAUSE, MENU, 1, 1.0));
+    CHECK(widescreen_menus_part(mem(), GUEST, model(0), &piece) == NV2A_WIDE_HUD_NONE);
     menu_object(WIDE_MENU_STREET_PAUSE);
-    CHECK(!widescreen_menus_begin(mem(), WIDE_MENU_STREET_PAUSE, 0, 1, 1.0));
-    CHECK(!widescreen_menus_begin(mem(), WIDE_MENUS, MENU, 1, 1.0));
-    CHECK(!widescreen_menus_begin(mem(), -1, MENU, 1, 1.0));
+    CHECK(!widescreen_menus_begin(mem(), GUEST, WIDE_MENU_STREET_PAUSE, 0, 1, 1.0));
+    CHECK(!widescreen_menus_begin(mem(), GUEST, WIDE_MENUS, MENU, 1, 1.0));
+    CHECK(!widescreen_menus_begin(mem(), GUEST, -1, MENU, 1, 1.0));
     /* 4:3 */
-    CHECK(!widescreen_menus_begin(mem(), WIDE_MENU_STREET_PAUSE, MENU, 0, 1.0));
-    CHECK(widescreen_menus_part(mem(), model(0), &piece) == NV2A_WIDE_HUD_NONE);
+    CHECK(!widescreen_menus_begin(mem(), GUEST, WIDE_MENU_STREET_PAUSE, MENU, 0, 1.0));
+    CHECK(widescreen_menus_part(mem(), GUEST, model(0), &piece) == NV2A_WIDE_HUD_NONE);
     CHECK(widescreen_menus_text_side(48.0f, 100.0f, &piece) == NV2A_WIDE_HUD_NONE);
     CHECK(piece == 999);
     widescreen_menus_end(0);
@@ -418,23 +418,23 @@ static void parts(void)
         int began;
         fresh();
         menu_object(menu);
-        began = widescreen_menus_begin(mem(), menu, MENU, 1, 2.0);
+        began = widescreen_menus_begin(mem(), GUEST, menu, MENU, 1, 2.0);
         CHECK(began);
         for (round = 0; round < 2; round++)
             for (i = 0; i < m->n_parts; i++) {
                 piece = 999;
-                CHECK(widescreen_menus_part(mem(), model(i), &piece) == m->parts[i].side);
+                CHECK(widescreen_menus_part(mem(), GUEST, model(i), &piece) == m->parts[i].side);
                 CHECK(piece == WIDE_MENU_PIECE(menu, i));
             }
         piece = 999;
-        CHECK(widescreen_menus_part(mem(), model(m->n_parts), &piece) == NV2A_WIDE_HUD_NONE);
-        CHECK(widescreen_menus_part(mem(), 0, &piece) == NV2A_WIDE_HUD_NONE);
-        CHECK(widescreen_menus_part(mem(), MENU, &piece) == NV2A_WIDE_HUD_NONE);
+        CHECK(widescreen_menus_part(mem(), GUEST, model(m->n_parts), &piece) == NV2A_WIDE_HUD_NONE);
+        CHECK(widescreen_menus_part(mem(), GUEST, 0, &piece) == NV2A_WIDE_HUD_NONE);
+        CHECK(widescreen_menus_part(mem(), GUEST, MENU, &piece) == NV2A_WIDE_HUD_NONE);
         CHECK(piece == 999);
         widescreen_menus_end(began);
-        CHECK(widescreen_menus_part(mem(), model(0), &piece) == NV2A_WIDE_HUD_NONE);
+        CHECK(widescreen_menus_part(mem(), GUEST, model(0), &piece) == NV2A_WIDE_HUD_NONE);
         /* begun again, named no more */
-        began = widescreen_menus_begin(mem(), menu, MENU, 1, 2.0);
+        began = widescreen_menus_begin(mem(), GUEST, menu, MENU, 1, 2.0);
         CHECK(began);
         widescreen_menus_end(began);
         CHECK(word(DEVICE + WIDE_HUD_D3D_PUT) == BUFFER);   /* telling apart writes nothing */
@@ -459,7 +459,7 @@ static void text(void)
     int began;
     fresh();
     menu_object(WIDE_MENU_STREET_PAUSE);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_STREET_PAUSE, MENU, 1, 3.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_STREET_PAUSE, MENU, 1, 3.0);
     CHECK(began);
     for (i = 0; i < sizeof want / sizeof want[0]; i++) {
         piece = 999;
@@ -479,7 +479,7 @@ static void text(void)
     /* the notebook's: from y 400 down, right with its block; above, with
      * the page */
     menu_object(WIDE_MENU_NOTEBOOK);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_NOTEBOOK, MENU, 1, 4.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_NOTEBOOK, MENU, 1, 4.0);
     CHECK(began);
     piece = 999;
     CHECK(widescreen_menus_text_side(324.8f, 410.0f, &piece) == NV2A_WIDE_HUD_RIGHT);
@@ -494,7 +494,7 @@ static void text(void)
     CHECK(widescreen_menus_text_side(324.8f, 410.0f, &piece) == NV2A_WIDE_HUD_NONE);
     /* the character select's: the same, its names above with the panel */
     menu_object(WIDE_MENU_CHARACTERS);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_CHARACTERS, MENU, 1, 4.5);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_CHARACTERS, MENU, 1, 4.5);
     CHECK(began);
     piece = 999;
     CHECK(widescreen_menus_text_side(330.0f, 410.0f, &piece) == NV2A_WIDE_HUD_RIGHT);
@@ -512,7 +512,7 @@ static void sign(void)
     int began;
     fresh();
     menu_object(WIDE_MENU_STREET_PAUSE);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_STREET_PAUSE, MENU, 1, 10.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_STREET_PAUSE, MENU, 1, 10.0);
     widescreen_menus_end(began);
     set(SIGN + WIDE_MENU_SIGN_FLAGS, WIDE_MENU_AREA_SIGN_FLAG | 0x58000000u);
     CHECK(sign_left(SIGN, 10.0));
@@ -532,12 +532,12 @@ static void sign(void)
     /* with the other pause menu up, too */
     set(SIGN + WIDE_MENU_SIGN_FLAGS, WIDE_MENU_AREA_SIGN_FLAG);
     menu_object(WIDE_MENU_OTHER_PAUSE);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_OTHER_PAUSE, MENU, 1, 20.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_OTHER_PAUSE, MENU, 1, 20.0);
     widescreen_menus_end(began);
     CHECK(sign_left(SIGN, 20.0));
     /* the notebook's area name is the same sign, drawn after it */
     menu_object(WIDE_MENU_NOTEBOOK);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_NOTEBOOK, MENU, 1, 25.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_NOTEBOOK, MENU, 1, 25.0);
     widescreen_menus_end(began);
     CHECK(sign_left(SIGN, 25.0));
     CHECK(widescreen_menus_mark_flags(WIDE_MENU_PIECE_SIGN, NV2A_WIDE_HUD_LEFT)
@@ -545,7 +545,7 @@ static void sign(void)
     CHECK(sign_left(SIGN, 25.3));
     /* the race preview's own area name, drawn after it, on its grid */
     menu_object(WIDE_MENU_RACE_PREVIEW);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_RACE_PREVIEW, MENU, 1, 27.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_RACE_PREVIEW, MENU, 1, 27.0);
     widescreen_menus_end(began);
     CHECK(sign_left(SIGN, 27.0));
     CHECK(widescreen_menus_mark_flags(WIDE_MENU_PIECE_SIGN, NV2A_WIDE_HUD_LEFT)
@@ -582,7 +582,7 @@ static void sign(void)
     set(SIGN + WIDE_MENU_SIGN_PARENT, ARROW);
     set(SIGN + WIDE_MENU_SIGN_FLAGS, 0);
     menu_object(WIDE_MENU_STREET_PAUSE);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_STREET_PAUSE, MENU, 1, 50.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_STREET_PAUSE, MENU, 1, 50.0);
     widescreen_menus_end(began);
     CHECK(sign_left(SIGN, 50.0));
     CHECK(widescreen_menus_mark_flags(WIDE_MENU_PIECE_SIGN, NV2A_WIDE_HUD_LEFT) == 0u);
@@ -598,6 +598,9 @@ static void sign(void)
     /* no parent, or one that isn't a word's place, or past the memory's
      * end (where the banner's class is, so a read would show): stays */
     set(SIGN + WIDE_MENU_SIGN_PARENT, 0);
+    CHECK(sign_stays(SIGN, 60.0));
+    set(0xFFFCu, WIDE_MENU_BANNER_CLASS);
+    set(SIGN + WIDE_MENU_SIGN_PARENT, 0xFFFCu);
     CHECK(sign_stays(SIGN, 60.0));
     set(SIGN + WIDE_MENU_SIGN_PARENT, ARROW + 2u);
     CHECK(sign_stays(SIGN, 60.0));
@@ -620,26 +623,26 @@ static void sign(void)
 /* The word FLAG under a flag chase's arrow (known bug 64), after sign's
  * checks: the same sign of the same arrow, of its kind 1. */
 #define GAME    0x30000u   /* the game's object manager, its variables at +0x7868 */
-#define PLAYERS (GAME + WIDE_MENU_GAME_VARS + 4u * WIDE_MENU_PLAYERS_VAR)
+#define PLAYERS (GAME + GM_VARS + 4u * WIDE_MENU_PLAYERS_VAR)
 static void flag(void)
 {
     static const uint32_t others[] = {
         WIDE_MENU_AREA_SIGN_FLAG, WIDE_MENU_AREA_SIGN_FLAG | 0x58000000u, 0x58000000u,
         0x40000000u, WIDE_MENU_RESULT_SIGN_FLAGS, WIDE_MENU_RESULT_SIGN_FLAGS_CHOICE,
     };
-    uint32_t last = GUEST - 4u - (WIDE_MENU_GAME_VARS + 4u * WIDE_MENU_PLAYERS_VAR);
+    uint32_t last = GUEST - 4u - (GM_VARS + 4u * WIDE_MENU_PLAYERS_VAR);
     unsigned i, n;
     int began;
     CHECK(WIDE_MENU_BANNER_KIND == 0x58u && WIDE_MENU_ARROW_TO_AREA == 0u
           && WIDE_MENU_ARROW_TO_FLAG == 1u && WIDE_MENU_SIGN_X == 0x48u);
-    CHECK(WIDE_MENU_OBJECTS == 0x0022FCE0u && WIDE_MENU_GAME_VARS == 0x7868u
+    CHECK(GAME_MANAGER == 0x0022FCE0u && GM_VARS == 0x7868u
           && WIDE_MENU_PLAYERS_VAR == 0x0Cu);
     CHECK(WIDE_MENU_HUD_MARGIN_X == 5.0f && WIDE_MENU_FLAG_LEFT_X == 25.9f);
     CHECK(WIDE_MENU_PIECE_FLAG == 0xCEu && WIDE_MENU_PIECE_FLAG > WIDE_MENU_PIECE_TIME
           && WIDE_MENU_PIECE_FLAG < WIDE_MENU_PIECE_FILL0);
     CHECK(widescreen_menus_mark_flags(WIDE_MENU_PIECE_FLAG, NV2A_WIDE_HUD_LEFT) == 0u);
     fresh();
-    set(WIDE_MENU_OBJECTS, GAME);
+    set(GAME_MANAGER, GAME);
     set(PLAYERS, 1);
     set(ARROW, WIDE_MENU_BANNER_CLASS);
     set(SIGN + WIDE_MENU_SIGN_PARENT, ARROW);
@@ -655,7 +658,7 @@ static void flag(void)
     CHECK(widescreen_menus_mark_flags(WIDE_MENU_PIECE_FLAG, NV2A_WIDE_HUD_LEFT) == 0u);
     CHECK(sign_moved(SIGN, GUEST));
     menu_object(WIDE_MENU_STREET_PAUSE);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_STREET_PAUSE, MENU, 1, 80.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_STREET_PAUSE, MENU, 1, 80.0);
     widescreen_menus_end(began);
     CHECK(began);
     CHECK(sign_flag(SIGN, 80.0));
@@ -676,22 +679,22 @@ static void flag(void)
     CHECK(sign_moved(SIGN, GUEST));
     /* the object manager's pointer, or its players' count, not within the
      * memory: not moved further, said once */
-    set(WIDE_MENU_OBJECTS, 0);
+    set(GAME_MANAGER, 0);
     CHECK(sign_not_moved(SIGN, GUEST));
-    set(WIDE_MENU_OBJECTS, GAME + 2u);
+    set(GAME_MANAGER, GAME + 2u);
     CHECK(sign_not_moved(SIGN, GUEST));
-    set(WIDE_MENU_OBJECTS, GUEST);
+    set(GAME_MANAGER, GUEST);
     CHECK(sign_not_moved(SIGN, GUEST));
-    set(WIDE_MENU_OBJECTS, last + 4u);                    /* its count one word past */
+    set(GAME_MANAGER, last + 4u);                    /* its count one word past */
     CHECK(sign_not_moved(SIGN, GUEST));
-    set(WIDE_MENU_OBJECTS, last);                         /* its count the last word */
+    set(GAME_MANAGER, last);                         /* its count the last word */
     set(GUEST - 4u, 1);
     CHECK(sign_moved(SIGN, GUEST));
     CHECK(sign_not_moved(SIGN, GUEST - 4u));             /* past the end */
     set(GUEST - 4u, 0);
-    set(WIDE_MENU_OBJECTS, GAME);
+    set(GAME_MANAGER, GAME);
     CHECK(sign_moved(SIGN, GUEST));
-    CHECK(sign_not_moved(SIGN, WIDE_MENU_OBJECTS));       /* its pointer past the end */
+    CHECK(sign_not_moved(SIGN, GAME_MANAGER));       /* its pointer past the end */
     CHECK(sign_not_moved(SIGN, 2u));                      /* no memory */
     CHECK(sign_not_moved(0, GUEST));
     /* a kind the arrow doesn't have: the banner, not moved further */
@@ -743,42 +746,42 @@ static void child(void)
     int began;
     fresh();
     menu_object(WIDE_MENU_OTHER_PAUSE);
-    set(MENU + WIDE_MENU_FIRST_CHILD, HEADER);
+    set(MENU + TASK_CHILD, HEADER);
     set(HEADER, 0x001D0770u);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_OTHER_PAUSE, MENU, 1, 30.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_OTHER_PAUSE, MENU, 1, 30.0);
     widescreen_menus_end(began);                    /* the header draws after the menu */
-    CHECK(widescreen_menus_child(mem(), HEADER, 30.0));
-    CHECK(widescreen_menus_child(mem(), HEADER, 30.0 + WIDE_MENU_RECENT));
-    CHECK(!widescreen_menus_child(mem(), HEADER + 0x40, 30.0));    /* another header */
-    CHECK(!widescreen_menus_child(mem(), 0, 30.0));
-    CHECK(!widescreen_menus_child(mem(), HEADER, 30.3));
+    CHECK(widescreen_menus_child(mem(), GUEST, HEADER, 30.0));
+    CHECK(widescreen_menus_child(mem(), GUEST, HEADER, 30.0 + WIDE_MENU_RECENT));
+    CHECK(!widescreen_menus_child(mem(), GUEST, HEADER + 0x40, 30.0));    /* another header */
+    CHECK(!widescreen_menus_child(mem(), GUEST, 0, 30.0));
+    CHECK(!widescreen_menus_child(mem(), GUEST, HEADER, 30.3));
     set(MENU, 0x001D2A00u);                         /* gone, its memory reused */
-    CHECK(!widescreen_menus_child(mem(), HEADER, 30.0));
+    CHECK(!widescreen_menus_child(mem(), GUEST, HEADER, 30.0));
     set(MENU, 0);
-    CHECK(!widescreen_menus_child(mem(), HEADER, 30.0));
+    CHECK(!widescreen_menus_child(mem(), GUEST, HEADER, 30.0));
     /* a street pause menu with the same child isn't the other's */
     menu_object(WIDE_MENU_STREET_PAUSE);
-    set(MENU + WIDE_MENU_FIRST_CHILD, HEADER);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_STREET_PAUSE, MENU, 1, 40.0);
+    set(MENU + TASK_CHILD, HEADER);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_STREET_PAUSE, MENU, 1, 40.0);
     widescreen_menus_end(began);
-    CHECK(!widescreen_menus_child(mem(), HEADER, 40.0));
+    CHECK(!widescreen_menus_child(mem(), GUEST, HEADER, 40.0));
     /* the race preview's header, the race's name: a header drawn after it,
      * of the header's class, its child or not (twice: the log says it
      * once); not another class, not before it has drawn, and not after */
-    CHECK(!widescreen_menus_child(mem(), HEADER + 0x40, 44.0));
+    CHECK(!widescreen_menus_child(mem(), GUEST, HEADER + 0x40, 44.0));
     menu_object(WIDE_MENU_RACE_PREVIEW);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_RACE_PREVIEW, MENU, 1, 45.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_RACE_PREVIEW, MENU, 1, 45.0);
     widescreen_menus_end(began);
     set(HEADER + 0x40, WIDE_MENU_HEADER_CLASS);
-    CHECK(widescreen_menus_child(mem(), HEADER + 0x40, 45.0));
-    CHECK(widescreen_menus_child(mem(), HEADER + 0x40, 45.0 + WIDE_MENU_RECENT));
-    CHECK(!widescreen_menus_child(mem(), HEADER + 0x40, 45.3));
+    CHECK(widescreen_menus_child(mem(), GUEST, HEADER + 0x40, 45.0));
+    CHECK(widescreen_menus_child(mem(), GUEST, HEADER + 0x40, 45.0 + WIDE_MENU_RECENT));
+    CHECK(!widescreen_menus_child(mem(), GUEST, HEADER + 0x40, 45.3));
     set(HEADER + 0x40, WIDE_MENU_TICKER_CLASS);
-    CHECK(!widescreen_menus_child(mem(), HEADER + 0x40, 45.0));
+    CHECK(!widescreen_menus_child(mem(), GUEST, HEADER + 0x40, 45.0));
     CHECK(word(DEVICE + WIDE_HUD_D3D_PUT) == BUFFER);
 }
 
-#define TICKER 0x6200u
+#define TICKER 0x26200u
 
 static void ticker(void)
 {
@@ -789,14 +792,14 @@ static void ticker(void)
     fresh();
     set(TICKER, WIDE_MENU_TICKER_CLASS);
     menu_object(WIDE_MENU_OTHER_PAUSE);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_OTHER_PAUSE, MENU, 1, 50.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_OTHER_PAUSE, MENU, 1, 50.0);
     widescreen_menus_end(began);                    /* the ticker draws after the menu */
-    CHECK(!widescreen_menus_ticker_begin(mem(), TICKER, 0, 50.0));   /* 4:3 */
-    CHECK(!widescreen_menus_ticker_begin(mem(), MENU, 1, 50.0));     /* another class */
-    CHECK(!widescreen_menus_ticker_begin(mem(), 0, 1, 50.0));
-    CHECK(!widescreen_menus_ticker_begin(mem(), TICKER, 1, 50.3));   /* too late */
+    CHECK(!widescreen_menus_ticker_begin(mem(), GUEST, TICKER, 0, 50.0));   /* 4:3 */
+    CHECK(!widescreen_menus_ticker_begin(mem(), GUEST, MENU, 1, 50.0));     /* another class */
+    CHECK(!widescreen_menus_ticker_begin(mem(), GUEST, 0, 1, 50.0));
+    CHECK(!widescreen_menus_ticker_begin(mem(), GUEST, TICKER, 1, 50.3));   /* too late */
     CHECK(widescreen_menus_ticker_x(640.0f, 0.75f, &x, &piece) == NV2A_WIDE_HUD_NONE);
-    began = widescreen_menus_ticker_begin(mem(), TICKER, 1, 50.0 + 1.0 / 60.0);
+    began = widescreen_menus_ticker_begin(mem(), GUEST, TICKER, 1, 50.0 + 1.0 / 60.0);
     CHECK(began);
     for (i = 0; i < sizeof wide / sizeof wide[0]; i++) {
         float s = wide[i];
@@ -822,25 +825,25 @@ static void ticker(void)
     CHECK(widescreen_menus_ticker_x(640.0f, 0.75f, &x, &piece) == NV2A_WIDE_HUD_NONE);
     /* the street pause menu's too */
     menu_object(WIDE_MENU_STREET_PAUSE);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_STREET_PAUSE, MENU, 1, 60.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_STREET_PAUSE, MENU, 1, 60.0);
     widescreen_menus_end(began);
-    began = widescreen_menus_ticker_begin(mem(), TICKER, 1, 60.0);
+    began = widescreen_menus_ticker_begin(mem(), GUEST, TICKER, 1, 60.0);
     CHECK(began);
     CHECK(widescreen_menus_ticker_x(640.0f, 0.75f, &x, &piece) == NV2A_WIDE_HUD_WHOLE);
     widescreen_menus_ticker_end(began);
     /* and the race preview's, of its own class, after the preview */
     set(TICKER, WIDE_MENU_PREVIEW_TICKER_CLASS);
-    CHECK(!widescreen_menus_ticker_begin(mem(), TICKER, 1, 70.0));   /* no menu lately */
+    CHECK(!widescreen_menus_ticker_begin(mem(), GUEST, TICKER, 1, 70.0));   /* no menu lately */
     menu_object(WIDE_MENU_RACE_PREVIEW);
-    began = widescreen_menus_begin(mem(), WIDE_MENU_RACE_PREVIEW, MENU, 1, 70.0);
+    began = widescreen_menus_begin(mem(), GUEST, WIDE_MENU_RACE_PREVIEW, MENU, 1, 70.0);
     widescreen_menus_end(began);
-    began = widescreen_menus_ticker_begin(mem(), TICKER, 1, 70.0);
+    began = widescreen_menus_ticker_begin(mem(), GUEST, TICKER, 1, 70.0);
     CHECK(began);
     CHECK(widescreen_menus_ticker_x(0.0f, 0.75f, &x, &piece) == NV2A_WIDE_HUD_WHOLE);
     CHECK(fabsf(x - (320.0f - 320.0f / 0.75f)) < 1e-3f);
     widescreen_menus_ticker_end(began);
     set(TICKER, WIDE_MENU_HEADER_CLASS);                             /* not a ticker */
-    CHECK(!widescreen_menus_ticker_begin(mem(), TICKER, 1, 70.0));
+    CHECK(!widescreen_menus_ticker_begin(mem(), GUEST, TICKER, 1, 70.0));
     CHECK(word(DEVICE + WIDE_HUD_D3D_PUT) == BUFFER);
 }
 
@@ -1012,7 +1015,7 @@ static void plain(void)
         set(MENU + WIDE_LOADING_FLAGS, i == WIDE_PLAIN_LOADING_HELD ? WIDE_LOADING_HELD : 0);
         for (k = 0; k < 2; k++) {
             uint32_t at = BUFFER + step * (uint32_t)k;
-            began = widescreen_menus_fill(mem(), DEVICE, (int)i, MENU, pass, 1, space);
+            began = widescreen_menus_fill(mem(), GUEST, DEVICE, (int)i, MENU, pass, 1, space);
             CHECK(began);
             widescreen_menus_fill_end(began);
             CHECK(mark_at(at, WIDE_MENU_PIECE_FILL(i), NV2A_WIDE_HUD_FILL));
@@ -1035,8 +1038,8 @@ static void plain(void)
         for (k = 0; k < sizeof g / sizeof g[0]; k++) {
             int began;
             set(MENU + WIDE_GRAFFITI_STATE, g[k].state);
-            CHECK(widescreen_menus_plain_draws(mem(), WIDE_PLAIN_GRAFFITI, MENU, g[k].pass) == g[k].fills);
-            began = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_GRAFFITI, MENU, g[k].pass, 1,
+            CHECK(widescreen_menus_plain_draws(mem(), GUEST, WIDE_PLAIN_GRAFFITI, MENU, g[k].pass) == g[k].fills);
+            began = widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_GRAFFITI, MENU, g[k].pass, 1,
                                           space);
             CHECK(began == g[k].fills);
             widescreen_menus_fill_end(began);
@@ -1058,8 +1061,8 @@ static void plain(void)
             int began;
             set(MENU + WIDE_LOADING_SHOWN, l[k].shown);
             set(MENU + WIDE_LOADING_FLAGS, 0xAB00u | l[k].flags);   /* the byte alone */
-            CHECK(widescreen_menus_plain_draws(mem(), WIDE_PLAIN_LOADING, MENU, 0) == l[k].fills);
-            began = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_LOADING, MENU, 0, 1, space);
+            CHECK(widescreen_menus_plain_draws(mem(), GUEST, WIDE_PLAIN_LOADING, MENU, 0) == l[k].fills);
+            began = widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_LOADING, MENU, 0, 1, space);
             CHECK(began == l[k].fills);
             widescreen_menus_fill_end(began);
             writes += (unsigned)began;
@@ -1083,7 +1086,7 @@ static void plain(void)
             int began;
             set(MENU + WIDE_LOADING_SHOWN, h[k].shown);
             set(MENU + WIDE_LOADING_FLAGS, 0xAB00u | h[k].flags);   /* the byte alone */
-            began = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_LOADING_HELD, MENU, 0, 1,
+            began = widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_LOADING_HELD, MENU, 0, 1,
                                           space);
             CHECK(began == h[k].fills);
             widescreen_menus_fill_end(began);
@@ -1110,9 +1113,9 @@ static void plain(void)
             set(MENU, widescreen_menus_plain[WIDE_PLAIN_LOADING].vtable);
             set(MENU + WIDE_LOADING_SHOWN, st[k].shown);
             set(MENU + WIDE_LOADING_FLAGS, st[k].flags);
-            a = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_LOADING, MENU, 0, 1, space);
+            a = widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_LOADING, MENU, 0, 1, space);
             widescreen_menus_fill_end(a);
-            b = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_LOADING_HELD, MENU, 0, 1, space);
+            b = widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_LOADING_HELD, MENU, 0, 1, space);
             widescreen_menus_fill_end(b);
             CHECK(a == st[k].first && b == st[k].second);
         }
@@ -1121,7 +1124,7 @@ static void plain(void)
     fresh();
     set(MENU, widescreen_menus_plain[WIDE_PLAIN_SAVE].vtable);
     set(DEVICE + WIDE_HUD_D3D_PUT, LIMIT);
-    widescreen_menus_fill_end(widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_SAVE, MENU, 0, 1,
+    widescreen_menus_fill_end(widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_SAVE, MENU, 0, 1,
                                                     space));
     CHECK(s_space_calls == 1 && mark_at(ROOM, WIDE_MENU_PIECE_FILL(WIDE_PLAIN_SAVE),
                                         NV2A_WIDE_HUD_FILL));
@@ -1131,22 +1134,22 @@ static void plain(void)
     fresh();
     set(MENU, garage);
     /* whether it draws, for playback, is so in 4:3 too, and writes nothing */
-    CHECK(widescreen_menus_plain_draws(mem(), WIDE_PLAIN_GARAGE, MENU, 0));
-    CHECK(!widescreen_menus_plain_draws(mem(), WIDE_PLAIN_GARAGE, 0, 0));
-    CHECK(!widescreen_menus_plain_draws(mem(), -1, MENU, 0));
-    CHECK(!widescreen_menus_plain_draws(mem(), WIDE_PLAINS, MENU, 0));
-    CHECK(!widescreen_menus_plain_draws(mem(), WIDE_PLAIN_SYSTEM, MENU, 0));
+    CHECK(widescreen_menus_plain_draws(mem(), GUEST, WIDE_PLAIN_GARAGE, MENU, 0));
+    CHECK(!widescreen_menus_plain_draws(mem(), GUEST, WIDE_PLAIN_GARAGE, 0, 0));
+    CHECK(!widescreen_menus_plain_draws(mem(), GUEST, -1, MENU, 0));
+    CHECK(!widescreen_menus_plain_draws(mem(), GUEST, WIDE_PLAINS, MENU, 0));
+    CHECK(!widescreen_menus_plain_draws(mem(), GUEST, WIDE_PLAIN_SYSTEM, MENU, 0));
     CHECK(word(DEVICE + WIDE_HUD_D3D_PUT) == BUFFER && s_space_calls == 0);
-    CHECK(!widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_GARAGE, MENU, 0, 0, space));
-    CHECK(!widescreen_menus_fill(mem(), 0, WIDE_PLAIN_GARAGE, MENU, 0, 1, space));
-    CHECK(!widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_GARAGE, 0, 0, 1, space));
-    CHECK(!widescreen_menus_fill(mem(), DEVICE, -1, MENU, 0, 1, space));
-    CHECK(!widescreen_menus_fill(mem(), DEVICE, WIDE_PLAINS, MENU, 0, 1, space));
+    CHECK(!widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_GARAGE, MENU, 0, 0, space));
+    CHECK(!widescreen_menus_fill(mem(), GUEST, 0, WIDE_PLAIN_GARAGE, MENU, 0, 1, space));
+    CHECK(!widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_GARAGE, 0, 0, 1, space));
+    CHECK(!widescreen_menus_fill(mem(), GUEST, DEVICE, -1, MENU, 0, 1, space));
+    CHECK(!widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAINS, MENU, 0, 1, space));
     set(MENU, widescreen_menus_plain[WIDE_PLAIN_SYSTEM].vtable);
-    CHECK(!widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_GARAGE, MENU, 0, 1, space));
-    CHECK(!widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_GARAGE, MENU, 0, 1, space));
+    CHECK(!widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_GARAGE, MENU, 0, 1, space));
+    CHECK(!widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_GARAGE, MENU, 0, 1, space));
     set(MENU, widescreen_menus[WIDE_MENU_STREET_PAUSE].vtable);
-    CHECK(!widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_SYSTEM, MENU, 0, 1, space));
+    CHECK(!widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_SYSTEM, MENU, 0, 1, space));
     CHECK(word(DEVICE + WIDE_HUD_D3D_PUT) == BUFFER && word(BUFFER) == 0 && s_space_calls == 0);
 }
 
@@ -1209,7 +1212,7 @@ static void sliders(void)
     /* no plain menu draws */
     CHECK(!widescreen_menus_sliders_begin(mem(), TOP, RIG, ANIM));
     CHECK(widescreen_menus_slider(RIG, node_va(1), 0x0005BD80u, &piece) == NV2A_WIDE_HUD_NONE);
-    fill = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_SYSTEM, MENU, 0, 1, space);
+    fill = widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_SYSTEM, MENU, 0, 1, space);
     CHECK(fill);
     CHECK(!widescreen_menus_sliders_begin(mem(), TOP, RIG, 0));     /* no animation */
     CHECK(!widescreen_menus_sliders_begin(mem(), TOP, 0, ANIM));
@@ -1225,6 +1228,8 @@ static void sliders(void)
     CHECK(!widescreen_menus_sliders_begin(mem(), TOP, RIG, ANIM));  /* one at a time */
     widescreen_menus_sliders_end(began);
     CHECK(widescreen_menus_slider(RIG, node_va(1), 0x0005BD80u, &piece) == NV2A_WIDE_HUD_NONE);
+    /* Cached sliders belong to the RAM extent the walk validated. */
+    CHECK(!widescreen_menus_sliders_begin(mem(), 2u, RIG, ANIM));
     began = widescreen_menus_sliders_begin(mem(), TOP, RIG, ANIM);   /* the next frame */
     CHECK(began);
     CHECK(widescreen_menus_slider(RIG, node_va(4), 0x0005BD80u, &piece) == NV2A_WIDE_HUD_OVER);
@@ -1267,7 +1272,7 @@ static void sliders(void)
     rig();
     memset(mem() + MENU, 0, 0x200);
     set(MENU, widescreen_menus_plain[WIDE_PLAIN_MUSIC].vtable);
-    fill = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_MUSIC, MENU, 0, 1, space);
+    fill = widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_MUSIC, MENU, 0, 1, space);
     CHECK(fill);
     CHECK(!widescreen_menus_sliders_begin(mem(), TOP, RIG, ANIM));
     CHECK(!widescreen_menus_sliders_begin(mem(), TOP, RIG, ANIM));
@@ -1297,7 +1302,7 @@ static void sliders_wider(void)
     }
     memset(mem() + MENU, 0, 0x200);
     set(MENU, widescreen_menus_plain[WIDE_PLAIN_OPTIONS].vtable);
-    fill = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_OPTIONS, MENU, 0, 1, space);
+    fill = widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_OPTIONS, MENU, 0, 1, space);
     CHECK(fill);
     began = widescreen_menus_sliders_begin(mem(), TOP, RIG, ANIM);
     CHECK(began);
@@ -1384,7 +1389,7 @@ static void sliders_band(void)
     set(system + WIDE_MODEL_NODE_COUNT, 7);
     memset(mem() + MENU, 0, 0x200);
     set(MENU, widescreen_menus_plain[WIDE_PLAIN_TEST_RUN].vtable);
-    fill = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_TEST_RUN, MENU, 0, 1, space);
+    fill = widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_TEST_RUN, MENU, 0, 1, space);
     CHECK(fill);
     began = widescreen_menus_sliders_begin(mem(), TOP, system, ANIM);
     CHECK(began);
@@ -1431,7 +1436,7 @@ static void sliders_band(void)
     set(practice + WIDE_MODEL_NODE_COUNT, 9);
     memset(mem() + MENU, 0, 0x200);
     set(MENU, widescreen_menus_plain[WIDE_PLAIN_PRACTICE].vtable);
-    fill = widescreen_menus_fill(mem(), DEVICE, WIDE_PLAIN_PRACTICE, MENU, 0, 1, space);
+    fill = widescreen_menus_fill(mem(), GUEST, DEVICE, WIDE_PLAIN_PRACTICE, MENU, 0, 1, space);
     CHECK(fill);
     began = widescreen_menus_sliders_begin(mem(), TOP, practice, ANIM);
     CHECK(began);
@@ -1462,48 +1467,58 @@ static void title(void)
     CHECK(!widescreen_menus_title_wide(70.0));              /* never drawn */
     for (k = 0; k < sizeof st / sizeof st[0]; k++) {
         set(MENU + WIDE_TITLE_STATE, st[k].state);
-        widescreen_menus_title(mem(), MENU, 70.0 + k);
-        widescreen_menus_title(mem(), MENU, 70.0 + k);     /* the same state: no line */
+        widescreen_menus_title(mem(), GUEST, MENU, 70.0 + k);
+        widescreen_menus_title(mem(), GUEST, MENU, 70.0 + k);     /* the same state: no line */
         CHECK(widescreen_menus_title_wide(70.0 + k) == st[k].wide);
         CHECK(widescreen_menus_title_wide(70.0 + k + WIDE_MENU_RECENT) == st[k].wide);
         CHECK(!widescreen_menus_title_wide(70.0 + k + 0.3));
         /* its own bars across, widened, but in 6 */
-        CHECK(widescreen_menus_title_bars(mem(), MENU, 1) == (st[k].state != WIDE_TITLE_CITY));
-        CHECK(!widescreen_menus_title_bars(mem(), MENU, 0));
+        CHECK(widescreen_menus_title_bars(mem(), GUEST, MENU, 1) == (st[k].state != WIDE_TITLE_CITY));
+        CHECK(!widescreen_menus_title_bars(mem(), GUEST, MENU, 0));
     }
-    CHECK(!widescreen_menus_title_bars(mem(), 0, 1));
+    CHECK(!widescreen_menus_title_bars(mem(), GUEST, 0, 1));
+    CHECK(!widescreen_menus_title_bars(mem(), GUEST, UINT32_MAX, 1));
+    CHECK(!widescreen_menus_title_bars(mem(), MENU + WIDE_TITLE_STATE + 3u, MENU, 1));
     set(MENU + WIDE_TITLE_STATE, 6);
     set(MENU, 0x001D2A00u);                                 /* another class */
-    widescreen_menus_title(mem(), MENU, 90.0);
+    widescreen_menus_title(mem(), GUEST, MENU, 90.0);
     CHECK(!widescreen_menus_title_wide(90.0));
-    widescreen_menus_title(mem(), 0, 90.0);
+    widescreen_menus_title(mem(), GUEST, 0, 90.0);
     CHECK(!widescreen_menus_title_wide(90.0));
-    CHECK(!widescreen_menus_title_press_begin(mem(), MENU, 1));
+    CHECK(!widescreen_menus_title_press_begin(mem(), GUEST, MENU, 1));
     set(MENU + WIDE_TITLE_STATE, 3);
-    CHECK(!widescreen_menus_title_bars(mem(), MENU, 1));
+    CHECK(!widescreen_menus_title_bars(mem(), GUEST, MENU, 1));
     set(MENU, WIDE_TITLE_CLASS);
     /* its state 6 draw: model 1 to the left edge, model 0 to the right,
      * model 2 where it is */
-    CHECK(!widescreen_menus_title_press_begin(mem(), MENU, 0));    /* 4:3 */
-    CHECK(widescreen_menus_part(mem(), model(1), &piece) == NV2A_WIDE_HUD_NONE);
-    CHECK(widescreen_menus_part(mem(), model(0), &piece) == NV2A_WIDE_HUD_NONE);
-    began = widescreen_menus_title_press_begin(mem(), MENU, 1);
+    CHECK(!widescreen_menus_title_press_begin(mem(), GUEST, MENU, 0));    /* 4:3 */
+    CHECK(widescreen_menus_part(mem(), GUEST, model(1), &piece) == NV2A_WIDE_HUD_NONE);
+    CHECK(widescreen_menus_part(mem(), GUEST, model(0), &piece) == NV2A_WIDE_HUD_NONE);
+    CHECK(!widescreen_menus_title_press_begin(mem(), 2, MENU, 1));
+    CHECK(!widescreen_menus_title_press_begin(mem(), GUEST, UINT32_MAX, 1));
+    set(MENU + WIDE_TITLE_PACK, UINT32_MAX - 3u);
+    CHECK(!widescreen_menus_title_press_begin(mem(), GUEST, MENU, 1));
+    set(MENU + WIDE_TITLE_PACK, GUEST - 8u);
+    set(GUEST - 8u, model(0));
+    set(GUEST - 4u, model(1));
+    CHECK(!widescreen_menus_title_press_begin(mem(), GUEST - 1u, MENU, 1));
+    began = widescreen_menus_title_press_begin(mem(), GUEST, MENU, 1);
     CHECK(began);
-    CHECK(!widescreen_menus_title_press_begin(mem(), MENU, 1));    /* one at a time */
+    CHECK(!widescreen_menus_title_press_begin(mem(), GUEST, MENU, 1));    /* one at a time */
     piece = 999;
-    CHECK(widescreen_menus_part(mem(), model(2), &piece) == NV2A_WIDE_HUD_NONE);
+    CHECK(widescreen_menus_part(mem(), GUEST, model(2), &piece) == NV2A_WIDE_HUD_NONE);
     CHECK(piece == 999);
-    CHECK(widescreen_menus_part(mem(), model(0), &piece) == NV2A_WIDE_HUD_RIGHT);
+    CHECK(widescreen_menus_part(mem(), GUEST, model(0), &piece) == NV2A_WIDE_HUD_RIGHT);
     CHECK(piece == WIDE_MENU_PIECE_LOGO);
-    CHECK(widescreen_menus_part(mem(), model(1), &piece) == NV2A_WIDE_HUD_LEFT);
+    CHECK(widescreen_menus_part(mem(), GUEST, model(1), &piece) == NV2A_WIDE_HUD_LEFT);
     CHECK(piece == WIDE_MENU_PIECE_TITLE);
-    CHECK(widescreen_menus_part(mem(), model(1), &piece) == NV2A_WIDE_HUD_LEFT);
-    CHECK(widescreen_menus_part(mem(), model(0), &piece) == NV2A_WIDE_HUD_RIGHT);
+    CHECK(widescreen_menus_part(mem(), GUEST, model(1), &piece) == NV2A_WIDE_HUD_LEFT);
+    CHECK(widescreen_menus_part(mem(), GUEST, model(0), &piece) == NV2A_WIDE_HUD_RIGHT);
     widescreen_menus_title_press_end(began);
-    CHECK(widescreen_menus_part(mem(), model(1), &piece) == NV2A_WIDE_HUD_NONE);
-    CHECK(widescreen_menus_part(mem(), model(0), &piece) == NV2A_WIDE_HUD_NONE);
+    CHECK(widescreen_menus_part(mem(), GUEST, model(1), &piece) == NV2A_WIDE_HUD_NONE);
+    CHECK(widescreen_menus_part(mem(), GUEST, model(0), &piece) == NV2A_WIDE_HUD_NONE);
     set(MENU + WIDE_TITLE_PACK, 0);                         /* no pack */
-    CHECK(!widescreen_menus_title_press_begin(mem(), MENU, 1));
+    CHECK(!widescreen_menus_title_press_begin(mem(), GUEST, MENU, 1));
     CHECK(word(DEVICE + WIDE_HUD_D3D_PUT) == BUFFER);
 }
 
@@ -1530,16 +1545,16 @@ static void results(void)
     memset(mem() + MENU, 0, 0x200);
     CHECK(!widescreen_menus_result_text());              /* nothing drawing */
     set(MENU, 0x001D24F0u);
-    CHECK(!widescreen_menus_result(mem(), WIDE_RESULT_CHOICE, MENU, 0, 0));   /* 4:3 */
-    CHECK(!widescreen_menus_result(mem(), WIDE_RESULT_CHOICE, MENU, 7, 1));   /* pass 7 */
-    CHECK(!widescreen_menus_result(mem(), WIDE_RESULT_CHOICE, 0, 0, 1));
-    CHECK(!widescreen_menus_result(mem(), WIDE_RESULTS, MENU, 0, 1));
-    CHECK(!widescreen_menus_result(mem(), -1, MENU, 0, 1));
+    CHECK(!widescreen_menus_result(mem(), GUEST, WIDE_RESULT_CHOICE, MENU, 0, 0));   /* 4:3 */
+    CHECK(!widescreen_menus_result(mem(), GUEST, WIDE_RESULT_CHOICE, MENU, 7, 1));   /* pass 7 */
+    CHECK(!widescreen_menus_result(mem(), GUEST, WIDE_RESULT_CHOICE, 0, 0, 1));
+    CHECK(!widescreen_menus_result(mem(), GUEST, WIDE_RESULTS, MENU, 0, 1));
+    CHECK(!widescreen_menus_result(mem(), GUEST, -1, MENU, 0, 1));
     set(MENU, 0x001D2538u);                              /* another class */
-    CHECK(!widescreen_menus_result(mem(), WIDE_RESULT_CHOICE, MENU, 0, 1));
-    CHECK(!widescreen_menus_result(mem(), WIDE_RESULT_CHOICE, MENU, 0, 1));   /* said once */
+    CHECK(!widescreen_menus_result(mem(), GUEST, WIDE_RESULT_CHOICE, MENU, 0, 1));
+    CHECK(!widescreen_menus_result(mem(), GUEST, WIDE_RESULT_CHOICE, MENU, 0, 1));   /* said once */
     set(MENU, 0x001D24F0u);
-    began = widescreen_menus_result(mem(), WIDE_RESULT_CHOICE, MENU, 0, 1);
+    began = widescreen_menus_result(mem(), GUEST, WIDE_RESULT_CHOICE, MENU, 0, 1);
     CHECK(began);
     CHECK(widescreen_menus_result_text());               /* its label, at once */
     marked = widescreen_menus_mark(mem(), DEVICE, WIDE_MENU_PIECE_CHOICE, NV2A_WIDE_HUD_RIGHT,
@@ -1549,13 +1564,13 @@ static void results(void)
     CHECK(mark_at(BUFFER + 8, WIDE_MENU_PIECE_CHOICE, NV2A_WIDE_HUD_NONE));
     widescreen_menus_result_end(WIDE_RESULT_CHOICE, began);
     CHECK(!widescreen_menus_result_text());
-    began = widescreen_menus_result(mem(), WIDE_RESULT_CHOICE, MENU, 8, 1);   /* pass 8 */
+    began = widescreen_menus_result(mem(), GUEST, WIDE_RESULT_CHOICE, MENU, 8, 1);   /* pass 8 */
     CHECK(began);
     CHECK(widescreen_menus_result_text());
     CHECK(widescreen_menus_result_text());
     widescreen_menus_result_end(WIDE_RESULT_CHOICE, began);
     CHECK(!widescreen_menus_result_text());
-    CHECK(!widescreen_menus_result(mem(), WIDE_RESULT_TIME, MENU, 0, 1));     /* another class */
+    CHECK(!widescreen_menus_result(mem(), GUEST, WIDE_RESULT_TIME, MENU, 0, 1));     /* another class */
     /* the race time: the race HUD's timer (modes 2 and 3) stays where it is,
      * on every pass; the result screen's (modes 4 and 6) moves, on its four
      * passes only */
@@ -1568,15 +1583,15 @@ static void results(void)
         for (k = 0; k < sizeof race / sizeof race[0]; k++) {
             set(MENU + WIDE_RESULT_MODE, race[k]);
             for (p = 0; p < 10; p++)
-                CHECK(!widescreen_menus_result(mem(), WIDE_RESULT_TIME, MENU, p, 1));
+                CHECK(!widescreen_menus_result(mem(), GUEST, WIDE_RESULT_TIME, MENU, p, 1));
         }
         for (k = 0; k < sizeof result / sizeof result[0]; k++) {
             set(MENU + WIDE_RESULT_MODE, result[k]);
-            CHECK(!widescreen_menus_result(mem(), WIDE_RESULT_TIME, MENU, 0, 0));   /* 4:3 */
+            CHECK(!widescreen_menus_result(mem(), GUEST, WIDE_RESULT_TIME, MENU, 0, 0));   /* 4:3 */
             for (p = 0; p < sizeof others / sizeof others[0]; p++)
-                CHECK(!widescreen_menus_result(mem(), WIDE_RESULT_TIME, MENU, others[p], 1));
+                CHECK(!widescreen_menus_result(mem(), GUEST, WIDE_RESULT_TIME, MENU, others[p], 1));
             for (p = 0; p < sizeof passes / sizeof passes[0]; p++) {
-                began = widescreen_menus_result(mem(), WIDE_RESULT_TIME, MENU, passes[p], 1);
+                began = widescreen_menus_result(mem(), GUEST, WIDE_RESULT_TIME, MENU, passes[p], 1);
                 CHECK(began);
                 CHECK(!widescreen_menus_result_text());  /* the race time has no label */
                 widescreen_menus_result_end(WIDE_RESULT_TIME, began);
@@ -1586,7 +1601,7 @@ static void results(void)
     fresh();                                             /* clears the object too */
     set(MENU, 0x001D23F0u);
     set(MENU + WIDE_RESULT_MODE, 4);
-    began = widescreen_menus_result(mem(), WIDE_RESULT_TIME, MENU, 3, 1);
+    began = widescreen_menus_result(mem(), GUEST, WIDE_RESULT_TIME, MENU, 3, 1);
     marked = widescreen_menus_mark(mem(), DEVICE, WIDE_MENU_PIECE_TIME, NV2A_WIDE_HUD_RIGHT,
                                    space);
     CHECK(began && marked && mark_at(BUFFER, WIDE_MENU_PIECE_TIME, NV2A_WIDE_HUD_RIGHT));
@@ -1642,40 +1657,43 @@ static void time_move(void)
     time_places();
     memcpy(before, mem() + WIDE_RESULT_PLACES, sizeof before);
     set(MENU, 0x001D23F0u);
-    CHECK(widescreen_menus_result_time_move(mem(), 0) == 0.0f);
+    CHECK(widescreen_menus_result_time_move(mem(), GUEST, 0) == 0.0f);
     set(MENU + WIDE_RESULT_MODE, 6);                     /* YOU WIN: 248 to 389 */
-    CHECK(near(widescreen_menus_result_time_move(mem(), MENU), 164.0f));
-    CHECK(near(widescreen_menus_result_time_move(mem(), MENU), 164.0f));   /* said once */
+    CHECK(!widescreen_menus_result_time_begin(mem(), place_at(3, 6, 1) + 3u, MENU, &saved));
+    CHECK(!memcmp(before, mem() + WIDE_RESULT_PLACES, sizeof before));
+    CHECK(near(widescreen_menus_result_time_move(mem(), place_at(3, 6, 1) + 4u, MENU), 164.0f));
+    CHECK(near(widescreen_menus_result_time_move(mem(), GUEST, MENU), 164.0f));
+    CHECK(near(widescreen_menus_result_time_move(mem(), GUEST, MENU), 164.0f));   /* said once */
     set(MENU + WIDE_RESULT_MODE, 4);                     /* mode 4: to 402 */
-    CHECK(near(widescreen_menus_result_time_move(mem(), MENU), 151.0f));
+    CHECK(near(widescreen_menus_result_time_move(mem(), GUEST, MENU), 151.0f));
     /* placed for a split screen: a quarter's (x, y), or 40 down */
     set(MENU + WIDE_RESULT_TIME_FLAGS, WIDE_RESULT_TIME_SPLIT);
-    CHECK(widescreen_menus_result_time_move(mem(), MENU) == 0.0f);
+    CHECK(widescreen_menus_result_time_move(mem(), GUEST, MENU) == 0.0f);
     set(MENU + WIDE_RESULT_TIME_FLAGS, 0);
     setf(MENU + WIDE_RESULT_TIME_Y, 40.0f);
-    CHECK(widescreen_menus_result_time_move(mem(), MENU) == 0.0f);   /* said once */
+    CHECK(widescreen_menus_result_time_move(mem(), GUEST, MENU) == 0.0f);   /* said once */
     setf(MENU + WIDE_RESULT_TIME_Y, 0.0f);
-    CHECK(!widescreen_menus_result_time_begin(mem(), MENU + 0x100u, &saved));   /* mode 0 */
+    CHECK(!widescreen_menus_result_time_begin(mem(), GUEST, MENU + 0x100u, &saved));   /* mode 0 */
     set(MENU + WIDE_RESULT_MODE, 2);                     /* the race HUD's timer */
-    CHECK(widescreen_menus_result_time_move(mem(), MENU) == 0.0f);
+    CHECK(widescreen_menus_result_time_move(mem(), GUEST, MENU) == 0.0f);
     set(MENU + WIDE_RESULT_MODE, 3);
-    CHECK(widescreen_menus_result_time_move(mem(), MENU) == 0.0f);
+    CHECK(widescreen_menus_result_time_move(mem(), GUEST, MENU) == 0.0f);
     set(MENU + WIDE_RESULT_MODE, WIDE_RESULT_MODES);     /* past the tables */
-    CHECK(widescreen_menus_result_time_move(mem(), MENU) == 0.0f);
+    CHECK(widescreen_menus_result_time_move(mem(), GUEST, MENU) == 0.0f);
     set(MENU + WIDE_RESULT_MODE, 6);
     setf(place_at(WIDE_RESULT_HUNDREDTHS, 6, 1), 560.0f);   /* already past the banner's end */
-    CHECK(widescreen_menus_result_time_move(mem(), MENU) == 0.0f);
+    CHECK(widescreen_menus_result_time_move(mem(), GUEST, MENU) == 0.0f);
     setf(place_at(WIDE_RESULT_HUNDREDTHS, 6, 1), NAN);      /* not a place */
-    CHECK(widescreen_menus_result_time_move(mem(), MENU) == 0.0f);
+    CHECK(widescreen_menus_result_time_move(mem(), GUEST, MENU) == 0.0f);
     setf(place_at(WIDE_RESULT_HUNDREDTHS, 6, 1), -400.0f);  /* too far to be one */
-    CHECK(widescreen_menus_result_time_move(mem(), MENU) == 0.0f);
-    CHECK(!widescreen_menus_result_time_begin(mem(), MENU, &saved));
+    CHECK(widescreen_menus_result_time_move(mem(), GUEST, MENU) == 0.0f);
+    CHECK(!widescreen_menus_result_time_begin(mem(), GUEST, MENU, &saved));
     CHECK(memcmp(mem() + WIDE_RESULT_PLACES, before, sizeof before) != 0);
     time_places();
     CHECK(memcmp(mem() + WIDE_RESULT_PLACES, before, sizeof before) == 0);
     /* the draw: mode 6's rows, all four tables', moved 164 right, y as they
      * were, every other mode's as it was; then each word put back */
-    began = widescreen_menus_result_time_begin(mem(), MENU, &saved);
+    began = widescreen_menus_result_time_begin(mem(), GUEST, MENU, &saved);
     CHECK(began);
     for (table = 0; table < WIDE_RESULT_TABLES; table++)
         for (mode = 0; mode < WIDE_RESULT_MODES; mode++)
@@ -1689,17 +1707,17 @@ static void time_move(void)
             }
     CHECK(near(getf(place_at(WIDE_RESULT_HUNDREDTHS, 6, 1)) + WIDE_RESULT_INK,
                WIDE_RESULT_BANNER_RIGHT));
-    widescreen_menus_result_time_end(mem(), &saved, began);
+    widescreen_menus_result_time_end(mem(), GUEST, &saved, began);
     CHECK(memcmp(mem() + WIDE_RESULT_PLACES, before, sizeof before) == 0);
     /* a place that isn't a whole number comes back word for word */
     setf(place_at(0, 4, 0), 278.3f);
     memcpy(before, mem() + WIDE_RESULT_PLACES, sizeof before);
     set(MENU + WIDE_RESULT_MODE, 4);
-    began = widescreen_menus_result_time_begin(mem(), MENU, &saved);
+    began = widescreen_menus_result_time_begin(mem(), GUEST, MENU, &saved);
     CHECK(began && near(getf(place_at(0, 4, 0)), 278.3f + 151.0f));
-    widescreen_menus_result_time_end(mem(), &saved, began);
+    widescreen_menus_result_time_end(mem(), GUEST, &saved, began);
     CHECK(memcmp(mem() + WIDE_RESULT_PLACES, before, sizeof before) == 0);
-    widescreen_menus_result_time_end(mem(), &saved, 0);   /* not begun: nothing */
+    widescreen_menus_result_time_end(mem(), GUEST, &saved, 0);   /* not begun: nothing */
     CHECK(memcmp(mem() + WIDE_RESULT_PLACES, before, sizeof before) == 0);
 }
 
@@ -1722,20 +1740,20 @@ static void editor(void)
     CHECK(!widescreen_menus_editor_begin(mem(), GUEST, GUEST, 1));
     CHECK(!widescreen_menus_editor_begin(mem(), HOLDER + WIDE_EDITOR_PARTS + WIDE_EDITOR_NPARTS * 4u - 4u,
                                          HOLDER, 1));
-    CHECK(widescreen_menus_editor_part(mem(), model(3)) == -1);
+    CHECK(widescreen_menus_editor_part(mem(), GUEST, model(3)) == -1);
     /* begun: each slot's model is its part */
     began = widescreen_menus_editor_begin(mem(), HOLDER + WIDE_EDITOR_PARTS + WIDE_EDITOR_NPARTS * 4u, HOLDER, 1);
     CHECK(began);
     CHECK(!widescreen_menus_editor_begin(mem(), GUEST, HOLDER, 1));   /* not inside itself */
     widescreen_menus_editor_end(0);                                    /* ... whose end ends nothing */
-    CHECK(widescreen_menus_editor_part(mem(), model(0)) == 0);
-    CHECK(widescreen_menus_editor_part(mem(), model(3)) == 3);
-    CHECK(widescreen_menus_editor_part(mem(), model(WIDE_EDITOR_NPARTS - 1)) == (int)WIDE_EDITOR_NPARTS - 1);
-    CHECK(widescreen_menus_editor_part(mem(), model(7)) == -1);        /* its slot is empty */
-    CHECK(widescreen_menus_editor_part(mem(), model(WIDE_EDITOR_NPARTS)) == -1);
-    CHECK(widescreen_menus_editor_part(mem(), 0) == -1);
+    CHECK(widescreen_menus_editor_part(mem(), GUEST, model(0)) == 0);
+    CHECK(widescreen_menus_editor_part(mem(), GUEST, model(3)) == 3);
+    CHECK(widescreen_menus_editor_part(mem(), GUEST, model(WIDE_EDITOR_NPARTS - 1)) == (int)WIDE_EDITOR_NPARTS - 1);
+    CHECK(widescreen_menus_editor_part(mem(), GUEST, model(7)) == -1);        /* its slot is empty */
+    CHECK(widescreen_menus_editor_part(mem(), GUEST, model(WIDE_EDITOR_NPARTS)) == -1);
+    CHECK(widescreen_menus_editor_part(mem(), GUEST, 0) == -1);
     widescreen_menus_editor_end(began);
-    CHECK(widescreen_menus_editor_part(mem(), model(3)) == -1);
+    CHECK(widescreen_menus_editor_part(mem(), GUEST, model(3)) == -1);
 
     /* the bar: the part named for it, no other */
     CHECK(WIDE_EDITOR_BAR_PART >= 0 && WIDE_EDITOR_BAR_PART < (int)WIDE_EDITOR_NPARTS);

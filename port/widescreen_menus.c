@@ -1,6 +1,7 @@
 /* The game's menus laid out for widescreen: the game's half
  * (widescreen_menus.h). Plain C on guest memory, so a test links it
  * (tests/widescreen_menus). */
+#include "kernel/xbox_guest_span.h"
 #include "widescreen_menus.h"
 #include "nv2a_wide.h"
 
@@ -151,7 +152,10 @@ static int s_ticker;
 
 static uint32_t guest32(const uint8_t *mem, uint32_t va)
 {
-    return *(const volatile uint32_t *)(mem + va);
+    uint32_t v;
+    if (!((uintptr_t)(mem + va) & 3u)) return *(const volatile uint32_t *)(mem + va);
+    memcpy(&v, mem + va, sizeof v);
+    return v;
 }
 
 static const char *side_name(int side)
@@ -161,11 +165,11 @@ static const char *side_name(int side)
          ? "two halves, moved out by whole cells" : "across the width";
 }
 
-int widescreen_menus_begin(uint8_t *mem, int menu, uint32_t self, int on, double now)
+int widescreen_menus_begin(uint8_t *mem, uint32_t top, int menu, uint32_t self, int on, double now)
 {
     static unsigned char told[WIDE_MENUS], told_class[WIDE_MENUS];
     const WideMenu *m;
-    if (menu < 0 || menu >= WIDE_MENUS || !self) return 0;
+    if (menu < 0 || menu >= WIDE_MENUS || !xbox_guest_span_in(top, self, 4u)) return 0;
     m = &widescreen_menus[menu];
     if (guest32(mem, self) != m->vtable) {
         if (!told_class[menu]) {
@@ -202,7 +206,7 @@ void widescreen_menus_end(int began)
  * its logo, while it draws. */
 static uint32_t s_title_press, s_title_logo;
 
-int widescreen_menus_part(uint8_t *mem, uint32_t model, unsigned *piece)
+int widescreen_menus_part(uint8_t *mem, uint32_t top, uint32_t model, unsigned *piece)
 {
     static unsigned char told[WIDE_MENUS][WIDE_MENU_PARTS_MAX];
     static int told_press, told_logo;
@@ -229,7 +233,8 @@ int widescreen_menus_part(uint8_t *mem, uint32_t model, unsigned *piece)
     if (s_menu < 0 || !model) return NV2A_WIDE_HUD_NONE;
     m = &widescreen_menus[s_menu];
     for (i = 0; i < m->n_parts && i < WIDE_MENU_PARTS_MAX; i++) {
-        if (guest32(mem, s_self + m->parts[i].field) != model) continue;
+        if (!xbox_guest_span_in(top, s_self, m->parts[i].field + 4u)
+            || guest32(mem, s_self + m->parts[i].field) != model) continue;
         *piece = WIDE_MENU_PIECE(s_menu, i);
         if (!told[s_menu][i]) {
             told[s_menu][i] = 1;
@@ -296,7 +301,7 @@ static int area_banner(const uint8_t *mem, uint32_t top, uint32_t sign, uint32_t
     uint32_t parent;
     if (flags != 0) return 0;
     parent = guest32(mem, sign + WIDE_MENU_SIGN_PARENT);
-    return parent && parent % 4u == 0 && top >= 4u && parent <= top - 4u
+    return parent % 4u == 0 && xbox_guest_span_in(top, parent, 4u)
         && guest32(mem, parent) == WIDE_MENU_BANNER_CLASS;
 }
 
@@ -306,7 +311,7 @@ static int area_banner(const uint8_t *mem, uint32_t top, uint32_t sign, uint32_t
 static int flag_sign(const uint8_t *mem, uint32_t top, uint32_t sign)
 {
     uint32_t parent = guest32(mem, sign + WIDE_MENU_SIGN_PARENT);
-    return top - 4u - parent >= WIDE_MENU_BANNER_KIND
+    return parent % 4u == 0 && xbox_guest_span_in(top, parent, WIDE_MENU_BANNER_KIND + 4u)
         && guest32(mem, parent + WIDE_MENU_BANNER_KIND) == WIDE_MENU_ARROW_TO_FLAG;
 }
 
@@ -328,7 +333,7 @@ int widescreen_menus_sign(uint8_t *mem, uint32_t top, uint32_t sign, double now,
     uint32_t flags;
     int which, banner;
     unsigned k;
-    if (!sign) return NV2A_WIDE_HUD_NONE;
+    if (!xbox_guest_span_in(top, sign, WIDE_MENU_SIGN_FLAGS + 4u)) return NV2A_WIDE_HUD_NONE;
     flags = guest32(mem, sign + WIDE_MENU_SIGN_FLAGS);
     if (flags == WIDE_MENU_RESULT_SIGN_FLAGS || flags == WIDE_MENU_RESULT_SIGN_FLAGS_CHOICE)
         return result_sign(mem, sign, flags, piece);
@@ -372,12 +377,13 @@ float widescreen_menus_sign_x(const uint8_t *mem, uint32_t top, uint32_t sign)
 {
     static int told_unread, told_split;
     uint32_t objects, players;
-    if (!sign || !area_banner(mem, top, sign, guest32(mem, sign + WIDE_MENU_SIGN_FLAGS))
+    if (!xbox_guest_span_in(top, sign, WIDE_MENU_SIGN_FLAGS + 4u)
+        || !area_banner(mem, top, sign, guest32(mem, sign + WIDE_MENU_SIGN_FLAGS))
         || !flag_sign(mem, top, sign)) return 0.0f;
     /* the game manager's pointer, and its players' count, within top */
-    objects = top >= 4u && WIDE_MENU_OBJECTS <= top - 4u ? guest32(mem, WIDE_MENU_OBJECTS) : 0u;
-    if (!objects || objects % 4u != 0 || objects > top - 4u
-        || top - 4u - objects < WIDE_MENU_GAME_VARS + 4u * WIDE_MENU_PLAYERS_VAR) {
+    objects = xbox_guest_span_in(top, GAME_MANAGER, 4u) ? guest32(mem, GAME_MANAGER) : 0u;
+    if (objects % 4u != 0
+        || !xbox_guest_span_in(top, objects, GM_VARS + 4u * (WIDE_MENU_PLAYERS_VAR + 1u))) {
         if (!told_unread) {
             told_unread = 1;
             recomp_log("[WIDE] menu part %u, the word FLAG: the players' count unread (the "
@@ -385,7 +391,7 @@ float widescreen_menus_sign_x(const uint8_t *mem, uint32_t top, uint32_t sign)
         }
         return 0.0f;
     }
-    players = guest32(mem, objects + WIDE_MENU_GAME_VARS + 4u * WIDE_MENU_PLAYERS_VAR);
+    players = guest32(mem, objects + GM_VARS + 4u * WIDE_MENU_PLAYERS_VAR);
     if (players > 1u) {
         if (!told_split) {
             told_split = 1;
@@ -397,14 +403,14 @@ float widescreen_menus_sign_x(const uint8_t *mem, uint32_t top, uint32_t sign)
     return WIDE_MENU_HUD_MARGIN_X - WIDE_MENU_FLAG_LEFT_X;
 }
 
-int widescreen_menus_child(uint8_t *mem, uint32_t self, double now)
+int widescreen_menus_child(uint8_t *mem, uint32_t top, uint32_t self, double now)
 {
     static unsigned char told[2];
     int preview;
-    if (!self) return 0;
-    if (s_other && now - s_other_at <= WIDE_MENU_RECENT
+    if (!xbox_guest_span_in(top, self, 4u)) return 0;
+    if (xbox_guest_span_in(top, s_other, TASK_CHILD + 4u) && now - s_other_at <= WIDE_MENU_RECENT
         && guest32(mem, s_other) == widescreen_menus[WIDE_MENU_OTHER_PAUSE].vtable
-        && guest32(mem, s_other + WIDE_MENU_FIRST_CHILD) == self)
+        && guest32(mem, s_other + TASK_CHILD) == self)
         preview = 0;
     else if (s_preview_seen && now - s_preview_at <= WIDE_MENU_RECENT
              && guest32(mem, self) == WIDE_MENU_HEADER_CLASS)
@@ -421,12 +427,12 @@ int widescreen_menus_child(uint8_t *mem, uint32_t self, double now)
     return 1;
 }
 
-int widescreen_menus_ticker_begin(uint8_t *mem, uint32_t self, int on, double now)
+int widescreen_menus_ticker_begin(uint8_t *mem, uint32_t top, uint32_t self, int on, double now)
 {
     static unsigned char told[2];
     uint32_t cls;
     int preview;
-    if (!on || !self || !s_menu_seen || !(now - s_menu_at <= WIDE_MENU_RECENT)) return 0;
+    if (!on || !xbox_guest_span_in(top, self, 4u) || !s_menu_seen || !(now - s_menu_at <= WIDE_MENU_RECENT)) return 0;
     cls = guest32(mem, self);
     if (cls != WIDE_MENU_TICKER_CLASS && cls != WIDE_MENU_PREVIEW_TICKER_CLASS) return 0;
     preview = cls == WIDE_MENU_PREVIEW_TICKER_CLASS;
@@ -461,8 +467,7 @@ static uint32_t s_editor;
 int widescreen_menus_editor_begin(const uint8_t *mem, uint32_t top, uint32_t holder, int on)
 {
     (void)mem;
-    if (!on || s_editor || holder < 0x10000u || holder >= top
-     || top - holder < WIDE_EDITOR_PARTS + WIDE_EDITOR_NPARTS * 4u)
+    if (!on || s_editor || !xbox_guest_span_in(top, holder, WIDE_EDITOR_PARTS + WIDE_EDITOR_NPARTS * 4u))
         return 0;
     s_editor = holder;
     return 1;
@@ -473,10 +478,10 @@ void widescreen_menus_editor_end(int began)
     if (began) s_editor = 0;
 }
 
-int widescreen_menus_editor_part(const uint8_t *mem, uint32_t model)
+int widescreen_menus_editor_part(const uint8_t *mem, uint32_t top, uint32_t model)
 {
     uint32_t i;
-    if (!s_editor || !model) return -1;
+    if (!model || !xbox_guest_span_in(top, s_editor, WIDE_EDITOR_PARTS + 4u * WIDE_EDITOR_NPARTS)) return -1;
     for (i = 0; i < WIDE_EDITOR_NPARTS; i++)
         if (guest32(mem, s_editor + WIDE_EDITOR_PARTS + 4u * i) == model) return (int)i;
     return -1;
@@ -610,30 +615,33 @@ void widescreen_menus_unmark(uint8_t *mem, uint32_t device, unsigned piece, int 
 static int s_fill = -1;
 
 /* Whether the plain menu draws on this call (WidePlainMenu's when). */
-static int fill_draws(const uint8_t *mem, const WidePlainMenu *m, uint32_t self, uint32_t pass)
+static int fill_draws(const uint8_t *mem, uint32_t top, const WidePlainMenu *m, uint32_t self, uint32_t pass)
 {
     uint32_t state;
     switch (m->when) {
     case WIDE_FILL_GRAFFITI:
+        if (!xbox_guest_span_in(top, self, WIDE_GRAFFITI_STATE + 4u)) return 0;
         state = guest32(mem, self + WIDE_GRAFFITI_STATE);
         return pass == WIDE_GRAFFITI_PASS && (state == 4u || state == 8u);
     case WIDE_FILL_LOADING:
-        return guest32(mem, self + WIDE_LOADING_SHOWN) == 1u
+        return xbox_guest_span_in(top, self, WIDE_LOADING_FLAGS + 1u)
+            && guest32(mem, self + WIDE_LOADING_SHOWN) == 1u
             && !(mem[self + WIDE_LOADING_FLAGS] & WIDE_LOADING_HIDDEN);
     case WIDE_FILL_LOADING_HELD:
-        return (mem[self + WIDE_LOADING_FLAGS] & (WIDE_LOADING_HELD | WIDE_LOADING_HIDDEN))
+        return xbox_guest_span_in(top, self, WIDE_LOADING_FLAGS + 1u)
+            && (mem[self + WIDE_LOADING_FLAGS] & (WIDE_LOADING_HELD | WIDE_LOADING_HIDDEN))
             == WIDE_LOADING_HELD;
     default:
         return 1;
     }
 }
 
-int widescreen_menus_fill(uint8_t *mem, uint32_t device, int plain, uint32_t self, uint32_t pass,
+int widescreen_menus_fill(uint8_t *mem, uint32_t top, uint32_t device, int plain, uint32_t self, uint32_t pass,
                           int on, widescreen_hud_space_fn make_space)
 {
     static unsigned char told[WIDE_PLAINS], told_class[WIDE_PLAINS];
     const WidePlainMenu *m;
-    if (plain < 0 || plain >= WIDE_PLAINS || !self || !on || !device) return 0;
+    if (plain < 0 || plain >= WIDE_PLAINS || !xbox_guest_span_in(top, self, 4u) || !on || !device) return 0;
     m = &widescreen_menus_plain[plain];
     if (guest32(mem, self) != m->vtable) {
         if (!told_class[plain]) {
@@ -643,7 +651,7 @@ int widescreen_menus_fill(uint8_t *mem, uint32_t device, int plain, uint32_t sel
         }
         return 0;
     }
-    if (!fill_draws(mem, m, self, pass)) return 0;
+    if (!fill_draws(mem, top, m, self, pass)) return 0;
     if (!widescreen_hud_push(mem, device,
                              nv2a_wide_hud_mark(WIDE_MENU_PIECE_FILL(plain), NV2A_WIDE_HUD_FILL, 0),
                              make_space))
@@ -668,12 +676,12 @@ void widescreen_menus_fill_end(int began)
     if (began) s_fill = -1;
 }
 
-int widescreen_menus_plain_draws(const uint8_t *mem, int plain, uint32_t self, uint32_t pass)
+int widescreen_menus_plain_draws(const uint8_t *mem, uint32_t top, int plain, uint32_t self, uint32_t pass)
 {
     const WidePlainMenu *m;
-    if (plain < 0 || plain >= WIDE_PLAINS || !self) return 0;
+    if (plain < 0 || plain >= WIDE_PLAINS || !xbox_guest_span_in(top, self, 4u)) return 0;
     m = &widescreen_menus_plain[plain];
-    return guest32(mem, self) == m->vtable && fill_draws(mem, m, self, pass);
+    return guest32(mem, self) == m->vtable && fill_draws(mem, top, m, self, pass);
 }
 
 /* The moving rectangles of the model drawing now: its sliding nodes, and
@@ -689,7 +697,7 @@ int widescreen_menus_plain_draws(const uint8_t *mem, int plain, uint32_t self, u
  * node widescreen_menus_slider last found are in s_slider_flags (above), for
  * widescreen_menus_mark_flags: the node function's override marks the node
  * as soon as it's found. */
-static uint32_t s_slider_model, s_slider_anim;
+static uint32_t s_slider_model, s_slider_anim, s_slider_top;
 static uint32_t s_sliders[WIDE_MENU_SLIDERS_MAX];
 static int s_slider_up[WIDE_MENU_SLIDERS_MAX];
 static unsigned char s_slider_own[WIDE_MENU_SLIDERS_MAX];
@@ -739,7 +747,7 @@ static int track_move(const uint8_t *mem, uint32_t top, uint32_t track, int fram
     int f, c, moved = 0;
     if (!(mem[track] & 0x01u)) return MOVE_NONE;
     keys = guest32(mem, track + WIDE_TRACK_MOVE);
-    if (keys < 0x10000u || keys > top || (uint32_t)frames * 12u > top - keys) return MOVE_NONE;
+    if (!xbox_guest_span_in(top, keys, (uint32_t)frames * 12u)) return MOVE_NONE;
     for (c = 0; c < 3; c++) r[2 * c] = r[2 * c + 1] = guest_float(mem, keys + 4u * (uint32_t)c);
     for (f = 1; f < frames; f++)
         for (c = 0; c < 3; c++) {
@@ -763,15 +771,15 @@ typedef struct {
 
 static int rig_read(const uint8_t *mem, uint32_t top, uint32_t model, uint32_t anim, WideRig *g)
 {
-    if (model < 0x10000u || anim < 0x10000u || model > top - 0x20u || anim > top - 8u) return 0;
+    if (!xbox_guest_span_in(top, model, WIDE_MODEL_NODE_COUNT + 4u)
+     || !xbox_guest_span_in(top, anim, WIDE_ANIM_TRACKS + 4u)) return 0;
     g->nodes = guest32(mem, model + WIDE_MODEL_NODES);
     g->count = guest32(mem, model + WIDE_MODEL_NODE_COUNT);
     g->frames = (int16_t)(mem[anim + WIDE_ANIM_FRAMES] | mem[anim + WIDE_ANIM_FRAMES + 1] << 8);
     g->tracks = guest32(mem, anim + WIDE_ANIM_TRACKS);
     return g->count && g->count <= 1024u && g->frames >= 2 && g->frames <= 4096
-        && g->nodes >= 0x10000u && g->nodes <= top && g->count * WIDE_NODE_SIZE <= top - g->nodes
-        && g->tracks >= 0x10000u && g->tracks <= top
-        && g->count * WIDE_TRACK_SIZE <= top - g->tracks;
+        && xbox_guest_span_in(top, g->nodes, g->count * WIDE_NODE_SIZE)
+        && xbox_guest_span_in(top, g->tracks, g->count * WIDE_TRACK_SIZE);
 }
 
 /* Whether node is one of the n in list. */
@@ -979,7 +987,7 @@ int widescreen_menus_sliders_begin(const uint8_t *mem, uint32_t top, uint32_t mo
         }
         return 0;
     }
-    if (model != s_slider_model || anim != s_slider_anim) {
+    if (model != s_slider_model || anim != s_slider_anim || top != s_slider_top) {
         int ok = find_sliders(mem, top, model, anim, 0, 0), wide = 0;
         unsigned k, few;
         if (ok && !s_n_sliders) {
@@ -988,6 +996,7 @@ int widescreen_menus_sliders_begin(const uint8_t *mem, uint32_t top, uint32_t mo
         }
         s_slider_model = model;
         s_slider_anim = anim;
+        s_slider_top = top;
         if (!ok) s_n_sliders = s_n_visits = 0;
         keep_chains();
         few = s_n_sliders < WIDE_MENU_SLIDERS_MIN ? s_n_sliders : 0;
@@ -1067,11 +1076,11 @@ static double s_title_at;
 static uint32_t s_title_state;
 static int s_title_seen;
 
-void widescreen_menus_title(uint8_t *mem, uint32_t self, double now)
+void widescreen_menus_title(uint8_t *mem, uint32_t top, uint32_t self, double now)
 {
     static unsigned told;
     uint32_t state;
-    if (!self || guest32(mem, self) != WIDE_TITLE_CLASS) return;
+    if (!xbox_guest_span_in(top, self, WIDE_TITLE_STATE + 4u) || guest32(mem, self) != WIDE_TITLE_CLASS) return;
     state = guest32(mem, self + WIDE_TITLE_STATE);
     if ((!s_title_seen || state != s_title_state) && told < WIDE_TITLE_STATES_TOLD) {
         told++;
@@ -1082,11 +1091,11 @@ void widescreen_menus_title(uint8_t *mem, uint32_t self, double now)
     s_title_seen = 1;
 }
 
-int widescreen_menus_title_bars(uint8_t *mem, uint32_t self, int on)
+int widescreen_menus_title_bars(uint8_t *mem, uint32_t top, uint32_t self, int on)
 {
     static int told;
     uint32_t state;
-    if (!on || !self || guest32(mem, self) != WIDE_TITLE_CLASS) return 0;
+    if (!on || !xbox_guest_span_in(top, self, WIDE_TITLE_STATE + 4u) || guest32(mem, self) != WIDE_TITLE_CLASS) return 0;
     state = guest32(mem, self + WIDE_TITLE_STATE);
     if (state == WIDE_TITLE_CITY) return 0;
     if (!told) {
@@ -1111,13 +1120,14 @@ int widescreen_menus_title_wide(double now)
     return 1;
 }
 
-int widescreen_menus_title_press_begin(uint8_t *mem, uint32_t self, int on)
+int widescreen_menus_title_press_begin(uint8_t *mem, uint32_t top, uint32_t self, int on)
 {
     uint32_t pack;
-    if (!on || !self || s_title_press || s_title_logo || guest32(mem, self) != WIDE_TITLE_CLASS)
+    if (!on || s_title_press || s_title_logo
+     || !xbox_guest_span_in(top, self, WIDE_TITLE_PACK + 4u) || guest32(mem, self) != WIDE_TITLE_CLASS)
         return 0;
     pack = guest32(mem, self + WIDE_TITLE_PACK);
-    if (pack < 0x10000u) return 0;
+    if (!xbox_guest_span_in(top, pack, WIDE_TITLE_PRESS + 4u)) return 0;
     s_title_press = guest32(mem, pack + WIDE_TITLE_PRESS);
     s_title_logo = guest32(mem, pack + WIDE_TITLE_LOGO);
     if (s_title_logo == s_title_press) s_title_logo = 0;
@@ -1142,11 +1152,11 @@ const WideResult widescreen_menus_results[WIDE_RESULTS] = {
 /* Which result part is drawing now, or -1. */
 static int s_result = -1;
 
-int widescreen_menus_result(const uint8_t *mem, int which, uint32_t self, uint32_t pass, int on)
+int widescreen_menus_result(const uint8_t *mem, uint32_t top, int which, uint32_t self, uint32_t pass, int on)
 {
     static unsigned char told[WIDE_RESULTS], told_class[WIDE_RESULTS], told_mode[WIDE_RESULTS];
     const WideResult *r;
-    if (which < 0 || which >= WIDE_RESULTS || !self || !on) return 0;
+    if (which < 0 || which >= WIDE_RESULTS || !xbox_guest_span_in(top, self, 4u) || !on) return 0;
     r = &widescreen_menus_results[which];
     if (pass >= 32u || !(r->passes >> pass & 1u)) return 0;
     if (guest32(mem, self) != r->vtable) {
@@ -1158,7 +1168,9 @@ int widescreen_menus_result(const uint8_t *mem, int which, uint32_t self, uint32
         return 0;
     }
     if (r->modes) {
-        uint32_t mode = guest32(mem, self + WIDE_RESULT_MODE);
+        uint32_t mode;
+        if (!xbox_guest_span_in(top, self, WIDE_RESULT_MODE + 4u)) return 0;
+        mode = guest32(mem, self + WIDE_RESULT_MODE);
         if (mode >= 32u || !(r->modes >> mode & 1u)) {
             if (!told_mode[which]) {
                 told_mode[which] = 1;
@@ -1184,18 +1196,25 @@ static uint32_t time_place(unsigned table, uint32_t mode, unsigned digit)
          + digit * WIDE_RESULT_PLACE;
 }
 
-float widescreen_menus_result_time_move(const uint8_t *mem, uint32_t self)
+static int time_places_fit(uint32_t top, uint32_t mode)
+{
+    if (mode >= WIDE_RESULT_MODES) return 0;
+    return xbox_guest_span_in(top, WIDE_RESULT_PLACES,
+        time_place(WIDE_RESULT_TABLES - 1u, mode, WIDE_RESULT_DIGITS - 1u) - WIDE_RESULT_PLACES + 4u);
+}
+
+static float time_move(const uint8_t *mem, uint32_t top, uint32_t self, uint32_t *row)
 {
     static uint32_t told_modes;
     static int told_odd, told_split;
     uint32_t mode, flags;
     float x, y, end, move;
     const char *name = widescreen_menus_results[WIDE_RESULT_TIME].name;
-    if (!self) return 0.0f;
+    if (!xbox_guest_span_in(top, self, WIDE_RESULT_MODE + 4u)) return 0.0f;
     mode = guest32(mem, self + WIDE_RESULT_MODE);
     /* Only the result screen's modes, whoever asks: the race HUD's timer
      * reads other rows, and stays where it is. */
-    if (mode >= WIDE_RESULT_MODES
+    if (!time_places_fit(top, mode)
         || !(widescreen_menus_results[WIDE_RESULT_TIME].modes >> mode & 1u)) return 0.0f;
     flags = guest32(mem, self + WIDE_RESULT_TIME_FLAGS);
     y = guest_float(mem, self + WIDE_RESULT_TIME_Y);
@@ -1226,15 +1245,22 @@ float widescreen_menus_result_time_move(const uint8_t *mem, uint32_t self)
                 "further, under the banner's end (%.0f)\n", WIDE_MENU_PIECE_TIME, name, mode,
                 (double)end, (double)move, (double)WIDE_RESULT_BANNER_RIGHT);
     }
+    if (row) *row = mode;
     return move;
 }
 
-int widescreen_menus_result_time_begin(uint8_t *mem, uint32_t self, WideTimePlaces *saved)
+float widescreen_menus_result_time_move(const uint8_t *mem, uint32_t top, uint32_t self)
 {
-    float move = widescreen_menus_result_time_move(mem, self);
+    return time_move(mem, top, self, NULL);
+}
+
+int widescreen_menus_result_time_begin(uint8_t *mem, uint32_t top, uint32_t self, WideTimePlaces *saved)
+{
+    float move;
     unsigned table, digit;
-    if (move == 0.0f || !saved) return 0;
-    saved->mode = guest32(mem, self + WIDE_RESULT_MODE);
+    if (!saved) return 0;
+    move = time_move(mem, top, self, &saved->mode);
+    if (move == 0.0f) return 0;
     for (table = 0; table < WIDE_RESULT_TABLES; table++)
         for (digit = 0; digit < WIDE_RESULT_DIGITS; digit++) {
             uint32_t at = time_place(table, saved->mode, digit);
@@ -1247,10 +1273,10 @@ int widescreen_menus_result_time_begin(uint8_t *mem, uint32_t self, WideTimePlac
     return 1;
 }
 
-void widescreen_menus_result_time_end(uint8_t *mem, const WideTimePlaces *saved, int began)
+void widescreen_menus_result_time_end(uint8_t *mem, uint32_t top, const WideTimePlaces *saved, int began)
 {
     unsigned table, digit;
-    if (!began || !saved) return;
+    if (!began || !saved || !time_places_fit(top, saved->mode)) return;
     for (table = 0; table < WIDE_RESULT_TABLES; table++)
         for (digit = 0; digit < WIDE_RESULT_DIGITS; digit++)
             memcpy(mem + time_place(table, saved->mode, digit),

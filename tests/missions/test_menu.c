@@ -257,6 +257,10 @@ int main(int argc, char **argv)
         }
         if (!strcmp(s_case, "bad_order")) put32(s_ram, ORDER_TABLE + 4u * 5u, 6);  /* Char6 twice */
     } else {
+        /* Char6 ends on the last byte. The other printable name starts too low. */
+        s_text = RAM - sizeof "Char6";
+        memcpy(s_ram + 0xFFFFu, "Low", sizeof "Low");
+        put32(s_ram, CHAR_TABLE + 4u * 3u, 0xFFFFu);
         name_at(CHAR_TABLE, 6, "Char6");
         put32(s_ram, CHAR_TABLE + 4u * 2u, RAM + 0x100u);   /* outside memory */
         put32(s_ram, CHAR_TABLE + 4u * 1u, NAMES_AT - 0x10u);   /* not text */

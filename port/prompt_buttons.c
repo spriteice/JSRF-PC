@@ -1,6 +1,7 @@
 /* The message boxes' A and B drawn flat in the button prompts' styles
  * (prompt_buttons.h). Plain C on guest memory, so a test links it
  * (tests/prompt_buttons). */
+#include "kernel/xbox_guest_span.h"
 #include "prompt_buttons.h"
 #include "nv2a_prompts.h"          /* the mark */
 #include "platform/recomp_check.h"
@@ -10,8 +11,6 @@
 #include <string.h>
 #include "platform/recomp_log.h"
 
-#define GUEST_LOW   0x10000u   /* below it, no guest address the game uses */
-#define MATRIX_SIZE 64u        /* 4 x 4 floats */
 #define NODE_SIZE   (PROMPT_BUTTONS_NODE_R + 4u)
 #define TOLD_KEYS   2          /* in the box and out of it */
 
@@ -35,12 +34,6 @@ static uint32_t float_bits(float f)
     uint32_t u;
     memcpy(&u, &f, sizeof u);
     return u;
-}
-
-/* Whether va to va + bytes is in the guest's memory, past its lowest page. */
-static int in_guest(uint32_t top, uint32_t va, uint32_t bytes)
-{
-    return va >= GUEST_LOW && va < top && bytes <= top - va;
 }
 
 /* The buttons, by their number: each one's model in the display set and
@@ -109,7 +102,7 @@ int prompt_buttons_begin(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top,
     w->button = -1;
     if (art == PROMPT_ART_GAME || !model) return 0;
     for (b = 0; b < PROMPT_BUTTONS_KINDS; b++)
-        if (in_guest(top, models, (k_buttons[b].id + 1u) * 4u)
+        if (xbox_guest_span_in(top, models, (k_buttons[b].id + 1u) * 4u)
          && model == guest32(mem, models + k_buttons[b].id * 4u))
             return prompt_buttons_open(w, model, k_buttons[b].id, art, box);
     return 0;
@@ -119,7 +112,7 @@ int prompt_buttons_begin(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top,
 static float own_radius(const uint8_t *mem, uint32_t top, uint32_t node)
 {
     float r;
-    if (!in_guest(top, node, NODE_SIZE)) return 0.0f;
+    if (!xbox_guest_span_in(top, node, NODE_SIZE)) return 0.0f;
     memcpy(&r, mem + node + PROMPT_BUTTONS_NODE_R, sizeof r);
     return r == r ? fabsf(r) : 0.0f;
 }
@@ -139,12 +132,12 @@ int prompt_buttons_takes(const PromptButtonsWalk *w)
  * matrix isn't in the guest's memory. */
 static int node_sphere(const uint8_t *mem, uint32_t top, uint32_t node, float v[3], float *r, float *scale)
 {
-    const uint32_t stack = in_guest(top, PROMPT_BUTTONS_MATRIX_TOP, 4u)
-                         ? guest32(mem, PROMPT_BUTTONS_MATRIX_TOP) : 0;
-    const uint32_t at = in_guest(top, stack, 4u) ? guest32(mem, stack) : 0;
+    const uint32_t stack = xbox_guest_span_in(top, MATRIX_STACK, 4u)
+                         ? guest32(mem, MATRIX_STACK) : 0;
+    const uint32_t at = xbox_guest_span_in(top, stack, 4u) ? guest32(mem, stack) : 0;
     float m[16], c[3];
     int i, k;
-    if (!in_guest(top, at, MATRIX_SIZE) || !in_guest(top, node, NODE_SIZE)) return 0;
+    if (!xbox_guest_span_in(top, at, MATRIX_SIZE) || !xbox_guest_span_in(top, node, NODE_SIZE)) return 0;
     memcpy(m, mem + at, sizeof m);
     for (k = 0; k < 3; k++) {
         float mid, move;
@@ -198,7 +191,7 @@ void prompt_buttons_node(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top,
 
 uint32_t prompt_buttons_node_ret(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top, uint32_t esp)
 {
-    prompt_buttons_node(w, mem, top, in_guest(top, esp + 8u, 4u) ? guest32(mem, esp + 8u) : 0);
+    prompt_buttons_node(w, mem, top, xbox_guest_span_in(top, esp, 12u) ? guest32(mem, esp + 8u) : 0);
     return esp + 4u;
 }
 

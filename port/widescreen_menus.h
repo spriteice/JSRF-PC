@@ -176,6 +176,7 @@
 #define JSRF_WIDESCREEN_MENUS_H
 
 #include <stdint.h>
+#include "game_layout.h"
 #include "widescreen_hud.h"
 
 /* The menus with a wide layout, each by the game function that draws it. */
@@ -295,13 +296,11 @@ extern const WideMenu widescreen_menus[WIDE_MENUS];
 #define WIDE_MENU_FLAG_LEFT_X    25.9f
 /* How many play, for the word's move: the game manager's variables
  * (sub_000127C0's store), 32 bits each from +0x7868 of the game's object
- * manager (its pointer at 0x22FCE0, music_info.h's MUSIC_OBJECTS), of which
+ * manager (GAME_MANAGER in game_layout.h), of which
  * 0xC is the players' count; above 1 is a split screen, which the sign's
  * update (sub_000FC250) reads the same way. A split screen keeps 4:3 in the
  * middle (known bug 42), where a move to the banner's gap would take the
  * word out of its player's view, so it isn't moved further there. */
-#define WIDE_MENU_OBJECTS        0x0022FCE0u
-#define WIDE_MENU_GAME_VARS      0x7868u
 #define WIDE_MENU_PLAYERS_VAR    0x0Cu
 /* A result screen's banner, YOU WIN, CLEARED, GAME OVER or YOU LOSE, is a
  * HUD sign too, of the type (+0x54) for its word, that the result flow
@@ -312,9 +311,6 @@ extern const WideMenu widescreen_menus[WIDE_MENUS];
 #define WIDE_MENU_SIGN_TYPE                0x54u
 #define WIDE_MENU_RESULT_SIGN_FLAGS        0x14000000u
 #define WIDE_MENU_RESULT_SIGN_FLAGS_CHOICE 0x12000000u
-
-/* Where an object keeps its first child: the frame's walk goes down it. */
-#define WIDE_MENU_FIRST_CHILD 0x28u
 
 /* How long after a pause menu last drew its part that isn't a field may
  * still be moved, in seconds: the area name's sign is drawn before the
@@ -340,7 +336,7 @@ extern const WideMenu widescreen_menus[WIDE_MENUS];
  * the log names it. now is the time in seconds, for the area name's sign.
  * Returns whether it began, for widescreen_menus_end. A menu whose object
  * isn't of its class doesn't begin, and the log says so once. */
-int widescreen_menus_begin(uint8_t *mem, int menu, uint32_t self, int on, double now);
+int widescreen_menus_begin(uint8_t *mem, uint32_t top, int menu, uint32_t self, int on, double now);
 
 /* After it: the menu no longer draws. Its object stays known for its child
  * (widescreen_menus_child). */
@@ -350,7 +346,7 @@ void widescreen_menus_end(int began);
  * side (and its piece number for the marks in *piece), else
  * NV2A_WIDE_HUD_NONE. The first time for each part, a line in the log names
  * it. */
-int widescreen_menus_part(uint8_t *mem, uint32_t model, unsigned *piece);
+int widescreen_menus_part(uint8_t *mem, uint32_t top, uint32_t model, unsigned *piece);
 
 /* For the font call's override: the side text at x, y goes to while a menu
  * draws (NV2A_WIDE_HUD_LEFT left of WIDE_MENU_TEXT_LEFT_OF, _RIGHT from it
@@ -395,7 +391,7 @@ int widescreen_menus_sign(uint8_t *mem, uint32_t top, uint32_t sign, double now,
  * widescreen_menus_sign tells it), WIDE_MENU_HUD_MARGIN_X -
  * WIDE_MENU_FLAG_LEFT_X, so its left end comes where the area banner's
  * frame starts, with one player; 0 with more (a split screen), or when the
- * players' count (WIDE_MENU_OBJECTS, then the game manager's
+ * players' count (GAME_MANAGER, then the game manager's
  * WIDE_MENU_PLAYERS_VAR) isn't within top, and the log says so once for
  * each. 0 for every other sign. */
 float widescreen_menus_sign_x(const uint8_t *mem, uint32_t top, uint32_t sign);
@@ -405,7 +401,7 @@ float widescreen_menus_sign_x(const uint8_t *mem, uint32_t top, uint32_t sign);
  * now, or a header (of WIDE_MENU_HEADER_CLASS) drawn within
  * WIDE_MENU_RECENT of the race preview, its race's name, to go to the left
  * edge with it. The first time for each, a line in the log says so. */
-int widescreen_menus_child(uint8_t *mem, uint32_t self, double now);
+int widescreen_menus_child(uint8_t *mem, uint32_t top, uint32_t self, double now);
 
 /* The ticker's draw: the object at self starts drawing, on as for
  * widescreen_menus_begin. It begins, for widescreen_menus_ticker_x, when it
@@ -413,7 +409,7 @@ int widescreen_menus_child(uint8_t *mem, uint32_t self, double now);
  * pause menu or the race preview drew within WIDE_MENU_RECENT of now; the
  * first time for each class, a line in the log says so. Returns whether it
  * began, for widescreen_menus_ticker_end. */
-int widescreen_menus_ticker_begin(uint8_t *mem, uint32_t self, int on, double now);
+int widescreen_menus_ticker_begin(uint8_t *mem, uint32_t top, uint32_t self, int on, double now);
 void widescreen_menus_ticker_end(int began);
 
 /* For the font call's override: while the ticker draws, its text at x goes
@@ -477,7 +473,7 @@ void widescreen_menus_editor_end(int began);
 /* For the models' draw: the editor's part that model is (0 to
  * WIDE_EDITOR_NPARTS - 1), while its parts' draw runs; -1 for any other
  * model, or outside it. */
-int widescreen_menus_editor_part(const uint8_t *mem, uint32_t model);
+int widescreen_menus_editor_part(const uint8_t *mem, uint32_t top, uint32_t model);
 
 /* Whether part is the bar of static, to draw across the width; the log
  * says so the first time it is. */
@@ -627,7 +623,7 @@ extern const WidePlainMenu widescreen_menus_plain[WIDE_PLAINS];
  * isn't of its class isn't marked, and the log says so once. Returns
  * whether the mark was written: the menu draws, for its moving rectangles
  * (widescreen_menus_sliders_begin), until widescreen_menus_fill_end. */
-int widescreen_menus_fill(uint8_t *mem, uint32_t device, int plain, uint32_t self, uint32_t pass,
+int widescreen_menus_fill(uint8_t *mem, uint32_t top, uint32_t device, int plain, uint32_t self, uint32_t pass,
                           int on, widescreen_hud_space_fn make_space);
 void widescreen_menus_fill_end(int began);
 
@@ -635,7 +631,7 @@ void widescreen_menus_fill_end(int began);
  * self of its class, with pass its draw's argument, as widescreen_menus_fill
  * has it, widened or not, and saying nothing: for playback's waits
  * (playback_menu_drew). */
-int widescreen_menus_plain_draws(const uint8_t *mem, int plain, uint32_t self, uint32_t pass);
+int widescreen_menus_plain_draws(const uint8_t *mem, uint32_t top, int plain, uint32_t self, uint32_t pass);
 
 /* The moving rectangles: an animated model's nodes that its animation moves
  * along x alone. The model's nodes are an array (the 32-bit pointer at
@@ -729,13 +725,13 @@ int widescreen_menus_slider(uint32_t model, uint32_t node, uint32_t via, unsigne
 /* The title's draw: the object at self draws now, in its state. Not of the
  * title's class, nothing. The first WIDE_TITLE_STATES_TOLD times its state
  * changes, a line in the log says to which, and when (now, in seconds). */
-void widescreen_menus_title(uint8_t *mem, uint32_t self, double now);
+void widescreen_menus_title(uint8_t *mem, uint32_t top, uint32_t self, double now);
 
 /* The title's draw, widened (on): whether the bars it draws now go across,
  * between marks (NV2A_WIDE_HUD_BARS, piece WIDE_MENU_PIECE_BARS): the object
  * at self is the title, in any state but the city's. The first time, a line
  * in the log says so. */
-int widescreen_menus_title_bars(uint8_t *mem, uint32_t self, int on);
+int widescreen_menus_title_bars(uint8_t *mem, uint32_t top, uint32_t self, int on);
 
 /* With JSRF_WIDE_TITLE=0, where the title isn't widened from its first frame
  * (as in test build menus5): whether the title's scene is widened, as it
@@ -748,7 +744,7 @@ int widescreen_menus_title_wide(double now);
  * goes to the left edge, and the first, the logo, to the right edge
  * (widescreen_menus_part), until widescreen_menus_title_press_end. Returns
  * whether it began. */
-int widescreen_menus_title_press_begin(uint8_t *mem, uint32_t self, int on);
+int widescreen_menus_title_press_begin(uint8_t *mem, uint32_t top, uint32_t self, int on);
 void widescreen_menus_title_press_end(int began);
 
 /* The result screens: YOU WIN, CLEARED, GAME OVER and YOU LOSE, each over
@@ -834,7 +830,7 @@ extern const WideResult widescreen_menus_results[WIDE_RESULTS];
  * isn't a result screen's (4 or 6), it already does, it is placed for a
  * split screen, or its place can't be read (the log says so once). The first time for each mode, a line in the log gives its
  * end and the move. */
-float widescreen_menus_result_time_move(const uint8_t *mem, uint32_t self);
+float widescreen_menus_result_time_move(const uint8_t *mem, uint32_t top, uint32_t self);
 
 /* Its places as they were, to put back (widescreen_menus_result_time_end). */
 typedef struct {
@@ -846,8 +842,8 @@ typedef struct {
  * widescreen_menus_result_time_move's, each x kept in saved. Returns
  * whether they were moved, for widescreen_menus_result_time_end, after the
  * draw, which puts each back as it was. */
-int widescreen_menus_result_time_begin(uint8_t *mem, uint32_t self, WideTimePlaces *saved);
-void widescreen_menus_result_time_end(uint8_t *mem, const WideTimePlaces *saved, int began);
+int widescreen_menus_result_time_begin(uint8_t *mem, uint32_t top, uint32_t self, WideTimePlaces *saved);
+void widescreen_menus_result_time_end(uint8_t *mem, uint32_t top, const WideTimePlaces *saved, int began);
 
 /* A result screen's part is about to draw: which (WIDE_RESULT_...), its
  * object at self, with pass its draw's argument, on (the scene is
@@ -857,7 +853,7 @@ void widescreen_menus_result_time_end(uint8_t *mem, const WideTimePlaces *saved,
  * NV2A_WIDE_HUD_RIGHT), until widescreen_menus_result_end. The first time
  * for each, a line in the log says so; an object of another class isn't
  * moved, nor the race HUD's timer, and the log says so once for each. */
-int widescreen_menus_result(const uint8_t *mem, int which, uint32_t self, uint32_t pass, int on);
+int widescreen_menus_result(const uint8_t *mem, uint32_t top, int which, uint32_t self, uint32_t pass, int on);
 void widescreen_menus_result_end(int which, int began);
 
 /* Text queued now (the font call, sub_0003D5D0): whether it is the result

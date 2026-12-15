@@ -1,13 +1,12 @@
 /* The game's lines that name a control, drawn with the button prompts'
  * picture in the name's place (prompt_text.h). Plain C on guest memory, so
  * a test links it (tests/prompt_text). */
+#include "kernel/xbox_guest_span.h"
 #include "prompt_text.h"
 
 #include <stdio.h>
 #include <string.h>
 #include "platform/recomp_log.h"
-
-#define GUEST_LOW 0x10000u   /* below it, no guest address the game uses */
 
 /* The lines, by their address in default.xbe (the US release), as the
  * game's files have them: each name's first byte, its bytes, what it names
@@ -265,11 +264,6 @@ const PromptTextName prompt_text_names[] = {
 };
 const int prompt_text_nnames = (int)(sizeof prompt_text_names / sizeof prompt_text_names[0]);
 
-static int in_guest(uint32_t top, uint32_t va, uint32_t bytes)
-{
-    return va >= GUEST_LOW && va < top && bytes <= top - va;
-}
-
 uint16_t prompt_text_check(const uint8_t *bytes, uint32_t n)
 {
     uint32_t h = 0x811C9DC5u, i;
@@ -282,9 +276,9 @@ static int names_there(const PromptTextLine *l, const uint8_t *mem, uint32_t top
 {
     int k;
     for (k = 0; k < l->n; k++) {
-        const uint32_t at = l->va + l->name[k].at;
-        if (!l->name[k].bytes || !in_guest(top, at, l->name[k].bytes)) return 0;
-        if (prompt_text_check(mem + at, l->name[k].bytes) != l->name[k].check) return 0;
+        const uint32_t offset = l->name[k].at;
+        if (!l->name[k].bytes || !xbox_guest_span_in(top, l->va, offset + l->name[k].bytes)) return 0;
+        if (prompt_text_check(mem + l->va + offset, l->name[k].bytes) != l->name[k].check) return 0;
     }
     return 1;
 }
@@ -299,8 +293,8 @@ static int same(const PromptTextLine *l, const uint8_t *mem, uint32_t top, uint3
     int k = 0;
     for (;;) {
         uint8_t f, t;
-        if (i >= PROMPT_TEXT_LONGEST || j >= PROMPT_TEXT_LONGEST || !in_guest(top, l->va + i, 3u)
-         || !in_guest(top, text + j, 1u))
+        if (i >= PROMPT_TEXT_LONGEST || j >= PROMPT_TEXT_LONGEST || !xbox_guest_span_in(top, l->va, i + 1u)
+         || !xbox_guest_span_in(top, text, j + 1u))
             return 0;
         f = mem[l->va + i];
         t = mem[text + j];
@@ -312,13 +306,16 @@ static int same(const PromptTextLine *l, const uint8_t *mem, uint32_t top, uint3
             k++;
         }
         if (f == '%') {
-            const uint8_t spec = mem[l->va + i + 1], next = mem[l->va + i + 2];
+            uint8_t spec, next;
+            if (!xbox_guest_span_in(top, l->va, i + 3u)) return 0;
+            spec = mem[l->va + i + 1];
+            next = mem[l->va + i + 2];
             if (spec == 'd') {
                 if (t == '-') j++;
-                if (!in_guest(top, text + j, 1u) || !digit(mem[text + j])) return 0;
-                while (j < PROMPT_TEXT_LONGEST && in_guest(top, text + j, 1u) && digit(mem[text + j])) j++;
+                if (!xbox_guest_span_in(top, text, j + 1u) || !digit(mem[text + j])) return 0;
+                while (j < PROMPT_TEXT_LONGEST && xbox_guest_span_in(top, text, j + 1u) && digit(mem[text + j])) j++;
             } else if (spec == 's') {
-                while (j < PROMPT_TEXT_LONGEST && in_guest(top, text + j, 1u) && mem[text + j]
+                while (j < PROMPT_TEXT_LONGEST && xbox_guest_span_in(top, text, j + 1u) && mem[text + j]
                        && mem[text + j] != next)
                     j++;
             } else if (spec == '%') {
@@ -345,11 +342,11 @@ int prompt_text_match(const PromptTextLine *table, int n, const uint8_t *mem, ui
 {
     static unsigned char told[256];
     int i;
-    if (!in_guest(top, text, 1u) || !mem[text]) return 0;
+    if (!xbox_guest_span_in(top, text, 1u) || !mem[text]) return 0;
     for (i = 0; i < n; i++) {
         const PromptTextLine *l = &table[i];
         /* The first byte first: nearly every text stops there. */
-        if (!in_guest(top, l->va, 1u) || mem[l->va] != mem[text]) continue;
+        if (!xbox_guest_span_in(top, l->va, 1u) || mem[l->va] != mem[text]) continue;
         if (!same(l, mem, top, text, m)) continue;
         if (!names_there(l, mem, top)) {
             if (i < (int)sizeof told && !told[i]) {
@@ -401,7 +398,7 @@ typedef struct {
 static uint32_t copy_in(uint8_t *to, const uint8_t *mem, uint32_t top, uint32_t va)
 {
     uint32_t n = 0;
-    while (n < PROMPT_TEXT_LONGEST && in_guest(top, va + n, 1u) && mem[va + n]) {
+    while (n < PROMPT_TEXT_LONGEST && xbox_guest_span_in(top, va, n + 1u) && mem[va + n]) {
         to[n] = mem[va + n];
         n++;
     }
@@ -416,7 +413,7 @@ int prompt_text_find(const PromptTextName *names, int n, const uint8_t *mem, uin
     uint32_t p, step;
     uint8_t last;
     int k = 0, i, was_letter = 0, over = 0;
-    if (!in_guest(top, text, 1u) || !mem[text]) return 0;
+    if (!xbox_guest_span_in(top, text, 1u) || !mem[text]) return 0;
     if (text >= PROMPT_TEXT_OWN_LOW && text < PROMPT_TEXT_OWN_HIGH) return 0;
     j.len = copy_in(j.b, mem, top, text);
     j.all = j.len + (more ? copy_in(j.b + j.len, mem, top, more) : 0u);
@@ -613,7 +610,7 @@ static float measured(const PromptTextCalls *c, uint8_t *mem, uint32_t text, uin
     return c->measure(c->ctx, scratch, xs);
 }
 
-int prompt_text_draw(const PromptTextMatch *m, uint8_t *mem, uint32_t text, uint32_t scratch, float x,
+int prompt_text_draw(const PromptTextMatch *m, uint8_t *mem, uint32_t top, uint32_t text, uint32_t scratch, float x,
                      float y, float xs, float ys, const PromptTextCalls *c)
 {
     const float side = PROMPT_TEXT_SIDE * ys, pad = PROMPT_TEXT_PAD * xs, line = PROMPT_TEXT_CELL * ys;
@@ -623,6 +620,8 @@ int prompt_text_draw(const PromptTextMatch *m, uint8_t *mem, uint32_t text, uint
     float cx, cy, px, py;
     uint32_t cur = 0;
     int k, p, marks = 0;
+    if (!xbox_guest_span_in(top, text, m->len)
+        || !xbox_guest_span_in(top, scratch, (uint64_t)m->len + PROMPT_TEXT_COLOUR + 1u)) return 0;
     /* Placed by its right end: left by half of what each name's pictures
      * add over the name, as the game measures it, so the line's middle
      * stays where the game's was (prompt_text.h). */
@@ -668,13 +667,15 @@ int prompt_text_draw(const PromptTextMatch *m, uint8_t *mem, uint32_t text, uint
     return marks;
 }
 
-float prompt_text_width(const PromptTextMatch *m, uint8_t *mem, uint32_t text, uint32_t scratch, float xs,
+float prompt_text_width(const PromptTextMatch *m, uint8_t *mem, uint32_t top, uint32_t text, uint32_t scratch, float xs,
                         float ys, const PromptTextCalls *c)
 {
     const float side = PROMPT_TEXT_SIDE * ys, pad = PROMPT_TEXT_PAD * xs;
     float w = 0.0f;
     uint32_t cur = 0;
     int k;
+    if (!xbox_guest_span_in(top, text, m->len)
+        || !xbox_guest_span_in(top, scratch, (uint64_t)m->len + 1u)) return 0.0f;
     for (k = 0; k < m->n; k++) {
         w += measured(c, mem, text, scratch, cur, m->name[k].at, xs) + room(m, k, side, pad);
         cur = m->name[k].at + m->name[k].bytes;

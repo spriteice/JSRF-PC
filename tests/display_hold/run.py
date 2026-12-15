@@ -2,11 +2,10 @@
 and drive it without the game.
 
 Cut by text: from port/overrides/, whose files don't link on their own:
-from overrides.h, GARG and the names the files share (GAME_MANAGER to
-FLAG_VALUE: the game manager, the device and its slots); from runtime.c,
-guest_call with guest_call_cdecl; and from prompts.c, the display set's
-own names (VIEW_NOW to BOX_ZERO_RA, less the holder's, which are in
-overrides.h), s_let_go_held with disp_holder, and disp_loading to
+from overrides.h, GARG and the display holder's fields, with shared layouts
+from game_layout.h; from runtime.c, guest_call with guest_call_cdecl; and
+from prompts.c, the display set's names (VIEW_NOW to BOX_ZERO_RA),
+s_let_go_held with disp_holder, and disp_loading to
 sub_00025740 (with disp_let_go_held), unchanged.
 
 test_main.c calls the hook as the game's code does (the group and word
@@ -48,6 +47,10 @@ source = ("""
 #include <stdint.h>
 #include <stdio.h>
 #include "platform/recomp_log.h"
+#include "game_layout.h"
+#include "kernel/xbox_guest_span.h"
+#define TEST_RAM 0x400000u
+#define xbox_guest_span(va, bytes) xbox_guest_span_in(TEST_RAM, (va), (bytes))
 #include <stdlib.h>
 #include <string.h>
 static ptrdiff_t g_xbox_mem_offset;
@@ -58,7 +61,6 @@ static double g_fp_stack[8];
 static double jsrf_now(void) { return 1.0; }
 """ + garg + "\n"
     + cut(runtime, "/* A call of the game's code as its own code makes one", "/* ---- sub_00013A80")
-    + through(header, "#define GAME_MANAGER ", "#define FLAG_VALUE(c)")
     + through(header, "#define DISP_ACTOR ", "#define DISP_SERVING ")
     + cut(prompts, "#define VIEW_NOW ", "extern void sub_001BAA00(void);")
     + cut(prompts, "static int s_let_go_held;", "uint32_t disp_models(void)\n{")
@@ -68,7 +70,8 @@ static double jsrf_now(void) { return 1.0; }
 with tempfile.TemporaryDirectory(prefix="display_hold-") as directory:
     exe = str(pathlib.Path(directory) / "display_hold")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
-                         f"-I{root / 'src'}", "-x", "c", "-", str(root / "src/platform/recomp_log.c"), "-o", exe],
+                         f"-I{root / 'src'}", f"-I{root / 'port'}",
+                         "-x", "c", "-", str(root / "src/platform/recomp_log.c"), "-o", exe],
                    cwd=root, input=source, text=True, check=True)
     run = subprocess.run([exe], capture_output=True, text=True, timeout=60)
     text = run.stdout + run.stderr

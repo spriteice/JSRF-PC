@@ -105,6 +105,7 @@
 #define JSRF_PROMPT_TEXT_H
 
 #include <stdint.h>
+#include "game_layout.h"
 #include "nv2a_prompts.h"          /* NV2A_PROMPT_LARGER, the marks */
 #include "input_layout.h"
 
@@ -116,8 +117,6 @@
 #define PROMPT_TEXT_SIDE    (30.0f * NV2A_PROMPT_LARGER) /* the picture's side at scale 1: the talk box's flat button's, a quarter larger, then NV2A_PROMPT_LARGER */
 #define PROMPT_TEXT_PAD     2.0f     /* clear on each side of a name's pictures, at scale 1 */
 #define PROMPT_TEXT_RIGHT_MOVE 0.5f  /* a line placed by its right end: moved left by this share of what its pictures add */
-#define PROMPT_TEXT_PEN_X   0x4B118u /* the font object's pen after a draw at once: x */
-#define PROMPT_TEXT_PEN_Y   0x4B11Cu /*   and y, the top of its line */
 
 /* What a line names: the A, B, X or Y button, a trigger, or the D-pad or
  * the left stick, whole, by its left and right, or by its up and down. */
@@ -239,14 +238,14 @@ typedef struct {
  * pictures marked;
  * 0 when the font isn't there, which leaves the rest undrawn as the game's
  * own call would, and marks none. */
-int prompt_text_draw(const PromptTextMatch *m, uint8_t *mem, uint32_t text, uint32_t scratch, float x,
+int prompt_text_draw(const PromptTextMatch *m, uint8_t *mem, uint32_t top, uint32_t text, uint32_t scratch, float x,
                      float y, float xs, float ys, const PromptTextCalls *c);
 
 /* How wide the matched line m is drawn so, at the scales xs and ys: its
  * pieces as the game measures them (c->measure, each through scratch, as
  * above) and its pictures' room. For a line of one row (the help lines
  * have no new line). */
-float prompt_text_width(const PromptTextMatch *m, uint8_t *mem, uint32_t text, uint32_t scratch, float xs,
+float prompt_text_width(const PromptTextMatch *m, uint8_t *mem, uint32_t top, uint32_t text, uint32_t scratch, float xs,
                         float ys, const PromptTextCalls *c);
 
 #endif

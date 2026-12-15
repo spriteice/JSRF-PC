@@ -11,6 +11,26 @@
 
 How to map Xbox memory at its original virtual addresses on Windows so that recompiled code with hardcoded addresses works unmodified.
 
+## Guest objects in JSRF-PC
+
+The port checks game object pointers with [xbox_guest_span_in](../../src/kernel/xbox_guest_span.h).
+Its arguments are the exclusive end of guest RAM, the object's original address and the
+number of bytes needed from that address. Objects can start at 0x10000. A span may
+end exactly at the RAM limit. Only an empty span can start there. The check compares
+the length with the remaining bytes so a wrapped end cannot pass.
+
+Overrides use [xbox_guest_span](../../src/kernel/xbox_memory_layout.h) for the current run.
+When calling a module, pass the actual RAM size alongside its buffer. Random graffiti
+keeps both in `RG_MEMORY`. Tests can supply a smaller buffer or limit without changing
+runtime globals. Check from the base before adding field offsets and widen unbounded
+counts before multiplication, as in the [course reader](../../port/soul_indicator.c).
+
+[game_layout.h](../../port/game_layout.h) defines the game fields shared by overrides
+and modules. Each reader checks the extent it uses. For example, the soul indicator
+needs the mission flow through its script pointer, while the flow override also
+uses a larger range. The [span tests](../../tests/guest_span/test_main.c) cover the
+address limits and the module tests exercise those checks through production readers.
+
 ## The Problem
 
 Xbox games are compiled with hardcoded absolute addresses. The Burnout 3 binary contains thousands of instructions like:

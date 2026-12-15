@@ -118,7 +118,7 @@ void sub_0005B3F0(void)
     static uint32_t dumped_hdr;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t self = g_ecx, hdr = 0, before = 0, after;
-    int on = ev_log_on() && xbox_guest_span(self, FLOW_SCRIPT + 4u);
+    int on = ev_log_on() && xbox_guest_span(self, FLOW_SCRIPT_END);
     if (on) {
         hdr = *(const uint32_t *)(m + self + FLOW_SCRIPT);
         before = *(const uint32_t *)(m + self + FLOW_PC);
@@ -346,7 +346,7 @@ void sub_00057DE0(void)
     static uint32_t dumped;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t self = g_ecx, hdr = 0;
-    int on = ev_log_on() && xbox_guest_span(self, FLOW_SCRIPT + 4u);
+    int on = ev_log_on() && xbox_guest_span(self, FLOW_SCRIPT_END);
     if (on) {
         hdr = *(const uint32_t *)(m + self + FLOW_SCRIPT);
         if (xbox_guest_span(hdr, MS_BLOCKING_COUNT + 4u) && hdr != dumped) {

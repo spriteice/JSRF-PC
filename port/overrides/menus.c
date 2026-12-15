@@ -147,7 +147,7 @@ extern void sub_001129E0_gen(void);
 void sub_001129E0(void)
 {
     uint32_t pass = GARG(1);
-    int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, WIDE_MENU_STREET_PAUSE,
+    int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), WIDE_MENU_STREET_PAUSE,
                                        g_ecx, nv2a_wide_scene(), jsrf_now());
     sub_001129E0_gen();
     music_info_draw(MUSIC_MENU_STREET, pass, MUSIC_STREET_FONT);
@@ -160,7 +160,7 @@ extern void sub_001133A0_gen(void);
 void sub_001133A0(void)
 {
     uint32_t pass = GARG(1);
-    int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, WIDE_MENU_OTHER_PAUSE,
+    int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), WIDE_MENU_OTHER_PAUSE,
                                        g_ecx, nv2a_wide_scene(), jsrf_now());
     sub_001133A0_gen();
     music_info_draw(MUSIC_MENU_OTHER, pass, MUSIC_OTHER_FONT);
@@ -172,7 +172,7 @@ void sub_001133A0(void)
 extern void sub_00115030_gen(void);
 void sub_00115030(void)
 {
-    int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, WIDE_MENU_NOTEBOOK,
+    int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), WIDE_MENU_NOTEBOOK,
                                        g_ecx, nv2a_wide_scene(), jsrf_now());
     sub_00115030_gen();
     widescreen_menus_end(began);
@@ -183,7 +183,7 @@ void sub_00115030(void)
 extern void sub_00115A40_gen(void);
 void sub_00115A40(void)
 {
-    int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, WIDE_MENU_CHARACTERS,
+    int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), WIDE_MENU_CHARACTERS,
                                        g_ecx, nv2a_wide_scene(), jsrf_now());
     sub_00115A40_gen();
     widescreen_menus_end(began);
@@ -195,7 +195,7 @@ void sub_00115A40(void)
 extern void sub_00111320_gen(void);
 void sub_00111320(void)
 {
-    int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, WIDE_MENU_RACE_PREVIEW,
+    int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), WIDE_MENU_RACE_PREVIEW,
                                        g_ecx, nv2a_wide_scene(), jsrf_now());
     sub_00111320_gen();
     widescreen_menus_end(began);
@@ -269,7 +269,7 @@ static void wide_menu_model_draw(void)
     unsigned piece;
     int side, marked;
     if (open) { sub_00047690_gen(); return; }
-    side = widescreen_menus_part((uint8_t *)g_xbox_mem_offset, g_ecx, &piece);
+    side = widescreen_menus_part((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), g_ecx, &piece);
     if (side == NV2A_WIDE_HUD_NONE) {
         /* A plain menu's animated model: its moving rectangles, marked node
          * by node in sub_0005BD80. The animation is the first argument. */
@@ -457,7 +457,7 @@ static int button_begin(uint32_t model)
 static int editor_part_draw(void)
 {
     int marked;
-    if (!widescreen_menus_editor_bar(widescreen_menus_editor_part((const uint8_t *)g_xbox_mem_offset, g_ecx)))
+    if (!widescreen_menus_editor_bar(widescreen_menus_editor_part((const uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), g_ecx)))
         return 0;
     marked = wide_menu_mark(WIDE_MENU_PIECE_EDITOR_BAR, NV2A_WIDE_HUD_ACROSS);
     sub_00047690_gen();
@@ -609,7 +609,7 @@ extern void sub_000F7F00_gen(void);
 void sub_000F7F00(void)
 {
     int marked = nv2a_wide_scene()
-              && widescreen_menus_child((uint8_t *)g_xbox_mem_offset, g_ecx, jsrf_now())
+              && widescreen_menus_child((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), g_ecx, jsrf_now())
               && wide_menu_mark(WIDE_MENU_PIECE_CHILD, NV2A_WIDE_HUD_LEFT);
     sub_000F7F00_gen();
     wide_menu_unmark(WIDE_MENU_PIECE_CHILD, marked);
@@ -622,7 +622,7 @@ void sub_000F7F00(void)
 extern void sub_00115F40_gen(void);
 void sub_00115F40(void)
 {
-    int began = widescreen_menus_ticker_begin((uint8_t *)g_xbox_mem_offset, g_ecx,
+    int began = widescreen_menus_ticker_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), g_ecx,
                                               nv2a_wide_scene(), jsrf_now());
     sub_00115F40_gen();
     widescreen_menus_ticker_end(began);

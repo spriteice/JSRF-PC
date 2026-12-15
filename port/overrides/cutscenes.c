@@ -128,8 +128,6 @@ void sub_00023790(void)
  * RECOMP_CHECK says once if it hasn't within ARRIVAL_WAIT seconds: trigger
  * 27 would then not hold, and the preview would wait. */
 #define PREVIEW_SEEN_RA   0x00057E90u  /* the events scan's call of sub_0003A8C0 for command 249 */
-#define RUNNER_SCRIPT     0x1040u      /* the stage script runner's (ecx's) mission script */
-#define SCRIPT_TRIGGERS   0x17Cu       /* its trigger list, and the count after it */
 #define RIVAL_SLOT_FIRST  0x0Cu        /* a mission's rival n is the game manager's actor n + this */
 #define RIVAL_CLASS       0x001CD570u  /* the rival's class (its vtable) */
 #define RIVAL_STARTING    0x50u        /* set until its run's first frame */
@@ -192,10 +190,10 @@ void preview_skip(uint32_t runner)
         }
     }
     if ((int32_t)g_eax >= 0 || !cutscene_skip_on() || scene_there()) return;
-    script = MEM32(runner + RUNNER_SCRIPT);
+    script = MEM32(runner + FLOW_SCRIPT);
     if (!script) return;
-    count = cutscene_skip_rivals((const uint8_t *)g_xbox_mem_offset, MEM32(script + SCRIPT_TRIGGERS),
-                                 MEM32(script + SCRIPT_TRIGGERS + 4u), slots, RIVAL_SLOTS);
+    count = cutscene_skip_rivals((const uint8_t *)g_xbox_mem_offset, MEM32(script + MS_TRIGGERS),
+                                 MEM32(script + MS_TRIGGER_COUNT), slots, RIVAL_SLOTS);
     for (k = 0; k < count && !actor; k++) {
         const uint32_t a = rival_actor(slots[k]);
         if (a && MEM32(a + RIVAL_STATE) == RIVAL_ON_RUN && !MEM32(a + RIVAL_STARTING)) {

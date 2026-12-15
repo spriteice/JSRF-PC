@@ -1,5 +1,6 @@
 /* random_graffiti.c -- the designs the player sprays, drawn at random from
  * the unlocked ones, a design for each spot (random_graffiti.h). */
+#include "kernel/xbox_guest_span.h"
 #include "random_graffiti.h"
 #include "platform/switches.h"
 #include "random_graffiti_kept.h"
@@ -27,8 +28,6 @@ static const char *const k_size[RG_SIZES] = { "SS", "S", "M", "L", "XL" };
 #define RG_SPOTS_DEALT  256u    /* the spots a deal keeps the designs of */
 #define RG_KINDS        (RG_SHEETS * (RG_PARTS + 1u))   /* a spot's kind: its sheet and how many parts */
 #define RG_RECORDS      4096u   /* the records of a list walked before it is given up on */
-#define RG_RS_ZFUNC     0x0019E1C4u     /* D3D's depth test and write as the game's device has them */
-#define RG_RS_ZWRITE    0x0019E1E0u     /* ... for the log's line of a spot drawn twice */
 #define RG_KEPT_SAID    6u      /* an area's first tags kept, ended or shown kept, each a line in the log */
 #define RG_POOL         (RG_DESIGNS + RG_OWN_SLOTS)    /* a size's designs to draw from, at most */
 
@@ -117,10 +116,11 @@ static uint32_t random_below(uint32_t n)
     return (uint32_t)(((uint64_t)next_random() * n) >> 32);
 }
 
-static uint32_t word(const uint8_t *mem, uint32_t at)
+static uint32_t word(RG_MEMORY mem, uint32_t at)
 {
     uint32_t w;
-    memcpy(&w, mem + at, 4);
+    if (!xbox_guest_span_in(mem.top, at, 4u)) return 0;
+    memcpy(&w, mem.data + at, 4);
     return w;
 }
 
@@ -139,15 +139,15 @@ static void say(char *line, size_t room, const char *format, ...)
  * trip away from the story in the copy the game keeps aside. */
 static uint32_t saved_at(uint32_t at)
 {
-    return RG_PROGRESS + (s_trip ? RG_TRIP_COPY : 0u) + at;
+    return GAME_PROGRESS + (s_trip ? RG_TRIP_COPY : 0u) + at;
 }
 
 /* Whether the game's design n of a size is unlocked, as the garage's menu
  * asks (sub_0003A2B0), in the save's progress. */
-static int unlocked(const uint8_t *mem, uint32_t size, uint32_t n)
+static int unlocked(RG_MEMORY mem, uint32_t size, uint32_t n)
 {
     uint32_t design = size * RG_DESIGNS + n;
-    return (word(mem, saved_at(RG_SOULS_GOT + (design >> 5) * 4u)) >> (design & 31u)) & 1u;
+    return (word(mem, saved_at(PRG_SOULS_GOT + (design >> 5) * 4u)) >> (design & 31u)) & 1u;
 }
 
 void random_graffiti_option(int which, int value)
@@ -173,7 +173,7 @@ static void take_options(void)
         s_fresh = 1;
 }
 
-uint32_t random_graffiti_stage(const uint8_t *mem, uint32_t code)
+uint32_t random_graffiti_stage(RG_MEMORY mem, uint32_t code)
 {
     uint32_t stage = word(mem, RG_STAGE_TABLE + (((code >> 16) % 10u) * 10u + (code & 0xFFFFu) % 10u) * 4u);
     return stage < RG_KEPT_STAGES ? stage : 0;
@@ -195,7 +195,7 @@ static int design_ok(uint32_t size, int design)
 }
 
 /* How long an own design's file of a size is, as the reader wants it. */
-static uint32_t own_length(const uint8_t *mem, uint32_t size)
+static uint32_t own_length(RG_MEMORY mem, uint32_t size)
 {
     uint32_t k, length = RG_OWN_EXTRA;
     for (k = 0; k < 4u; k++)
@@ -213,7 +213,7 @@ static double now_ms(void)
 /* The player's own designs found, a slot at a time, as the builder's reader
  * opens them: one whose header names a size and whose file is that size's
  * length is that size's. */
-static void list_own(const RANDOM_GRAFFITI_GAME *game, const uint8_t *mem, double t)
+static void list_own(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, double t)
 {
     uint32_t slot, count[RG_SIZES] = { 0 }, found = 0, wrong = 0, bad = 0;
     double began = now_ms();
@@ -243,7 +243,7 @@ static void list_own(const RANDOM_GRAFFITI_GAME *game, const uint8_t *mem, doubl
 /* A size's designs to draw from, by Designs: the unlocked ones, the player's
  * own of the size, or both; with Own and none of the size, the unlocked
  * ones. *own is how many are the player's own. */
-static uint32_t pool(const uint8_t *mem, uint32_t size, int *list, uint32_t *own)
+static uint32_t pool(RG_MEMORY mem, uint32_t size, int *list, uint32_t *own)
 {
     uint32_t n, count = 0;
 
@@ -296,7 +296,7 @@ static uint32_t kept_designs(uint32_t size, int *out, uint32_t most)
 
 /* How many designs a size has to draw from: its pool's, and the area's kept
  * ones that aren't in it. */
-static uint32_t size_count(const uint8_t *mem, uint32_t size)
+static uint32_t size_count(RG_MEMORY mem, uint32_t size)
 {
     int list[RG_POOL], pin[RG_PICKS];
     uint32_t own, count = pool(mem, size, list, &own), pins = kept_designs(size, pin, RG_PICKS), k, n, more = 0;
@@ -321,7 +321,7 @@ static int place_of(uint32_t size, int design)
 /* A stage's kept tags checked against the save: a tag the progress object
  * has no part of the player's on, as the tag or the one fading out, is gone,
  * and ended. How many were, with *kept how many there were. */
-static uint32_t check_tags(const uint8_t *mem, uint32_t stage, uint32_t *kept)
+static uint32_t check_tags(RG_MEMORY mem, uint32_t stage, uint32_t *kept)
 {
     uint32_t spot, gone = 0;
 
@@ -347,7 +347,7 @@ static uint32_t check_tags(const uint8_t *mem, uint32_t stage, uint32_t *kept)
 
 /* The area's kept tags checked against the save, at the stage's first load
  * since a New Game or Load Game. */
-static void check_stage(const uint8_t *mem, uint32_t stage, double t)
+static void check_stage(RG_MEMORY mem, uint32_t stage, double t)
 {
     uint32_t kept, gone;
 
@@ -361,7 +361,7 @@ static void check_stage(const uint8_t *mem, uint32_t stage, double t)
 
 /* Every stage's kept tags checked against the save: how many were gone,
  * with *kept how many there were. */
-static uint32_t check_all(const uint8_t *mem, uint32_t *kept)
+static uint32_t check_all(RG_MEMORY mem, uint32_t *kept)
 {
     uint32_t stage, gone = 0, n;
 
@@ -406,7 +406,7 @@ void random_graffiti_trip(uint32_t step, double t)
     trip_ends(step == RG_TRIP_END ? "" : "at a New Game's reset", t);
 }
 
-void random_graffiti_slot(const uint8_t *mem, uint32_t slot, int saved, const char *file, double t)
+void random_graffiti_slot(RG_MEMORY mem, uint32_t slot, int saved, const char *file, double t)
 {
     uint32_t kept, gone;
     double began;
@@ -454,7 +454,7 @@ void random_graffiti_slot(const uint8_t *mem, uint32_t slot, int saved, const ch
  * ones go first, and every other place keeps its design if it still can.
  * Without Keep, a shuffle ends every kept tag first, but on a trip away from
  * the story, whose tags aren't the save's. */
-static void draw_picks(const uint8_t *mem, uint32_t picks, uint32_t sets, int soul, int mode, double t)
+static void draw_picks(RG_MEMORY mem, uint32_t picks, uint32_t sets, int soul, int mode, double t)
 {
     char line[900] = "";
     uint32_t size, n, k;
@@ -575,11 +575,11 @@ void random_graffiti_build(uint32_t mode)
            || mode == RG_BUILD_MENU;
 }
 
-int random_graffiti_texture(const uint8_t *mem, uint32_t id)
+int random_graffiti_texture(RG_MEMORY mem, uint32_t id)
 {
-    uint32_t node = word(mem, RG_TEXTURES + RG_TM_BUCKETS + (id & 0xFFu) * 4u), steps;
+    uint32_t node = word(mem, GAME_TEXTURES + RG_TM_BUCKETS + (id & 0xFFu) * 4u), steps;
 
-    for (steps = 0; steps < RG_TM_NODES && node >= RG_GUEST_LOW && node <= RG_GUEST_RAM - RG_NODE_BYTES; steps++) {
+    for (steps = 0; steps < RG_TM_NODES && xbox_guest_span_in(mem.top, node, RG_NODE_BYTES); steps++) {
         if (word(mem, node + RG_NODE_ID) == id)
             return (int)word(mem, node + RG_NODE_PLACE);
         node = word(mem, node + RG_NODE_NEXT);
@@ -587,14 +587,15 @@ int random_graffiti_texture(const uint8_t *mem, uint32_t id)
     return -1;
 }
 
-uint32_t random_graffiti_places(const uint8_t *mem)
+uint32_t random_graffiti_places(RG_MEMORY mem)
 {
     uint32_t n, places = 0;
 
-    if (!word(mem, RG_TEXTURES + RG_TM_FREE))
+    if (!xbox_guest_span_in(mem.top, GAME_TEXTURES, RG_TM_PLACES + RG_TM_PLACE_COUNT * 4u)
+        || !word(mem, GAME_TEXTURES + RG_TM_FREE))
         return 0;
     for (n = 0; n < RG_TM_PLACE_COUNT; n++)
-        places += !word(mem, RG_TEXTURES + RG_TM_PLACES + n * 4u);
+        places += !word(mem, GAME_TEXTURES + RG_TM_PLACES + n * 4u);
     return places;
 }
 
@@ -604,7 +605,7 @@ uint32_t random_graffiti_places(const uint8_t *mem)
  * the sheets a texture, the game's own two neither. The memory never used
  * is less by what the other sets' sheets took of it before, which is theirs
  * to take again: mine is the most that was. */
-static uint32_t sets_wanted(const RANDOM_GRAFFITI_GAME *game, const uint8_t *mem, uint32_t *picks,
+static uint32_t sets_wanted(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, uint32_t *picks,
                             uint32_t *most, uint32_t *unused, uint32_t *mine, uint32_t *places)
 {
     uint32_t size, sets;
@@ -652,7 +653,7 @@ static int kept_own(void)
     return 0;
 }
 
-int random_graffiti_area(const RANDOM_GRAFFITI_GAME *game, const uint8_t *mem, int textures,
+int random_graffiti_area(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, int textures,
                          int stage, uint32_t code, double t)
 {
     if (!s_asking) {
@@ -727,7 +728,7 @@ int random_graffiti_area(const RANDOM_GRAFFITI_GAME *game, const uint8_t *mem, i
     return 1;
 }
 
-int random_graffiti_design(const uint8_t *mem, uint32_t from, uint32_t row, uint32_t size,
+int random_graffiti_design(RG_MEMORY mem, uint32_t from, uint32_t row, uint32_t size,
                            uint32_t set, double t)
 {
     size_t k;
@@ -789,7 +790,7 @@ int random_graffiti_unread(uint32_t from, uint32_t row, uint32_t size, uint32_t 
     return s_read_failed ? RG_UNREAD_NOTICE : RG_UNREAD_HELD;
 }
 
-uint32_t random_graffiti_sheet(const uint8_t *mem, uint32_t sheet)
+uint32_t random_graffiti_sheet(RG_MEMORY mem, uint32_t sheet)
 {
     if (!random_graffiti_on() || s_answer >= RG_SETS || sheet >= RG_SHEETS)
         return 0;
@@ -864,7 +865,7 @@ static void play_built(double t)
             (s_sets - 1u) * RG_SHEETS, s_play_made, RG_SHEETS, s_play_steps);
 }
 
-void random_graffiti_play(const RANDOM_GRAFFITI_GAME *game, const uint8_t *mem, double t)
+void random_graffiti_play(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, double t)
 {
     uint32_t n;
 
@@ -928,14 +929,14 @@ static uint32_t mix(uint32_t spot, uint32_t deal)
 
 /* A spot's parts, from its record as the spot's own draw finds it
  * (sub_0003F9E0): 0 when it has none. */
-static uint32_t spot_parts(const uint8_t *mem, uint32_t spot)
+static uint32_t spot_parts(RG_MEMORY mem, uint32_t spot)
 {
-    uint32_t record = word(mem, RG_SPOT_LISTS + (spot & 0xFFu) * 4u), steps;
+    uint32_t record = word(mem, SPOT_DESCS + (spot & SPOT_DESC_BUCKET) * 4u), steps;
 
-    for (steps = 0; steps < RG_RECORDS && record >= RG_GUEST_LOW && record <= RG_GUEST_RAM - RG_RECORD_BYTES; steps++) {
-        if (word(mem, record + RG_RECORD_ID) == spot)
-            return word(mem, record + RG_RECORD_PARTS);
-        record = word(mem, record + RG_RECORD_NEXT);
+    for (steps = 0; steps < RG_RECORDS && xbox_guest_span_in(mem.top, record, RG_RECORD_BYTES); steps++) {
+        if (word(mem, record + DESC_ID) == spot)
+            return word(mem, record + DESC_PART_COUNT);
+        record = word(mem, record + DESC_NEXT);
     }
     return 0;
 }
@@ -1010,7 +1011,7 @@ static uint32_t dealt(uint32_t spot, uint32_t kind, uint32_t size, int want, int
  * under RG_KEPT_SPOTS on a stage the save numbers, whose size is one its
  * sheet holds, and not on a trip away from the story. A stage that isn't
  * the area's becomes the area's. */
-static uint32_t spot_stage(const uint8_t *mem, uint32_t spot, uint32_t sheet, uint32_t code, uint32_t number,
+static uint32_t spot_stage(RG_MEMORY mem, uint32_t spot, uint32_t sheet, uint32_t code, uint32_t number,
                            uint32_t size, double t)
 {
     uint32_t stage;
@@ -1075,7 +1076,7 @@ static void keep_tag(uint32_t spot, uint32_t stage, uint32_t number, uint32_t si
                 RG_IS_OWN(design) ? design - (int)RG_OWN : design);
 }
 
-uint32_t random_graffiti_spot(const uint8_t *mem, uint32_t spot, uint32_t id, uint32_t mesh, uint32_t code,
+uint32_t random_graffiti_spot(RG_MEMORY mem, uint32_t spot, uint32_t id, uint32_t mesh, uint32_t code,
                               uint32_t number, uint32_t size, double t, RANDOM_GRAFFITI_DRAW *draw)
 {
     static const uint32_t k_row[RG_ROWS] = { 0x00000000u, 0x3E800000u, 0x3F000000u, 0x3F400000u };
@@ -1090,7 +1091,7 @@ uint32_t random_graffiti_spot(const uint8_t *mem, uint32_t spot, uint32_t id, ui
         return 0;
     if (s_picks < 2 && number >= RG_KEPT_SPOTS)     /* one design a size, and no tag to keep */
         return 0;
-    if (mesh < RG_GUEST_LOW || mesh > RG_GUEST_RAM - (RG_MESH_ROW + 8u * RG_PARTS))
+    if (!xbox_guest_span_in(mem.top, mesh, RG_MESH_ROW + 8u * RG_PARTS))
         return 0;
     parts = spot_parts(mem, spot);
     if (!parts || parts > RG_PARTS)
@@ -1193,7 +1194,7 @@ uint32_t random_graffiti_spot(const uint8_t *mem, uint32_t spot, uint32_t id, ui
             recomp_log("[GRAFFITI] t=%.1f spot %08X is drawn twice: another tagger's layers from the "
                     "game's own sheet %s, the player's from texture %08X; the first with depth test %X, the "
                     "second with the game's (depth write %u, test %X)\n", t, spot, game ? "last" : "first",
-                    own, RG_Z_LESS, word(mem, RG_RS_ZWRITE), word(mem, RG_RS_ZFUNC));
+                    own, RG_Z_LESS, word(mem, RS_ZWRITE), word(mem, RS_ZFUNC));
         }
     }
     return draw->passes;

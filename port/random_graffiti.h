@@ -174,13 +174,16 @@
 #define JSRF_RANDOM_GRAFFITI_H
 
 #include <stdint.h>
+#include "game_layout.h"
+
+/* Guest RAM and its exclusive end travel together through the sheet builder. */
+typedef struct {
+    const uint8_t *data;
+    uint32_t top;
+} RG_MEMORY;
 
 #define RG_SIZES          5u            /* SS, S, M, L, XL */
 #define RG_DESIGNS        28u           /* the game's designs of one size: a design is size * 28 + n */
-#define RG_PROGRESS       0x001EFFB0u   /* the progress object (port/missions.c's MSN_PROGRESS) */
-#define RG_SOULS_GOT      0x00F8u       /* its graffiti souls got, a bit a design (its PRG_SOULS_GOT) */
-#define RG_GUEST_LOW      0x10000u      /* below it, no object: a null, or a small number (ADX_GUEST_LOW) */
-#define RG_GUEST_RAM      (64u << 20)   /* the guest's memory, which mem names */
 
 /* The player's own designs: the garage's 280 slots (its own-designs tab, 10
  * pages of 7 by 4), each a save of its own. A design here is RG_OWN plus
@@ -223,7 +226,6 @@
 /* The game's texture manager (0x252790: sub_0006E000 sets it up), a hash
  * table of nodes by id, each with a place in the device's table of textures:
  * as much of it as the feature reads. */
-#define RG_TEXTURES         0x00252790u
 #define RG_TM_FREE          0x0008u     /* the first of its nodes not in use, or 0 */
 #define RG_TM_BUCKETS       0x0014u     /* 256 lists of nodes, by the id's low byte */
 #define RG_TM_PLACES        0x0814u     /* RG_TM_PLACE_COUNT words: 1 where a place is taken */
@@ -239,11 +241,7 @@
  * from the record each time before the mesh's own draw (sub_00042EE0): for
  * each part two, the tag fading out and the tag, each with how much of it
  * shows and its row of the sheet, the sprayer's index times a quarter. */
-#define RG_SPOT_LISTS       0x002314B8u /* 256 lists of records, by the spot's id's low byte */
-#define RG_RECORD_PARTS     0x98u       /* a record's parts: RG_PARTS at most */
-#define RG_RECORD_ID        0x9Cu       /* ... its spot's id */
-#define RG_RECORD_NEXT      0x104u      /* ... and the next of its list */
-#define RG_RECORD_BYTES     0x108u      /* a record, whole: its next is its last word */
+#define RG_RECORD_BYTES     (DESC_NEXT + 4u)      /* a record, whole: its next is its last word */
 #define RG_PARTS            10u
 #define RG_MESH_SHOWN       0x0Cu       /* part b's two words at + 8 * b: how much of each layer shows, 0 for none */
 #define RG_MESH_ROW         0x64u       /* ... and their rows, floats: 0 is the player's */
@@ -309,7 +307,7 @@ void random_graffiti_start(void);
  * At a load the slot's kept tags become the play's, and at a save the
  * play's become the slot's, written to the file; each time, those the save
  * has no part of the player's on are ended first (at a load, once read). */
-void random_graffiti_slot(const uint8_t *mem, uint32_t slot, int saved, const char *file, double t);
+void random_graffiti_slot(RG_MEMORY mem, uint32_t slot, int saved, const char *file, double t);
 
 /* A step of a trip away from the story, at t seconds (the header's comment):
  * RG_TRIP_START, the save's progress copied aside (sub_0003B680); RG_TRIP_RESET,
@@ -348,7 +346,7 @@ int random_graffiti_host_path(const char *xbox_path, char *out, uint32_t n);
  * part of the player's on are ended first. The options are taken, and the
  * player's own designs found where they haven't been since the garage, once
  * the holder is free. */
-int random_graffiti_area(const RANDOM_GRAFFITI_GAME *game, const uint8_t *mem, int textures,
+int random_graffiti_area(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, int textures,
                          int stage, uint32_t code, double t);
 
 /* The builder is about to write a stand-in for a design it couldn't read
@@ -381,7 +379,7 @@ int random_graffiti_unread(uint32_t from, uint32_t row, uint32_t size, uint32_t 
  * other. RG_AS_ROW_0: another set's sheet, a size with none unlocked: the
  * game's own answer for row 0, the garage's design, in every row. */
 #define RG_AS_ROW_0   (-2)
-int random_graffiti_design(const uint8_t *mem, uint32_t from, uint32_t row, uint32_t size,
+int random_graffiti_design(RG_MEMORY mem, uint32_t from, uint32_t row, uint32_t size,
                            uint32_t set, double t);
 
 /* The builder is about to write a sheet it has built (0: SS to L, 1: XL):
@@ -390,7 +388,7 @@ int random_graffiti_design(const uint8_t *mem, uint32_t from, uint32_t row, uint
  * area's load, where the game loads it itself, and the game's id for a
  * build in play, where the texture is there to be made again in its place.
  * A build in play has none once the game has let the load's textures go. */
-uint32_t random_graffiti_sheet(const uint8_t *mem, uint32_t sheet);
+uint32_t random_graffiti_sheet(RG_MEMORY mem, uint32_t sheet);
 
 /* The texture for id was made in place place, or couldn't be: for the log,
  * at t seconds. */
@@ -444,11 +442,11 @@ typedef struct {
     uint32_t depth_test[2];             /* ... its depth test (D3D's ZFUNC), or 0 for the game's own */
     uint32_t layer[2][RG_PARTS][4];     /* ... and each part's words: RG_MESH_SHOWN's two, then RG_MESH_ROW's two */
 } RANDOM_GRAFFITI_DRAW;
-uint32_t random_graffiti_spot(const uint8_t *mem, uint32_t spot, uint32_t id, uint32_t mesh, uint32_t code,
+uint32_t random_graffiti_spot(RG_MEMORY mem, uint32_t spot, uint32_t id, uint32_t mesh, uint32_t code,
                               uint32_t number, uint32_t size, double t, RANDOM_GRAFFITI_DRAW *draw);
 
 /* The save's number for a stage code (RG_STAGE_TABLE): 1 to 15, 0 for none. */
-uint32_t random_graffiti_stage(const uint8_t *mem, uint32_t code);
+uint32_t random_graffiti_stage(RG_MEMORY mem, uint32_t code);
 
 /* The game marks a graffiti soul's design as got, at t seconds: where the
  * sheets are this load's, built here, they are to be built again in play,
@@ -464,16 +462,16 @@ void random_graffiti_soul(uint32_t design, double t);
  * left to the holder's own pace, and the next waits for it). An area's load,
  * a build of the game's own or the textures' letting go ends it. */
 #define RG_PLAY_STEPS   4096u
-void random_graffiti_play(const RANDOM_GRAFFITI_GAME *game, const uint8_t *mem, double t);
+void random_graffiti_play(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, double t);
 
 /* The place of the texture manager's texture id, as its own lookup
  * (sub_0006E130) gives it for any id but its two that stand for another
  * (0x100 and 0x101): -1 when it has none. */
-int random_graffiti_texture(const uint8_t *mem, uint32_t id);
+int random_graffiti_texture(RG_MEMORY mem, uint32_t id);
 
 /* How many of the texture manager's places are free: 0 when it has no node
  * left to give one to. */
-uint32_t random_graffiti_places(const uint8_t *mem);
+uint32_t random_graffiti_places(RG_MEMORY mem);
 
 /* The draw's random numbers start from seed: for a test. Left alone, they
  * start from the host's clock at the first draw. */

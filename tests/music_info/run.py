@@ -33,8 +33,8 @@ source = """
 CHECKS = [
     "in music_info_now: known_id(now->id) failed: music id 77",
     "in music_info_now: current <= 1 failed: the music player heard is 2",
-    "in music_info_now: in_guest(player, ADXT_SIZE, top) failed: music player 0 at 003FFFF8",
-    "in music_info_now: in_guest(sound, MUSIC_SOUND_SIZE, top) failed: the sound manager at 00000000",
+    "in music_info_now: xbox_guest_span_in(top, player, ADXT_SIZE) failed: music player 0 at 003FFFF8",
+    "in music_info_now: xbox_guest_span_in(top, sound, MUSIC_SOUND_SIZE) failed: the sound manager at 00000000",
     "in song_of_file: found failed: music id B, not in the music file table",
     "in song_of_file: n < MUSIC_FILES_MAX failed: the music file table has no end in 64 entries",
     "failed: the object manager at 00000000",

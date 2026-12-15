@@ -9,6 +9,7 @@
  *      one past it, nor a pointer past it, nor a count that wraps round.
  *   3. The RAM is the run's (xbox_SetTotalRam, as JSRF_RAM_MB sets it), not
  *      the console's 64 MB: with 128 MB, a pointer above 64 MB is taken.
+ *   4. xbox_guest_span_in takes the caller's limit even when the run differs.
  */
 #include <stdio.h>
 
@@ -52,6 +53,19 @@ int main(void)
     check(xbox_guest_ram() == (128u << 20), "the RAM's end isn't the run's");
     check(xbox_guest_span(100u << 20, 0x1000u), "a pointer above 64 MB refused with 128 MB of RAM");
     check(!xbox_guest_span((128u << 20) - 2, 4), "a word past 128 MB taken");
+
+    /* A caller's test RAM can be much smaller than the run's. */
+    const uint32_t low = XBOX_GUEST_LOW, top = low + 4u;
+    check(!xbox_guest_span_in(0, low, 1), "empty RAM accepted");
+    check(!xbox_guest_span_in(top, low - 1, 1), "below the first object");
+    check(xbox_guest_span_in(top, low, 4), "last word of small RAM refused");
+    check(!xbox_guest_span_in(top, low, 5), "small RAM overrun");
+    check(xbox_guest_span_in(top, top, 0), "empty range at end refused");
+    check(!xbox_guest_span_in(top, top + 1, 0), "empty range past end accepted");
+    check(!xbox_guest_span_in(UINT32_MAX, UINT32_MAX - 3, 4), "address wrapped");
+    check(!xbox_guest_span_in(top, low, 4ull * 0x40000001u), "table length truncated");
+    check(xbox_guest_span_in(XBOX_DEVKIT_RAM, 100u << 20, 4), "devkit range refused");
+    check(!xbox_guest_span_in(ram, 100u << 20, 4), "run size overrode caller's RAM");
 
     if (!s_failures)
         printf("guest_span: all cases pass\n");

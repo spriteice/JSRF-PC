@@ -23,6 +23,7 @@
  * argument picks the case, the second is the case's own folder.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "random_graffiti.h"
 #include "random_graffiti_kept.h"
@@ -49,6 +50,7 @@
 static const uint32_t k_row[RG_ROWS] = { 0x00000000u, 0x3E800000u, 0x3F000000u, 0x3F400000u };
 
 static uint8_t s_ram[RAM];
+static const RG_MEMORY guest = { s_ram, sizeof s_ram };
 static int s_failed;
 
 static void check(const char *what, int ok)
@@ -63,13 +65,13 @@ static void put(uint32_t at, uint32_t w) { memcpy(s_ram + at, &w, 4); }
 static void unlock(uint32_t size, uint32_t n)
 {
     uint32_t design = size * RG_DESIGNS + n;
-    uint32_t at = RG_PROGRESS + RG_SOULS_GOT + (design >> 5) * 4u;
+    uint32_t at = GAME_PROGRESS + PRG_SOULS_GOT + (design >> 5) * 4u;
     put(at, get(at) | 1u << (design & 31u));
 }
 
 static int ask(uint32_t from, uint32_t row, uint32_t size, uint32_t set)
 {
-    return random_graffiti_design(s_ram, from, row, size, set, T);
+    return random_graffiti_design(guest, from, row, size, set, T);
 }
 
 /* The made-up texture manager: empty, with this many of its places taken and
@@ -78,35 +80,54 @@ static uint32_t s_nodes;
 static void tm_reset(uint32_t taken, int node)
 {
     uint32_t n;
-    memset(s_ram + RG_TEXTURES, 0, RG_TM_PLACES + RG_TM_PLACE_COUNT * 4u);
-    put(RG_TEXTURES + RG_TM_FREE, node ? NODES + 0x8000u : 0);
-    for (n = 0; n < taken; n++) put(RG_TEXTURES + RG_TM_PLACES + n * 4u, 1);
+    memset(s_ram + GAME_TEXTURES, 0, RG_TM_PLACES + RG_TM_PLACE_COUNT * 4u);
+    put(GAME_TEXTURES + RG_TM_FREE, node ? NODES + 0x8000u : 0);
+    for (n = 0; n < taken; n++) put(GAME_TEXTURES + RG_TM_PLACES + n * 4u, 1);
     s_nodes = 0;
 }
+/* The node starts where a retail mapping would end. Only the bucket and
+ * this node need backing data in the larger view. */
+static void check_large_ram(void)
+{
+    uint32_t node = 64u << 20, id = RG_TEXTURE, place = 17;
+    uint32_t bucket = GAME_TEXTURES + RG_TM_BUCKETS + (id & 0xFFu) * 4u;
+    uint8_t *data = calloc(1, node + RG_NODE_BYTES);
+    RG_MEMORY view = { data, node + RG_NODE_BYTES };
+    check("large guest buffer allocated", data != NULL);
+    if (!data) return;
+    memcpy(data + bucket, &node, sizeof node);
+    memcpy(data + node + RG_NODE_ID, &id, sizeof id);
+    memcpy(data + node + RG_NODE_PLACE, &place, sizeof place);
+    check("texture node above retail RAM", random_graffiti_texture(view, id) == (int)place);
+    view.top = node;
+    check("same node outside retail RAM", random_graffiti_texture(view, id) == -1);
+    free(data);
+}
+
 /* A texture made, as sub_0006E660 does: in the place its id has, or else a
  * node at the end of its id's list, in the first place free. */
 static int tm_make(uint32_t id)
 {
-    uint32_t node, at = RG_TEXTURES + RG_TM_BUCKETS + (id & 0xFFu) * 4u;
+    uint32_t node, at = GAME_TEXTURES + RG_TM_BUCKETS + (id & 0xFFu) * 4u;
     uint32_t place = 0;
-    if (random_graffiti_texture(s_ram, id) >= 0) return random_graffiti_texture(s_ram, id);
+    if (random_graffiti_texture(guest, id) >= 0) return random_graffiti_texture(guest, id);
     node = NODES + s_nodes++ * RG_NODE_BYTES;
-    while (place < RG_TM_PLACE_COUNT && get(RG_TEXTURES + RG_TM_PLACES + place * 4u)) place++;
+    while (place < RG_TM_PLACE_COUNT && get(GAME_TEXTURES + RG_TM_PLACES + place * 4u)) place++;
     while (get(at)) at = get(at) + RG_NODE_NEXT;
     put(at, node);
     put(node + RG_NODE_ID, id);
     put(node + RG_NODE_PLACE, place);
     put(node + RG_NODE_NEXT, 0);
-    put(RG_TEXTURES + RG_TM_PLACES + place * 4u, 1);
+    put(GAME_TEXTURES + RG_TM_PLACES + place * 4u, 1);
     return (int)place;
 }
 /* ... and let go, as sub_0006E7B0 does. */
 static void tm_free(uint32_t id)
 {
-    uint32_t at = RG_TEXTURES + RG_TM_BUCKETS + (id & 0xFFu) * 4u, node;
+    uint32_t at = GAME_TEXTURES + RG_TM_BUCKETS + (id & 0xFFu) * 4u, node;
     for (; (node = get(at)) != 0; at = node + RG_NODE_NEXT)
         if (get(node + RG_NODE_ID) == id) {
-            put(RG_TEXTURES + RG_TM_PLACES + get(node + RG_NODE_PLACE) * 4u, 0);
+            put(GAME_TEXTURES + RG_TM_PLACES + get(node + RG_NODE_PLACE) * 4u, 0);
             put(at, get(node + RG_NODE_NEXT));
             return;
         }
@@ -156,7 +177,7 @@ static void build_ends(uint32_t not)
 {
     uint32_t sheet, row, size, set;
     for (sheet = 0; sheet < RG_SHEETS; sheet++)
-        s_ids[sheet] = random_graffiti_sheet(s_ram, sheet);
+        s_ids[sheet] = random_graffiti_sheet(guest, sheet);
     set = s_ids[0] >= RG_OWN_TEXTURE ? (s_ids[0] - RG_OWN_TEXTURE) / RG_SHEETS : 0;
     s_answers_ok = 1;
     for (row = 0; row < RG_ROWS; row++)
@@ -215,9 +236,9 @@ static const RANDOM_GRAFFITI_GAME k_holder = { holder_busy, holder_let_go, holde
 static uint32_t s_code;
 static int area(int textures, int stage)
 {
-    return random_graffiti_area(&k_holder, s_ram, textures, stage, s_code, T);
+    return random_graffiti_area(&k_holder, guest, textures, stage, s_code, T);
 }
-static void play(void) { random_graffiti_play(&k_holder, s_ram, T); }
+static void play(void) { random_graffiti_play(&k_holder, guest, T); }
 /* The game loads its own sheet's two textures. */
 static void textures_load(void)
 {
@@ -242,10 +263,10 @@ static void spot_layers(uint32_t n, uint32_t part, uint32_t old_shown, uint32_t 
 }
 static void spot_make(uint32_t n, uint32_t parts)
 {
-    uint32_t record = RECORDS + n * RG_RECORD_BYTES, list = RG_SPOT_LISTS + (spot_id(n) & 0xFFu) * 4u, part;
-    put(record + RG_RECORD_PARTS, parts);
-    put(record + RG_RECORD_ID, spot_id(n));
-    put(record + RG_RECORD_NEXT, get(list));
+    uint32_t record = RECORDS + n * RG_RECORD_BYTES, list = SPOT_DESCS + (spot_id(n) & 0xFFu) * 4u, part;
+    put(record + DESC_PART_COUNT, parts);
+    put(record + DESC_ID, spot_id(n));
+    put(record + DESC_NEXT, get(list));
     put(list, record);
     for (part = 0; part < RG_PARTS; part++)
         spot_layers(n, part, 0, RG_ROW_NONE, 0, RG_ROW_NONE);
@@ -262,14 +283,14 @@ static void spot_sprayed(uint32_t n, uint32_t parts)
 static RANDOM_GRAFFITI_DRAW s_draw;
 static uint32_t spot_draw(uint32_t n, uint32_t id)
 {
-    return random_graffiti_spot(s_ram, spot_id(n), id, spot_mesh(n), RG_NO_KEY, RG_NO_KEY, RG_NO_KEY, T,
+    return random_graffiti_spot(guest, spot_id(n), id, spot_mesh(n), RG_NO_KEY, RG_NO_KEY, RG_NO_KEY, T,
                                 &s_draw);
 }
 /* A spot's draw as the hook asks with its key: on stage CODE, this number,
  * and this size. */
 static uint32_t spot_keyed(uint32_t n, uint32_t id, uint32_t number, uint32_t size)
 {
-    return random_graffiti_spot(s_ram, spot_id(n), id, spot_mesh(n), CODE, number, size, T, &s_draw);
+    return random_graffiti_spot(guest, spot_id(n), id, spot_mesh(n), CODE, number, size, T, &s_draw);
 }
 /* The save's tags of a spot on STAGE: none of the player's, in either
  * layer, as after another tagger's tag or a New Game. */
@@ -277,7 +298,7 @@ static void save_gone(uint32_t number)
 {
     uint32_t which;
     for (which = 0; which < 2u; which++)
-        put(RG_PROGRESS + RG_SPOT_TAGS + ((STAGE * RG_KEPT_SPOTS + number) * 2u + which) * 4u, 0x3FFFFFFFu);
+        put(GAME_PROGRESS + RG_SPOT_TAGS + ((STAGE * RG_KEPT_SPOTS + number) * 2u + which) * 4u, 0x3FFFFFFFu);
 }
 /* A trip away from the story, as the game makes one: the save's progress
  * copied aside (the object's +4 on to its +0x350C), and the object reset to
@@ -288,16 +309,16 @@ static void trip_starts(void)
 {
     uint32_t size, n;
     random_graffiti_trip(RG_TRIP_START, T);
-    memcpy(s_ram + RG_PROGRESS + 4u + RG_TRIP_COPY, s_ram + RG_PROGRESS + 4u, PROGRESS_BYTES);
+    memcpy(s_ram + GAME_PROGRESS + 4u + RG_TRIP_COPY, s_ram + GAME_PROGRESS + 4u, PROGRESS_BYTES);
     random_graffiti_trip(RG_TRIP_RESET, T);
-    memset(s_ram + RG_PROGRESS + 4u, 0, PROGRESS_BYTES);
+    memset(s_ram + GAME_PROGRESS + 4u, 0, PROGRESS_BYTES);
     for (size = 0; size < RG_SIZES; size++)
         for (n = 0; n < 4u; n++) unlock(size, n);
     for (n = 0; n < RG_KEPT_SPOTS; n++) save_gone(n);
 }
 static void save_back(void)
 {
-    memcpy(s_ram + RG_PROGRESS + 4u, s_ram + RG_PROGRESS + 4u + RG_TRIP_COPY, PROGRESS_BYTES);
+    memcpy(s_ram + GAME_PROGRESS + 4u, s_ram + GAME_PROGRESS + 4u + RG_TRIP_COPY, PROGRESS_BYTES);
 }
 static void trip_ends(void)
 {
@@ -439,7 +460,7 @@ int main(int argc, char **argv)
         check("off, the holder is asked nothing", !s_let_go && !s_asks);
         /* ... and no sheet is made a texture, a spot's draw is the game's
          * own, and a soul brings nothing. */
-        check("off, no sheet is made a texture", !random_graffiti_sheet(s_ram, 0) && !random_graffiti_sheet(s_ram, 1));
+        check("off, no sheet is made a texture", !random_graffiti_sheet(guest, 0) && !random_graffiti_sheet(guest, 1));
         spot_sprayed(7, 1);
         check("off, a spot's draw is the game's own", spot_draw(7, RG_TEXTURE) == 0
               && spot_draw(7, RG_TEXTURE + 1) == 0);
@@ -472,8 +493,8 @@ int main(int argc, char **argv)
             check("a build's set is the same when asked again", ask(BUILDER, 0, size, STORY) == first[size]);
         /* A build of the game's own is the game's one sheet: nothing more is
          * made a texture, and every spot's draw is the game's own. */
-        check("the game's own build makes no texture more", !random_graffiti_sheet(s_ram, 0)
-              && !random_graffiti_sheet(s_ram, 1));
+        check("the game's own build makes no texture more", !random_graffiti_sheet(guest, 0)
+              && !random_graffiti_sheet(guest, 1));
         spot_sprayed(7, 1);
         check("with one design a size a spot's draw is the game's own", spot_draw(7, RG_TEXTURE) == 0);
         /* The next build draws its own: a second line. */
@@ -506,7 +527,7 @@ int main(int argc, char **argv)
         check("the ask taken, the game's step runs", area(0, 1) == 1);
         check("the build asked for is the story's, from the design files",
               s_asks == 2 && s_asked[0] == RG_SHEET && s_asked[1] == RG_BUILD_GARAGE);
-        check("it is the game's own sheet's: no texture more is made", !random_graffiti_sheet(s_ram, 0));
+        check("it is the game's own sheet's: no texture more is made", !random_graffiti_sheet(guest, 0));
         /* While it builds and loads, the step is the game's, and nothing more is asked. */
         check("after the ask, the game's step runs each pass", area(0, 1) == 1 && area(0, 1) == 1);
         check("nothing more is asked of the holder", s_asks == 2 && s_let_go == 2);
@@ -541,9 +562,9 @@ int main(int argc, char **argv)
                   area(0, 0) == !set);
             check("a build is asked for, and nothing let go", s_asks == RG_SETS - set && !s_let_go);
             check(set ? "its two sheets are to be made textures, under its ids" : "the game's own sheet is made no texture here",
-                  random_graffiti_sheet(s_ram, 0) == (set ? RG_OWN_TEXTURE + set * RG_SHEETS : 0)
-               && random_graffiti_sheet(s_ram, 1) == (set ? RG_OWN_TEXTURE + set * RG_SHEETS + 1 : 0)
-               && random_graffiti_sheet(s_ram, 2) == 0);
+                  random_graffiti_sheet(guest, 0) == (set ? RG_OWN_TEXTURE + set * RG_SHEETS : 0)
+               && random_graffiti_sheet(guest, 1) == (set ? RG_OWN_TEXTURE + set * RG_SHEETS + 1 : 0)
+               && random_graffiti_sheet(guest, 2) == 0);
             if (set) {
                 check("the step is held while it builds, and nothing asked", area(0, 0) == 0 && s_asks == RG_SETS - set);
                 build_ends(not);
@@ -568,10 +589,10 @@ int main(int argc, char **argv)
         check("while the textures load, the game's step runs, and nothing more is asked",
               area(0, 0) == 1 && area(0, 0) == 1 && s_asks == RG_SETS);
         check("five of the other sets' six sheets are textures",
-              random_graffiti_texture(s_ram, RG_OWN_TEXTURE + 6) == 200
-           && random_graffiti_texture(s_ram, RG_OWN_TEXTURE + 2) == 204
-           && random_graffiti_texture(s_ram, not) == -1
-           && random_graffiti_places(s_ram) == RG_TM_PLACE_COUNT - 200 - 7);
+              random_graffiti_texture(guest, RG_OWN_TEXTURE + 6) == 200
+           && random_graffiti_texture(guest, RG_OWN_TEXTURE + 2) == 204
+           && random_graffiti_texture(guest, not) == -1
+           && random_graffiti_places(guest) == RG_TM_PLACE_COUNT - 200 - 7);
         /* Spots of one part with the player's tag take the designs in turn:
          * the first 13 have the 13, then they come round again. A spot's
          * draw is the same each time: the game's own for the design on the
@@ -590,6 +611,24 @@ int main(int argc, char **argv)
                    && s_draw.depth_test[0] == 0;     /* one draw: the game's own depth test */
             ok &= spot_draw(n, RG_TEXTURE) == passes && drawn(passes, 1) == pick;
             ok &= spot_draw(n, 0x104) == 0 && spot_draw(n, 0x55) == 0;
+            if (pick && n < 2) {
+                /* At least one of the first two spots uses an extra sheet.
+                 * Move its mesh below the descriptor to test both ends. */
+                uint32_t mesh = spot_mesh(n), bytes = RG_MESH_ROW + 8u * RG_PARTS;
+                RG_MEMORY view = { s_ram, mesh + bytes };
+                check("mesh ending at RAM", random_graffiti_spot(view, spot_id(n), RG_TEXTURE, mesh,
+                      RG_NO_KEY, RG_NO_KEY, RG_NO_KEY, T, &s_draw) == 1);
+                view.top--;
+                check("short mesh", !random_graffiti_spot(view, spot_id(n), RG_TEXTURE, mesh,
+                      RG_NO_KEY, RG_NO_KEY, RG_NO_KEY, T, &s_draw));
+                memcpy(s_ram + 0x10000u, s_ram + mesh, bytes);
+                view.top = RECORDS + (n + 1u) * RG_RECORD_BYTES;
+                check("last descriptor with first legal mesh", random_graffiti_spot(view, spot_id(n),
+                      RG_TEXTURE, 0x10000u, RG_NO_KEY, RG_NO_KEY, RG_NO_KEY, T, &s_draw) == 1);
+                view.top--;
+                check("short descriptor", !random_graffiti_spot(view, spot_id(n), RG_TEXTURE,
+                      0x10000u, RG_NO_KEY, RG_NO_KEY, RG_NO_KEY, T, &s_draw));
+            }
             if (n < RG_PICKS) seen |= 1u << pick;
             else ok &= pick == had[n - RG_PICKS];
         }
@@ -624,7 +663,7 @@ int main(int argc, char **argv)
               drawn(spot_draw(61, RG_TEXTURE), 1) == had[40 % RG_PICKS]);
         check("a spot with no record, or a mesh that is no address, is the game's own draw",
               spot_draw(79, RG_TEXTURE) == 0
-           && random_graffiti_spot(s_ram, spot_id(0), RG_TEXTURE, 0x20u, RG_NO_KEY, RG_NO_KEY,
+           && random_graffiti_spot(guest, spot_id(0), RG_TEXTURE, 0x20u, RG_NO_KEY, RG_NO_KEY,
                                    RG_NO_KEY, T, &s_draw) == 0);
         /* Another tagger's tag in another part: two draws, the game's own
          * sheet's first with the player's part hidden, then the design's
@@ -676,8 +715,8 @@ int main(int argc, char **argv)
          * until the new ones are made every spot's draw is the game's own. */
         s_busy = 1;
         check("the next load lets the sheet and the textures go", area(1, 1) == 0 && s_let_go == 2);
-        check("the other sets' textures went with the game's", random_graffiti_texture(s_ram, RG_OWN_TEXTURE + 2) == -1
-           && random_graffiti_places(s_ram) == RG_TM_PLACE_COUNT - 200);
+        check("the other sets' textures went with the game's", random_graffiti_texture(guest, RG_OWN_TEXTURE + 2) == -1
+           && random_graffiti_places(guest) == RG_TM_PLACE_COUNT - 200);
         ok = 1;
         for (n = 0; n < 40; n++) ok &= spot_draw(n, RG_TEXTURE) == 0;
         check("with no texture of its design's sheet, a spot's draw is the game's own", ok);
@@ -688,7 +727,7 @@ int main(int argc, char **argv)
             check("the next load's build is asked for", ok && s_asks == 2 * RG_SETS - set);
         }
         textures_load();
-        check("after it all six are textures", random_graffiti_places(s_ram) == RG_TM_PLACE_COUNT - 200 - 8);
+        check("after it all six are textures", random_graffiti_places(guest) == RG_TM_PLACE_COUNT - 200 - 8);
         /* A new deal: the spots, met in another order, take the designs in
          * turn again. */
         seen = 0;
@@ -702,7 +741,7 @@ int main(int argc, char **argv)
          * a size again, and every spot's draw the game's own. */
         random_graffiti_build(RG_BUILD_GARAGE);
         check("after the game's own build a spot's draw is the game's own", spot_draw(1, RG_TEXTURE) == 0
-           && spot_draw(41, RG_TEXTURE + 1) == 0 && !random_graffiti_sheet(s_ram, 0));
+           && spot_draw(41, RG_TEXTURE + 1) == 0 && !random_graffiti_sheet(guest, 0));
     } else if (!strcmp(test, "soul")) {
         /* A graffiti soul got in play: the designs are drawn again, the
          * soul's among them, and every sheet built again, a build a pass of
@@ -722,7 +761,7 @@ int main(int argc, char **argv)
             spot_sprayed(n, 1);
             had[n] = drawn(spot_draw(n, RG_TEXTURE), 1);
         }
-        places = random_graffiti_places(s_ram);
+        places = random_graffiti_places(guest);
         asks = s_asks;
         s_busy = 1;
         random_graffiti_soul((uint32_t)k_souls[0], T);
@@ -738,8 +777,8 @@ int main(int argc, char **argv)
         }
         play();
         check("after the last nothing more is asked", s_asks == asks + RG_SETS && !s_other_asks && s_steps == RG_SETS);
-        check("every texture is made again in the place it had", random_graffiti_places(s_ram) == places
-           && random_graffiti_texture(s_ram, RG_OWN_TEXTURE + 6) == 0 && random_graffiti_texture(s_ram, RG_TEXTURE) == 6);
+        check("every texture is made again in the place it had", random_graffiti_places(guest) == places
+           && random_graffiti_texture(guest, RG_OWN_TEXTURE + 6) == 0 && random_graffiti_texture(guest, RG_TEXTURE) == 6);
         check("the designs are 13 of the size's again, the soul's one of them", thirteen_of_l(k_souls[0]));
         ok = 1;
         for (n = 0; n < 40; n++) ok &= drawn(spot_draw(n, RG_TEXTURE), 1) == had[n];
@@ -764,7 +803,7 @@ int main(int argc, char **argv)
         for (n = 1; n < RG_SETS; n++) play();
         play();
         check("... then the others follow, a pass each", s_asks == asks + RG_SETS && !s_busy
-           && random_graffiti_places(s_ram) == places);
+           && random_graffiti_places(guest) == places);
         /* An area's load ends a soul's builds: it builds everything itself. */
         random_graffiti_soul((uint32_t)k_souls[1], T);
         play();
@@ -800,13 +839,13 @@ int main(int argc, char **argv)
         tm_reset(RG_TM_PLACE_COUNT - 68, 1);
         textures_load();
         check("68 places free with no sheet a texture: two sets",
-              random_graffiti_places(s_ram) == 66 && load_runs() == 2);
+              random_graffiti_places(guest) == 66 && load_runs() == 2);
         /* ... and none without a node for the manager to give. */
         tm_reset(0, 0);
-        check("no node free: the game's one set", random_graffiti_places(s_ram) == 0 && load_runs() == 1);
+        check("no node free: the game's one set", random_graffiti_places(guest) == 0 && load_runs() == 1);
         /* No more designs than the save has in some size, and a set for
          * each four beyond the first. */
-        memset(s_ram + RG_PROGRESS + RG_SOULS_GOT, 0, 20);
+        memset(s_ram + GAME_PROGRESS + PRG_SOULS_GOT, 0, 20);
         unlock(0, 1); unlock(0, 2);
         tm_reset(0, 1);
         textures_load();
@@ -816,16 +855,26 @@ int main(int argc, char **argv)
         check("five designs: two sets still", load_runs() == 2);
         unlock(0, 6);
         check("six: three sets", load_runs() == 3);
+        check_large_ram();
         /* The manager's lists: an id is found behind another of its list,
          * and a list that never ends is given up on. */
         tm_reset(0, 1);
         tm_make(RG_TEXTURE);
         check("an id is found behind another in its list", tm_make(RG_OWN_TEXTURE + 2) == 1
-           && random_graffiti_texture(s_ram, RG_OWN_TEXTURE + 2) == 1
-           && random_graffiti_texture(s_ram, RG_TEXTURE) == 0
-           && random_graffiti_texture(s_ram, RG_OWN_TEXTURE + 4) == -1);
+           && random_graffiti_texture(guest, RG_OWN_TEXTURE + 2) == 1
+           && random_graffiti_texture(guest, RG_TEXTURE) == 0
+           && random_graffiti_texture(guest, RG_OWN_TEXTURE + 4) == -1);
+        /* The backing array still contains the second node when the view is short. */
+        RG_MEMORY view = { s_ram, NODES + 2u * RG_NODE_BYTES };
+        check("last complete node", random_graffiti_texture(view, RG_OWN_TEXTURE + 2) == 1);
+        view.top--;
+        check("truncated second node", random_graffiti_texture(view, RG_OWN_TEXTURE + 2) == -1);
+        view.top = GAME_TEXTURES + RG_TM_PLACES + RG_TM_PLACE_COUNT * 4u - 1u;
+        check("truncated place table", random_graffiti_places(view) == 0);
+        view.top = 2;
+        check("no bucket in tiny RAM", random_graffiti_texture(view, RG_TEXTURE) == -1);
         put(NODES + RG_NODE_BYTES + RG_NODE_NEXT, NODES);
-        check("a list that never ends is given up on", random_graffiti_texture(s_ram, 0x202) == -1);
+        check("a list that never ends is given up on", random_graffiti_texture(guest, 0x202) == -1);
     } else if (!strcmp(test, "starts")) {
         /* Every build draws again: over many builds every unlocked design
          * of a size comes up, and nothing else does. */
@@ -1067,7 +1116,7 @@ int main(int argc, char **argv)
         f = fopen(path, "wb");
         if (f) { fputs("jsrf-pc kept graffiti 2\n2 3 0 1 3 g89\n2 3 1 1 3 g88\n", f); fclose(f); }
         save_gone(1);
-        random_graffiti_slot(s_ram, 2, 0, path, T);
+        random_graffiti_slot(guest, 2, 0, path, T);
         check("slot 2's load: its tag the save has, not the one it hasn't", rg_kept_count(STAGE) == 1
               && rg_kept_get(STAGE, 0) && rg_kept_get(STAGE, 0)->design == 89);
         s_code = CODE;
@@ -1079,16 +1128,16 @@ int main(int argc, char **argv)
         check("the area's load: its tag's design in the first place", s_built[0][3] == 89);
         spot_sprayed(5, 1);
         spot_keyed(5, RG_TEXTURE, 5, 3);
-        random_graffiti_slot(s_ram, 0, 1, path, T);
+        random_graffiti_slot(guest, 0, 1, path, T);
         check("saved to slot 0: the play's two, slot 2's lines as they were",
               file_has(path, text, sizeof text, "\n0 3 0 1 3 g89\n") && file_has(path, text, sizeof text, "\n0 3 5 1 3 g")
               && file_has(path, text, sizeof text, "\n2 3 1 1 3 g88\n"));
         save_gone(5);
-        random_graffiti_slot(s_ram, 2, 1, path, T);
+        random_graffiti_slot(guest, 2, 1, path, T);
         check("saved to slot 2: the one the save hasn't ended first", rg_kept_count(STAGE) == 1
               && file_has(path, text, sizeof text, "\n2 3 0 1 3 g89\n")
               && !file_has(path, text, sizeof text, "\n2 3 1 ") && !file_has(path, text, sizeof text, "\n2 3 5 "));
-        random_graffiti_slot(s_ram, 1, 1, "", T);
+        random_graffiti_slot(guest, 1, 1, "", T);
         check("a save with no folder: the play's stay", rg_kept_count(STAGE) == 1
               && !file_has(path, text, sizeof text, "\n1 "));
         random_graffiti_build(RG_BUILD_NEW_GAME);
@@ -1141,7 +1190,7 @@ int main(int argc, char **argv)
         for (n = 0; n < 3; n++) ok &= s_built[n][3] == design[n];
         check("after the trip, the kept designs in the first places", ok);
         rg_kept_file(path);
-        random_graffiti_slot(s_ram, 0, 1, path, T);
+        random_graffiti_slot(guest, 0, 1, path, T);
         check("a save after the trip keeps all three", rg_kept_load(0, &k) == 3);
         /* A New Game with no trip before it still starts with none. */
         random_graffiti_trip(RG_TRIP_RESET, T);
@@ -1155,7 +1204,7 @@ int main(int argc, char **argv)
         check("left open, ended at New Game's reset: from the object's four a size", load_runs() == 2);
         save_back();
         trip_starts();
-        random_graffiti_slot(s_ram, 1, 0, path, T);
+        random_graffiti_slot(guest, 1, 0, path, T);
         check("... at a slot's load", load_runs() == 2);
         save_back();
         trip_starts();
