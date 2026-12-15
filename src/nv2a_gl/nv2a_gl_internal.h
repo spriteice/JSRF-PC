@@ -59,10 +59,6 @@ uint32_t gl_lines(void);
 void smaa_take(void);
 void msaa_take(void);
 void nv2a_gl_uni1f(int id, float a);
-float up_weight(void);
-float up_edge(void);
-
-const Nv2aUpClean *up_clean(uint32_t k, Nv2aUpClean *c);
 int nv2a_gl_verbose(void);
 uint32_t nv2a_gl_resolve(uint32_t off);
 const uint8_t *nv2a_gl_guest(uint32_t va);
