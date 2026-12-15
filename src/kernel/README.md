@@ -177,6 +177,19 @@ NTSTATUS PsCreateSystemThreadEx(
 );
 ```
 
+The creator allocates the thread information block (TIB) before starting
+the host thread. `PsCreateSystemThreadEx` allocates each worker's stack
+and then its TIB while it still holds the guest lock. `kernel_timer_start`
+and `xbox_OhciInit` also allocate their threads' TIBs before launch.
+
+The heap lock prevents overlapping allocations, but the order matters too.
+When a worker allocated its own TIB, it could lose the race with the next
+page-aligned stack. Two adjacent TIBs saved a page and shifted later guest
+pointers. This could change the skater trace from the first compared frame
+even when the route completed (known bug 101). `tests/thread_start_memory`
+compares guest addresses with workers starting immediately and in reverse
+order after all spawns.
+
 A thread that suspends itself (NtSuspendThread) stops at once and gives the
 guest lock up. A suspend aimed at another thread is counted, and that thread
 stops only at its next checkpoint, on entry to a recompiled function, with the

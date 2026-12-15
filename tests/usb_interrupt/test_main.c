@@ -32,6 +32,9 @@
  * untold, the line measured the thread from the main stack's top (b3 row
  * 22).
  *
+ * The initializer allocates the controller's TIB before launch and the ISR
+ * must run on that TIB (known bug 101).
+ *
  * And the rest of the file's calls, as they are today (b3 row 9e): each
  * vector HalGetInterruptVector gives is the level the device models raise,
  * with the IRQL written in the game's byte; KeSynchronizeExecution runs its
@@ -103,7 +106,23 @@ static uint8_t *s_guest;
 
 ptrdiff_t xbox_GetMemoryOffset(void) { return g_xbox_mem_offset; }
 size_t xbox_GetMappedSize(void) { return GUEST_BYTES; }
-uint32_t xbox_AllocThreadTib(void) { return CONTROLLER_TIB; }
+static DWORD s_initializer;
+static int s_tib_taken;
+uint32_t xbox_AllocThreadTib(void)
+{
+    if (GetCurrentThreadId() != s_initializer || s_tib_taken) {
+        fprintf(stderr, "usb_interrupt: expected one TIB on the initializing thread\n");
+        _exit(1);
+    }
+    s_tib_taken = 1;
+    return CONTROLLER_TIB;
+}
+void xbox_HeapFree(uint32_t va, XboxHeapCall call)
+{
+    (void)va; (void)call;
+    fprintf(stderr, "usb_interrupt: controller thread creation failed\n");
+    _exit(1);
+}
 
 /* The worker stack slices, as xbox_memory_layout.c hands them out. */
 static volatile LONG s_slots;
@@ -224,6 +243,8 @@ static void usb_isr(void)
     if (!s_on_worker_stack || g_esp > s_on_worker_stack
             || s_on_worker_stack - g_esp >= XBOX_WORKER_STACK_SIZE)
         fail("the USB interrupt's routine ran on a stack the kernel wasn't told of");
+    if (g_fs_base != CONTROLLER_TIB)
+        fail("the USB interrupt's routine ran without the controller thread's TIB");
     work();
     xbox_OhciWrite(XBOX_OHCI0_BASE + HC_INTERRUPT_STATUS, INTR_SF, 4);
     queue_dpc(USB_DPC, 0x11, &s_usb_queued);
@@ -487,7 +508,10 @@ int main(void)
     /* The driver starts the controller with its frame interrupt on. The
      * controller's thread waits a tick before it first looks, and the
      * registers are written under the guest lock, as the driver does. */
+    s_initializer = GetCurrentThreadId();
     xbox_OhciInit();
+    if (s_tib_taken != 1)
+        fail("xbox_OhciInit did not allocate the controller TIB before returning");
     xbox_guest_lock_acquire();
     xbox_OhciWrite(XBOX_OHCI0_BASE + HC_HCCA, HCCA, 4);
     xbox_OhciWrite(XBOX_OHCI0_BASE + HC_INTERRUPT_ENABLE, INTR_MIE | INTR_SF, 4);

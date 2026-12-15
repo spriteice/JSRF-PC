@@ -192,8 +192,8 @@ void kernel_timer_start(void)
         return;
     }
     g_timer_esp = XBOX_WORKER_STACK_TOP(slot);
-    /* Its own TIB, for the same reason bridge_thread_main gives one to
-     * every worker: a DPC routine with an SEH prologue reads fs:[0], and a
+    /* As in PsCreateSystemThreadEx, allocate the TIB before starting the
+     * thread. A DPC routine with an SEH prologue reads fs:[0], and a
      * thread whose g_fs_base is zero faults inside the runtime before the
      * routine runs. */
     g_timer_tib = xbox_AllocThreadTib();

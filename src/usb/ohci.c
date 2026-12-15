@@ -45,7 +45,6 @@ extern int  kernel_raise_interrupt(uint32_t vector);
 extern OHCI_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
 extern OHCI_TLS uint32_t g_ebx, g_esi, g_edi;
 extern OHCI_TLS uint32_t g_fs_base;
-extern uint32_t xbox_AllocThreadTib(void);
 
 /* The vector XPP takes for USB0. HalGetInterruptVector(1) returns 1 here, and
  * the bus interrupt level is what the XDK passes. */
@@ -711,7 +710,7 @@ static void ohci_reset(OhciController *hc, uint32_t base, int index)
  * the interrupt it has been waiting for. Repeat delivery and the transfer
  * lists come after that answer, not before it.
  */
-static DWORD WINAPI ohci_thread(LPVOID unused)
+static DWORD WINAPI ohci_thread(LPVOID param)
 {
     /* This thread calls recompiled code, so it needs what any thread running
      * recompiled code needs: its own TIB. The guest register set is already
@@ -726,16 +725,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
     uint32_t last_status = 0;
     unsigned repeats = 0;
 
-    (void)unused;
-    {
-        uint32_t tib = xbox_AllocThreadTib();
-        if (!tib) {
-            recomp_log("  [OHCI0] no TIB for the controller thread; "
-                            "not delivering interrupts\n");
-            return 0;
-        }
-        g_fs_base = tib;
-    }
+    g_fs_base = (uint32_t)(uintptr_t)param;
 
     for (;;) {
         OhciController *hc = &s_hc[0];
@@ -887,11 +877,25 @@ void xbox_OhciInit(void)
     /* The bus master. Nothing else walks the descriptor lists, so without it
      * a driver can find the controller, reset the port, and then wait for a
      * report that never arrives. CreateThread is provided by the platform
-     * layer on every host here, so this is not Windows-only. */
+     * layer on every host here, so this is not Windows-only.
+     *
+     * Allocate the TIB before starting the thread so host scheduling can't
+     * change the order of allocations on the guest heap (known bug 101). */
     {
-        HANDLE th = CreateThread(NULL, 0, ohci_thread, NULL, 0, NULL);
+        uint32_t tib = xbox_AllocThreadTib();
+        HANDLE th;
+        if (!tib) {
+            recomp_log("  [OHCI0] no TIB for the controller thread; "
+                            "not delivering interrupts\n");
+            return;
+        }
+        th = CreateThread(NULL, 0, ohci_thread, (LPVOID)(uintptr_t)tib, 0, NULL);
         if (th)
             CloseHandle(th);
+        else {
+            xbox_HeapFree(tib, XBOX_HEAP_RUNTIME);
+            recomp_log("  [OHCI0] failed to start the controller thread\n");
+        }
     }
 }
 

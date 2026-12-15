@@ -120,13 +120,10 @@ static int heap_find(uint32_t xbox_va)
 
 /* One thread at a time in the block table and the bump pointer.
  *
- * The guest lock covered this for most callers, as the kernel calls that
- * allocate run under it, but not for all. A new worker allocates its TIB
- * before it takes the guest lock (bridge_thread_main in kernel_thread.c),
- * while the thread that spawned it, holding the lock, allocates the next
- * worker's stack; the timer thread and the USB controller's thread
- * allocate their TIBs with no lock at all. Two allocations at once read the
- * same bump pointer and return the same address.
+ * Some callers, including timer and USB setup, can allocate outside the
+ * guest lock. Before the heap had its own lock, a worker allocating its TIB
+ * at startup could read the same bump pointer as the thread allocating the
+ * next worker's stack.
  *
  * JSRF hung on a loading screen that way. A worker's 4,500-byte TIB and the
  * next worker's 512 KB stack both came back at 0x0126D000, and the bump
@@ -135,7 +132,9 @@ static int heap_find(uint32_t xbox_va)
  * worker's stack before its startup code read it: it called address 0 and
  * ended, and it was the worker that serves the game's file reads.
  *
- * A lock of its own rather than the guest lock, so it holds for any caller.
+ * The heap lock prevents overlap. To keep allocation order independent of
+ * host scheduling, the creator also allocates each thread's TIB before
+ * starting it (known bug 101).
  * Nothing that takes another lock is called with it held. Initialised in
  * xbox_MemoryLayoutInit (xbox_HeapInit), before anything can allocate. */
 static CRITICAL_SECTION g_heap_lock;

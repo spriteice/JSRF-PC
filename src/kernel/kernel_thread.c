@@ -605,6 +605,7 @@ struct bridge_thread_start {
     recomp_func_t fn;
     uint32_t routine;   /* fn's guest address, for the [THREADS] report */
     uint32_t ctx1, ctx2, stack_top;
+    uint32_t tib;       /* zero keeps the default XBOX_TIB_MAIN */
 };
 
 
@@ -639,14 +640,11 @@ static DWORD WINAPI bridge_thread_main(LPVOID param)
     g_is_spawned_thread = 1;
     g_esp = s->stack_top;
     g_thread_stack_top = s->stack_top;
-    {
-        uint32_t tib = xbox_AllocThreadTib();
-        if (tib)
-            g_fs_base = tib;
-        else
-            recomp_log("  [KERNEL] worker thread has no TIB of its own;"
-                            " it shares the main thread's\n");
-    }
+    if (s->tib)
+        g_fs_base = s->tib;
+    else
+        recomp_log("  [KERNEL] worker thread has no TIB of its own;"
+                   " it shares the main thread's\n");
     free(s);
 
     xbox_guest_lock_acquire();
@@ -664,7 +662,7 @@ static DWORD WINAPI bridge_thread_main(LPVOID param)
 
 static HANDLE bridge_spawn_thread(recomp_func_t fn, uint32_t routine,
                                   uint32_t ctx1, uint32_t ctx2,
-                                  uint32_t stack_top)
+                                  uint32_t stack_top, uint32_t tib)
 {
     struct bridge_thread_start *s = malloc(sizeof(*s));
     HANDLE th;
@@ -672,6 +670,7 @@ static HANDLE bridge_spawn_thread(recomp_func_t fn, uint32_t routine,
     if (!s) return NULL;
     s->fn = fn; s->routine = routine;
     s->ctx1 = ctx1; s->ctx2 = ctx2; s->stack_top = stack_top;
+    s->tib = tib;
 
     th = CreateThread(NULL, 0, bridge_thread_main, s, 0, NULL);
     if (!th) free(s);
@@ -779,18 +778,29 @@ void bridge_PsCreateSystemThreadEx(void)
                             start_routine);
                     bridge_run_thread_inline(fn, start_context1, start_context2);
                 } else {
+                    /* Keep each stack and TIB together under the guest lock.
+                     * Allocating on the child raced the next stack and shifted
+                     * later guest addresses by a page (known bug 101). */
+                    uint32_t tib = xbox_AllocThreadTib();
+
                     /* The child takes the lock: give it up for the spawn, so
                      * that the child can start. Only here: every other way
                      * through this call runs the routine on this thread. */
                     int held = xbox_guest_lock_drop();
                     HANDLE th = bridge_spawn_thread(fn, start_routine, start_context1,
-                                                    start_context2, stack_top);
+                                                    start_context2, stack_top, tib);
                     xbox_guest_lock_retake(held);
-                    recomp_log("  [KERNEL] PsCreateSystemThreadEx: spawned "
-                            "worker 0x%08X (ctx=0x%08X, stack top 0x%08X)\n",
-                            start_routine, start_context1, stack_top);
-                    if (xbox_handle_ptr && th) {
-                        bridge_write_handle(xbox_handle_ptr, th);
+                    if (!th) {
+                        if (tib) xbox_HeapFree(tib, XBOX_HEAP_RUNTIME);
+                        xbox_FreeThreadStack(stack_top);
+                        recomp_log("  [KERNEL] failed to spawn worker 0x%08X\n",
+                                   start_routine);
+                    } else {
+                        recomp_log("  [KERNEL] PsCreateSystemThreadEx: spawned "
+                                "worker 0x%08X (ctx=0x%08X, stack top 0x%08X)\n",
+                                start_routine, start_context1, stack_top);
+                        if (xbox_handle_ptr)
+                            bridge_write_handle(xbox_handle_ptr, th);
                     }
                 }
             }
