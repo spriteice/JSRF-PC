@@ -29,12 +29,10 @@ if not sys.platform.startswith("linux"):
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 here = root / "tests/psh_consts"
-# The renderer's units beside nv2a_gl.c, but nv2a_program.c, which
-# test_gl.c includes: each file there that takes their shared header,
-# nv2a_gl_units.h.
-units = sorted(p for p in (root / "src/nv2a_gl").glob("*.c")
-               if p.name not in ("nv2a_gl.c", "nv2a_program.c")
-               and '#include "nv2a_gl_units.h"' in p.read_text(encoding="utf-8"))
+# Link the production units once, including those compiled into the test itself.
+included = {"nv2a_gl.c", "nv2a_program.c"}
+sources = (here.parent / "renderer_sources.txt").read_text(encoding="utf-8").splitlines()
+units = [root / "src/nv2a_gl" / name for name in sources if name not in included]
 
 with tempfile.TemporaryDirectory(prefix="psh-consts-") as directory:
     exe = str(pathlib.Path(directory) / "gl")

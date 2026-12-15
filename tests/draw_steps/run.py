@@ -118,13 +118,10 @@ def probes_gate():
 
 probes_gate()
 here = root / "tests/draw_steps"
-# The renderer's units, but nv2a_draw.c, which test_main.c includes: nv2a_gl.c
-# and each file beside it that takes their shared header, nv2a_gl_units.h;
-# and the units of their own the steps here reach: widescreen's maths, and
-# the see-through fix with the uniform table it keeps a program's in.
-units = sorted(p for p in (root / "src/nv2a_gl").glob("*.c")
-               if p.name != "nv2a_draw.c"
-               and '#include "nv2a_gl_units.h"' in p.read_text(encoding="utf-8"))
+# Link the production units once, including those compiled into the test itself.
+included = {"nv2a_draw.c"}
+sources = (here.parent / "renderer_sources.txt").read_text(encoding="utf-8").splitlines()
+units = [root / "src/nv2a_gl" / name for name in sources if name not in included]
 units += [root / "src/nv2a_gl" / name for name in ("nv2a_wide.c", "nv2a_seethru.c", "nv2a_uniforms.c")]
 
 with tempfile.TemporaryDirectory(prefix="draw-steps-") as directory:

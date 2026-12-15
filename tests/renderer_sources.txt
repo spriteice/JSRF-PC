@@ -1,0 +1,15 @@
+nv2a_diag.c
+nv2a_draw.c
+nv2a_draw_probes.c
+nv2a_gl.c
+nv2a_imm.c
+nv2a_pace.c
+nv2a_present.c
+nv2a_prof.c
+nv2a_program.c
+nv2a_prompts_draw.c
+nv2a_surface.c
+nv2a_tex_cache.c
+nv2a_vc.c
+nv2a_widescreen.c
+nv2a_window.c
