@@ -6,6 +6,7 @@
 #include "nv2a_gl_platform.h"
 #include "nv2a_pace.h"
 #include "nv2a_regs.h"
+#include "../xemu/nv2a_regs.h"
 
 static int g_imm_drawing;
 
@@ -49,8 +50,8 @@ static void imm_set(uint32_t a, int c, float v)
  * the vertex arrays, and SET_VERTEX_DATA2F_M up to the textures. */
 int attr_method(uint32_t m)
 {
-    return (m >= M_SET_VERTEX3F && m < M_SET_VERTEX_ARRAY_OFFSET)
-        || (m >= M_SET_VERTEX_DATA2F_M && m < M_SET_TEXTURE_OFFSET);
+    return (m >= NV097_SET_VERTEX3F && m < NV097_SET_VERTEX_DATA_ARRAY_OFFSET)
+        || (m >= NV097_SET_VERTEX_DATA2F_M && m < NV097_SET_TEXTURE_OFFSET);
 }
 
 /* 1 if `method` is one of the per-vertex attribute methods (handled here). */
@@ -66,55 +67,69 @@ int imm_method(uint32_t method, uint32_t param)
     if (!attr_method(method)) return 0;
 #endif
     memcpy(&f, &param, 4);
-    if (method >= 0x1500 && method < 0x150C) {            /* SET_VERTEX3F */
-        part = (method - 0x1500) / 4;
+    if (method >= NV097_SET_VERTEX3F && method < NV097_SET_VERTEX3F + 12) {
+        part = (method - NV097_SET_VERTEX3F) / 4;
         imm_set(0, (int)part, f); imm_set(0, 3, 1.0f);
         if (part == 2) imm_emit();
         return 1;
     }
-    if (method >= 0x1518 && method < 0x1528) {            /* SET_VERTEX4F */
-        part = (method - 0x1518) / 4;
+    if (method >= NV097_SET_VERTEX4F && method < NV097_SET_VERTEX4F + 16) {
+        part = (method - NV097_SET_VERTEX4F) / 4;
         imm_set(0, (int)part, f);
         if (part == 3) imm_emit();
         return 1;
     }
-    if (method >= 0x1530 && method < 0x153C) {            /* SET_NORMAL3F */
-        imm_set(2, (int)((method - 0x1530) / 4), f);
+    if (method >= NV097_SET_NORMAL3F && method < NV097_SET_NORMAL3F + 12) {
+        imm_set(2, (int)((method - NV097_SET_NORMAL3F) / 4), f);
         return 1;
     }
-    if (method >= 0x1540 && method < 0x1548) {            /* SET_NORMAL3S */
+    if (method >= NV097_SET_NORMAL3S && method < NV097_SET_NORMAL3S + 8) {
         float lo = (float)(int16_t)(param & 0xFFFF) / 32767.0f;
         float hi = (float)(int16_t)(param >> 16) / 32767.0f;
         if (lo < -1.0f) lo = -1.0f;
         if (hi < -1.0f) hi = -1.0f;
-        if (method == 0x1540) { imm_set(2, 0, lo); imm_set(2, 1, hi); }
+        if (method == NV097_SET_NORMAL3S) { imm_set(2, 0, lo); imm_set(2, 1, hi); }
         else imm_set(2, 2, lo);
         return 1;
     }
     /* Diffuse (3) and specular (4): 4F, 3F (alpha 1), 4UB. */
-    if ((method >= 0x1550 && method < 0x1560) || (method >= 0x1570 && method < 0x1580)) {
-        a = method < 0x1570 ? 3 : 4;
+    if ((method >= NV097_SET_DIFFUSE_COLOR4F && method < NV097_SET_DIFFUSE_COLOR3F)
+     || (method >= NV097_SET_SPECULAR_COLOR4F && method < NV097_SET_SPECULAR_COLOR3F)) {
+        a = method < NV097_SET_SPECULAR_COLOR4F ? 3 : 4;
         imm_set(a, (int)((method & 0xF) / 4), f);
         return 1;
     }
-    if ((method >= 0x1560 && method < 0x156C) || (method >= 0x1580 && method < 0x158C)) {
-        a = method < 0x1570 ? 3 : 4;
-        imm_set(a, (int)(((method - (a == 3 ? 0x1560 : 0x1580))) / 4), f);
+    if ((method >= NV097_SET_DIFFUSE_COLOR3F && method < NV097_SET_DIFFUSE_COLOR4UB)
+     || (method >= NV097_SET_SPECULAR_COLOR3F && method < NV097_SET_SPECULAR_COLOR4UB)) {
+        a = method < NV097_SET_SPECULAR_COLOR4F ? 3 : 4;
+        imm_set(a, (int)(((method - (a == 3 ? NV097_SET_DIFFUSE_COLOR3F : NV097_SET_SPECULAR_COLOR3F))) / 4), f);
         imm_set(a, 3, 1.0f);
         return 1;
     }
-    if (method == 0x156C || method == 0x158C) {           /* SET_*_COLOR4UB */
+    if (method == NV097_SET_DIFFUSE_COLOR4UB || method == NV097_SET_SPECULAR_COLOR4UB) {
         int c;
-        a = method == 0x156C ? 3 : 4;
+        a = method == NV097_SET_DIFFUSE_COLOR4UB ? 3 : 4;
         for (c = 0; c < 4; c++) imm_set(a, c, (float)((param >> (8 * c)) & 0xFF) / 255.0f);
         return 1;
     }
     /* Texture coordinates 0..3 (attributes 9..12): 2F, 2S, 4F, 4S. */
     {
-        static const uint32_t b2f[4] = { 0x1590, 0x15B8, 0x15E0, 0x1608 };
-        static const uint32_t b2s[4] = { 0x1598, 0x15C0, 0x15E8, 0x1610 };
-        static const uint32_t b4f[4] = { 0x15A0, 0x15C8, 0x15F0, 0x1620 };
-        static const uint32_t b4s[4] = { 0x15B0, 0x15D8, 0x1600, 0x1630 };
+        static const uint32_t b2f[4] = {
+            NV097_SET_TEXCOORD0_2F, NV097_SET_TEXCOORD1_2F,
+            NV097_SET_TEXCOORD2_2F, NV097_SET_TEXCOORD3_2F
+        };
+        static const uint32_t b2s[4] = {
+            NV097_SET_TEXCOORD0_2S, NV097_SET_TEXCOORD1_2S,
+            NV097_SET_TEXCOORD2_2S, NV097_SET_TEXCOORD3_2S
+        };
+        static const uint32_t b4f[4] = {
+            NV097_SET_TEXCOORD0_4F, NV097_SET_TEXCOORD1_4F,
+            NV097_SET_TEXCOORD2_4F, NV097_SET_TEXCOORD3_4F
+        };
+        static const uint32_t b4s[4] = {
+            NV097_SET_TEXCOORD0_4S, NV097_SET_TEXCOORD1_4S,
+            NV097_SET_TEXCOORD2_4S, NV097_SET_TEXCOORD3_4S
+        };
         int t;
         for (t = 0; t < 4; t++) {
             a = 9 + (uint32_t)t;
@@ -141,41 +156,53 @@ int imm_method(uint32_t method, uint32_t param)
             }
         }
     }
-    if (method == 0x1698) { imm_set(5, 0, f); return 1; }  /* SET_FOG_COORD */
-    if (method == 0x169C) { imm_set(1, 0, f); return 1; }  /* SET_WEIGHT1F */
-    if (method >= 0x16A0 && method < 0x16A8) { imm_set(1, (int)((method - 0x16A0) / 4), f); return 1; }
-    if (method >= 0x16B0 && method < 0x16BC) { imm_set(1, (int)((method - 0x16B0) / 4), f); return 1; }
-    if (method >= 0x16C0 && method < 0x16D0) { imm_set(1, (int)((method - 0x16C0) / 4), f); return 1; }
-    if (method >= 0x1880 && method < 0x1900) {            /* SET_VERTEX_DATA2F_M */
-        a = (method - 0x1880) / 8; part = ((method - 0x1880) / 4) & 1;
+    if (method == NV097_SET_FOG_COORD) { imm_set(5, 0, f); return 1; }
+    if (method == NV097_SET_WEIGHT1F) { imm_set(1, 0, f); return 1; }
+    if (method >= NV097_SET_WEIGHT2F && method < NV097_SET_WEIGHT2F + 8) {
+        imm_set(1, (int)((method - NV097_SET_WEIGHT2F) / 4), f);
+        return 1;
+    }
+    if (method >= NV097_SET_WEIGHT3F && method < NV097_SET_WEIGHT3F + 12) {
+        imm_set(1, (int)((method - NV097_SET_WEIGHT3F) / 4), f);
+        return 1;
+    }
+    if (method >= NV097_SET_WEIGHT4F && method < NV097_SET_WEIGHT4F + 16) {
+        imm_set(1, (int)((method - NV097_SET_WEIGHT4F) / 4), f);
+        return 1;
+    }
+    if (method >= NV097_SET_VERTEX_DATA2F_M && method < NV097_SET_VERTEX_DATA2S) {
+        a = (method - NV097_SET_VERTEX_DATA2F_M) / 8;
+        part = ((method - NV097_SET_VERTEX_DATA2F_M) / 4) & 1;
         imm_set(a, (int)part, f); imm_set(a, 2, 0.0f); imm_set(a, 3, 1.0f);
         if (a == 0 && part == 1) imm_emit();
         return 1;
     }
-    if (method >= 0x1900 && method < 0x1940) {            /* SET_VERTEX_DATA2S */
-        a = (method - 0x1900) / 4;
+    if (method >= NV097_SET_VERTEX_DATA2S && method < NV097_SET_VERTEX_DATA4UB) {
+        a = (method - NV097_SET_VERTEX_DATA2S) / 4;
         imm_set(a, 0, (float)(int16_t)(param & 0xFFFF));
         imm_set(a, 1, (float)(int16_t)(param >> 16));
         imm_set(a, 2, 0.0f); imm_set(a, 3, 1.0f);
         if (a == 0) imm_emit();
         return 1;
     }
-    if (method >= 0x1940 && method < 0x1980) {            /* SET_VERTEX_DATA4UB */
+    if (method >= NV097_SET_VERTEX_DATA4UB && method < NV097_SET_VERTEX_DATA4S_M) {
         int c;
-        a = (method - 0x1940) / 4;
+        a = (method - NV097_SET_VERTEX_DATA4UB) / 4;
         for (c = 0; c < 4; c++) imm_set(a, c, (float)((param >> (8 * c)) & 0xFF) / 255.0f);
         if (a == 0) imm_emit();
         return 1;
     }
-    if (method >= 0x1980 && method < 0x1A00) {            /* SET_VERTEX_DATA4S_M */
-        a = (method - 0x1980) / 8; part = ((method - 0x1980) / 4) & 1;
+    if (method >= NV097_SET_VERTEX_DATA4S_M && method < NV097_SET_VERTEX_DATA4F_M) {
+        a = (method - NV097_SET_VERTEX_DATA4S_M) / 8;
+        part = ((method - NV097_SET_VERTEX_DATA4S_M) / 4) & 1;
         imm_set(a, (int)part * 2, (float)(int16_t)(param & 0xFFFF));
         imm_set(a, (int)part * 2 + 1, (float)(int16_t)(param >> 16));
         if (a == 0 && part == 1) imm_emit();
         return 1;
     }
-    if (method >= 0x1A00 && method < 0x1B00) {            /* SET_VERTEX_DATA4F_M */
-        a = (method - 0x1A00) / 16; part = ((method - 0x1A00) / 4) & 3;
+    if (method >= NV097_SET_VERTEX_DATA4F_M && method < NV097_SET_TEXTURE_OFFSET) {
+        a = (method - NV097_SET_VERTEX_DATA4F_M) / 16;
+        part = ((method - NV097_SET_VERTEX_DATA4F_M) / 4) & 3;
         imm_set(a, (int)part, f);
         if (a == 0 && part == 3) imm_emit();
         return 1;

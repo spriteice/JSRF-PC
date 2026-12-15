@@ -8,6 +8,7 @@
 #include "platform/switches.h"
 #include "platform/host_info.h"
 #include "platform/recomp_log.h"
+#include "../xemu/nv2a_regs.h"
 #include "nv2a_pb_exec.h"
 #include "nv2a_pb_fence.h"
 
@@ -213,17 +214,19 @@ int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time)
  * itself, written as the walk reaches it (nv2a_pb_fence.c's model). */
 void nv2a_pb_fence_method(uint32_t subch, uint32_t method, uint32_t param)
 {
-    if (subch == 0 && (method == 0x1D6C || method == 0x1D70 || method == 0x01A4)) {
+    if (subch == 0 && (method == NV097_SET_SEMAPHORE_OFFSET
+                    || method == NV097_BACK_END_WRITE_SEMAPHORE_RELEASE
+                    || method == NV097_SET_CONTEXT_DMA_SEMAPHORE)) {
         static int shown;
         const int lg = sw_given(SW_RECOMP_PB_SEMLOG);
-        if (method == 0x1D6C) s_sem_offset = param;
-        if (method == 0x01A4) { s_sem_handle = param; s_sem_base_known = 0; }
+        if (method == NV097_SET_SEMAPHORE_OFFSET) s_sem_offset = param;
+        if (method == NV097_SET_CONTEXT_DMA_SEMAPHORE) { s_sem_handle = param; s_sem_base_known = 0; }
         if (lg && shown < 60) { shown++;
             recomp_log("  [SEM] %s = 0x%08X\n",
-                    method == 0x1D6C ? "SET_SEMAPHORE_OFFSET"
-                  : method == 0x1D70 ? "BACK_END_WRITE_SEMAPHORE_RELEASE"
+                    method == NV097_SET_SEMAPHORE_OFFSET ? "SET_SEMAPHORE_OFFSET"
+                  : method == NV097_BACK_END_WRITE_SEMAPHORE_RELEASE ? "BACK_END_WRITE_SEMAPHORE_RELEASE"
                   : "SET_CONTEXT_DMA_SEMAPHORE", param); }
-        if (method == 0x1D70) {
+        if (method == NV097_BACK_END_WRITE_SEMAPHORE_RELEASE) {
             /* Execute the fence: the GPU has reached this point in the
              * stream -- every draw before it has been issued -- so the value
              * goes into the semaphore now and not a tick earlier. */

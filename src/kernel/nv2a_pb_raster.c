@@ -15,25 +15,10 @@
 #include "../d3d/d3d8_swizzle.h"
 #include "nv2a_gl.h"
 #include "platform/recomp_log.h"
+#include "../xemu/nv2a_regs.h"
 #include "nv2a_pb_exec.h"
 #include "nv2a_pb_raster.h"
 
-/* NV097 methods this executor acts on. */
-#define NV097_SET_SURFACE_CLIP_HORIZONTAL 0x0200
-#define NV097_SET_SURFACE_CLIP_VERTICAL   0x0204
-#define NV097_SET_SURFACE_FORMAT          0x0208
-#define NV097_SET_SURFACE_PITCH           0x020C
-#define NV097_SET_SURFACE_COLOR_OFFSET    0x0210
-#define NV097_SET_COLOR_CLEAR_VALUE       0x1D90
-#define NV097_CLEAR_SURFACE               0x1D94
-#define NV097_SET_VERTEX_DATA_ARRAY_OFFSET 0x1720   /* +i*4, 16 attributes */
-#define NV097_SET_VERTEX_DATA_ARRAY_FORMAT 0x1760   /* +i*4 */
-#define NV097_SET_BEGIN_END               0x17FC
-#define NV097_SET_TEXTURE_OFFSET          0x1B00   /* +i*0x40 */
-#define NV097_SET_TEXTURE_FORMAT          0x1B04
-#define NV097_SET_TEXTURE_ADDRESS         0x1B08
-#define NV097_SET_TEXTURE_CONTROL1        0x1B10
-#define NV097_SET_TEXTURE_IMAGE_RECT      0x1B1C
 /* The buffer flip. A title double-buffers by telling the GPU which buffer
  * the CRTC reads and which it draws into, advancing the write index and
  * then stalling until the flip has happened. Ignoring these means the
@@ -45,13 +30,6 @@
  * no scanout to be in the middle of. That makes every frame land instantly
  * and a title that paces itself on the flip runs as fast as it can draw.
  * Pacing wants the vblank clock in the kernel, not a sleep in here. */
-#define NV097_SET_FLIP_READ               0x0120
-#define NV097_SET_FLIP_WRITE              0x0124
-#define NV097_SET_FLIP_MODULO             0x0128
-#define NV097_FLIP_INCREMENT_WRITE        0x012C
-#define NV097_FLIP_STALL                  0x0130
-#define NV097_ARRAY_ELEMENT16             0x1800
-#define NV097_INLINE_ARRAY                0x1818
 
 /* One vertex attribute stream, as the title describes it. Attribute 0 is
  * position; the rest are colours, texture coordinates and so on. */
@@ -116,8 +94,7 @@ typedef struct { uint32_t method, count; } PbUnhandled;
 /* Every texture-stage register, as the title last set it.
  * Texturing is not implemented yet; knowing which formats and sizes a title
  * actually programs is what decides which ones are worth implementing. */
-#define NV_TEX_FIRST 0x1B00
-#define NV_TEX_LAST  0x1BFC
+#define NV_TEX_LAST (NV097_SET_TEXTURE_OFFSET + NV2A_MAX_TEXTURES * 0x40 - 4)
 
 /* Every distinct texture a batch was drawn with, and how many batches used it.
  *
@@ -130,15 +107,13 @@ typedef struct {
     uint32_t offset, color, width, height, batches;
 } PbTexUse;
 
-#define NV097_CLEAR_COLOR_MASK            0xF0   /* R,G,B,A bits */
-
 static struct PbGpu s_gpu;
 
 static PbUnhandled s_unhandled[PB_EXEC_MAX_UNHANDLED];
 static int s_unhandled_count;
 
-static uint32_t s_tex_reg[(NV_TEX_LAST - NV_TEX_FIRST) / 4 + 1];
-static uint8_t  s_tex_set[(NV_TEX_LAST - NV_TEX_FIRST) / 4 + 1];
+static uint32_t s_tex_reg[(NV_TEX_LAST - NV097_SET_TEXTURE_OFFSET) / 4 + 1];
+static uint8_t  s_tex_set[(NV_TEX_LAST - NV097_SET_TEXTURE_OFFSET) / 4 + 1];
 
 /* Formats whose dimensions come from the format word and whose coordinates
  * arrive normalised, rather than from a pitch and SET_TEXTURE_IMAGE_RECT with
@@ -151,8 +126,8 @@ static int tex_size_from_format(uint32_t fmt)
 
 static void record_tex_reg(uint32_t method, uint32_t param)
 {
-    s_tex_reg[(method - NV_TEX_FIRST) / 4] = param;
-    s_tex_set[(method - NV_TEX_FIRST) / 4] = 1;
+    s_tex_reg[(method - NV097_SET_TEXTURE_OFFSET) / 4] = param;
+    s_tex_set[(method - NV097_SET_TEXTURE_OFFSET) / 4] = 1;
     /* A pitch is a linear texture's property. A swizzled one has no rows and
      * so no pitch, and requiring one here refused every swizzled texture --
      * which is nearly all of them, since swizzled is the Xbox default. That
@@ -377,7 +352,7 @@ static void clear_surface(uint32_t param)
     uint32_t bpp = surface_bpp();
     uint32_t y, x;
 
-    if (!(param & NV097_CLEAR_COLOR_MASK))
+    if (!(param & NV097_CLEAR_SURFACE_COLOR))
         return;                            /* depth/stencil only */
     if (!s_gpu.color_offset || !s_gpu.pitch || !s_gpu.clip_h || bpp == 0)
         return;
@@ -1419,7 +1394,7 @@ void nv2a_pb_raster_method(uint32_t subch, uint32_t method, uint32_t param)
         break;
 
     default:
-        if (method >= NV_TEX_FIRST && method <= NV_TEX_LAST)
+        if (method >= NV097_SET_TEXTURE_OFFSET && method <= NV_TEX_LAST)
             record_tex_reg(method, param);
         if (method >= NV097_SET_VERTEX_DATA_ARRAY_OFFSET
                 && method < NV097_SET_VERTEX_DATA_ARRAY_OFFSET + NV_VERTEX_ATTRS * 4) {
@@ -1490,7 +1465,7 @@ void nv2a_pb_raster_report(void)
         for (k = 0; k < sizeof s_tex_set / sizeof s_tex_set[0]; k++)
             if (s_tex_set[k])
                 recomp_log("  [TEX] 0x%04X = 0x%08X\n",
-                        (unsigned)(NV_TEX_FIRST + k * 4), s_tex_reg[k]);
+                        (unsigned)(NV097_SET_TEXTURE_OFFSET + k * 4), s_tex_reg[k]);
     }
 
     /* Top ten by frequency: selection sort over a small table, once every few

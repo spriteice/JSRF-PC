@@ -108,7 +108,7 @@ static void run(uint32_t method, uint32_t n, const char *what)
     failed_after = g_failed;
     counted = nv2a_profile()->pbk_words[PBK_INDEX] - words;
     if (s_regs.midbatch_splits != splits) s_split_runs++;
-    if (s_regs.idx_count + (method == M_ARRAY_ELEMENT16 ? 2 : 1) > MAX_INDICES) s_full_runs++;
+    if (s_regs.idx_count + (method == NV097_ARRAY_ELEMENT16 ? 2 : 1) > MAX_INDICES) s_full_runs++;
 
     put_back(&s_before, &s_one_by_one);
     g_failed = failed;
@@ -149,50 +149,50 @@ int main(void)
     /* Off, and failed: nothing either way. */
     fill(100);
     switches_put(SW_RECOMP_GL, "0");
-    run(M_ARRAY_ELEMENT16, 100, "renderer off");
+    run(NV097_ARRAY_ELEMENT16, 100, "renderer off");
     switches_put(SW_RECOMP_GL, "1");
     g_failed = 1;
-    run(M_ARRAY_ELEMENT32, 100, "renderer failed");
+    run(NV097_ARRAY_ELEMENT32, 100, "renderer failed");
     g_failed = 0;
 
     /* Full: an odd count, then 16-bit runs to the end and two past it, then
      * 32-bit ones. */
-    nv2a_gl_method(M_SET_BEGIN_END, PRIM_LIST);
+    nv2a_gl_method(NV097_SET_BEGIN_END, PRIM_LIST);
     fill(1);
-    run(M_ARRAY_ELEMENT32, 1, "one 32-bit index");
+    run(NV097_ARRAY_ELEMENT32, 1, "one 32-bit index");
     while (s_regs.idx_count + 2 <= MAX_INDICES) {
         fill(RUN_MAX);
-        run(M_ARRAY_ELEMENT16, RUN_MAX, "16-bit, filling");
+        run(NV097_ARRAY_ELEMENT16, RUN_MAX, "16-bit, filling");
     }
-    for (i = 0; i < 2; i++) { fill(RUN_MAX); run(M_ARRAY_ELEMENT16, RUN_MAX, "16-bit, past the end"); }
+    for (i = 0; i < 2; i++) { fill(RUN_MAX); run(NV097_ARRAY_ELEMENT16, RUN_MAX, "16-bit, past the end"); }
     fill(RUN_MAX);
-    run(M_ARRAY_ELEMENT32, RUN_MAX, "32-bit, full");
-    nv2a_gl_method(M_SET_BEGIN_END, 0);
+    run(NV097_ARRAY_ELEMENT32, RUN_MAX, "32-bit, full");
+    nv2a_gl_method(NV097_SET_BEGIN_END, 0);
 
     /* Three short of full, then a run that has room for one word. */
     for (i = 0; i < 2; i++) {
-        uint32_t m = i ? M_ARRAY_ELEMENT32 : M_ARRAY_ELEMENT16;
-        nv2a_gl_method(M_SET_BEGIN_END, PRIM_LIST);
+        uint32_t m = i ? NV097_ARRAY_ELEMENT32 : NV097_ARRAY_ELEMENT16;
+        nv2a_gl_method(NV097_SET_BEGIN_END, PRIM_LIST);
         while (s_regs.idx_count < MAX_INDICES - 3) {
             uint32_t n = MAX_INDICES - 3 - s_regs.idx_count;
             fill(n > RUN_MAX ? RUN_MAX : n);
-            nv2a_gl_indices(M_ARRAY_ELEMENT32, s_words, n > RUN_MAX ? RUN_MAX : n);
+            nv2a_gl_indices(NV097_ARRAY_ELEMENT32, s_words, n > RUN_MAX ? RUN_MAX : n);
         }
         fill(5);
         run(m, 5, "three short of full");
-        nv2a_gl_method(M_SET_BEGIN_END, 0);
+        nv2a_gl_method(NV097_SET_BEGIN_END, 0);
     }
 
     /* A constant, then a vertex array, moved inside Begin/End. */
-    nv2a_gl_method(M_SET_BEGIN_END, PRIM_LIST);
+    nv2a_gl_method(NV097_SET_BEGIN_END, PRIM_LIST);
     fill(10);
-    run(M_ARRAY_ELEMENT16, 10, "before a constant moves");
-    nv2a_gl_method(M_SET_TRANSFORM_CONSTANT_LD, 96);
-    nv2a_gl_method(M_SET_TRANSFORM_CONSTANT, 0x3F800000u);
-    run(M_ARRAY_ELEMENT16, 10, "after a constant moved");
-    nv2a_gl_method(M_SET_VERTEX_ARRAY_OFFSET, 0x00123400u);
-    run(M_ARRAY_ELEMENT32, 10, "after an array moved");
-    nv2a_gl_method(M_SET_BEGIN_END, 0);
+    run(NV097_ARRAY_ELEMENT16, 10, "before a constant moves");
+    nv2a_gl_method(NV097_SET_TRANSFORM_CONSTANT_LOAD, 96);
+    nv2a_gl_method(NV097_SET_TRANSFORM_CONSTANT, 0x3F800000u);
+    run(NV097_ARRAY_ELEMENT16, 10, "after a constant moved");
+    nv2a_gl_method(NV097_SET_VERTEX_DATA_ARRAY_OFFSET, 0x00123400u);
+    run(NV097_ARRAY_ELEMENT32, 10, "after an array moved");
+    nv2a_gl_method(NV097_SET_BEGIN_END, 0);
 
     /* At random: any primitive or none, any run, things moving between,
      * and the profile on now and then. */
@@ -200,17 +200,17 @@ int main(void)
         uint32_t what = rnd() % 16, n;
         prof_enable((r / 1000) % 4 == 3);
         switch (what) {
-        case 0: nv2a_gl_method(M_SET_BEGIN_END, 1 + rnd() % 10); break;
-        case 1: nv2a_gl_method(M_SET_BEGIN_END, 0); break;
+        case 0: nv2a_gl_method(NV097_SET_BEGIN_END, 1 + rnd() % 10); break;
+        case 1: nv2a_gl_method(NV097_SET_BEGIN_END, 0); break;
         case 2:
-            nv2a_gl_method(M_SET_TRANSFORM_CONSTANT_LD, rnd() % 192);
-            nv2a_gl_method(M_SET_TRANSFORM_CONSTANT, rnd());
+            nv2a_gl_method(NV097_SET_TRANSFORM_CONSTANT_LOAD, rnd() % 192);
+            nv2a_gl_method(NV097_SET_TRANSFORM_CONSTANT, rnd());
             break;
-        case 3: nv2a_gl_method(M_SET_VERTEX_ARRAY_OFFSET + 4 * (rnd() % 16), rnd()); break;
+        case 3: nv2a_gl_method(NV097_SET_VERTEX_DATA_ARRAY_OFFSET + 4 * (rnd() % 16), rnd()); break;
         default:
             n = 1 + rnd() % (what == 4 ? RUN_MAX : what < 10 ? 4 : 300);
             fill(n);
-            run(rnd() & 1 ? M_ARRAY_ELEMENT16 : M_ARRAY_ELEMENT32, n, "at random");
+            run(rnd() & 1 ? NV097_ARRAY_ELEMENT16 : NV097_ARRAY_ELEMENT32, n, "at random");
         }
     }
     prof_enable(0);
@@ -224,16 +224,16 @@ int main(void)
     fill(TIMED_WORDS);
     t0 = now_s();
     for (r = 0; r < TIMED_DRAWS; r++) {
-        nv2a_gl_method(M_SET_BEGIN_END, PRIM_LIST);
-        for (i = 0; i < TIMED_WORDS; i++) nv2a_gl_method(M_ARRAY_ELEMENT16, s_words[i]);
-        nv2a_gl_method(M_SET_BEGIN_END, 0);
+        nv2a_gl_method(NV097_SET_BEGIN_END, PRIM_LIST);
+        for (i = 0; i < TIMED_WORDS; i++) nv2a_gl_method(NV097_ARRAY_ELEMENT16, s_words[i]);
+        nv2a_gl_method(NV097_SET_BEGIN_END, 0);
     }
     one_by_one = now_s() - t0;
     t0 = now_s();
     for (r = 0; r < TIMED_DRAWS; r++) {
-        nv2a_gl_method(M_SET_BEGIN_END, PRIM_LIST);
-        nv2a_gl_indices(M_ARRAY_ELEMENT16, s_words, TIMED_WORDS);
-        nv2a_gl_method(M_SET_BEGIN_END, 0);
+        nv2a_gl_method(NV097_SET_BEGIN_END, PRIM_LIST);
+        nv2a_gl_indices(NV097_ARRAY_ELEMENT16, s_words, TIMED_WORDS);
+        nv2a_gl_method(NV097_SET_BEGIN_END, 0);
     }
     whole = now_s() - t0;
     printf("the renderer's time per index word, in draws of %d: %.1f ns one at a time, "

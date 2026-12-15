@@ -28,6 +28,7 @@
 #include "platform/switches.h"
 #include "platform/recomp_log.h"
 #include "xbox_memory_layout.h"
+#include "../xemu/nv2a_regs.h"
 #include "nv2a_pb_exec.h"
 
 #define PB_MAX_METHODS 4096
@@ -47,10 +48,6 @@ static uint32_t s_tot_words, s_tot_unknown, s_tot_jumps, s_tot_segments;
 static int exec_on(void) { return sw_int(SW_RECOMP_PB_EXEC) != 0; }
 static int scan_on(void) { return sw_given(SW_RECOMP_PB_SCAN); }
 static int s_scanned;                   /* a segment has come: the report says what ran */
-
-/* The index methods, two 16-bit indices a word or one 32-bit index. */
-#define NV097_ARRAY_ELEMENT16 0x1800u
-#define NV097_ARRAY_ELEMENT32 0x1808u
 
 /* DMA_GET, when the walk keeps it (RECOMP_NV2A_QUEUE, nv2a_device.c):
  * set to each command's address as the walk reaches it, the way the GPU's
@@ -130,45 +127,46 @@ static void note(uint32_t subch, uint32_t method)
 
 /* NV097 (Kelvin 3D class) methods worth naming. The point of the survey is to
  * decide what a translator has to implement, and a bare method number does not
- * answer that -- "0x1808 x412" only means something once it reads
- * INLINE_ARRAY. Unnamed ones still get counted. */
+ * answer that. Keep the historical report labels for log comparisons.
+ * Some differ from the hardware names. Only the first column identifies
+ * the method. xemu has no method names for 0x0104 and 0x0FD8. */
 static const struct { uint32_t m; const char *name; } NV097_NAMES[] = {
-    { 0x0000, "SET_OBJECT" },
-    { 0x0100, "NO_OPERATION" },
-    { 0x0104, "SET_WARNING_ENABLE" },
-    { 0x0130, "SET_FLIP_READ" },
-    { 0x0200, "SET_SURFACE_CLIP_HORIZONTAL" },
-    { 0x0204, "SET_SURFACE_CLIP_VERTICAL" },
-    { 0x0208, "SET_SURFACE_FORMAT" },
-    { 0x020C, "SET_SURFACE_PITCH" },
-    { 0x0210, "SET_SURFACE_COLOR_OFFSET" },
-    { 0x0214, "SET_SURFACE_ZETA_OFFSET" },
-    { 0x0300, "SET_ALPHA_TEST_ENABLE" },
-    { 0x0304, "SET_BLEND_ENABLE" },
-    { 0x030C, "SET_DEPTH_TEST_ENABLE" },
-    { 0x0310, "SET_DITHER_ENABLE" },
-    { 0x0314, "SET_LIGHTING_ENABLE" },
-    { 0x033C, "SET_CULL_FACE_ENABLE" },
-    { 0x0340, "SET_DEPTH_MASK" },
-    { 0x0350, "SET_CLEAR_DEPTH_VALUE" },
-    { 0x1D8C, "SET_CLEAR_DEPTH" },
-    { 0x1D90, "SET_COLOR_CLEAR_VALUE" },
-    { 0x1D94, "CLEAR_SURFACE" },
-    { 0x1D6C, "SET_ZSTENCIL_CLEAR" },
-    { 0x0B80, "SET_TRANSFORM_PROGRAM" },
-    { 0x0B00, "SET_TRANSFORM_CONSTANT" },
-    { 0x1720, "SET_VERTEX_DATA_ARRAY_OFFSET" },
-    { 0x1760, "SET_VERTEX_DATA_ARRAY_FORMAT" },
-    { 0x17FC, "SET_BEGIN_END" },
-    { 0x1800, "ARRAY_ELEMENT16" },
-    { 0x1808, "INLINE_ARRAY" },
-    { 0x1810, "DRAW_ARRAYS" },
-    { 0x1B00, "SET_TEXTURE_OFFSET" },
-    { 0x1B04, "SET_TEXTURE_FORMAT" },
-    { 0x1B08, "SET_TEXTURE_ADDRESS" },
-    { 0x1B0C, "SET_TEXTURE_CONTROL0" },
-    { 0x1B14, "SET_TEXTURE_IMAGE_RECT" },
-    { 0x0FD8, "SET_COMBINER_*" },
+    { NV097_SET_OBJECT,                    "SET_OBJECT" },
+    { NV097_NO_OPERATION,                  "NO_OPERATION" },
+    { 0x0104,                              "SET_WARNING_ENABLE" },
+    { NV097_FLIP_STALL,                    "SET_FLIP_READ" },
+    { NV097_SET_SURFACE_CLIP_HORIZONTAL,   "SET_SURFACE_CLIP_HORIZONTAL" },
+    { NV097_SET_SURFACE_CLIP_VERTICAL,     "SET_SURFACE_CLIP_VERTICAL" },
+    { NV097_SET_SURFACE_FORMAT,            "SET_SURFACE_FORMAT" },
+    { NV097_SET_SURFACE_PITCH,             "SET_SURFACE_PITCH" },
+    { NV097_SET_SURFACE_COLOR_OFFSET,      "SET_SURFACE_COLOR_OFFSET" },
+    { NV097_SET_SURFACE_ZETA_OFFSET,       "SET_SURFACE_ZETA_OFFSET" },
+    { NV097_SET_ALPHA_TEST_ENABLE,         "SET_ALPHA_TEST_ENABLE" },
+    { NV097_SET_BLEND_ENABLE,              "SET_BLEND_ENABLE" },
+    { NV097_SET_DEPTH_TEST_ENABLE,         "SET_DEPTH_TEST_ENABLE" },
+    { NV097_SET_DITHER_ENABLE,             "SET_DITHER_ENABLE" },
+    { NV097_SET_LIGHTING_ENABLE,           "SET_LIGHTING_ENABLE" },
+    { NV097_SET_ALPHA_FUNC,                "SET_CULL_FACE_ENABLE" },
+    { NV097_SET_ALPHA_REF,                 "SET_DEPTH_MASK" },
+    { NV097_SET_BLEND_EQUATION,            "SET_CLEAR_DEPTH_VALUE" },
+    { NV097_SET_ZSTENCIL_CLEAR_VALUE,      "SET_CLEAR_DEPTH" },
+    { NV097_SET_COLOR_CLEAR_VALUE,         "SET_COLOR_CLEAR_VALUE" },
+    { NV097_CLEAR_SURFACE,                 "CLEAR_SURFACE" },
+    { NV097_SET_SEMAPHORE_OFFSET,          "SET_ZSTENCIL_CLEAR" },
+    { NV097_SET_TRANSFORM_CONSTANT,        "SET_TRANSFORM_PROGRAM" },
+    { NV097_SET_TRANSFORM_PROGRAM,         "SET_TRANSFORM_CONSTANT" },
+    { NV097_SET_VERTEX_DATA_ARRAY_OFFSET,  "SET_VERTEX_DATA_ARRAY_OFFSET" },
+    { NV097_SET_VERTEX_DATA_ARRAY_FORMAT,  "SET_VERTEX_DATA_ARRAY_FORMAT" },
+    { NV097_SET_BEGIN_END,                 "SET_BEGIN_END" },
+    { NV097_ARRAY_ELEMENT16,               "ARRAY_ELEMENT16" },
+    { NV097_ARRAY_ELEMENT32,               "INLINE_ARRAY" },
+    { NV097_DRAW_ARRAYS,                   "DRAW_ARRAYS" },
+    { NV097_SET_TEXTURE_OFFSET,            "SET_TEXTURE_OFFSET" },
+    { NV097_SET_TEXTURE_FORMAT,            "SET_TEXTURE_FORMAT" },
+    { NV097_SET_TEXTURE_ADDRESS,           "SET_TEXTURE_ADDRESS" },
+    { NV097_SET_TEXTURE_CONTROL0,          "SET_TEXTURE_CONTROL0" },
+    { NV097_SET_TEXTURE_FILTER,            "SET_TEXTURE_IMAGE_RECT" },
+    { 0x0FD8,                              "SET_COMBINER_*" },
     { 0x0000, NULL },
 };
 

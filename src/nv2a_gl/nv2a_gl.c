@@ -46,6 +46,7 @@
 #include "nv2a_prompts_draw.h"
 #include "nv2a_psh.h"
 #include "nv2a_regs.h"
+#include "../xemu/nv2a_regs.h"
 #include "nv2a_scale.h"
 #include "nv2a_seethru.h"
 #include "nv2a_settings.h"
@@ -61,18 +62,6 @@
 #include "nv2a_window.h"
 
 static struct Nv2aDisplayOptions s_display_options = { .res_want = -1, .msaa_want = 1, .hud_tenths = NV2A_HUD_TENTHS_DEFAULT };
-
-/* ---- NV097 methods ------------------------------------------------------ */
-
-#define M_SET_SURFACE_CLIP_H        0x0200
-#define M_SET_SURFACE_CLIP_V        0x0204
-#define M_SET_SURFACE_FORMAT        0x0208
-#define M_SET_SURFACE_PITCH         0x020C
-#define M_SET_SURFACE_COLOR_OFFSET  0x0210
-#define M_SET_SURFACE_ZETA_OFFSET   0x0214
-
-#define M_SET_VIEWPORT_OFFSET       0x0A20   /* +0..0xC, four floats */
-#define M_SET_VIEWPORT_SCALE        0x0AF0   /* +0..0xC, four floats */
 
 /*
  * The viewport is not only pipeline state: the hardware mirrors it into two
@@ -95,125 +84,7 @@ static struct Nv2aDisplayOptions s_display_options = { .res_want = -1, .msaa_wan
 #define NV2A_XFCTX_T0MAT 68   /* NV_IGRAPH_XF_XFCTX_T0MAT */
 #define NV2A_XFCTX_VPOFF            59
 
-#define M_SET_TRANSFORM_PROGRAM     0x0B00   /* +0..0x7C, 32 dwords    */
-#define M_SET_TRANSFORM_EXEC_MODE   0x1E94
-#define M_SET_WINDOW_CLIP_TYPE      0x02B4   /* 0 inclusive, 1 exclusive */
-#define M_SET_WINDOW_CLIP_HORZ      0x02C0   /* +i*4, 8 rectangles */
-#define M_SET_WINDOW_CLIP_VERT      0x02E0   /* +i*4, 8 rectangles */
-#define M_SET_CLIP_MIN              0x0394   /* screen-space z range */
-#define M_SET_CLIP_MAX              0x0398
-#define M_SET_LIGHTING_ENABLE       0x0314
-#define M_SET_SKIN_MODE             0x0328   /* 0 off, else N-matrix blend */
-#define M_SET_PROJECTION_MATRIX     0x0440   /* 16 floats */
-#define M_SET_MODEL_VIEW_MATRIX     0x0480   /* 4 matrices of 16 floats */
-#define M_SET_TEXTURE_MATRIX_ENABLE 0x0420   /* +i*4, 4 stages */
-#define M_SET_TEXGEN_S              0x03C0   /* +0x10 a stage, S T R Q at +0 +4 +8 +C */
-#define M_SET_TEXGEN_PLANE_S        0x0840   /* +0x40 a stage, S T R Q at +0 +0x10 ..., 4 floats */
-#define M_SET_POINT_PARAMS_ENABLE   0x0318
-#define M_SET_POINT_SMOOTH_ENABLE   0x031C
-#define M_SET_POINT_SIZE            0x043C
-#define M_SET_POINT_PARAMS          0x0A30   /* 8 floats */
-#define M_SET_COMPOSITE_MATRIX      0x0680   /* 16 floats, model*view*proj */
-#define M_SET_TEXTURE_MATRIX        0x06C0   /* +i*64, 4 matrices of 16 */
-#define M_SET_TRANSFORM_PROGRAM_LD  0x1E9C
-#define M_SET_TRANSFORM_PROGRAM_ST  0x1EA0
-
-#define M_SET_VERTEX_DATA4UB        0x1940   /* +i*4,  constant attribute */
-#define M_SET_VERTEX_DATA4F         0x1A00   /* +i*16, constant attribute */
-#define M_SET_VERTEX_ARRAY_FORMAT   0x1760   /* +i*4 */
-#define M_SET_BEGIN_END             0x17FC
-#define M_ARRAY_ELEMENT16           0x1800
-#define M_ARRAY_ELEMENT32           0x1808
-#define M_DRAW_ARRAYS               0x1810
-#define M_INLINE_ARRAY              0x1818
-
-#define M_SET_TEXTURE_FORMAT        0x1B04
-#define M_SET_TEXTURE_ADDRESS       0x1B08
-#define M_SET_TEXTURE_CONTROL0      0x1B0C
-#define M_SET_TEXTURE_CONTROL1      0x1B10
-#define M_SET_TEXTURE_FILTER        0x1B14
-#define M_SET_TEXTURE_IMAGE_RECT    0x1B1C
-
-#define M_SET_COMBINER_ALPHA_ICW    0x0260   /* +i*4, 8 stages */
-#define M_SET_COMBINER_SPECFOG_CW0  0x0288
-#define M_SET_COMBINER_SPECFOG_CW1  0x028C
-#define M_SET_COMBINER_FACTOR0      0x0A60   /* +i*4 */
-#define M_SET_COMBINER_FACTOR1      0x0A80   /* +i*4 */
-#define M_SET_COMBINER_ALPHA_OCW    0x0AA0   /* +i*4 */
-#define M_SET_COMBINER_COLOR_ICW    0x0AC0   /* +i*4 */
-#define M_SET_COMBINER_COLOR_OCW    0x1E40   /* +i*4 */
-#define M_SET_COMBINER_CONTROL      0x1E60
-/* Fog. FOG_COLOR was at 0x02FC, which is not an NV097 method at all -- the
- * register is 0x02A8 -- so the fog colour was never read and sat at zero.
- * The header also says its byte order is A-B-G-R, red in the LOW byte; the
- * old decode took the high byte as red. Both fixed. The other fog registers
- * were never decoded. */
-#define M_SET_FOG_MODE              0x029C
-#define M_SET_FOG_GEN_MODE          0x02A0
-#define M_SET_FOG_ENABLE            0x02A4
-#define M_SET_FOG_COLOR             0x02A8
-#define M_SET_FOG_PARAMS            0x09C0   /* +0..+8, three floats */
-#define M_SET_FOG_PLANE             0x09D0   /* +0..+C, four floats */
-#define M_SET_SHADER_CLIP_PLANE_MODE 0x1E6C  /* per stage, per component: >= or < */
-#define M_SET_SHADER_STAGE_PROGRAM  0x1E70   /* texture shader mode, 5 bits per stage */
-#define M_SET_SHADER_OTHER_STAGE_INPUT 0x1E78
-/* Depth behaviour registers the renderer never decoded. CONTROL0 carries the
- * w-buffering switch (Z_PERSPECTIVE_ENABLE) and the depth format; xemu reads
- * both into its shader state. ZMIN_MAX_CONTROL says whether a fragment past
- * the near or far plane is CULLED or CLAMPED to the plane -- xemu maps its
- * ZCLAMP_EN bit straight onto GL_DEPTH_CLAMP. A title that clamps, drawn by a
- * renderer that clips, loses everything beyond its far plane: the near half
- * of the world, and nothing else, which is the picture on screen. */
-#define M_SET_CONTROL0              0x0290
-#define M_SET_ZMIN_MAX_CONTROL      0x1D78
-
-#define M_SET_COLOR_CLEAR_VALUE     0x1D90
-#define M_CLEAR_SURFACE             0x1D94
-/* The clear registers are consecutive: zstencil value, colour value, the
- * clear itself, then the rectangle. Reading the depth clear from the wrong
- * address leaves it at zero, and with the usual "less or equal" test that
- * rejects very nearly every pixel a title draws -- a black frame with a
- * healthy draw count and no error anywhere. */
-#define M_SET_ZSTENCIL_CLEAR_VALUE  0x1D8C
-#define M_SET_CLEAR_RECT_H          0x1D98
-#define M_SET_CLEAR_RECT_V          0x1D9C
-
-#define M_SET_DEPTH_TEST_ENABLE     0x030C
-/* 0x035C, not 0x036C. The wrong one is NV097_SET_STENCIL_FUNC_MASK, which
- * this title never writes -- so every depth-write toggle it ever sent went
- * unseen, the mask sat at its "unknown" value for the whole run, and depth
- * was written for every draw regardless of what was asked. Found by a
- * census that printed write=-1 for 1,176,606 draws out of 1,176,606, which
- * is not a state a title leaves a register in; it is a register nobody is
- * reading. xemu's nv2a_regs.h had the right number all along. */
-#define M_SET_DEPTH_MASK            0x035C
-#define M_SET_COLOR_MASK            0x0358   /* per-channel write enables */
-#define M_SET_DEPTH_FUNC            0x0354
-#define M_SET_ALPHA_TEST_ENABLE     0x0300
-#define M_SET_ALPHA_FUNC            0x033C
-#define M_SET_ALPHA_REF             0x0340
-#define M_SET_BLEND_ENABLE          0x0304
-#define M_SET_BLEND_FUNC_SFACTOR    0x0344
-#define M_SET_BLEND_FUNC_DFACTOR    0x0348
-#define M_SET_CULL_FACE_ENABLE      0x0308
-/* Both of these were one method too high, so the backend's "cull face" was
- * reading the front-face convention and its "front face" was reading the
- * register after it. Culling has never had correct inputs here. */
-#define M_SET_CULL_FACE             0x039C   /* 0x404 front, 0x405 back */
-#define M_SET_FRONT_FACE            0x03A0   /* 0x900 CW, 0x901 CCW */
-/* Polygon offset, which a D3D z-bias becomes. The point and line enables
- * (0x0330, 0x0334) are not decoded: OpenGL ES has neither. */
-#define M_SET_POLY_OFFSET_FILL_ENABLE     0x0338
-#define M_SET_POLYGON_OFFSET_SCALE_FACTOR 0x0384   /* a float */
-#define M_SET_POLYGON_OFFSET_BIAS         0x0388   /* a float */
-
-#define M_NO_OPERATION              0x0100
-#define M_FLIP_INCREMENT_WRITE      0x012C
-#define M_FLIP_STALL                0x0130
-#define M_SET_SEMAPHORE_OFFSET      0x1D6C   /* the fences */
-#define M_BACK_END_WRITE_SEMAPHORE_RELEASE 0x1D70
-
-/* Fields of the words those methods carry, by xemu's nv2a_regs.h names. */
+/* Surface format fields. */
 #define SURFACE_FORMAT_ZETA(v)       (((v) >> 4) & 0xFu)  /* NV097_SET_SURFACE_FORMAT_ZETA */
 #define SURFACE_FORMAT_ZETA_Z16      1u
 
@@ -1064,8 +935,9 @@ static void methtrace_note(uint32_t method, uint32_t param)
     if (v) { const char *d = strchr(v, '-'); lo = atol(v); hi = d ? atol(d + 1) : lo; }
     if (lo < 0 || !draw_log_active(s_regs.flips, 2)) return;
     if ((long)s_regs.since_present < lo || (long)s_regs.since_present > hi) return;
-    if ((method >= 0x0B00 && method < 0x0C00) || method == 0x1800 || method == 0x1808
-        || method == 0x1818) return;
+    if ((method >= NV097_SET_TRANSFORM_PROGRAM && method < 0x0C00)
+        || method == NV097_ARRAY_ELEMENT16 || method == NV097_ARRAY_ELEMENT32
+        || method == NV097_INLINE_ARRAY) return;
     memcpy(&f, &param, 4);
     recomp_log("[MT] f%u d%u %04X = %08X (%g)\n", s_regs.flips, s_regs.since_present, method, param, f);
 }
@@ -1094,28 +966,29 @@ static void methtrace_note(uint32_t method, uint32_t param)
  * the walk's, and the report gives them a figure of their own. */
 static int pb_kind(uint32_t m)
 {
-    if (m == M_INLINE_ARRAY)                                     return PBK_INLINE;
-    if ((m >= M_SET_TRANSFORM_CONSTANT && m < M_SET_TRANSFORM_CONSTANT + PB_CONST_WINDOW)
-     || m == M_SET_TRANSFORM_CONSTANT_LD)                        return PBK_CONST;
-    if (attr_method(m))                                          return PBK_ATTR;
-    if (m >= M_ARRAY_ELEMENT16 && m < M_INLINE_ARRAY)            return PBK_INDEX;
+    if (m == NV097_INLINE_ARRAY)                                        return PBK_INLINE;
+    if ((m >= NV097_SET_TRANSFORM_CONSTANT && m < NV097_SET_TRANSFORM_CONSTANT + PB_CONST_WINDOW)
+     || m == NV097_SET_TRANSFORM_CONSTANT_LOAD)                         return PBK_CONST;
+    if (attr_method(m))                                                 return PBK_ATTR;
+    if (m >= NV097_ARRAY_ELEMENT16 && m < NV097_INLINE_ARRAY)           return PBK_INDEX;
     /* the projection matrix up to the end of the texture matrices */
-    if (m >= M_SET_PROJECTION_MATRIX
-     && m < M_SET_TEXTURE_MATRIX + NUM_STAGES * PB_MATRIX_BYTES) return PBK_MATRIX;
-    if (m >= M_SET_VERTEX_ARRAY_OFFSET
-     && m < M_SET_VERTEX_ARRAY_FORMAT + NUM_ATTRS * PB_WORD)     return PBK_ARRAYS;
-    if (m == M_SET_BEGIN_END)                                    return PBK_BEGIN;
-    if ((m >= M_SET_TRANSFORM_PROGRAM && m < M_SET_TRANSFORM_CONSTANT)
-     || (m >= M_SET_TRANSFORM_EXEC_MODE && m <= M_SET_TRANSFORM_PROGRAM_ST))
+    if (m >= NV097_SET_PROJECTION_MATRIX
+     && m < NV097_SET_TEXTURE_MATRIX + NUM_STAGES * PB_MATRIX_BYTES)    return PBK_MATRIX;
+    if (m >= NV097_SET_VERTEX_DATA_ARRAY_OFFSET
+     && m < NV097_SET_VERTEX_DATA_ARRAY_FORMAT + NUM_ATTRS * PB_WORD)   return PBK_ARRAYS;
+    if (m == NV097_SET_BEGIN_END)                                       return PBK_BEGIN;
+    if ((m >= NV097_SET_TRANSFORM_PROGRAM && m < NV097_SET_TRANSFORM_CONSTANT)
+     || (m >= NV097_SET_TRANSFORM_EXECUTION_MODE && m <= NV097_SET_TRANSFORM_PROGRAM_START))
         return PBK_PROG;
-    if (m >= M_SET_TEXTURE_OFFSET && m < M_SET_TEXTURE_OFFSET + NUM_STAGES * PB_TEX_STAGE_BYTES)
+    if (m >= NV097_SET_TEXTURE_OFFSET && m < NV097_SET_TEXTURE_OFFSET + NUM_STAGES * PB_TEX_STAGE_BYTES)
         return PBK_TEX;
     /* SET_SURFACE_CLIP_HORIZONTAL up to the zeta offset, and the clears */
-    if ((m >= M_SET_SURFACE_CLIP_H && m <= M_SET_SURFACE_ZETA_OFFSET)
-     || (m >= M_SET_ZSTENCIL_CLEAR_VALUE && m <= M_SET_CLEAR_RECT_V)) return PBK_SURFACE;
+    if ((m >= NV097_SET_SURFACE_CLIP_HORIZONTAL && m <= NV097_SET_SURFACE_ZETA_OFFSET)
+     || (m >= NV097_SET_ZSTENCIL_CLEAR_VALUE && m <= NV097_SET_CLEAR_RECT_VERTICAL))
+        return PBK_SURFACE;
     /* the no-operation (software methods) and the flips, and the fences */
-    if ((m >= M_NO_OPERATION && m <= M_FLIP_STALL)
-     || m == M_SET_SEMAPHORE_OFFSET || m == M_BACK_END_WRITE_SEMAPHORE_RELEASE)
+    if ((m >= NV097_NO_OPERATION && m <= NV097_FLIP_STALL)
+     || m == NV097_SET_SEMAPHORE_OFFSET || m == NV097_BACK_END_WRITE_SEMAPHORE_RELEASE)
         return PBK_FLIP;
     return PBK_OTHER;
 }
@@ -1190,14 +1063,14 @@ static void gl_run(uint32_t method, const uint32_t *p, uint32_t n)
     if (n < 2 || !nv2a_gl_enabled() || g_failed) return;
     p++;
     n--;
-    if (method == M_ARRAY_ELEMENT16) {
+    if (method == NV097_ARRAY_ELEMENT16) {
         room = (MAX_INDICES - s_regs.idx_count) / 2;     /* two indices a word */
         if (n > room) n = room;
         for (i = 0; i < n; i++) {
             s_regs.idx[s_regs.idx_count++] = p[i] & 0xFFFF;
             s_regs.idx[s_regs.idx_count++] = p[i] >> 16;
         }
-    } else if (method == M_ARRAY_ELEMENT32) {
+    } else if (method == NV097_ARRAY_ELEMENT32) {
         room = MAX_INDICES - s_regs.idx_count;
         if (n > room) n = room;
         memcpy(&s_regs.idx[s_regs.idx_count], p, n * sizeof *p);
@@ -1238,7 +1111,7 @@ static void gl_method(uint32_t method, uint32_t param)
      * offset the vertex program multiplies by. The result is a program that
      * multiplies every position by zero, which draws nothing at all and looks
      * like the whole renderer being broken. */
-    if (method >= M_SET_TRANSFORM_PROGRAM && method <= M_SET_TRANSFORM_PROGRAM + 0x7C) {
+    if (method >= NV097_SET_TRANSFORM_PROGRAM && method <= NV097_SET_TRANSFORM_PROGRAM + 0x7C) {
         if (s_regs.prog_load < NV2A_VSH_MAX_INSNS) {
             s_regs.prog[s_regs.prog_load * 4 + s_regs.prog_sub] = param;
             g_vsh_gen++;
@@ -1246,7 +1119,7 @@ static void gl_method(uint32_t method, uint32_t param)
         if (++s_regs.prog_sub == 4) { s_regs.prog_sub = 0; s_regs.prog_load++; s_regs.prog_dirty = 1; }
         return;
     }
-    if (method >= M_SET_TRANSFORM_CONSTANT && method <= M_SET_TRANSFORM_CONSTANT + 0x7C) {
+    if (method >= NV097_SET_TRANSFORM_CONSTANT && method <= NV097_SET_TRANSFORM_CONSTANT + 0x7C) {
         /* RECOMP_GL_WATCH_CONST=<n>: report every write to one constant.
          * A program that reads a constant the title never writes is either a
          * capture bug or a genuinely absent upload, and only watching the
@@ -1303,39 +1176,39 @@ static void gl_method(uint32_t method, uint32_t param)
         s_regs.consts_since_geom = 1;
         return;
     }
-    if (method >= M_SET_FOG_PARAMS && method < M_SET_FOG_PARAMS + 12) {
-        memcpy(&s_regs.fog_params[(method - M_SET_FOG_PARAMS) / 4], &param, 4);
+    if (method >= NV097_SET_FOG_PARAMS && method < NV097_SET_FOG_PARAMS + 12) {
+        memcpy(&s_regs.fog_params[(method - NV097_SET_FOG_PARAMS) / 4], &param, 4);
         return;
     }
-    if (method >= M_SET_FOG_PLANE && method < M_SET_FOG_PLANE + 16) {
-        memcpy(&s_regs.fog_plane[(method - M_SET_FOG_PLANE) / 4], &param, 4);
+    if (method >= NV097_SET_FOG_PLANE && method < NV097_SET_FOG_PLANE + 16) {
+        memcpy(&s_regs.fog_plane[(method - NV097_SET_FOG_PLANE) / 4], &param, 4);
         return;
     }
-    if (method >= M_SET_WINDOW_CLIP_HORZ && method < M_SET_WINDOW_CLIP_HORZ + 32) {
-        s_regs.wclip_h[(method - M_SET_WINDOW_CLIP_HORZ) / 4] = param;
+    if (method >= NV097_SET_WINDOW_CLIP_HORIZONTAL && method < NV097_SET_WINDOW_CLIP_HORIZONTAL + 32) {
+        s_regs.wclip_h[(method - NV097_SET_WINDOW_CLIP_HORIZONTAL) / 4] = param;
         s_regs.wclip_valid = 1; return;
     }
-    if (method >= M_SET_WINDOW_CLIP_VERT && method < M_SET_WINDOW_CLIP_VERT + 32) {
-        s_regs.wclip_v[(method - M_SET_WINDOW_CLIP_VERT) / 4] = param;
+    if (method >= NV097_SET_WINDOW_CLIP_VERTICAL && method < NV097_SET_WINDOW_CLIP_VERTICAL + 32) {
+        s_regs.wclip_v[(method - NV097_SET_WINDOW_CLIP_VERTICAL) / 4] = param;
         s_regs.wclip_valid = 1; return;
     }
-    if (method >= M_SET_COMBINER_ALPHA_ICW && method < M_SET_COMBINER_ALPHA_ICW + 32) {
-        s_regs.psh.alpha_icw[(method - M_SET_COMBINER_ALPHA_ICW) / 4] = param; return;
+    if (method >= NV097_SET_COMBINER_ALPHA_ICW && method < NV097_SET_COMBINER_ALPHA_ICW + 32) {
+        s_regs.psh.alpha_icw[(method - NV097_SET_COMBINER_ALPHA_ICW) / 4] = param; return;
     }
-    if (method >= M_SET_COMBINER_FACTOR0 && method < M_SET_COMBINER_FACTOR0 + 32) {
-        s_regs.psh.c0[(method - M_SET_COMBINER_FACTOR0) / 4] = param; return;
+    if (method >= NV097_SET_COMBINER_FACTOR0 && method < NV097_SET_COMBINER_FACTOR0 + 32) {
+        s_regs.psh.c0[(method - NV097_SET_COMBINER_FACTOR0) / 4] = param; return;
     }
-    if (method >= M_SET_COMBINER_FACTOR1 && method < M_SET_COMBINER_FACTOR1 + 32) {
-        s_regs.psh.c1[(method - M_SET_COMBINER_FACTOR1) / 4] = param; return;
+    if (method >= NV097_SET_COMBINER_FACTOR1 && method < NV097_SET_COMBINER_FACTOR1 + 32) {
+        s_regs.psh.c1[(method - NV097_SET_COMBINER_FACTOR1) / 4] = param; return;
     }
-    if (method >= M_SET_COMBINER_ALPHA_OCW && method < M_SET_COMBINER_ALPHA_OCW + 32) {
-        s_regs.psh.alpha_ocw[(method - M_SET_COMBINER_ALPHA_OCW) / 4] = param; return;
+    if (method >= NV097_SET_COMBINER_ALPHA_OCW && method < NV097_SET_COMBINER_ALPHA_OCW + 32) {
+        s_regs.psh.alpha_ocw[(method - NV097_SET_COMBINER_ALPHA_OCW) / 4] = param; return;
     }
-    if (method >= M_SET_COMBINER_COLOR_ICW && method < M_SET_COMBINER_COLOR_ICW + 32) {
-        s_regs.psh.rgb_icw[(method - M_SET_COMBINER_COLOR_ICW) / 4] = param; return;
+    if (method >= NV097_SET_COMBINER_COLOR_ICW && method < NV097_SET_COMBINER_COLOR_ICW + 32) {
+        s_regs.psh.rgb_icw[(method - NV097_SET_COMBINER_COLOR_ICW) / 4] = param; return;
     }
-    if (method >= M_SET_COMBINER_COLOR_OCW && method < M_SET_COMBINER_COLOR_OCW + 32) {
-        s_regs.psh.rgb_ocw[(method - M_SET_COMBINER_COLOR_OCW) / 4] = param; return;
+    if (method >= NV097_SET_COMBINER_COLOR_OCW && method < NV097_SET_COMBINER_COLOR_OCW + 32) {
+        s_regs.psh.rgb_ocw[(method - NV097_SET_COMBINER_COLOR_OCW) / 4] = param; return;
     }
     /* The fixed-function matrices arrive by their own methods rather than
      * through the constant file, and the hardware mirrors them into fixed
@@ -1344,8 +1217,8 @@ static void gl_method(uint32_t method, uint32_t param)
      * Putting them where the hardware puts them means the fixed-function
      * shader reads its matrix exactly the way a translated program reads
      * anything else. */
-    if (method >= M_SET_COMPOSITE_MATRIX && method < M_SET_COMPOSITE_MATRIX + 64) {
-        uint32_t k = (method - M_SET_COMPOSITE_MATRIX) / 4;
+    if (method >= NV097_SET_COMPOSITE_MATRIX && method < NV097_SET_COMPOSITE_MATRIX + 64) {
+        uint32_t k = (method - NV097_SET_COMPOSITE_MATRIX) / 4;
         /* The shader transforms with dp4 against these four vectors, so they
          * have to be the matrix's columns. Whether the sixteen floats arrive
          * in that order or the other one is a property of the driver, not
@@ -1357,8 +1230,8 @@ static void gl_method(uint32_t method, uint32_t param)
         s_regs.ff_mats_dirty = 1;
         return;
     }
-    if (method >= M_SET_MODEL_VIEW_MATRIX
-     && method < M_SET_MODEL_VIEW_MATRIX + 4 * 64) {
+    if (method >= NV097_SET_MODEL_VIEW_MATRIX
+     && method < NV097_SET_MODEL_VIEW_MATRIX + 4 * 64) {
         /* The four model-view matrices are not contiguous in the constant
          * file: each is followed by its own inverse, so they sit at 8, 16,
          * 24 and 32 with IMMAT0..3 in the gaps. The hardware blends between
@@ -1371,50 +1244,52 @@ static void gl_method(uint32_t method, uint32_t param)
          * sent, four groups of four, each the vector a component is dotted
          * with -- the composite matrix's own arrangement (xemu: no
          * transpose). */
-        uint32_t k = (method - M_SET_MODEL_VIEW_MATRIX) / 4;
+        uint32_t k = (method - NV097_SET_MODEL_VIEW_MATRIX) / 4;
         if (k < 16) memcpy(&s_regs.ff_mv[k / 4][k & 3], &param, 4);
         return;
     }
-    if (method >= 0x0580 && method < 0x0580 + 4 * 64) {  /* NV097_SET_INVERSE_MODEL_VIEW_MATRIX */
+    if (method >= NV097_SET_INVERSE_MODEL_VIEW_MATRIX
+        && method < NV097_SET_INVERSE_MODEL_VIEW_MATRIX + 4 * 64) {
         /* Its matrix 0 turns normals into eye space for the lighting:
          * tNormal = (normal, 0) against these, as xemu's vsh-ff does. */
-        uint32_t k = (method - 0x0580) / 4;
+        uint32_t k = (method - NV097_SET_INVERSE_MODEL_VIEW_MATRIX) / 4;
         if (k < 16) memcpy(&s_regs.ff_imv[k / 4][k & 3], &param, 4);
         return;
     }
-    if (method >= M_SET_TEXTURE_MATRIX && method < M_SET_TEXTURE_MATRIX + 4 * 64) {
-        uint32_t k = (method - M_SET_TEXTURE_MATRIX) / 4;   /* 0..63 */
+    if (method >= NV097_SET_TEXTURE_MATRIX && method < NV097_SET_TEXTURE_MATRIX + 4 * 64) {
+        uint32_t k = (method - NV097_SET_TEXTURE_MATRIX) / 4;   /* 0..63 */
         memcpy(&s_regs.u.ff_texmat[(k / 16) * 4 + ((k / 4) & 3)][k & 3], &param, 4);
         s_regs.ff_mats_dirty = 1;
         return;
     }
-    if (method >= M_SET_TEXTURE_MATRIX_ENABLE
-     && method < M_SET_TEXTURE_MATRIX_ENABLE + 16) {
-        uint32_t i = (method - M_SET_TEXTURE_MATRIX_ENABLE) / 4;
+    if (method >= NV097_SET_TEXTURE_MATRIX_ENABLE
+     && method < NV097_SET_TEXTURE_MATRIX_ENABLE + 16) {
+        uint32_t i = (method - NV097_SET_TEXTURE_MATRIX_ENABLE) / 4;
         if (param) s_regs.ff_texmat_enable |= 1u << i;
         else       s_regs.ff_texmat_enable &= ~(1u << i);
         return;
     }
-    if (method >= M_SET_TEXGEN_S && method < M_SET_TEXGEN_S + 0x40) {
-        s_regs.texgen[(method - M_SET_TEXGEN_S) >> 4][((method - M_SET_TEXGEN_S) >> 2) & 3] = param;
+    if (method >= NV097_SET_TEXGEN_S && method < NV097_SET_TEXGEN_S + 0x40) {
+        s_regs.texgen[(method - NV097_SET_TEXGEN_S) >> 4][((method - NV097_SET_TEXGEN_S) >> 2) & 3] = param;
         return;
     }
-    if (method >= M_SET_TEXGEN_PLANE_S && method < M_SET_TEXGEN_PLANE_S + 0x100) {
-        uint32_t k = (method - M_SET_TEXGEN_PLANE_S) >> 2;   /* stage*16 + comp*4 + element */
+    if (method >= NV097_SET_TEXGEN_PLANE_S && method < NV097_SET_TEXGEN_PLANE_S + 0x100) {
+        uint32_t k = (method - NV097_SET_TEXGEN_PLANE_S) >> 2;   /* stage*16 + comp*4 + element */
         memcpy(&s_regs.texgen_plane[k >> 2][k & 3], &param, 4);
         return;
     }
-    if (method == M_SET_POINT_PARAMS_ENABLE) { s_regs.point_params_enable = param; return; }
-    if (method == M_SET_POINT_SMOOTH_ENABLE) { s_regs.point_smooth_enable = param; return; }
-    if (method == M_SET_POINT_SIZE)          { s_regs.point_size = param; return; }
-    if (method >= M_SET_POINT_PARAMS && method < M_SET_POINT_PARAMS + 32) {
-        memcpy(&s_regs.point_params[(method - M_SET_POINT_PARAMS) >> 2], &param, 4);
+    if (method == NV097_SET_POINT_PARAMS_ENABLE) { s_regs.point_params_enable = param; return; }
+    if (method == NV097_SET_POINT_SMOOTH_ENABLE) { s_regs.point_smooth_enable = param; return; }
+    if (method == NV097_SET_POINT_SIZE)          { s_regs.point_size = param; return; }
+    if (method >= NV097_SET_POINT_PARAMS && method < NV097_SET_POINT_PARAMS + 32) {
+        memcpy(&s_regs.point_params[(method - NV097_SET_POINT_PARAMS) >> 2], &param, 4);
         return;
     }
     /* RECOMP_GL_INLINELOG=1: the named per-vertex constant methods
      * (NV097_SET_NORMAL3F 0x1530, _NORMAL3S 0x1540, _DIFFUSE_COLOR* 0x1550..,
      * _SPECULAR_COLOR* ...) -- which of them the title sends, with values. */
-    if ((method >= 0x1500 && method < 0x1600 && (method < 0x1500 || method >= 0x1530))
+    if ((method >= NV097_SET_VERTEX3F && method < 0x1600
+         && (method < NV097_SET_VERTEX3F || method >= NV097_SET_NORMAL3F))
         || method == 0x1890 || method == 0x1894 || method == 0x1908 || method == 0x1948
         || method == 0x1990 || method == 0x1994 || (method >= 0x1A20 && method < 0x1A30)) {
         /* (the inline vertex positions, 0x1500..0x152C, are left out) --
@@ -1426,14 +1301,16 @@ static void gl_method(uint32_t method, uint32_t param)
     /* Every per-vertex attribute method: the attribute's current value, and
      * inside Begin/End the position's last component sends a vertex. */
     if (imm_method(method, param)) return;
-    if (method >= M_SET_VERTEX_ARRAY_OFFSET && method < M_SET_VERTEX_ARRAY_OFFSET + 0x40) {
-        uint32_t ai = (method - M_SET_VERTEX_ARRAY_OFFSET) / 4;
+    if (method >= NV097_SET_VERTEX_DATA_ARRAY_OFFSET
+        && method < NV097_SET_VERTEX_DATA_ARRAY_OFFSET + 0x40) {
+        uint32_t ai = (method - NV097_SET_VERTEX_DATA_ARRAY_OFFSET) / 4;
         if (s_regs.attr[ai].offset != param) s_regs.arrays_since_geom = 1;
         s_regs.attr[ai].offset = param;
         return;
     }
-    if (method >= M_SET_VERTEX_ARRAY_FORMAT && method < M_SET_VERTEX_ARRAY_FORMAT + 0x40) {
-        Attr *a = &s_regs.attr[(method - M_SET_VERTEX_ARRAY_FORMAT) / 4];
+    if (method >= NV097_SET_VERTEX_DATA_ARRAY_FORMAT
+        && method < NV097_SET_VERTEX_DATA_ARRAY_FORMAT + 0x40) {
+        Attr *a = &s_regs.attr[(method - NV097_SET_VERTEX_DATA_ARRAY_FORMAT) / 4];
         if (a->raw != param) s_regs.arrays_since_geom = 1;
         a->raw    = param;
         a->seen   = 1;
@@ -1446,13 +1323,15 @@ static void gl_method(uint32_t method, uint32_t param)
         a->stride = (param >> 8) & 0xFFFFFF;
         return;
     }
-    if (method >= M_SET_TEXTURE_OFFSET && method < M_SET_TEXTURE_OFFSET + NUM_STAGES * 0x40) {
-        uint32_t stage = (method - M_SET_TEXTURE_OFFSET) / 0x40;
-        uint32_t reg   = (method - M_SET_TEXTURE_OFFSET) % 0x40;
+    if (method >= NV097_SET_TEXTURE_OFFSET
+        && method < NV097_SET_TEXTURE_OFFSET + NUM_STAGES * PB_TEX_STAGE_BYTES) {
+        uint32_t stage = (method - NV097_SET_TEXTURE_OFFSET) / PB_TEX_STAGE_BYTES;
+        uint32_t reg   = (method - NV097_SET_TEXTURE_OFFSET) % PB_TEX_STAGE_BYTES;
         TexStage *t = &s_regs.tex[stage];
+#define TEX_REG(m) ((m) - NV097_SET_TEXTURE_OFFSET)
         switch (reg) {
-        case 0x00: t->offset = param; break;
-        case 0x04:
+        case TEX_REG(NV097_SET_TEXTURE_OFFSET): t->offset = param; break;
+        case TEX_REG(NV097_SET_TEXTURE_FORMAT):
             t->format = param;
             t->color  = (param >> 8) & 0xFF;
             t->levels = (param >> 16) & 0xF;
@@ -1463,23 +1342,29 @@ static void gl_method(uint32_t method, uint32_t param)
                 t->height = 1u << ((param >> 24) & 0xF);
             }
             break;
-        case 0x08: t->addr = param; break;
-        case 0x0C: t->control0 = param;
-                   t->enabled = (int)((param >> 30) & 1); break;
-        case 0x10: t->control1 = param; t->pitch = param >> 16; break;
-        case 0x14: t->filter = param; break;
-        case 0x28: case 0x2C: case 0x30: case 0x34:
-            memcpy(&t->bump_mat[(reg - 0x28) / 4], &param, 4); break;
-        case 0x38: memcpy(&t->bump_scale, &param, 4); break;
-        case 0x3C: memcpy(&t->bump_off, &param, 4); break;
-        case 0x1C: t->image_rect = param;
-                   if (!fmt_is_swz(t->color) && !fmt_is_dxt(t->color)) {
-                       t->width  = param >> 16;
-                       t->height = param & 0xFFFF;
-                   }
-                   break;
+        case TEX_REG(NV097_SET_TEXTURE_ADDRESS): t->addr = param; break;
+        case TEX_REG(NV097_SET_TEXTURE_CONTROL0):
+            t->control0 = param;
+            t->enabled = (int)((param >> 30) & 1); break;
+        case TEX_REG(NV097_SET_TEXTURE_CONTROL1): t->control1 = param; t->pitch = param >> 16; break;
+        case TEX_REG(NV097_SET_TEXTURE_FILTER): t->filter = param; break;
+        case TEX_REG(NV097_SET_TEXTURE_SET_BUMP_ENV_MAT):
+        case TEX_REG(NV097_SET_TEXTURE_SET_BUMP_ENV_MAT) + 4:
+        case TEX_REG(NV097_SET_TEXTURE_SET_BUMP_ENV_MAT) + 8:
+        case TEX_REG(NV097_SET_TEXTURE_SET_BUMP_ENV_MAT) + 12:
+            memcpy(&t->bump_mat[(reg - TEX_REG(NV097_SET_TEXTURE_SET_BUMP_ENV_MAT)) / 4], &param, 4); break;
+        case TEX_REG(NV097_SET_TEXTURE_SET_BUMP_ENV_SCALE): memcpy(&t->bump_scale, &param, 4); break;
+        case TEX_REG(NV097_SET_TEXTURE_SET_BUMP_ENV_OFFSET): memcpy(&t->bump_off, &param, 4); break;
+        case TEX_REG(NV097_SET_TEXTURE_IMAGE_RECT):
+            t->image_rect = param;
+            if (!fmt_is_swz(t->color) && !fmt_is_dxt(t->color)) {
+                t->width  = param >> 16;
+                t->height = param & 0xFFFF;
+            }
+            break;
         default: break;
         }
+#undef TEX_REG
         return;
     }
     /* The viewport is four floats, and like the constant bank it can arrive
@@ -1491,7 +1376,8 @@ static void gl_method(uint32_t method, uint32_t param)
      * Colours and vectors are three floats, the spot direction four. Light 0's
      * values are logged the first few times they change, to see what the
      * title's sun looks like. */
-    if (method >= 0x1000 && method < 0x1000 + 8 * 0x80) {
+    if (method >= NV097_SET_LIGHT_AMBIENT_COLOR
+        && method < NV097_SET_LIGHT_AMBIENT_COLOR + 8 * 0x80) {
         /* The fields are three floats apiece (the spot direction four), so
          * they do not sit on 16-byte boundaries: ambient 0x00, diffuse 0x0C,
          * specular 0x18, range 0x24, infinite half vector 0x28, infinite
@@ -1501,7 +1387,9 @@ static void gl_method(uint32_t method, uint32_t param)
          * on 16 bytes: everything but the ambient colour was dropped, and
          * every light read as black -- the "null light" of the earlier
          * notes was this decoder. */
-        uint32_t li = (method - 0x1000) / 0x80, off = (method - 0x1000) % 0x80; float fv;
+        uint32_t li = (method - NV097_SET_LIGHT_AMBIENT_COLOR) / 0x80;
+        uint32_t off = (method - NV097_SET_LIGHT_AMBIENT_COLOR) % 0x80;
+        float fv;
         memcpy(&fv, &param, 4);
         if      (off < 0x0C) s_regs.light_amb[li][off / 4] = fv;
         else if (off < 0x18) s_regs.light_dif[li][(off - 0x0C) / 4] = fv;
@@ -1520,17 +1408,17 @@ static void gl_method(uint32_t method, uint32_t param)
                     s_regs.light_half[0][0], s_regs.light_half[0][1], s_regs.light_half[0][2], s_regs.draws); }
         return;
     }
-    if (method >= 0x0A50 && method < 0x0A50 + 16) {   /* NV097_SET_EYE_POSITION (was 0x181C: wrong) */
-        memcpy(&s_regs.eye_position[(method - 0x0A50) / 4], &param, 4); return;
+    if (method >= NV097_SET_EYE_POSITION && method < NV097_SET_EYE_POSITION + 16) {
+        memcpy(&s_regs.eye_position[(method - NV097_SET_EYE_POSITION) / 4], &param, 4); return;
     }
-    if (method >= 0x09E0 && method < 0x09E0 + 24) {   /* NV097_SET_SPECULAR_PARAMS, six floats */
-        memcpy(&s_regs.specular_params[(method - 0x09E0) / 4], &param, 4); return;
+    if (method >= NV097_SET_SPECULAR_PARAMS && method < NV097_SET_SPECULAR_PARAMS + 24) {
+        memcpy(&s_regs.specular_params[(method - NV097_SET_SPECULAR_PARAMS) / 4], &param, 4); return;
     }
 
-    if (method >= M_SET_VIEWPORT_OFFSET && method < M_SET_VIEWPORT_OFFSET + 0x10) {
+    if (method >= NV097_SET_VIEWPORT_OFFSET && method < NV097_SET_VIEWPORT_OFFSET + 0x10) {
         static uint32_t last, sub;
         sub = (method == last) ? ((sub + 1) & 3)
-                               : ((method - M_SET_VIEWPORT_OFFSET) / 4);
+                               : ((method - NV097_SET_VIEWPORT_OFFSET) / 4);
         last = method;
         if (vp_trace()) { float fv; memcpy(&fv, &param, 4);
             if (fv != s_regs.u.vp_off[sub])
@@ -1573,10 +1461,10 @@ static void gl_method(uint32_t method, uint32_t param)
         }
         return;
     }
-    if (method >= M_SET_VIEWPORT_SCALE && method < M_SET_VIEWPORT_SCALE + 0x10) {
+    if (method >= NV097_SET_VIEWPORT_SCALE && method < NV097_SET_VIEWPORT_SCALE + 0x10) {
         static uint32_t last, sub;
         sub = (method == last) ? ((sub + 1) & 3)
-                               : ((method - M_SET_VIEWPORT_SCALE) / 4);
+                               : ((method - NV097_SET_VIEWPORT_SCALE) / 4);
         last = method;
         if (vp_trace()) { float fv; memcpy(&fv, &param, 4);
             if (fv != s_regs.u.vp_scale[sub])
@@ -1599,22 +1487,22 @@ static void gl_method(uint32_t method, uint32_t param)
 #if defined(NV2A_GL_USE_SDL)
     /* A flip reached, for the input latency log (nv2a_latency.h): the case
      * below then paces its frame and hands it over. */
-    if (method == M_FLIP_STALL && nv2a_gl_window && nv2a_lat_on())
+    if (method == NV097_FLIP_STALL && nv2a_gl_window && nv2a_lat_on())
         nv2a_lat_flip(&nv2a_gl_lat, nv2a_pb_scan_at(), mono_now());
 #endif
 
     switch (method) {
-    case M_SET_SURFACE_CLIP_H:
+    case NV097_SET_SURFACE_CLIP_HORIZONTAL:
         s_regs.clip_x = param & 0xFFFF; s_regs.clip_w = (param >> 16) & 0xFFFF; break;
-    case M_SET_SURFACE_CLIP_V:
+    case NV097_SET_SURFACE_CLIP_VERTICAL:
         s_regs.clip_y = param & 0xFFFF; s_regs.clip_h = (param >> 16) & 0xFFFF;
         ensure_ready();
         /* Bound at the next draw or clear, not here: see surface_sync. */
         s_regs.surf_dirty = 1;
         break;
-    case M_SET_SURFACE_FORMAT:       s_regs.surf_format = param; break;
-    case M_SET_SURFACE_PITCH:        s_regs.surf_pitch = param & 0xFFFF; break;
-    case M_SET_SURFACE_COLOR_OFFSET:
+    case NV097_SET_SURFACE_FORMAT:       s_regs.surf_format = param; break;
+    case NV097_SET_SURFACE_PITCH:        s_regs.surf_pitch = param & 0xFFFF; break;
+    case NV097_SET_SURFACE_COLOR_OFFSET:
         /* Which surfaces a title draws into, and how big they are. More than
          * two means render-to-texture: the scene is being built off-screen and
          * composited, and a backend with a single framebuffer silently merges
@@ -1638,21 +1526,23 @@ static void gl_method(uint32_t method, uint32_t param)
         s_regs.color_offset = param;
         s_regs.surf_dirty = 1;     /* see surface_sync */
         break;
-    case M_SET_SURFACE_ZETA_OFFSET:  s_regs.zeta_offset = param; break;
+    case NV097_SET_SURFACE_ZETA_OFFSET:  s_regs.zeta_offset = param; break;
 
-    case M_SET_COMBINER_CONTROL:     s_regs.psh.control = param; break;
-    case M_SET_COMBINER_SPECFOG_CW0: s_regs.psh.final_abcd = param; break;
-    case M_SET_COMBINER_SPECFOG_CW1: s_regs.psh.final_efg = param; break;
-    case 0x1E20: s_regs.psh.final_c0 = param; break;   /* NV097_SET_SPECULAR_FOG_FACTOR */
-    case 0x1E24: s_regs.psh.final_c1 = param; break;
-    case M_SET_FOG_COLOR:            s_regs.fog_color = param; break;
+    case NV097_SET_COMBINER_CONTROL:     s_regs.psh.control = param; break;
+    case NV097_SET_COMBINER_SPECULAR_FOG_CW0: s_regs.psh.final_abcd = param; break;
+    case NV097_SET_COMBINER_SPECULAR_FOG_CW1: s_regs.psh.final_efg = param; break;
+    case NV097_SET_SPECULAR_FOG_FACTOR: s_regs.psh.final_c0 = param; break;
+    case NV097_SET_SPECULAR_FOG_FACTOR + 4: s_regs.psh.final_c1 = param; break;
+    /* FOG_COLOR is ABGR with red in the low byte. The old 0x02FC
+     * address missed every write, leaving the fog colour at zero. */
+    case NV097_SET_FOG_COLOR:            s_regs.fog_color = param; break;
     /* The texture shaders: what each of the four stages does with its
      * coordinates before the combiners see it. Not decoded before -- every
      * bound stage was a plain 2D sample. Logged per distinct value first,
      * because a stage set to CLIPPLANE discards fragments and a stage set
      * to NONE is never sampled, and either would explain a title screen
      * that flashes whole quads the console never shows. */
-    case M_SET_SHADER_STAGE_PROGRAM:
+    case NV097_SET_SHADER_STAGE_PROGRAM:
         if (param != s_regs.shader_stage_prog) {
             static uint32_t seen[16]; static int nseen; int i, fresh = 1;
             for (i = 0; i < nseen; i++) if (seen[i] == param) { fresh = 0; break; }
@@ -1663,15 +1553,17 @@ static void gl_method(uint32_t method, uint32_t param)
                         (param >> 15) & 31, s_regs.draws); }
         }
         s_regs.shader_stage_prog = param; break;
-    case M_SET_SHADER_CLIP_PLANE_MODE:
+    case NV097_SET_SHADOW_DEPTH_FUNC:
         if (param != s_regs.shader_clip_mode) {
             static int said; if (said++ < 8) recomp_log("  [GL] shader clip plane mode 0x%08X at draw %u\n", param, s_regs.draws); }
         s_regs.shader_clip_mode = param; break;
-    case M_SET_SHADER_OTHER_STAGE_INPUT: s_regs.shader_other_input = param; break;
-    case M_SET_FOG_MODE:             s_regs.fog_mode = param; break;
-    case M_SET_FOG_GEN_MODE:         s_regs.fog_gen_mode = param; break;
-    case M_SET_FOG_ENABLE:           s_regs.fog_enable = param; break;
-    case M_SET_CONTROL0: {
+    case NV097_SET_SHADER_OTHER_STAGE_INPUT: s_regs.shader_other_input = param; break;
+    case NV097_SET_FOG_MODE:             s_regs.fog_mode = param; break;
+    case NV097_SET_FOG_GEN_MODE:         s_regs.fog_gen_mode = param; break;
+    case NV097_SET_FOG_ENABLE:           s_regs.fog_enable = param; break;
+    /* CONTROL0 selects depth format and w-buffering. ZMIN_MAX_CONTROL
+     * selects clipping or clamping outside the near and far planes. */
+    case NV097_SET_CONTROL0: {
         static uint32_t said = 0xFFFFFFFFu;
         s_regs.control0 = param;
         if (param != said) {
@@ -1684,7 +1576,7 @@ static void gl_method(uint32_t method, uint32_t param)
                     (param & 1u) ? "on" : "off");
         }
         break; }
-    case M_SET_ZMIN_MAX_CONTROL: {
+    case NV097_SET_ZMIN_MAX_CONTROL: {
         static uint32_t said = 0xFFFFFFFFu;
         s_regs.zminmax = param;
         if (param != said) {
@@ -1695,13 +1587,15 @@ static void gl_method(uint32_t method, uint32_t param)
                                     : "culled");
         }
         break; }
-    case M_SET_COLOR_CLEAR_VALUE:    s_regs.clear_color = param; break;
-    case M_SET_ZSTENCIL_CLEAR_VALUE: s_regs.clear_zstencil = param; break;
-    case M_SET_CLEAR_RECT_H:
+    case NV097_SET_COLOR_CLEAR_VALUE:    s_regs.clear_color = param; break;
+    /* Missing the depth clear leaves zero in the buffer. With a
+     * less-or-equal test that rejects nearly every fragment. */
+    case NV097_SET_ZSTENCIL_CLEAR_VALUE: s_regs.clear_zstencil = param; break;
+    case NV097_SET_CLEAR_RECT_HORIZONTAL:
         s_regs.clear_x0 = param & 0xFFFF; s_regs.clear_x1 = (param >> 16) & 0xFFFF; break;
-    case M_SET_CLEAR_RECT_V:
+    case NV097_SET_CLEAR_RECT_VERTICAL:
         s_regs.clear_y0 = param & 0xFFFF; s_regs.clear_y1 = (param >> 16) & 0xFFFF; break;
-    case M_CLEAR_SURFACE:            ensure_ready(); do_clear(param); break;
+    case NV097_CLEAR_SURFACE:            ensure_ready(); do_clear(param); break;
 
     /* Fixed-function transform.
      *
@@ -1716,9 +1610,9 @@ static void gl_method(uint32_t method, uint32_t param)
      * which is exactly the shape of the flat backdrop: right place, right
      * texture, coordinate stuck at zero. Count it first, before building a
      * fixed-function emitter on a guess. */
-    case M_SET_TRANSFORM_EXEC_MODE:   s_regs.xf_mode = param & 3; break;
-    case M_SET_WINDOW_CLIP_TYPE: s_regs.wclip_type = param; break;
-    case 0x1E98:   /* NV097_SET_TRANSFORM_PROGRAM_CXT_WRITE_EN */
+    case NV097_SET_TRANSFORM_EXECUTION_MODE:   s_regs.xf_mode = param & 3; break;
+    case NV097_SET_WINDOW_CLIP_TYPE: s_regs.wclip_type = param; break;
+    case NV097_SET_TRANSFORM_PROGRAM_CXT_WRITE_EN:
         /* Whether writes to the transform context are enabled.
          *
          * The title sets this a hundred and four thousand times a run -- about
@@ -1738,8 +1632,8 @@ static void gl_method(uint32_t method, uint32_t param)
                       param ? "ENABLED" : "DISABLED", n_on, n_off);
           } }
         break;
-    case M_SET_CLIP_MIN: memcpy(&s_regs.u.z_clip[0], &param, 4); break;
-    case M_SET_CLIP_MAX:
+    case NV097_SET_CLIP_MIN: memcpy(&s_regs.u.z_clip[0], &param, 4); break;
+    case NV097_SET_CLIP_MAX:
         memcpy(&s_regs.u.z_clip[1], &param, 4);
         { static int said; static float lo = -1, hi = -1;
           if (said < 6 && (s_regs.u.z_clip[0] != lo || s_regs.u.z_clip[1] != hi)) {
@@ -1749,33 +1643,37 @@ static void gl_method(uint32_t method, uint32_t param)
                       (double)s_regs.u.z_clip[0], (double)s_regs.u.z_clip[1]);
           } }
         break;
-    case 0x03BC: /* NV097_SET_LIGHT_ENABLE_MASK */
+    case NV097_SET_LIGHT_ENABLE_MASK:
         if (param != s_regs.light_enable_mask) { static int said;
             if (said++ < 6) recomp_log("  [LIGHT] enable mask %08X (light0 %u light1 %u light2 %u light3 %u) at draw %u\n",
                                     param, param & 3, (param >> 2) & 3, (param >> 4) & 3, (param >> 6) & 3, s_regs.draws); }
         s_regs.light_enable_mask = param; break;
-    case 0x0298: /* NV097_SET_COLOR_MATERIAL */
+    case NV097_SET_COLOR_MATERIAL:
         if (param != s_regs.color_material) { static int said;
             if (said++ < 6) recomp_log("  [LIGHT] color material %08X at draw %u\n", param, s_regs.draws); }
         s_regs.color_material = param; break;
-    case 0x0294: /* NV097_SET_LIGHT_CONTROL */
+    case NV097_SET_LIGHT_CONTROL:
         if (param != s_regs.light_control) { static int said;
             if (said++ < 6) recomp_log("  [LIGHT] light control %08X at draw %u\n", param, s_regs.draws); }
         s_regs.light_control = param; break;
-    case 0x03A4: s_regs.normalization = param; break;   /* NV097_SET_NORMALIZATION_ENABLE */
-    case 0x03B8: s_regs.specular_enable = param; break; /* NV097_SET_SPECULAR_ENABLE */
-    case 0x03B4: memcpy(&s_regs.material_alpha, &param, 4); break;
-    case 0x0A10: case 0x0A14: case 0x0A18:
-        memcpy(&s_regs.scene_ambient[(method - 0x0A10) / 4], &param, 4);
-        if (method == 0x0A18) { static int said; if (said++ < 4)
+    case NV097_SET_NORMALIZATION_ENABLE: s_regs.normalization = param; break;
+    case NV097_SET_SPECULAR_ENABLE: s_regs.specular_enable = param; break;
+    case NV097_SET_MATERIAL_ALPHA: memcpy(&s_regs.material_alpha, &param, 4); break;
+    case NV097_SET_SCENE_AMBIENT_COLOR:
+    case NV097_SET_SCENE_AMBIENT_COLOR + 4:
+    case NV097_SET_SCENE_AMBIENT_COLOR + 8:
+        memcpy(&s_regs.scene_ambient[(method - NV097_SET_SCENE_AMBIENT_COLOR) / 4], &param, 4);
+        if (method == NV097_SET_SCENE_AMBIENT_COLOR + 8) { static int said; if (said++ < 4)
             recomp_log("  [LIGHT] scene ambient %.3f %.3f %.3f at draw %u\n", s_regs.scene_ambient[0], s_regs.scene_ambient[1], s_regs.scene_ambient[2], s_regs.draws); }
         break;
-    case 0x03A8: case 0x03AC: case 0x03B0:
-        memcpy(&s_regs.material_emission[(method - 0x03A8) / 4], &param, 4);
-        if (method == 0x03B0) { static int said; if (said++ < 4)
+    case NV097_SET_MATERIAL_EMISSION:
+    case NV097_SET_MATERIAL_EMISSION + 4:
+    case NV097_SET_MATERIAL_EMISSION + 8:
+        memcpy(&s_regs.material_emission[(method - NV097_SET_MATERIAL_EMISSION) / 4], &param, 4);
+        if (method == NV097_SET_MATERIAL_EMISSION + 8) { static int said; if (said++ < 4)
             recomp_log("  [LIGHT] material emission %.3f %.3f %.3f at draw %u\n", s_regs.material_emission[0], s_regs.material_emission[1], s_regs.material_emission[2], s_regs.draws); }
         break;
-    case M_SET_LIGHTING_ENABLE:
+    case NV097_SET_LIGHTING_ENABLE:
         /* Whether the hardware T&L unit is lighting these vertices.
          *
          * If it is, the vertex colour in the stream is only part of the
@@ -1791,10 +1689,10 @@ static void gl_method(uint32_t method, uint32_t param)
               was = (int)param;
           } }
         s_regs.ff_lighting = (int)param; break;
-    case M_SET_SKIN_MODE:             s_regs.ff_skin_mode = param; break;
-    case M_SET_TRANSFORM_PROGRAM_LD:  s_regs.prog_load = param; s_regs.prog_sub = 0; break;
-    case M_SET_TRANSFORM_PROGRAM_ST:  s_regs.prog_start = param; break;
-    case M_SET_TRANSFORM_CONSTANT_LD:
+    case NV097_SET_SKIN_MODE:             s_regs.ff_skin_mode = param; break;
+    case NV097_SET_TRANSFORM_PROGRAM_LOAD:  s_regs.prog_load = param; s_regs.prog_sub = 0; break;
+    case NV097_SET_TRANSFORM_PROGRAM_START:  s_regs.prog_start = param; break;
+    case NV097_SET_TRANSFORM_CONSTANT_LOAD:
         /* A histogram of where a title loads constants, reported once. Which
          * slots are written, and how many at a time, is the only way to line
          * the uploads up against the slots the programs read. */
@@ -1818,7 +1716,7 @@ static void gl_method(uint32_t method, uint32_t param)
           } }
         s_regs.const_load = param; s_regs.const_sub = 0; break;
 
-    case M_SET_BEGIN_END:
+    case NV097_SET_BEGIN_END:
         if (param) {
             s_regs.prim = param;
             s_regs.idx_count = 0;
@@ -1838,18 +1736,18 @@ static void gl_method(uint32_t method, uint32_t param)
             imm_end();
         }
         break;
-    case M_ARRAY_ELEMENT16:
+    case NV097_ARRAY_ELEMENT16:
         split_batch_if_state_moved();
         if (s_regs.idx_count + 2 <= MAX_INDICES) {
             s_regs.idx[s_regs.idx_count++] = param & 0xFFFF;
             s_regs.idx[s_regs.idx_count++] = param >> 16;
         }
         break;
-    case M_ARRAY_ELEMENT32:
+    case NV097_ARRAY_ELEMENT32:
         split_batch_if_state_moved();
         if (s_regs.idx_count < MAX_INDICES) s_regs.idx[s_regs.idx_count++] = param;
         break;
-    case M_DRAW_ARRAYS:
+    case NV097_DRAW_ARRAYS:
         split_batch_if_state_moved();
         {
         /*
@@ -1878,47 +1776,50 @@ static void gl_method(uint32_t method, uint32_t param)
         s_regs.draw_count = 0;
     }
         break;
-    case M_INLINE_ARRAY:
+    case NV097_INLINE_ARRAY:
         split_batch_if_state_moved();
         if (s_regs.inline_count < MAX_INLINE) s_regs.inline_buf[s_regs.inline_count++] = param;
         break;
 
-    case M_SET_DEPTH_TEST_ENABLE: s_regs.depth_test = (int)param; break;
-    case M_SET_DEPTH_MASK:        s_regs.depth_mask = (int)param; break;
+    case NV097_SET_DEPTH_TEST_ENABLE: s_regs.depth_test = (int)param; break;
+    /* Depth writes have their own enable. Confusing it with
+     * SET_STENCIL_FUNC_MASK used to leave writes on for every draw. */
+    case NV097_SET_DEPTH_MASK:        s_regs.depth_mask = (int)param; break;
     /* Was never decoded. A title that draws a depth-only pass -- colour
      * writes off, to prime the depth buffer or to lay down an invisible
      * occluder -- had that pass painted in full here. */
-    case M_SET_COLOR_MASK:        s_regs.color_mask = param; break;
-    case 0x032C: s_regs.stencil_en = param;              /* SET_STENCIL_TEST_ENABLE */
+    case NV097_SET_COLOR_MASK:        s_regs.color_mask = param; break;
+    case NV097_SET_STENCIL_TEST_ENABLE: s_regs.stencil_en = param;
         if (draw_log_active(s_regs.flips, 6))
             recomp_log("[STW] f%ld after draw %u: stencil test %u (func %X ref %X ops %X/%X/%X)\n",
                     (long)s_regs.flips, s_regs.since_present, param, s_regs.stencil_func, s_regs.stencil_ref,
                     s_regs.stencil_op[0], s_regs.stencil_op[1], s_regs.stencil_op[2]);
         break;
-    case 0x0360: s_regs.stencil_wmask = param; break;    /* SET_STENCIL_MASK (writes) */
-    case 0x0364: s_regs.stencil_func = param;            /* SET_STENCIL_FUNC */
+    case NV097_SET_STENCIL_MASK: s_regs.stencil_wmask = param; break;    /* SET_STENCIL_MASK (writes) */
+    case NV097_SET_STENCIL_FUNC: s_regs.stencil_func = param;
         if (draw_log_active(s_regs.flips, 6))
             recomp_log("[STW] f%ld after draw %u: stencil func %X (test %u)\n",
                     (long)s_regs.flips, s_regs.since_present, param, s_regs.stencil_en);
         break;
-    case 0x0368: s_regs.stencil_ref = param; break;      /* SET_STENCIL_FUNC_REF */
-    case 0x036C: s_regs.stencil_fmask = param; break;    /* SET_STENCIL_FUNC_MASK */
-    case 0x0370: s_regs.stencil_op[0] = param; break;    /* SET_STENCIL_OP_FAIL */
-    case 0x0374: s_regs.stencil_op[1] = param; break;    /* SET_STENCIL_OP_ZFAIL */
-    case 0x0378: s_regs.stencil_op[2] = param; break;    /* SET_STENCIL_OP_ZPASS */
-    case M_SET_POLY_OFFSET_FILL_ENABLE:     s_regs.poly_fill_en = param; break;
-    case M_SET_POLYGON_OFFSET_SCALE_FACTOR: memcpy(&s_regs.poly_factor, &param, sizeof param); break;
-    case M_SET_POLYGON_OFFSET_BIAS:         memcpy(&s_regs.poly_bias, &param, sizeof param); break;
-    case M_SET_DEPTH_FUNC:        s_regs.depth_func = (int)param; break;
-    case M_SET_ALPHA_TEST_ENABLE: s_regs.alpha_test = (int)param; break;
-    case M_SET_ALPHA_FUNC:        s_regs.alpha_func = (int)param; break;
-    case M_SET_ALPHA_REF:         s_regs.alpha_ref = (float)param / 255.0f; break;
-    case M_SET_BLEND_ENABLE:      s_regs.blend_enable = (int)param; break;
-    case M_SET_BLEND_FUNC_SFACTOR:s_regs.blend_src = (int)param; break;
-    case M_SET_BLEND_FUNC_DFACTOR:s_regs.blend_dst = (int)param; break;
-    case M_SET_CULL_FACE_ENABLE:  s_regs.cull_enable = (int)param; break;
-    case M_SET_CULL_FACE:         s_regs.cull_face = (int)param; break;
-    case M_SET_FRONT_FACE:        s_regs.front_face = (int)param; break;
+    case NV097_SET_STENCIL_FUNC_REF: s_regs.stencil_ref = param; break;
+    case NV097_SET_STENCIL_FUNC_MASK: s_regs.stencil_fmask = param; break;
+    case NV097_SET_STENCIL_OP_FAIL: s_regs.stencil_op[0] = param; break;
+    case NV097_SET_STENCIL_OP_ZFAIL: s_regs.stencil_op[1] = param; break;
+    case NV097_SET_STENCIL_OP_ZPASS: s_regs.stencil_op[2] = param; break;
+    /* D3D z-bias. OpenGL ES has no point or line offset enables. */
+    case NV097_SET_POLY_OFFSET_FILL_ENABLE:     s_regs.poly_fill_en = param; break;
+    case NV097_SET_POLYGON_OFFSET_SCALE_FACTOR: memcpy(&s_regs.poly_factor, &param, sizeof param); break;
+    case NV097_SET_POLYGON_OFFSET_BIAS:         memcpy(&s_regs.poly_bias, &param, sizeof param); break;
+    case NV097_SET_DEPTH_FUNC:        s_regs.depth_func = (int)param; break;
+    case NV097_SET_ALPHA_TEST_ENABLE: s_regs.alpha_test = (int)param; break;
+    case NV097_SET_ALPHA_FUNC:        s_regs.alpha_func = (int)param; break;
+    case NV097_SET_ALPHA_REF:         s_regs.alpha_ref = (float)param / 255.0f; break;
+    case NV097_SET_BLEND_ENABLE:      s_regs.blend_enable = (int)param; break;
+    case NV097_SET_BLEND_FUNC_SFACTOR: s_regs.blend_src = (int)param; break;
+    case NV097_SET_BLEND_FUNC_DFACTOR: s_regs.blend_dst = (int)param; break;
+    case NV097_SET_CULL_FACE_ENABLE:  s_regs.cull_enable = (int)param; break;
+    case NV097_SET_CULL_FACE:         s_regs.cull_face = (int)param; break;
+    case NV097_SET_FRONT_FACE:        s_regs.front_face = (int)param; break;
 
     case NV2A_PROMPT_MARK_METHOD:
     case NV2A_PROMPT_MARK_METHOD + 4u:
@@ -1962,7 +1863,7 @@ static void gl_method(uint32_t method, uint32_t param)
           } }
         break;
 
-    case M_FLIP_STALL:
+    case NV097_FLIP_STALL:
         /*
          * The end of a displayed frame, as opposed to the end of a pass.
          *

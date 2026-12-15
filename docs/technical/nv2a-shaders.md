@@ -68,6 +68,8 @@ way to get this subtly wrong.
 
 | Piece | File |
 |---|---|
+| NV2A register and method numbers shared with the pushbuffer executor | `src/xemu/nv2a_regs.h` |
+| Renderer register state | `src/nv2a_gl/nv2a_regs.h` |
 | Combiner → GLSL | `src/nv2a_gl/nv2a_psh.c` |
 | Vertex microcode → GLSL | `src/nv2a_gl/nv2a_vsh.c` |
 | Texture unswizzling | `src/d3d/d3d8_swizzle.h` |

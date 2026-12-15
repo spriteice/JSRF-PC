@@ -40,14 +40,14 @@ static void indices(uint32_t method, uint32_t words, int in_runs, const char *wa
 {
     const struct Nv2aRegs *regs = nv2a_regs();
     uint32_t k, n;
-    nv2a_gl_method(M_SET_BEGIN_END, PRIM_TRIANGLES);
+    nv2a_gl_method(NV097_SET_BEGIN_END, PRIM_TRIANGLES);
     for (k = 0; k < words; k += n) {
         n = in_runs ? (words - k < RUN_MAX ? words - k : RUN_MAX) : 1;
         if (in_runs) nv2a_gl_indices(method, s_words + k, n);
         else         nv2a_gl_method(method, s_words[k]);
     }
     kept(way, regs->idx, regs->idx_count, BATCH);
-    nv2a_gl_method(M_SET_BEGIN_END, 0);
+    nv2a_gl_method(NV097_SET_BEGIN_END, 0);
 }
 
 int main(void)
@@ -59,24 +59,24 @@ int main(void)
     prof_enable(0);
 
     for (k = 0; k < BATCH / PAIR; k++) s_words[k] = PAIR * k | (PAIR * k + 1) << PAIR_SHIFT;
-    indices(M_ARRAY_ELEMENT16, BATCH / PAIR, 0, "16-bit, one at a time");
-    indices(M_ARRAY_ELEMENT16, BATCH / PAIR, 1, "16-bit, in runs");
+    indices(NV097_ARRAY_ELEMENT16, BATCH / PAIR, 0, "16-bit, one at a time");
+    indices(NV097_ARRAY_ELEMENT16, BATCH / PAIR, 1, "16-bit, in runs");
     for (k = 0; k < BATCH; k++) s_words[k] = k;
-    indices(M_ARRAY_ELEMENT32, BATCH, 0, "32-bit, one at a time");
-    indices(M_ARRAY_ELEMENT32, BATCH, 1, "32-bit, in runs");
+    indices(NV097_ARRAY_ELEMENT32, BATCH, 0, "32-bit, one at a time");
+    indices(NV097_ARRAY_ELEMENT32, BATCH, 1, "32-bit, in runs");
 
-    nv2a_gl_method(M_SET_BEGIN_END, PRIM_TRIANGLES);
+    nv2a_gl_method(NV097_SET_BEGIN_END, PRIM_TRIANGLES);
     for (k = 0; k < BATCH; k += n) {
         n = BATCH - k < RANGE_MAX ? BATCH - k : RANGE_MAX;
-        nv2a_gl_method(M_DRAW_ARRAYS, k | (n - 1) << COUNT_SHIFT);
+        nv2a_gl_method(NV097_DRAW_ARRAYS, k | (n - 1) << COUNT_SHIFT);
     }
     kept("DRAW_ARRAYS ranges", regs->idx, regs->idx_count, BATCH);
-    nv2a_gl_method(M_SET_BEGIN_END, 0);
+    nv2a_gl_method(NV097_SET_BEGIN_END, 0);
 
-    nv2a_gl_method(M_SET_BEGIN_END, PRIM_TRIANGLES);
-    for (k = 0; k < BATCH * INLINE_WORDS; k++) nv2a_gl_method(M_INLINE_ARRAY, k);
+    nv2a_gl_method(NV097_SET_BEGIN_END, PRIM_TRIANGLES);
+    for (k = 0; k < BATCH * INLINE_WORDS; k++) nv2a_gl_method(NV097_INLINE_ARRAY, k);
     kept("inline vertices", regs->inline_buf, regs->inline_count, BATCH * INLINE_WORDS);
-    nv2a_gl_method(M_SET_BEGIN_END, 0);
+    nv2a_gl_method(NV097_SET_BEGIN_END, 0);
 
     if (s_fails) { printf("big_batch: %d way(s) FAIL\n", s_fails); return 1; }
     printf("big_batch: a batch of %u indices kept whole all six ways\n", BATCH);

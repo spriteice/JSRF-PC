@@ -29,6 +29,7 @@
  * - draw_probes_viewport and draw_probes_before: first-sight reports,
  *   frame counters and the optional x-ray draw.
  */
+#include "xemu/nv2a_regs.h"
 #include "nv2a_gl.h"
 #include "nv2a_draw.c"
 
@@ -354,8 +355,8 @@ static void test_constants(void)
     char want[128];
     s_dev.uniform_f_part = dev_const_part;
     s_log[0] = 0;
-    nv2a_gl_method(M_SET_TRANSFORM_CONSTANT_LD, 96);
-    nv2a_gl_method(M_SET_TRANSFORM_CONSTANT, 0x3F800000u); /* 1.0f */
+    nv2a_gl_method(NV097_SET_TRANSFORM_CONSTANT_LOAD, 96);
+    nv2a_gl_method(NV097_SET_TRANSFORM_CONSTANT, 0x3F800000u); /* 1.0f */
     draw_consts(6);
     draw_consts(7);
     snprintf(want, sizeof want, "uniform_f %d %d;uniform_f %d %d",
@@ -363,13 +364,13 @@ static void test_constants(void)
     expect(!strcmp(s_log, want), "both programs start with the full constant file");
 
     s_log[0] = 0;
-    nv2a_gl_method(M_SET_TRANSFORM_CONSTANT_LD, 96);
-    nv2a_gl_method(M_SET_TRANSFORM_CONSTANT, 0x3F800000u);
+    nv2a_gl_method(NV097_SET_TRANSFORM_CONSTANT_LOAD, 96);
+    nv2a_gl_method(NV097_SET_TRANSFORM_CONSTANT, 0x3F800000u);
     draw_consts(6);
     expect(!s_log[0], "writing the same value does not trigger an upload");
 
-    nv2a_gl_method(M_SET_TRANSFORM_CONSTANT_LD, 96);
-    nv2a_gl_method(M_SET_TRANSFORM_CONSTANT, 0x40000000u); /* 2.0f */
+    nv2a_gl_method(NV097_SET_TRANSFORM_CONSTANT_LOAD, 96);
+    nv2a_gl_method(NV097_SET_TRANSFORM_CONSTANT, 0x40000000u); /* 2.0f */
     draw_consts(6);
     expect(!strcmp(s_log, "part"), "first program gets the changed constant");
     draw_consts(6);

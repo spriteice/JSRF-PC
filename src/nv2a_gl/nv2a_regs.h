@@ -6,16 +6,6 @@
 
 #define NV2A_XF_MODE_FIXED          0u      /* hardware T&L; 2 = program */
 
-#define M_SET_TRANSFORM_CONSTANT    0x0B80   /* +0..0x7C, 32 dwords    */
-#define M_SET_TRANSFORM_CONSTANT_LD 0x1EA4
-
-#define M_SET_VERTEX3F              0x1500   /* the first per-vertex method */
-#define M_SET_VERTEX_DATA2F_M       0x1880   /* +i*8,  constant attribute */
-
-#define M_SET_VERTEX_ARRAY_OFFSET   0x1720   /* +i*4, 16 attributes */
-
-#define M_SET_TEXTURE_OFFSET        0x1B00   /* +stage*0x40 */
-
 /* A batch's indices, and its inline vertex data in words.
  *
  * Both were 16384, and what came after was dropped without a word: the
@@ -116,7 +106,7 @@ struct Nv2aRegs {
     /* Stencil (0x032C, 0x0360..0x0378). Recorded; see stencil_apply. */
     uint32_t stencil_en, stencil_wmask, stencil_func, stencil_ref,
              stencil_fmask, stencil_op[3];
-    /* Polygon offset (M_SET_POLY_OFFSET_FILL_ENABLE and the two after it):
+    /* Polygon offset (NV097_SET_POLY_OFFSET_FILL_ENABLE and the two after it):
      * the fill enable, and the slope factor and bias as the title wrote them. */
     uint32_t poly_fill_en;
     float    poly_factor, poly_bias;
@@ -135,7 +125,7 @@ struct Nv2aRegs {
      * shader build's box alike: with flips, what the freeze watch reads
      * (nv2a_gl_progress). */
     uint32_t shows;
-    /* Displayed frames, as distinct from finished passes: see M_FLIP_STALL. */
+    /* Displayed frames, as distinct from finished passes: see NV097_FLIP_STALL. */
     uint32_t frames;
     /* The see-through fix's second draws: a draw split in two by its pixels'
      * alpha, or drawn twice, adds one (port/draw_distance.c's [DRAW] line). */

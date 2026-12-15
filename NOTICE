@@ -78,6 +78,13 @@ LGPL-2.1-or-later — extracted from xemu
                           2019-2025 Matt Borgerson
     src/apu/apu_debug.h   (c) 2020-2021 Matt Borgerson
     src/apu/fpconv.h      (c) 2020-2025 Matt Borgerson
+    src/xemu/nv2a_regs.h  NV2A registers and methods
+                          (c) 2012 espes, 2015 Jannik Vogel
+
+  The NV2A header is an unmodified copy of hw/xbox/nv2a/nv2a_regs.h
+  from https://github.com/xemu-project/xemu/commit/97ef81436158257e07b9b388e1736375378e0734
+  (Git blob 6bad103c7dc4e1b0cf24666869553a95b92f27d0). Its notice
+  specifies version 2 or later. We use version 2.1 or later here.
 
   src/apu/apu_shim.h is this project's own file but is released under the
   same licence, because it exists only to host the extracted APU code.

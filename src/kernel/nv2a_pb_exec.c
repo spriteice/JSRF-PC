@@ -34,6 +34,7 @@
 #include "nv2a_gl.h"
 #include "platform/host_info.h"
 #include "platform/recomp_log.h"
+#include "../xemu/nv2a_regs.h"
 #include "nv2a_pb_exec.h"
 #include "nv2a_pb_fence.h"
 #include "nv2a_pb_raster.h"
@@ -142,7 +143,7 @@ static unsigned long g_swm_count[17];
 
 void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
 {
-    if (method == 0x0100 && param) {
+    if (method == NV097_NO_OPERATION && param) {
         extern void xbox_nv2a_software_method(uint32_t subch, uint32_t param);
         g_swm_count[param < 16 ? param : 16]++;
         xbox_nv2a_software_method(subch, param);

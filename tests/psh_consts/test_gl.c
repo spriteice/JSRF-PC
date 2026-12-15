@@ -77,16 +77,16 @@ int main(void)
     prof_enable(0);
 
     /* Two stages and a final combiner, as a title sets them up. */
-    nv2a_gl_method(M_SET_COMBINER_CONTROL, 2u | (1u << 12) | (1u << 16));
-    nv2a_gl_method(M_SET_COMBINER_COLOR_ICW, 0x01200000u);
-    nv2a_gl_method(M_SET_COMBINER_COLOR_OCW, 0x0C0u);
-    nv2a_gl_method(M_SET_COMBINER_COLOR_ICW + 4, 0x0C200220u);
-    nv2a_gl_method(M_SET_COMBINER_COLOR_OCW + 4, 0xC00u);
-    nv2a_gl_method(M_SET_COMBINER_SPECFOG_CW0, 0x00000C0Fu);
-    nv2a_gl_method(M_SET_COMBINER_SPECFOG_CW1, 0x01201200u);
+    nv2a_gl_method(NV097_SET_COMBINER_CONTROL, 2u | (1u << 12) | (1u << 16));
+    nv2a_gl_method(NV097_SET_COMBINER_COLOR_ICW, 0x01200000u);
+    nv2a_gl_method(NV097_SET_COMBINER_COLOR_OCW, 0x0C0u);
+    nv2a_gl_method(NV097_SET_COMBINER_COLOR_ICW + 4, 0x0C200220u);
+    nv2a_gl_method(NV097_SET_COMBINER_COLOR_OCW + 4, 0xC00u);
+    nv2a_gl_method(NV097_SET_COMBINER_SPECULAR_FOG_CW0, 0x00000C0Fu);
+    nv2a_gl_method(NV097_SET_COMBINER_SPECULAR_FOG_CW1, 0x01201200u);
     for (i = 0; i < NV2A_PSH_STAGES; i++) {
-        nv2a_gl_method(M_SET_COMBINER_FACTOR0 + 4 * i, 0x10203040u + (uint32_t)i);
-        nv2a_gl_method(M_SET_COMBINER_FACTOR1 + 4 * i, 0x50607080u + (uint32_t)i);
+        nv2a_gl_method(NV097_SET_COMBINER_FACTOR0 + 4 * i, 0x10203040u + (uint32_t)i);
+        nv2a_gl_method(NV097_SET_COMBINER_FACTOR1 + 4 * i, 0x50607080u + (uint32_t)i);
     }
     nv2a_gl_method(0x1E20, 0x11223344u);   /* NV097_SET_SPECULAR_FOG_FACTOR */
     nv2a_gl_method(0x1E24, 0x55667788u);
@@ -96,8 +96,8 @@ int main(void)
     h = psh_hash();
     sc_state_note(SC_PROGRAM, head, sizeof head);
     for (i = 0; i < NV2A_PSH_STAGES; i++) {
-        nv2a_gl_method(M_SET_COMBINER_FACTOR0 + 4 * i, 0x01010101u * (uint32_t)i);
-        nv2a_gl_method(M_SET_COMBINER_FACTOR1 + 4 * i, 0xFF000000u - (uint32_t)i);
+        nv2a_gl_method(NV097_SET_COMBINER_FACTOR0 + 4 * i, 0x01010101u * (uint32_t)i);
+        nv2a_gl_method(NV097_SET_COMBINER_FACTOR1 + 4 * i, 0xFF000000u - (uint32_t)i);
         expect(psh_hash() == h, "the key, with a stage's constants changed");
     }
     nv2a_gl_method(0x1E20, 0xA0B0C0D0u);
@@ -117,9 +117,9 @@ int main(void)
       expect(!memcmp(s_state[1] + sizeof head, &key, sizeof key), "the combiner part is the key"); }
 
     /* ... and a different program when a combiner changes. */
-    nv2a_gl_method(M_SET_COMBINER_COLOR_ICW + 4, 0x0C200120u);
+    nv2a_gl_method(NV097_SET_COMBINER_COLOR_ICW + 4, 0x0C200120u);
     expect(psh_hash() != h, "the key, with a combiner word changed");
-    nv2a_gl_method(M_SET_COMBINER_COLOR_ICW + 4, 0x0C200220u);
+    nv2a_gl_method(NV097_SET_COMBINER_COLOR_ICW + 4, 0x0C200220u);
     expect(psh_hash() == h, "the key, with the combiner word back");
 
     /* The constants sent: the first time, not again until one changes, again
@@ -132,7 +132,7 @@ int main(void)
     expect(s_sent == 1 && sent_as(), "sent the first time, as pshC[] holds them");
     psh_consts_send(0);
     expect(s_sent == 1, "not sent again unchanged");
-    nv2a_gl_method(M_SET_COMBINER_FACTOR1 + 4 * 2, 0x00FF8000u);
+    nv2a_gl_method(NV097_SET_COMBINER_FACTOR1 + 4 * 2, 0x00FF8000u);
     psh_consts_send(0);
     expect(s_sent == 2 && sent_as(), "sent when a stage's C1 changed");
     expect(s_sent_v[4 * NV2A_PSH_C1(2) + 1] > 0.5f && s_sent_v[4 * NV2A_PSH_C1(2) + 1] < 0.51f,
@@ -145,7 +145,7 @@ int main(void)
     expect(s_sent == 4 && sent_as(), "sent after a program switch");
     sent = s_sent;
     s_reads = 0;
-    nv2a_gl_method(M_SET_COMBINER_FACTOR0, 0x12345678u);
+    nv2a_gl_method(NV097_SET_COMBINER_FACTOR0, 0x12345678u);
     psh_consts_send(0);
     expect(s_sent == sent, "not sent to a program that doesn't read them");
 
