@@ -109,6 +109,8 @@ ERRORS = (
     ("A bad pointer from the game", r"^\[KERNEL\] .* refusing the store"),
     ("A kernel call without its argument size", r"^\[KERNEL\] .* has no entry in stdcall_args_for_ordinal"),
     ("A bad kernel slot", r"^\[KERNEL\] bad slot "),
+    ("Worker thread failed to start", r"^\[KERNEL\] failed to spawn worker "),
+    ("USB controller thread failed to start", r"^\[OHCI0\] failed to start the controller thread$"),
     ("A thread not suspended", r"^\[SUSPEND\] .* failed"),
     ("A file not found on the disc", r"^\[FILE\] open D:\\.* FAILED"),
     ("A surface refused: it overlaps the program's image", r"^\[GPU\] REFUSING "),
