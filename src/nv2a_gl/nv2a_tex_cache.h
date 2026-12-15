@@ -1,6 +1,8 @@
 #ifndef NV2A_TEX_CACHE_H
 #define NV2A_TEX_CACHE_H
 
+#include <stddef.h>
+#include <stdint.h>
 #include "nv2a_backend.h"
 #include "nv2a_tex_decode.h"
 
