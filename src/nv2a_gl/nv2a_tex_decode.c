@@ -144,7 +144,10 @@ void tex_alpha_census(const uint8_t *rgba, uint32_t w, uint32_t h,
 /* One level of a texture -- w x h texels at `src`, `pitch` bytes a row for a
  * linear one -- decoded to RGBA8, row 0 first, into `rgba`. 0 for a format
  * this cannot decode. */
-int g_upload_bias_bg;   /* see psh_sync_textures: bump sources */
+static int g_upload_bias_bg;   /* see psh_sync_textures: bump sources */
+int tex_upload_bias(void) { return g_upload_bias_bg; }
+void tex_set_upload_bias(int bias) { g_upload_bias_bg = bias; }
+
 /* A texel, ARGB, as the bytes R, G, B, A, in one write: every host this runs
  * on is little-endian. */
 TEXEL_INLINE void put_rgba(uint8_t *o, uint32_t argb)

@@ -1,7 +1,13 @@
 /* Immediate-mode vertices: the attribute writes between SET_BEGIN_END and its
  * END, and the batch they make. Moved from nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_imm.h"
+#include "nv2a_draw.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_pace.h"
+#include "nv2a_regs.h"
+
+static int g_imm_drawing;
 
 /*
  * Immediate-mode vertices.
@@ -20,21 +26,23 @@
  */
 #define MAX_IMM 2048
 static float    g_imm[MAX_IMM][NUM_ATTRS][4];
-uint32_t g_imm_n, g_imm_dropped;
+static uint32_t g_imm_n, g_imm_dropped;
 
 /* The position is complete: a vertex, of every attribute's current value. */
 static void imm_emit(void)
 {
-    if (!S.prim) return;     /* outside Begin/End: a value, not a vertex */
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    if (!regs->prim) return;     /* outside Begin/End: a value, not a vertex */
     if (g_imm_n >= MAX_IMM) { g_imm_dropped++; return; }
-    memcpy(g_imm[g_imm_n], S.const_attr, sizeof g_imm[0]);
+    memcpy(g_imm[g_imm_n], regs->const_attr, sizeof g_imm[0]);
     g_imm_n++;
 }
 
 static void imm_set(uint32_t a, int c, float v)
 {
-    S.const_attr[a][c] = v;
-    S.const_set[a][c] = v;
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    regs->const_attr[a][c] = v;
+    regs->const_set[a][c] = v;
 }
 
 /* 1 if `m` is where the per-vertex attribute methods lie: SET_VERTEX3F up to
@@ -175,31 +183,31 @@ int imm_method(uint32_t method, uint32_t param)
     return 0;
 }
 
-
 /* The batch Begin/End sent one vertex at a time, drawn as an inline array of
  * floats: the attributes that differ between its vertices (and the position)
  * as arrays, the rest as the constants they are. */
 void imm_draw(void)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
     static Attr saved[NUM_ATTRS];
     uint32_t live = 1u, a, v, k = 0;
     for (a = 1; a < NUM_ATTRS; a++)
         for (v = 0; v < g_imm_n; v++)
-            if (memcmp(g_imm[v][a], S.const_attr[a], sizeof g_imm[0][0])) { live |= 1u << a; break; }
-    memcpy(saved, S.attr, sizeof saved);
+            if (memcmp(g_imm[v][a], regs->const_attr[a], sizeof g_imm[0][0])) { live |= 1u << a; break; }
+    memcpy(saved, regs->attr, sizeof saved);
     for (a = 0; a < NUM_ATTRS; a++) {
-        S.attr[a].size = (live >> a) & 1u ? 4 : 0;
-        S.attr[a].type = 2;
-        S.attr[a].stride = 0;
+        regs->attr[a].size = (live >> a) & 1u ? 4 : 0;
+        regs->attr[a].type = 2;
+        regs->attr[a].stride = 0;
     }
     for (v = 0; v < g_imm_n; v++)
         for (a = 0; a < NUM_ATTRS; a++)
             if ((live >> a) & 1u) {
                 if (k + 4 > MAX_INLINE) break;
-                memcpy(&S.inline_buf[k], g_imm[v][a], 16);
+                memcpy(&regs->inline_buf[k], g_imm[v][a], 16);
                 k += 4;
             }
-    S.inline_count = k;
+    regs->inline_count = k;
     /* [IMM]: each kind of batch sent this way, once, the first time it is
      * drawn (its primitive and size, which attributes vary from vertex to
      * vertex, the stencil test, the blend), then every kind's count every
@@ -207,11 +215,11 @@ void imm_draw(void)
     { enum { NK = 48 };
       static struct { uint64_t key; unsigned long n; } kinds[NK];
       static int nk; static double next;
-      uint64_t key = (uint64_t)S.prim | (uint64_t)(g_imm_n < 15 ? g_imm_n : 15) << 4
-                   | (uint64_t)live << 8 | (uint64_t)(S.stencil_en ? 1 : 0) << 24
-                   | (uint64_t)(S.stencil_func & 0xF) << 25 | (uint64_t)(S.blend_enable ? 1 : 0) << 29
-                   | (uint64_t)(S.blend_src & 0xFFF) << 30 | (uint64_t)(S.blend_dst & 0xFFF) << 42
-                   | (uint64_t)(S.xf_mode & 3) << 54 | (uint64_t)(S.tex[0].enabled ? 1 : 0) << 56;
+      uint64_t key = (uint64_t)regs->prim | (uint64_t)(g_imm_n < 15 ? g_imm_n : 15) << 4
+                   | (uint64_t)live << 8 | (uint64_t)(regs->stencil_en ? 1 : 0) << 24
+                   | (uint64_t)(regs->stencil_func & 0xF) << 25 | (uint64_t)(regs->blend_enable ? 1 : 0) << 29
+                   | (uint64_t)(regs->blend_src & 0xFFF) << 30 | (uint64_t)(regs->blend_dst & 0xFFF) << 42
+                   | (uint64_t)(regs->xf_mode & 3) << 54 | (uint64_t)(regs->tex[0].enabled ? 1 : 0) << 56;
       int k;
       for (k = 0; k < nk; k++) if (kinds[k].key == key) break;
       if (k == nk && nk < NK) {
@@ -219,13 +227,13 @@ void imm_draw(void)
           recomp_log("[IMM] kind %d, first at flip %u draw %u: %u vertices (prim %u), per-vertex "
                   "attributes %04X, first (%.1f %.1f %.3f %.3f) diffuse (%.2f %.2f %.2f %.2f) | stencil %u "
                   "func %X ref %X ops %X/%X/%X | blend %d %04X/%04X depth %d/%d func %X | xf %u tex0 %d%s\n",
-                  k, S.flips, S.since_present, g_imm_n, S.prim, live,
+                  k, regs->flips, regs->since_present, g_imm_n, regs->prim, live,
                   g_imm[0][0][0], g_imm[0][0][1], g_imm[0][0][2], g_imm[0][0][3],
                   g_imm[0][3][0], g_imm[0][3][1], g_imm[0][3][2], g_imm[0][3][3],
-                  S.stencil_en, S.stencil_func, S.stencil_ref,
-                  S.stencil_op[0], S.stencil_op[1], S.stencil_op[2],
-                  S.blend_enable, S.blend_src, S.blend_dst, S.depth_test, S.depth_mask,
-                  (unsigned)S.depth_func, S.xf_mode, S.tex[0].enabled,
+                  regs->stencil_en, regs->stencil_func, regs->stencil_ref,
+                  regs->stencil_op[0], regs->stencil_op[1], regs->stencil_op[2],
+                  regs->blend_enable, regs->blend_src, regs->blend_dst, regs->depth_test, regs->depth_mask,
+                  (unsigned)regs->depth_func, regs->xf_mode, regs->tex[0].enabled,
                   g_imm_dropped ? " (vertices dropped: batch too long)" : "");
       }
       if (k < nk) kinds[k].n++;
@@ -243,36 +251,41 @@ void imm_draw(void)
      * the stencil buffer's contents over the area it covers: 1 red, 2 green,
      * 3 blue, 4 and more white, 0 left alone. */
     { const int vis = sw_int(SW_RECOMP_GL_STENCILVIS);
-      if (vis && S.stencil_en && S.stencil_func != 0x207) {
+      if (vis && regs->stencil_en && regs->stencil_func != 0x207) {
           static const float col[4][4] = { { 1, 0, 0, 1 }, { 0, 1, 0, 1 }, { 0, 0, 1, 1 }, { 1, 1, 1, 1 } };
-          uint32_t f = S.stencil_func, r = S.stencil_ref, fm = S.stencil_fmask, o2 = S.stencil_op[2];
-          int be = S.blend_enable, cv;
+          uint32_t f = regs->stencil_func, r = regs->stencil_ref, fm = regs->stencil_fmask, o2 = regs->stencil_op[2];
+          int be = regs->blend_enable, cv;
           float keep[4];
-          memcpy(keep, S.const_attr[3], sizeof keep);
-          S.blend_enable = 0; S.stencil_fmask = 0xFF; S.stencil_op[2] = 0x1E00;
+          memcpy(keep, regs->const_attr[3], sizeof keep);
+          regs->blend_enable = 0; regs->stencil_fmask = 0xFF; regs->stencil_op[2] = 0x1E00;
           for (cv = 0; cv < 4; cv++) {
               /* EQUAL k for 1..3, LEQUAL 4 (4 <= stencil) for the rest. The
                * colour as the diffuse constant, unless the batch sends one. */
-              S.stencil_func = cv < 3 ? 0x202 : 0x203;
-              S.stencil_ref = (uint32_t)cv + 1;
-              memcpy(S.const_attr[3], col[cv], sizeof col[cv]);
+              regs->stencil_func = cv < 3 ? 0x202 : 0x203;
+              regs->stencil_ref = (uint32_t)cv + 1;
+              memcpy(regs->const_attr[3], col[cv], sizeof col[cv]);
               if ((live >> 3) & 1u)
                   for (v = 0; v < g_imm_n; v++)
-                      memcpy(&S.inline_buf[(v * (uint32_t)__builtin_popcount(live)
+                      memcpy(&regs->inline_buf[(v * (uint32_t)__builtin_popcount(live)
                                             + (uint32_t)__builtin_popcount(live & 7u)) * 4],
                              col[cv], 16);
               do_draw();
           }
-          memcpy(S.const_attr[3], keep, sizeof keep);
-          S.stencil_func = f; S.stencil_ref = r; S.stencil_fmask = fm; S.stencil_op[2] = o2;
-          S.blend_enable = be;
+          memcpy(regs->const_attr[3], keep, sizeof keep);
+          regs->stencil_func = f; regs->stencil_ref = r; regs->stencil_fmask = fm; regs->stencil_op[2] = o2;
+          regs->blend_enable = be;
           g_imm_drawing = 0;
-          memcpy(S.attr, saved, sizeof saved);
-          S.inline_count = 0;
+          memcpy(regs->attr, saved, sizeof saved);
+          regs->inline_count = 0;
           return;
       } }
     do_draw();
     g_imm_drawing = 0;
-    memcpy(S.attr, saved, sizeof saved);
-    S.inline_count = 0;
+    memcpy(regs->attr, saved, sizeof saved);
+    regs->inline_count = 0;
 }
+
+void imm_begin(void) { g_imm_n = 0; g_imm_dropped = 0; }
+void imm_end(void) { g_imm_n = 0; }
+int imm_pending(void) { return g_imm_n != 0; }
+int imm_drawing(void) { return g_imm_drawing; }

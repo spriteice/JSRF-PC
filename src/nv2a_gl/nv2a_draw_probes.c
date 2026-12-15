@@ -3,7 +3,24 @@
  * points of the draw they look at (draw_probes_fetched to draw_probes_last).
  * Moved from nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_draw_probes.h"
+#include "nv2a_backend.h"
+#include "nv2a_diag.h"
+#include "nv2a_draw.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_imm.h"
+#include "nv2a_pace.h"
+#include "nv2a_prof.h"
+#include "nv2a_program.h"
+#include "nv2a_psh.h"
+#include "nv2a_regs.h"
+#include "nv2a_surface.h"
+#include "nv2a_tex_decode.h"
+#include "nv2a_vc.h"
+#include "nv2a_vsh.h"
+#include "nv2a_wide.h"
+#include "nv2a_widescreen.h"
 
 /* The same in GL's terms, for the GL-only probes below. */
 static GLenum gl_mode_of(int prim)
@@ -52,7 +69,7 @@ static GLenum gl_depth_func(uint32_t f)
  * depth is reversed (nv2a_gl_revz), as the backend turns its own. */
 static GLenum depth_dir(GLenum f)
 {
-    if (!nv2a_gl_revz) return f;
+    if (!nv2a_gl_reversed()) return f;
     switch (f) {
     case GL_LESS:    return GL_GREATER;
     case GL_LEQUAL:  return GL_GEQUAL;
@@ -67,23 +84,24 @@ static GLenum depth_dir(GLenum f)
  * no diffuse array whose inherited diffuse is not white. */
 static void probe_sticky_unset(uint32_t n)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { static int nl;
-      if (sw_given(SW_RECOMP_GL_STICKYLOG) && nl < 120 && S.xf_mode == NV2A_XF_MODE_FIXED) {
-          if (S.ff_lighting && !S.attr[2].size) {
+      if (sw_given(SW_RECOMP_GL_STICKYLOG) && nl < 120 && regs->xf_mode == NV2A_XF_MODE_FIXED) {
+          if (regs->ff_lighting && !regs->attr[2].size) {
               nl++;
               recomp_log("[STICKY] draw %u flip %u lit, no normal array: "
-                      "normal (%.3f %.3f %.3f %.3f) n=%u\n", S.draws, S.flips,
-                      S.const_attr[2][0], S.const_attr[2][1],
-                      S.const_attr[2][2], S.const_attr[2][3], n);
+                      "normal (%.3f %.3f %.3f %.3f) n=%u\n", regs->draws, regs->flips,
+                      regs->const_attr[2][0], regs->const_attr[2][1],
+                      regs->const_attr[2][2], regs->const_attr[2][3], n);
           }
-          if (!S.attr[3].size && (S.const_attr[3][0] != 1.0f || S.const_attr[3][1] != 1.0f
-                                  || S.const_attr[3][2] != 1.0f || S.const_attr[3][3] != 1.0f)) {
+          if (!regs->attr[3].size && (regs->const_attr[3][0] != 1.0f || regs->const_attr[3][1] != 1.0f
+                                  || regs->const_attr[3][2] != 1.0f || regs->const_attr[3][3] != 1.0f)) {
               nl++;
               recomp_log("[STICKY] draw %u flip %u %s, no diffuse array: "
-                      "diffuse (%.3f %.3f %.3f %.3f)\n", S.draws, S.flips,
-                      S.ff_lighting ? "lit" : "unlit",
-                      S.const_attr[3][0], S.const_attr[3][1],
-                      S.const_attr[3][2], S.const_attr[3][3]);
+                      "diffuse (%.3f %.3f %.3f %.3f)\n", regs->draws, regs->flips,
+                      regs->ff_lighting ? "lit" : "unlit",
+                      regs->const_attr[3][0], regs->const_attr[3][1],
+                      regs->const_attr[3][2], regs->const_attr[3][3]);
           }
       } }
 }
@@ -92,12 +110,13 @@ static void probe_sticky_unset(uint32_t n)
  * (RECOMP_GL_SKIP_TEXGEN) among them: 1 when one does. */
 int draw_left_out(uint32_t n)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     /* RECOMP_GL_NO_TEX1: drop every draw that has a second texture stage.
      * JSRF paints its cel shading as a second blended pass over the same
      * geometry, so this shows what is underneath -- which separates "the base
      * pass is wrong" from "the overlay is covering it". */
     { const int no_t1 = sw_given(SW_RECOMP_GL_NO_TEX1);
-      if (no_t1 && S.tex[1].enabled) return 1; }
+      if (no_t1 && regs->tex[1].enabled) return 1; }
     /* RECOMP_GL_ONLY_UNTEX / _ONLY_TEX: show one half of the frame's draws.
      * Most of this screen is covered by geometry drawn with no texture stage
      * bound, and the question that matters is what that geometry IS -- the
@@ -106,8 +125,8 @@ int draw_left_out(uint32_t n)
      * answers it in one frame. */
     { const int half = sw_given(SW_RECOMP_GL_ONLY_UNTEX) ? 1
                      : sw_given(SW_RECOMP_GL_ONLY_TEX)   ? 2 : 0;
-      if (half == 1 && S.psh.tex_bound[0]) return 1;
-      if (half == 2 && !S.psh.tex_bound[0]) return 1; }
+      if (half == 1 && regs->psh.tex_bound[0]) return 1;
+      if (half == 2 && !regs->psh.tex_bound[0]) return 1; }
     /* RECOMP_GL_ONLY_XF=<mode>: draw only the batches that went through one
      * of the two transform pipelines.
      *
@@ -120,21 +139,21 @@ int draw_left_out(uint32_t n)
      * drawn on top of each other. */
     { const char *v = sw_text(SW_RECOMP_GL_ONLY_XF);
       const long only_xf = v ? atol(v) : -1;
-      if (only_xf >= 0 && (long)S.xf_mode != only_xf) return 1; }
-    if (S.xf_mode == NV2A_XF_MODE_FIXED && texgen_note(n)) return 1;
+      if (only_xf >= 0 && (long)regs->xf_mode != only_xf) return 1; }
+    if (regs->xf_mode == NV2A_XF_MODE_FIXED && texgen_note(n)) return 1;
     /* RECOMP_GL_SKIPVOL=1 / =2 (a probe): leave out the shadow volumes drawn
      * by vertex programs (the characters') / by the fixed-function pipeline
      * (the scenery's): the batches that only count in the stencil buffer. */
     { const int sv = sw_int(SW_RECOMP_GL_SKIPVOL);
-      if (sv && S.stencil_en && S.stencil_func == 0x207
-          && (S.stencil_op[2] == 0x1E02 || S.stencil_op[2] == 0x1E03)
-          && (sv == 1) == (S.xf_mode != NV2A_XF_MODE_FIXED)) return 1; }
+      if (sv && regs->stencil_en && regs->stencil_func == 0x207
+          && (regs->stencil_op[2] == 0x1E02 || regs->stencil_op[2] == 0x1E03)
+          && (sv == 1) == (regs->xf_mode != NV2A_XF_MODE_FIXED)) return 1; }
     /* RECOMP_GL_SKIP_LIT=1: leave out the fixed-function batches the T&L
      * unit lights (=ab: every other displayed frame), to see what they are. */
     { const char *k = sw_text(SW_RECOMP_GL_SKIP_LIT);
       const int sk = !k ? 0 : (*k == 'a' || *k == 'A') ? 2 : 1;
-      if (sk && S.xf_mode == NV2A_XF_MODE_FIXED && S.ff_lighting
-          && (sk == 1 || (S.frames & 1u))) return 1; }
+      if (sk && regs->xf_mode == NV2A_XF_MODE_FIXED && regs->ff_lighting
+          && (sk == 1 || (regs->frames & 1u))) return 1; }
     return 0;
 }
 
@@ -158,8 +177,9 @@ int draw_left_out(uint32_t n)
  * 1 when it leaves the draw out. */
 int draw_left_out_slot(int slot)
 {
+    const struct Nv2aProgSlot *pcache = program_slots();
     { const int only_a0 = sw_int(SW_RECOMP_GL_ONLY_A0);   /* -1 unless set */
-      if (only_a0 >= 0 && (nv2a_gl_pcache[slot].uses_a0 ? 1 : 0) != only_a0) return 1; }
+      if (only_a0 >= 0 && (pcache[slot].uses_a0 ? 1 : 0) != only_a0) return 1; }
     return 0;
 }
 
@@ -169,13 +189,15 @@ int draw_left_out_slot(int slot)
  * attribute every 120 flips. */
 static void probe_sticky_inherited(uint32_t n, int slot, uint32_t const_mask)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
     uint32_t i;
     { const int sl = sw_given(SW_RECOMP_GL_STICKYLOG);
       static int nl; static uint32_t cnt[NUM_ATTRS], since = 0, any;
       if (sl && const_mask) {
           for (i = 0; i < NUM_ATTRS; i++) {
               if (!(const_mask & (1u << i))) continue;
-              if (!memcmp(S.const_attr[i], S.const_set[i], sizeof S.const_set[i])) continue;
+              if (!memcmp(regs->const_attr[i], regs->const_set[i], sizeof regs->const_set[i])) continue;
               cnt[i]++; any = 1;
               /* One line per program and attribute the first time it is
                * seen, with the program's disassembly once per program. */
@@ -188,32 +210,32 @@ static void probe_sticky_inherited(uint32_t n, int slot, uint32_t const_mask)
                     seen_key[nseen++] = key; nl++;
                     recomp_log("[STICKY] draw %u flip %u %s slot %d start %u n %u attr %u inherited "
                             "(%.3f %.3f %.3f %.3f), set (%.3f %.3f %.3f %.3f); arrays",
-                            S.draws, S.flips,
-                            S.xf_mode == NV2A_XF_MODE_FIXED ? "ff" : "prog", slot,
-                            S.prog_start, n, i,
-                            S.const_attr[i][0], S.const_attr[i][1],
-                            S.const_attr[i][2], S.const_attr[i][3],
-                            S.const_set[i][0], S.const_set[i][1],
-                            S.const_set[i][2], S.const_set[i][3]);
+                            regs->draws, regs->flips,
+                            regs->xf_mode == NV2A_XF_MODE_FIXED ? "ff" : "prog", slot,
+                            regs->prog_start, n, i,
+                            regs->const_attr[i][0], regs->const_attr[i][1],
+                            regs->const_attr[i][2], regs->const_attr[i][3],
+                            regs->const_set[i][0], regs->const_set[i][1],
+                            regs->const_set[i][2], regs->const_set[i][3]);
                     for (q = 0; q < NUM_ATTRS; q++)
-                        if (S.attr[q].size)
-                            recomp_log(" v%d(t%u s%u)", q, S.attr[q].type, S.attr[q].size);
-                    recomp_log(" inputs %04X\n", nv2a_gl_pcache[slot].inputs);
+                        if (regs->attr[q].size)
+                            recomp_log(" v%d(t%u s%u)", q, regs->attr[q].type, regs->attr[q].size);
+                    recomp_log(" inputs %04X\n", pcache[slot].inputs);
                     found = 0;
                     for (q = 0; q < nslots; q++) if (seen_slot[q] == slot) { found = 1; break; }
                     if (!found && nslots < 64) {
                         seen_slot[nslots++] = slot;
-                        if (nv2a_gl_pcache[slot].dis) recomp_log("%s", nv2a_gl_pcache[slot].dis);
+                        if (pcache[slot].dis) recomp_log("%s", pcache[slot].dis);
                     }
                 } }
           }
       }
-      if (sl && any && S.flips - since >= 120u) {
-          recomp_log("[STICKY] flips %u..%u, draws reading an inherited value:", since, S.flips);
+      if (sl && any && regs->flips - since >= 120u) {
+          recomp_log("[STICKY] flips %u..%u, draws reading an inherited value:", since, regs->flips);
           for (i = 0; i < NUM_ATTRS; i++)
               if (cnt[i]) recomp_log(" attr%u=%u", i, cnt[i]);
           recomp_log("\n");
-          memset(cnt, 0, sizeof cnt); any = 0; since = S.flips;
+          memset(cnt, 0, sizeof cnt); any = 0; since = regs->flips;
       } }
 }
 
@@ -234,10 +256,11 @@ static void probe_sticky_inherited(uint32_t n, int slot, uint32_t const_mask)
  */
 static void probe_dma_census(uint32_t out_n, int inl)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { const int dc = sw_given(SW_RECOMP_GL_DMACENSUS); static uint64_t tri[5], nd[5], zwin, nzheap;
       static uint32_t dlast, mark;
       if (dc && !inl) {
-          uint32_t off = S.attr[0].offset; int cls;
+          uint32_t off = regs->attr[0].offset; int cls;
           mark = xbox_ContiguousAllocatedBytes();
           if (off & 0x80000000u)      cls = 0;   /* window VA outright */
           else if (off < GL_HEAP_BASE) cls = off < mark ? 1 : 4;
@@ -251,8 +274,8 @@ static void probe_dma_census(uint32_t out_n, int inl)
               zwin += wz; nzheap += !hz;
           }
       }
-      if (dc && S.draws - dlast >= 200000u) {
-          dlast = S.draws;
+      if (dc && regs->draws - dlast >= 200000u) {
+          dlast = regs->draws;
           recomp_log("  [DMA] position arrays by route (arena mark %u bytes = 0x%08X, heap from 0x%08X):\n",
                   mark, mark, GL_HEAP_BASE);
           recomp_log("  [DMA]   window VA (bit31)      : %8llu draws %10llu tris\n"
@@ -279,17 +302,19 @@ static void probe_dma_census(uint32_t out_n, int inl)
  * the whole question in one page. */
 static void probe_program_dump(const float *vbuf, uint32_t out_n, int slot)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
     if ((dump_slot() >= 0 && slot == dump_slot())
      || (dump_big() > 0 && (long)out_n >= dump_big())) {
         static int done;
         const char *v = sw_text(SW_RECOMP_GL_DUMP_N), *x = sw_text(SW_RECOMP_GL_DUMP_XF);
         const long want_n = v ? atol(v) : 1, want_xf = x ? atol(x) : -1;
-        if (done < want_n && (want_xf < 0 || (long)S.xf_mode == want_xf)) {
+        if (done < want_n && (want_xf < 0 || (long)regs->xf_mode == want_xf)) {
             done++;
             recomp_log("===== slot %d, inputs %04X, prog_start %u, "
                     "xf_mode %u, %u verts =====\n",
-                    slot, nv2a_gl_pcache[slot].inputs, S.prog_start,
-                    S.xf_mode, out_n);
+                    slot, pcache[slot].inputs, regs->prog_start,
+                    regs->xf_mode, out_n);
             /* The fixed-function pipeline keeps its matrices in the same
              * constant file the programs read, at slots the hardware fixes:
              * c[0..3] is the composite (model x view x projection) matrix,
@@ -299,19 +324,19 @@ static void probe_program_dump(const float *vbuf, uint32_t out_n, int slot)
             { int k;
               for (k = 0; k < 4; k++)
                   recomp_log("  CMAT row %d  c[%d] = %12.4f %12.4f %12.4f %12.4f\n",
-                          k, k, S.u.c[k][0], S.u.c[k][1],
-                          S.u.c[k][2], S.u.c[k][3]);
+                          k, k, regs->u.c[k][0], regs->u.c[k][1],
+                          regs->u.c[k][2], regs->u.c[k][3]);
               recomp_log("  VPSCL  c[58] = %12.4f %12.4f %12.4f %12.4f\n"
                               "  VPOFF  c[59] = %12.4f %12.4f %12.4f %12.4f\n"
                               "  T0MAT  c[68] = %12.4f %12.4f %12.4f %12.4f\n",
-                      S.u.c[58][0], S.u.c[58][1], S.u.c[58][2], S.u.c[58][3],
-                      S.u.c[59][0], S.u.c[59][1], S.u.c[59][2], S.u.c[59][3],
-                      S.u.c[68][0], S.u.c[68][1], S.u.c[68][2], S.u.c[68][3]); }
-            if (nv2a_gl_pcache[slot].dis) recomp_log("%s", nv2a_gl_pcache[slot].dis);
+                      regs->u.c[58][0], regs->u.c[58][1], regs->u.c[58][2], regs->u.c[58][3],
+                      regs->u.c[59][0], regs->u.c[59][1], regs->u.c[59][2], regs->u.c[59][3],
+                      regs->u.c[68][0], regs->u.c[68][1], regs->u.c[68][2], regs->u.c[68][3]); }
+            if (pcache[slot].dis) recomp_log("%s", pcache[slot].dis);
             else recomp_log("  (no disassembly kept)\n");
             recomp_log("----- constants this program names -----\n");
-            if (nv2a_gl_pcache[slot].dis) {
-                const char *q = nv2a_gl_pcache[slot].dis;
+            if (pcache[slot].dis) {
+                const char *q = pcache[slot].dis;
                 int seen[NV2A_VSH_NUM_CONSTS];
                 memset(seen, 0, sizeof seen);
                 while ((q = strstr(q, "c[")) != NULL) {
@@ -320,30 +345,30 @@ static void probe_program_dump(const float *vbuf, uint32_t out_n, int slot)
                     if (n >= 0 && n < NV2A_VSH_NUM_CONSTS && !seen[n]) {
                         seen[n] = 1;
                         recomp_log("  c[%3d] = %12.5f %12.5f %12.5f %12.5f\n",
-                                n, S.u.c[n][0], S.u.c[n][1],
-                                S.u.c[n][2], S.u.c[n][3]);
+                                n, regs->u.c[n][0], regs->u.c[n][1],
+                                regs->u.c[n][2], regs->u.c[n][3]);
                     }
                 }
             }
             /* A program that indexes the constant file through A0 reads
              * constants no "c[" in its text names: print the user range. */
-            if (nv2a_gl_pcache[slot].uses_a0) {
+            if (pcache[slot].uses_a0) {
                 int n;
                 recomp_log("----- c[96..135] (the program indexes through A0) -----\n");
                 for (n = 96; n < 136 && n < NV2A_VSH_NUM_CONSTS; n++)
                     recomp_log("  c[%3d] = %12.5f %12.5f %12.5f %12.5f\n",
-                            n, S.u.c[n][0], S.u.c[n][1], S.u.c[n][2], S.u.c[n][3]);
+                            n, regs->u.c[n][0], regs->u.c[n][1], regs->u.c[n][2], regs->u.c[n][3]);
             }
             recomp_log("----- vertex 0 as fetched -----\n");
             { uint32_t j;
               for (j = 0; j < NUM_ATTRS; j++)
-                  if (nv2a_gl_pcache[slot].inputs & (1u << j))
+                  if (pcache[slot].inputs & (1u << j))
                       recomp_log("  v%-2u = %10.4f %10.4f %10.4f %10.4f"
                               "   (off=%08X type=%u size=%u stride=%u)\n", j,
                               vbuf[j * 4 + 0], vbuf[j * 4 + 1],
                               vbuf[j * 4 + 2], vbuf[j * 4 + 3],
-                              S.attr[j].offset, S.attr[j].type,
-                              S.attr[j].size, S.attr[j].stride); }
+                              regs->attr[j].offset, regs->attr[j].type,
+                              regs->attr[j].size, regs->attr[j].stride); }
         }
     }
 }
@@ -355,12 +380,15 @@ static void probe_program_dump(const float *vbuf, uint32_t out_n, int slot)
 static void probe_first_draws(const float *vbuf, uint32_t out_n, int slot, int inl,
                               uint32_t stride_floats)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
+    const struct Nv2aProgSlot *pcache = program_slots();
     {
         static int shown;
         if (nv2a_gl_verbose() && shown < 6) {
             uint32_t j;
             shown++;
-            if (g_is_gl) {
+            if (nv2a_gl_is_opengl()) {
                 GLint fb = 0, vp4[4] = {0,0,0,0}, cp = 0, va = 0;
                 glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
                 glGetIntegerv(GL_VIEWPORT, vp4);
@@ -368,38 +396,38 @@ static void probe_first_draws(const float *vbuf, uint32_t out_n, int slot, int i
                 glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &va);
                 recomp_log("  [GL] context: fbo=%d (ours %u) viewport=%d,%d %dx%d "
                         "program=%d vao=%d depth=%d blend=%d cull=%d scissor=%d\n",
-                        fb, nv2a_gfx_gl_fbo(nv2a_gl_cur_rt), vp4[0], vp4[1], vp4[2], vp4[3], cp, va,
+                        fb, nv2a_gfx_gl_fbo(targets->rt), vp4[0], vp4[1], vp4[2], vp4[3], cp, va,
                         glIsEnabled(GL_DEPTH_TEST), glIsEnabled(GL_BLEND),
                         glIsEnabled(GL_CULL_FACE), glIsEnabled(GL_SCISSOR_TEST));
             }
             recomp_log("  [GL] draw prim=%u verts=%u inputs=%04X inline=%d\n",
-                    S.prim, out_n, nv2a_gl_pcache[slot].inputs, inl);
+                    regs->prim, out_n, pcache[slot].inputs, inl);
             for (j = 0; j < NUM_ATTRS; j++)
-                if (S.attr[j].size)
+                if (regs->attr[j].size)
                     recomp_log("        v%u: off=%08X type=%u size=%u stride=%u\n",
-                            j, S.attr[j].offset, S.attr[j].type,
-                            S.attr[j].size, S.attr[j].stride);
+                            j, regs->attr[j].offset, regs->attr[j].type,
+                            regs->attr[j].size, regs->attr[j].stride);
             for (j = 0; j < 3 && j < out_n; j++)
                 recomp_log("        vert%u v0=(%.3f %.3f %.3f %.3f)\n", j,
                         vbuf[j * stride_floats + 0], vbuf[j * stride_floats + 1],
                         vbuf[j * stride_floats + 2], vbuf[j * stride_floats + 3]);
             recomp_log("        c[0]=(%.3f %.3f %.3f %.3f) c[1]=(%.3f %.3f %.3f %.3f)\n",
-                    S.u.ff_mat[0][0], S.u.ff_mat[0][1], S.u.ff_mat[0][2], S.u.ff_mat[0][3],
-                    S.u.c[1][0], S.u.c[1][1], S.u.c[1][2], S.u.c[1][3]);
-            recomp_log("        prog_start=%u\n", S.prog_start);
+                    regs->u.ff_mat[0][0], regs->u.ff_mat[0][1], regs->u.ff_mat[0][2], regs->u.ff_mat[0][3],
+                    regs->u.c[1][0], regs->u.c[1][1], regs->u.c[1][2], regs->u.c[1][3]);
+            recomp_log("        prog_start=%u\n", regs->prog_start);
             recomp_log("        c[96..99] rows: "
                     "(%.3f %.3f %.3f %.3f) (%.3f %.3f %.3f %.3f)\n",
-                    S.u.c[96][0], S.u.c[96][1], S.u.c[96][2], S.u.c[96][3],
-                    S.u.c[97][0], S.u.c[97][1], S.u.c[97][2], S.u.c[97][3]);
+                    regs->u.c[96][0], regs->u.c[96][1], regs->u.c[96][2], regs->u.c[96][3],
+                    regs->u.c[97][0], regs->u.c[97][1], regs->u.c[97][2], regs->u.c[97][3]);
             { int nz = 0, first = -1, k;
               for (k = 0; k < NV2A_VSH_NUM_CONSTS; k++)
-                  if (S.u.c[k][0] || S.u.c[k][1] || S.u.c[k][2] || S.u.c[k][3]) {
+                  if (regs->u.c[k][0] || regs->u.c[k][1] || regs->u.c[k][2] || regs->u.c[k][3]) {
                       if (first < 0) first = k;
                       nz++;
                   }
               recomp_log("        %d non-zero constants, first at c[%d]; "
                       "const_load now %u, prog_load %u\n",
-                      nz, first, S.const_load, S.prog_load); }
+                      nz, first, regs->const_load, regs->prog_load); }
         }
     }
 }
@@ -430,21 +458,22 @@ static void probe_first_draws(const float *vbuf, uint32_t out_n, int slot, int i
  */
 static void probe_depth_ranges(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { static uint32_t seenz[24]; static int nseenz;
-      uint32_t kz = nv2a_gl_fnv(&S.u.z_clip[0], sizeof S.u.z_clip)
-                  ^ (uint32_t)(S.u.vp_scale[2] * 7.0f)
-                  ^ ((uint32_t)(S.u.vp_off[2] * 13.0f) * KNUTH_HASH);
+      uint32_t kz = nv2a_gl_fnv(&regs->u.z_clip[0], sizeof regs->u.z_clip)
+                  ^ (uint32_t)(regs->u.vp_scale[2] * 7.0f)
+                  ^ ((uint32_t)(regs->u.vp_off[2] * 13.0f) * KNUTH_HASH);
       int iz, freshz = 1;
       for (iz = 0; iz < nseenz; iz++) if (seenz[iz] == kz) { freshz = 0; break; }
       if (freshz && nseenz < 24) {
           seenz[nseenz++] = kz;
           recomp_log("  [DEPTH] #%d: clip %.1f..%.1f, viewport z scale "
                   "%.1f offset %.1f -> %s  (test %d func 0x%X write %d)\n",
-                  nseenz, S.u.z_clip[0], S.u.z_clip[1],
-                  S.u.vp_scale[2], S.u.vp_off[2],
-                  S.u.z_clip[1] > S.u.z_clip[0] ? "uses CLIP_MIN/MAX"
+                  nseenz, regs->u.z_clip[0], regs->u.z_clip[1],
+                  regs->u.vp_scale[2], regs->u.vp_off[2],
+                  regs->u.z_clip[1] > regs->u.z_clip[0] ? "uses CLIP_MIN/MAX"
                                                 : "falls back to the viewport",
-                  S.depth_test, S.depth_func, S.depth_mask);
+                  regs->depth_test, regs->depth_func, regs->depth_mask);
       } }
 }
 
@@ -468,10 +497,12 @@ static void probe_depth_ranges(void)
  */
 static void probe_viewports(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
     { static uint32_t seen[16]; static int nseen;
-      uint32_t k = nv2a_gl_fnv(&S.u.vp_scale[0], sizeof S.u.vp_scale)
-                 ^ (nv2a_gl_fnv(&S.u.vp_off[0], sizeof S.u.vp_off) * FNV32_PRIME)
-                 ^ (uint32_t)(S.xf_mode * KNUTH_HASH);
+      uint32_t k = nv2a_gl_fnv(&regs->u.vp_scale[0], sizeof regs->u.vp_scale)
+                 ^ (nv2a_gl_fnv(&regs->u.vp_off[0], sizeof regs->u.vp_off) * FNV32_PRIME)
+                 ^ (uint32_t)(regs->xf_mode * KNUTH_HASH);
       int i, fresh = 1;
       for (i = 0; i < nseen; i++) if (seen[i] == k) { fresh = 0; break; }
       if (fresh && nseen < 16) {
@@ -479,11 +510,11 @@ static void probe_viewports(void)
           recomp_log(
               "  [GL] viewport #%d: scale (%.1f %.1f %.1f) offset (%.1f %.1f %.1f)"
               "  %s  surface 0x%08X %ux%u  %s\n",
-              nseen, S.u.vp_scale[0], S.u.vp_scale[1], S.u.vp_scale[2],
-              S.u.vp_off[0], S.u.vp_off[1], S.u.vp_off[2],
-              S.xf_mode == NV2A_XF_MODE_FIXED ? "fixed-function" : "program",
-              S.color_offset, g_fbo_w, g_fbo_h,
-              S.u.vp_scale[1] < 0.0f ? "y flips (normal)"
+              nseen, regs->u.vp_scale[0], regs->u.vp_scale[1], regs->u.vp_scale[2],
+              regs->u.vp_off[0], regs->u.vp_off[1], regs->u.vp_off[2],
+              regs->xf_mode == NV2A_XF_MODE_FIXED ? "fixed-function" : "program",
+              regs->color_offset, targets->fbo_w, targets->fbo_h,
+              regs->u.vp_scale[1] < 0.0f ? "y flips (normal)"
                                      : "Y DOES NOT FLIP <-- mirrored output");
       } }
 }
@@ -515,12 +546,13 @@ static void probe_viewports(void)
 void draw_tint(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
                       const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { const int tc = sw_given(SW_RECOMP_GL_TINTCLIP);
       if (tc && nv2a_gl_uses(slot, NV2A_U_DRAWTINT) && out_n >= 3
-             && S.xf_mode != NV2A_XF_MODE_FIXED) {
+             && regs->xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
-          uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-          int len = nv2a_vsh_decode(S.prog + pstart * 4,
+          uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+          int len = nv2a_vsh_decode(regs->prog + pstart * 4,
                                     (int)(NV2A_VSH_MAX_INSNS - pstart), &vp);
           int clipped = 0, ok = 0, k2; uint32_t vi2;
           for (vi2 = 0; vi2 < out_n && vi2 < 24; vi2++) {
@@ -530,13 +562,13 @@ void draw_tint(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floa
                   if (attr_at[k2] >= 0)
                       memcpy(vin[k2], &vbuf[(size_t)vi2 * stride_floats
                                             + attr_at[k2]], 16);
-                  else memcpy(vin[k2], S.const_attr[k2], 16);
+                  else memcpy(vin[k2], regs->const_attr[k2], 16);
               }
-              if (!nv2a_vsh_interp(&vp, vin, S.u.c, op)) continue;
+              if (!nv2a_vsh_interp(&vp, vin, regs->u.c, op)) continue;
               /* The epilogue's own z mapping, mode 0: ndc.z from the clip
                * range, then compared against the clip volume in [-1,1]. */
-              { float z01 = (S.u.z_clip[1] > S.u.z_clip[0])
-                          ? (op[2] - S.u.z_clip[0]) / (S.u.z_clip[1] - S.u.z_clip[0])
+              { float z01 = (regs->u.z_clip[1] > regs->u.z_clip[0])
+                          ? (op[2] - regs->u.z_clip[0]) / (regs->u.z_clip[1] - regs->u.z_clip[0])
                           : op[2] / 16777215.0f;
                 float ndcz = z01 * 2.0f - 1.0f;   /* GL clip is [-w,w]/[-1,1] */
                 if (ndcz < -1.001f || ndcz > 1.001f) clipped++; else ok++; }
@@ -566,7 +598,7 @@ void draw_tint(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floa
         if (tintge) {
             /* Flat colours, since the tint replaces the combiner: GEQUAL in
              * red, everything else in a grey that still shows its shape. */
-            if (S.depth_func == 0x206)
+            if (regs->depth_func == 0x206)
                 nv2a_gl_uni4f(NV2A_U_DRAWTINT, 0.9f, 0.1f, 0.1f, 1.0f);
             else
                 nv2a_gl_uni4f(NV2A_U_DRAWTINT, 0.35f, 0.35f, 0.4f, 1.0f);
@@ -585,7 +617,7 @@ void draw_tint(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floa
              * leaves the rest of the picture alone, which is what is wanted
              * once the question is "where is that character standing"
              * rather than "which pipeline drew this surface". */
-            int fixed = (S.xf_mode == NV2A_XF_MODE_FIXED);
+            int fixed = (regs->xf_mode == NV2A_XF_MODE_FIXED);
             /* RECOMP_GL_TINT_XF=3: mark the programmable geometry, but leave
              * the full-screen quad that composites the frame alone.
              *
@@ -613,7 +645,7 @@ void draw_tint(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floa
                         fixed ? 0.25f : 1.0f, fixed ? 1.0f : 0.25f,
                         0.25f, 1.0f);
         } else if (drawid) {
-            uint32_t i = S.since_present;
+            uint32_t i = regs->since_present;
             nv2a_gl_uni4f(NV2A_U_DRAWTINT,
                         (i & 0xFF) / 255.0f, ((i >> 8) & 0xFF) / 255.0f,
                         0.0f, 1.0f);
@@ -628,31 +660,33 @@ void draw_tint(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floa
      * from where, and the bump matrices. */
 void draw_probes_textures(const int srcslot[4])
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
     { static int bump_said;
       int bump = 0, k;
       for (k = 1; k < 4; k++)
-          if (S.psh.tex_bound[k] && (S.psh.tex_mode[k] == 6 || S.psh.tex_mode[k] == 7)) bump = 1;
-      if ((g_pass_trace_until && S.frames < g_pass_trace_until)
+          if (regs->psh.tex_bound[k] && (regs->psh.tex_mode[k] == 6 || regs->psh.tex_mode[k] == 7)) bump = 1;
+      if ((diag->pass_trace_until && regs->frames < diag->pass_trace_until)
        || (bump && bump_said < 12)) {
           char line[1400]; int len = 0;
           if (bump) bump_said++;
           len += snprintf(line + len, sizeof line - len,
                   "[PASS] f%u d%u surf %08X %ux%u prim %u n %u modes %05X blend %d %X/%X ztest %d cm %08X comb %08X |",
-                  S.frames, S.draws, S.color_offset, S.clip_w, S.clip_h, S.prim,
-                  S.inline_count ? S.inline_count : S.idx_count,
-                  S.shader_stage_prog, S.blend_enable, S.blend_src, S.blend_dst,
-                  S.depth_test, S.color_mask, S.psh.control);
+                  regs->frames, regs->draws, regs->color_offset, regs->clip_w, regs->clip_h, regs->prim,
+                  regs->inline_count ? regs->inline_count : regs->idx_count,
+                  regs->shader_stage_prog, regs->blend_enable, regs->blend_src, regs->blend_dst,
+                  regs->depth_test, regs->color_mask, regs->psh.control);
           for (k = 0; k < 4; k++) {
-              const TexStage *t = &S.tex[k];
-              if (!S.psh.tex_bound[k]) continue;
+              const TexStage *t = &regs->tex[k];
+              if (!regs->psh.tex_bound[k]) continue;
               len += snprintf(line + len, sizeof line - len,
                       " t%d %08X %ux%u c%02X p%u f%08X a%08X %s", k, t->offset,
                       t->width, t->height, t->color, t->pitch, t->filter, t->addr,
                       srcslot[k] >= 0 ? "FBO" : "mem");
-              if (S.psh.tex_mode[k] == 6 || S.psh.tex_mode[k] == 7)
+              if (regs->psh.tex_mode[k] == 6 || regs->psh.tex_mode[k] == 7)
                   len += snprintf(line + len, sizeof line - len,
                           " bump<-t%d m(%.4f %.4f %.4f %.4f) s%.3f o%.3f",
-                          S.psh.bump_src[k], t->bump_mat[0], t->bump_mat[1],
+                          regs->psh.bump_src[k], t->bump_mat[0], t->bump_mat[1],
                           t->bump_mat[2], t->bump_mat[3], t->bump_scale, t->bump_off);
               if (len >= (int)sizeof line - 1) break;
           }
@@ -689,6 +723,8 @@ void draw_probes_textures(const int srcslot[4])
      */
 void draw_depth_views(Nv2aRenderState *rs, int slot, uint32_t out_n)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
     { const int census = sw_given(SW_RECOMP_GL_DEPTHCENSUS),
                 force  = sw_given(SW_RECOMP_GL_FORCE_DEPTH);
       if (census) {
@@ -709,21 +745,21 @@ void draw_depth_views(Nv2aRenderState *rs, int slot, uint32_t out_n)
           static struct { int t, f, m, a0, wb; uint32_t surf, cm;
                           uint64_t draws, tris; } dc[DC];
           static int ndc; static uint32_t last;
-          int a0 = (slot >= 0 && nv2a_gl_pcache[slot].uses_a0) ? 1 : 0, i;
+          int a0 = (slot >= 0 && pcache[slot].uses_a0) ? 1 : 0, i;
           for (i = 0; i < ndc; i++)
-              if (dc[i].t == S.depth_test && dc[i].f == S.depth_func
-               && dc[i].m == S.depth_mask && dc[i].a0 == a0
-               && dc[i].surf == S.color_offset
-               && dc[i].cm == S.color_mask
-               && dc[i].wb == (int)S.psh.w_buffer) break;
-          if (i == ndc && ndc < DC) { dc[ndc].t = S.depth_test;
-              dc[ndc].f = S.depth_func; dc[ndc].m = S.depth_mask;
-              dc[ndc].a0 = a0; dc[ndc].surf = S.color_offset;
-              dc[ndc].cm = S.color_mask; dc[ndc].wb = (int)S.psh.w_buffer;
+              if (dc[i].t == regs->depth_test && dc[i].f == regs->depth_func
+               && dc[i].m == regs->depth_mask && dc[i].a0 == a0
+               && dc[i].surf == regs->color_offset
+               && dc[i].cm == regs->color_mask
+               && dc[i].wb == (int)regs->psh.w_buffer) break;
+          if (i == ndc && ndc < DC) { dc[ndc].t = regs->depth_test;
+              dc[ndc].f = regs->depth_func; dc[ndc].m = regs->depth_mask;
+              dc[ndc].a0 = a0; dc[ndc].surf = regs->color_offset;
+              dc[ndc].cm = regs->color_mask; dc[ndc].wb = (int)regs->psh.w_buffer;
               ndc++; }
           if (i < ndc) { dc[i].draws++; dc[i].tris += out_n / 3; }
-          if (S.draws - last >= 150000u) {
-              last = S.draws;
+          if (regs->draws - last >= 150000u) {
+              last = regs->draws;
               recomp_log("  [DCENSUS] depth state by draw class and "
                       "surface:\n");
               for (i = 0; i < ndc; i++)
@@ -757,6 +793,7 @@ void draw_depth_views(Nv2aRenderState *rs, int slot, uint32_t out_n)
  * nv2a_gl_verbose(). */
 static void probe_array_batch(const float *vbuf, uint32_t out_n, int inl, uint32_t stride_floats)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     {
         static int shown;
         if (nv2a_gl_verbose() && !inl && shown < 8) {
@@ -773,9 +810,9 @@ static void probe_array_batch(const float *vbuf, uint32_t out_n, int inl, uint32
                     "y[%.1f..%.1f] z[%.1f..%.1f] attr0(off=%08X type=%u size=%u "
                     "stride=%u) depth=%d func=%04X zclear=%08X\n",
                     out_n, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
-                    S.attr[0].offset, S.attr[0].type, S.attr[0].size,
-                    S.attr[0].stride, S.depth_test, S.depth_func,
-                    S.clear_zstencil);
+                    regs->attr[0].offset, regs->attr[0].type, regs->attr[0].size,
+                    regs->attr[0].stride, regs->depth_test, regs->depth_func,
+                    regs->clear_zstencil);
         }
     }
 }
@@ -790,18 +827,19 @@ static void probe_array_batch(const float *vbuf, uint32_t out_n, int inl, uint32
  * real vertex by the matrix on the CPU says which, and costs one line. */
 static void probe_dump_z(const float *vbuf, uint32_t out_n, uint32_t stride_floats, const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { const int dz = sw_given(SW_RECOMP_GL_DUMP_Z); static int shown;
       if (dz && shown < 10 && out_n > 16 && attr_at[0] == 0
-          && S.xf_mode == NV2A_XF_MODE_FIXED && S.draws > 20000) {
+          && regs->xf_mode == NV2A_XF_MODE_FIXED && regs->draws > 20000) {
           const float *v = &vbuf[0];
-          float px = v[0]*S.u.ff_mat[0][0] + v[1]*S.u.ff_mat[0][1]
-                   + v[2]*S.u.ff_mat[0][2] + v[3]*S.u.ff_mat[0][3];
-          float py = v[0]*S.u.ff_mat[1][0] + v[1]*S.u.ff_mat[1][1]
-                   + v[2]*S.u.ff_mat[1][2] + v[3]*S.u.ff_mat[1][3];
-          float pz = v[0]*S.u.ff_mat[2][0] + v[1]*S.u.ff_mat[2][1]
-                   + v[2]*S.u.ff_mat[2][2] + v[3]*S.u.ff_mat[2][3];
-          float pw = v[0]*S.u.ff_mat[3][0] + v[1]*S.u.ff_mat[3][1]
-                   + v[2]*S.u.ff_mat[3][2] + v[3]*S.u.ff_mat[3][3];
+          float px = v[0]*regs->u.ff_mat[0][0] + v[1]*regs->u.ff_mat[0][1]
+                   + v[2]*regs->u.ff_mat[0][2] + v[3]*regs->u.ff_mat[0][3];
+          float py = v[0]*regs->u.ff_mat[1][0] + v[1]*regs->u.ff_mat[1][1]
+                   + v[2]*regs->u.ff_mat[1][2] + v[3]*regs->u.ff_mat[1][3];
+          float pz = v[0]*regs->u.ff_mat[2][0] + v[1]*regs->u.ff_mat[2][1]
+                   + v[2]*regs->u.ff_mat[2][2] + v[3]*regs->u.ff_mat[2][3];
+          float pw = v[0]*regs->u.ff_mat[3][0] + v[1]*regs->u.ff_mat[3][1]
+                   + v[2]*regs->u.ff_mat[3][2] + v[3]*regs->u.ff_mat[3][3];
           /* The whole batch, not one vertex, and only the vertices that
            * land on screen: an off-screen vertex sits at whatever the
            * projection does to something behind the camera, and averaging
@@ -809,14 +847,14 @@ static void probe_dump_z(const float *vbuf, uint32_t out_n, uint32_t stride_floa
           { uint32_t q; float zlo = 1e30f, zhi = -1e30f, wlo = 1e30f, whi = -1e30f; int on = 0;
             for (q = 0; q < out_n; q++) {
                 const float *vv = &vbuf[q * stride_floats];
-                float ax = vv[0]*S.u.ff_mat[0][0] + vv[1]*S.u.ff_mat[0][1]
-                         + vv[2]*S.u.ff_mat[0][2] + vv[3]*S.u.ff_mat[0][3];
-                float ay = vv[0]*S.u.ff_mat[1][0] + vv[1]*S.u.ff_mat[1][1]
-                         + vv[2]*S.u.ff_mat[1][2] + vv[3]*S.u.ff_mat[1][3];
-                float az = vv[0]*S.u.ff_mat[2][0] + vv[1]*S.u.ff_mat[2][1]
-                         + vv[2]*S.u.ff_mat[2][2] + vv[3]*S.u.ff_mat[2][3];
-                float aw = vv[0]*S.u.ff_mat[3][0] + vv[1]*S.u.ff_mat[3][1]
-                         + vv[2]*S.u.ff_mat[3][2] + vv[3]*S.u.ff_mat[3][3];
+                float ax = vv[0]*regs->u.ff_mat[0][0] + vv[1]*regs->u.ff_mat[0][1]
+                         + vv[2]*regs->u.ff_mat[0][2] + vv[3]*regs->u.ff_mat[0][3];
+                float ay = vv[0]*regs->u.ff_mat[1][0] + vv[1]*regs->u.ff_mat[1][1]
+                         + vv[2]*regs->u.ff_mat[1][2] + vv[3]*regs->u.ff_mat[1][3];
+                float az = vv[0]*regs->u.ff_mat[2][0] + vv[1]*regs->u.ff_mat[2][1]
+                         + vv[2]*regs->u.ff_mat[2][2] + vv[3]*regs->u.ff_mat[2][3];
+                float aw = vv[0]*regs->u.ff_mat[3][0] + vv[1]*regs->u.ff_mat[3][1]
+                         + vv[2]*regs->u.ff_mat[3][2] + vv[3]*regs->u.ff_mat[3][3];
                 float sx, sy, sz;
                 if (aw <= 0.0f) continue;
                 sx = ax/aw; sy = ay/aw; sz = az/aw;
@@ -834,7 +872,7 @@ static void probe_dump_z(const float *vbuf, uint32_t out_n, uint32_t stride_floa
                         out_n, on, (double)zlo, (double)zhi,
                         (double)(zlo/16777215.0f), (double)(zhi/16777215.0f),
                         (double)(100.0f*(zhi-zlo)/16777215.0f),
-                        (double)wlo, (double)whi, S.psh.w_buffer ? "on" : "off");
+                        (double)wlo, (double)whi, regs->psh.w_buffer ? "on" : "off");
           }
           if (!shown)
               recomp_log("  [Z] composite matrix rows:\n"
@@ -842,14 +880,14 @@ static void probe_dump_z(const float *vbuf, uint32_t out_n, uint32_t stride_floa
                   "  [Z]   (%.4f %.4f %.4f %.4f)\n"
                   "  [Z]   (%.4f %.4f %.4f %.4f)\n"
                   "  [Z]   (%.4f %.4f %.4f %.4f)\n",
-                  S.u.ff_mat[0][0],S.u.ff_mat[0][1],S.u.ff_mat[0][2],S.u.ff_mat[0][3],
-                  S.u.ff_mat[1][0],S.u.ff_mat[1][1],S.u.ff_mat[1][2],S.u.ff_mat[1][3],
-                  S.u.ff_mat[2][0],S.u.ff_mat[2][1],S.u.ff_mat[2][2],S.u.ff_mat[2][3],
-                  S.u.ff_mat[3][0],S.u.ff_mat[3][1],S.u.ff_mat[3][2],S.u.ff_mat[3][3]);
+                  regs->u.ff_mat[0][0],regs->u.ff_mat[0][1],regs->u.ff_mat[0][2],regs->u.ff_mat[0][3],
+                  regs->u.ff_mat[1][0],regs->u.ff_mat[1][1],regs->u.ff_mat[1][2],regs->u.ff_mat[1][3],
+                  regs->u.ff_mat[2][0],regs->u.ff_mat[2][1],regs->u.ff_mat[2][2],regs->u.ff_mat[2][3],
+                  regs->u.ff_mat[3][0],regs->u.ff_mat[3][1],regs->u.ff_mat[3][2],regs->u.ff_mat[3][3]);
           shown++;
           recomp_log("  [Z] xf=%u v0=(%.2f %.2f %.2f %.2f) -> "
                   "p=(%.2f %.2f %.4f %.4f)  p/w=(%.1f %.1f %.6f)  "
-                  "ndc.z=%.6f\n", S.xf_mode, v[0], v[1], v[2], v[3],
+                  "ndc.z=%.6f\n", regs->xf_mode, v[0], v[1], v[2], v[3],
                   px, py, pz, pw,
                   pw != 0 ? px/pw : 0.0f, pw != 0 ? py/pw : 0.0f,
                   pw != 0 ? pz/pw : 0.0f,
@@ -872,9 +910,10 @@ static void probe_dump_z(const float *vbuf, uint32_t out_n, uint32_t stride_floa
  */
 static void probe_curtain(const float *vbuf, uint32_t out_n, uint32_t stride_floats, const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { const int mode_c = sw_given(SW_RECOMP_GL_CURTAIN);
-      if (mode_c && out_n == 4 && S.blend_enable
-          && !S.tex[0].enabled && !S.tex[1].enabled
+      if (mode_c && out_n == 4 && regs->blend_enable
+          && !regs->tex[0].enabled && !regs->tex[1].enabled
           && attr_at[3] >= 0 && attr_at[0] >= 0) {
           const float *c = &vbuf[(size_t)attr_at[3]];
           const float *p0 = &vbuf[(size_t)attr_at[0]];
@@ -897,9 +936,9 @@ static void probe_curtain(const float *vbuf, uint32_t out_n, uint32_t stride_flo
                * If the answer is one, the alpha itself is wrong; if it is
                * more than one, the title is asking for one curtain and this
                * renderer is drawing several. */
-              if (S.frames != cur_frame) {
+              if (regs->frames != cur_frame) {
                   if (per_frame > worst) worst = per_frame;
-                  cur_frame = S.frames; per_frame = 0; first_alpha = c[3];
+                  cur_frame = regs->frames; per_frame = 0; first_alpha = c[3];
               }
               per_frame++;
               if (now - last > 1.0) {
@@ -924,13 +963,13 @@ static void probe_curtain(const float *vbuf, uint32_t out_n, uint32_t stride_flo
                           " | blend %04X/%04X depth %d/%d func %X z %.1f w %.3f cm %08X\n",
                           (unsigned)p3[0], (unsigned)p3[1], c[3],
                           per_frame, worst, seen,
-                          S.tex[0].enabled, S.tex[0].offset,
-                          S.tex[0].width, S.tex[0].height, S.tex[0].format,
-                          S.tex[1].enabled, S.tex[1].offset, S.color_offset,
-                          S.stencil_en, S.stencil_func, S.stencil_ref,
-                          S.stencil_op[0], S.stencil_op[1], S.stencil_op[2],
-                          S.blend_src, S.blend_dst, S.depth_test, S.depth_mask,
-                          (unsigned)S.depth_func, p0[2], p0[3], S.color_mask);
+                          regs->tex[0].enabled, regs->tex[0].offset,
+                          regs->tex[0].width, regs->tex[0].height, regs->tex[0].format,
+                          regs->tex[1].enabled, regs->tex[1].offset, regs->color_offset,
+                          regs->stencil_en, regs->stencil_func, regs->stencil_ref,
+                          regs->stencil_op[0], regs->stencil_op[1], regs->stencil_op[2],
+                          regs->blend_src, regs->blend_dst, regs->depth_test, regs->depth_mask,
+                          (unsigned)regs->depth_func, p0[2], p0[3], regs->color_mask);
                   (void)first_alpha;
               }
           }
@@ -948,7 +987,8 @@ static void probe_curtain(const float *vbuf, uint32_t out_n, uint32_t stride_flo
  * screenshot, so the census and the picture are the same frame. */
 static void probe_slot_census(int slot)
 {
-    if (slot >= 0 && slot < SLOTCENSUS_MAX) g_slot_draws[slot]++;
+    struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
+    if (slot >= 0 && slot < SLOTCENSUS_MAX) diag->slot_draws[slot]++;
 }
 
 /* Which surface each CLASS of geometry is drawn into.
@@ -967,14 +1007,16 @@ static void probe_slot_census(int slot)
  * switches. */
 static void probe_surfaces(int slot)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
     { static struct { uint32_t surf; unsigned long mover, world; } cls[8];
       static int ncls; static double last_cls;
-      int mover = (slot >= 0 && nv2a_gl_pcache[slot].uses_a0
-                   && S.xf_mode != NV2A_XF_MODE_FIXED);
+      int mover = (slot >= 0 && pcache[slot].uses_a0
+                   && regs->xf_mode != NV2A_XF_MODE_FIXED);
       int ci;
-      double now_cls = g_probe_now;
-      for (ci = 0; ci < ncls; ci++) if (cls[ci].surf == S.color_offset) break;
-      if (ci == ncls && ncls < 8) { cls[ncls].surf = S.color_offset; ncls++; }
+      double now_cls = prof_probe_time();
+      for (ci = 0; ci < ncls; ci++) if (cls[ci].surf == regs->color_offset) break;
+      if (ci == ncls && ncls < 8) { cls[ncls].surf = regs->color_offset; ncls++; }
       if (ci < ncls) { if (mover) cls[ci].mover++; else cls[ci].world++; }
       if (now_cls - last_cls > 5.0) {
           last_cls = now_cls;
@@ -1001,15 +1043,17 @@ static void probe_surfaces(int slot)
 static void probe_mover_pos(uint32_t out_n, int slot, const VtxLive *live, int nlive,
                             const int *attr_at)
 {
-    if (slot >= 0 && nv2a_gl_pcache[slot].uses_a0 && out_n >= 3
-        && S.xf_mode != NV2A_XF_MODE_FIXED) {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
+    if (slot >= 0 && pcache[slot].uses_a0 && out_n >= 3
+        && regs->xf_mode != NV2A_XF_MODE_FIXED) {
         static double last_pos; static int per_burst;
-        double now_pos = g_probe_now;
+        double now_pos = prof_probe_time();
         if (now_pos - last_pos > 5.0) { last_pos = now_pos; per_burst = 0; }
         if (per_burst < 4 && now_pos - last_pos < 0.25) {
             Nv2aVshProgram vp2;
-            uint32_t ps2 = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-            int len2 = nv2a_vsh_decode(S.prog + ps2 * 4,
+            uint32_t ps2 = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+            int len2 = nv2a_vsh_decode(regs->prog + ps2 * 4,
                                        (int)(NV2A_VSH_MAX_INSNS - ps2), &vp2);
             int q3, base3 = -1, a0s3[8], na3, k3;
             float vin3[16][4];
@@ -1019,14 +1063,14 @@ static void probe_mover_pos(uint32_t out_n, int slot, const VtxLive *live, int n
                 /* The draw's first vertex, converted here: a draw from the
                  * vertex cache has no converted copy in vbuf to read. */
                 float v03[NUM_ATTRS * 4];
-                vtx_convert(live, nlive, S.idx[0], v03);
+                vtx_convert(live, nlive, regs->idx[0], v03);
                 memset(vin3, 0, sizeof vin3);
                 for (k3 = 0; k3 < NUM_ATTRS; k3++) {
                     if (attr_at[k3] >= 0)
                         memcpy(vin3[k3], &v03[attr_at[k3]], 16);
-                    else memcpy(vin3[k3], S.const_attr[k3], 16);
+                    else memcpy(vin3[k3], regs->const_attr[k3], 16);
                 }
-                na3 = nv2a_vsh_interp_a0(&vp2, vin3, S.u.c, a0s3, 8);
+                na3 = nv2a_vsh_interp_a0(&vp2, vin3, regs->u.c, a0s3, 8);
                 if (na3 > 0) {
                     int idx3 = base3 + a0s3[0];
                     if (idx3 >= 0 && idx3 + 3 < NV2A_VSH_NUM_CONSTS) {
@@ -1041,7 +1085,7 @@ static void probe_mover_pos(uint32_t out_n, int slot, const VtxLive *live, int n
                          * whether a fragment survives goes on the line. */
                         { float dif3[4] = {0,0,0,0};
                           if (attr_at[3] >= 0) memcpy(dif3, &v03[attr_at[3]], 16);
-                          else memcpy(dif3, S.const_attr[3], 16);
+                          else memcpy(dif3, regs->const_attr[3], 16);
                         recomp_log("  [MOVERPOS] slot %4d verts %4u A0=%d "
                                 "c[%d] -> world (%.1f %.1f %.1f) | diffuse "
                                 "(%.2f %.2f %.2f a=%.2f) | blend=%d(%04X/%04X) "
@@ -1049,15 +1093,15 @@ static void probe_mover_pos(uint32_t out_n, int slot, const VtxLive *live, int n
                                 "write=%d | tex0=%d fmt=%08X %ux%u | surf=%08X "
                                 "prim=%u cull=%d/%04X\n",
                                 slot, out_n, a0s3[0], idx3,
-                                S.u.c[idx3][3], S.u.c[idx3+1][3], S.u.c[idx3+2][3],
+                                regs->u.c[idx3][3], regs->u.c[idx3+1][3], regs->u.c[idx3+2][3],
                                 dif3[0], dif3[1], dif3[2], dif3[3],
-                                S.blend_enable, S.blend_src, S.blend_dst,
-                                S.alpha_test, (unsigned)S.alpha_func, S.alpha_ref,
-                                S.depth_test, S.depth_func, S.depth_mask,
-                                S.tex[0].enabled, S.tex[0].format,
-                                S.tex[0].width, S.tex[0].height,
-                                S.color_offset, S.prim,
-                                S.cull_enable, S.cull_face); }
+                                regs->blend_enable, regs->blend_src, regs->blend_dst,
+                                regs->alpha_test, (unsigned)regs->alpha_func, regs->alpha_ref,
+                                regs->depth_test, regs->depth_func, regs->depth_mask,
+                                regs->tex[0].enabled, regs->tex[0].format,
+                                regs->tex[0].width, regs->tex[0].height,
+                                regs->color_offset, regs->prim,
+                                regs->cull_enable, regs->cull_face); }
                     }
                 }
             }
@@ -1085,7 +1129,7 @@ static void probe_sine_table(void)
     { static double last_st; static int armed_st;
       extern uint32_t g_recomp_watch_lo, g_recomp_watch_span;
       uint32_t tab = *(const uint32_t *)nv2a_gl_guest(0x264BA4);
-      double now_st = g_probe_now;
+      double now_st = prof_probe_time();
       if (tab && !armed_st && sw_given(SW_RECOMP_WATCH_SINTAB)) {
           g_recomp_watch_lo = tab; g_recomp_watch_span = 0x8000;
           armed_st = 1;
@@ -1120,8 +1164,11 @@ static void probe_sine_table(void)
  * it IS the tutorial, so let the frame say so. */
 static void probe_frame_chars(uint32_t n, int slot)
 {
-    if (slot >= 0 && nv2a_gl_pcache[slot].uses_a0 && n >= 150
-        && S.xf_mode != NV2A_XF_MODE_FIXED) g_frame_chars++;
+    const struct Nv2aRegs *regs = nv2a_regs();
+    struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
+    const struct Nv2aProgSlot *pcache = program_slots();
+    if (slot >= 0 && pcache[slot].uses_a0 && n >= 150
+        && regs->xf_mode != NV2A_XF_MODE_FIXED) diag->frame_chars++;
 }
 
 /* [PIPE] -- how much geometry each transform path draws, and how big.
@@ -1137,10 +1184,11 @@ static void probe_frame_chars(uint32_t n, int slot)
  * asked. Count the draws and their sizes on both paths. */
 static void probe_pipes(uint32_t n)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { static double last_pipe; static unsigned long fixed_n, prog_n;
       static unsigned long fixed_big, prog_big;
-      double now_pipe = g_probe_now;
-      if (S.xf_mode == NV2A_XF_MODE_FIXED) {
+      double now_pipe = prof_probe_time();
+      if (regs->xf_mode == NV2A_XF_MODE_FIXED) {
           fixed_n++; if (n >= 150) fixed_big++;
       } else {
           prog_n++;  if (n >= 150) prog_big++;
@@ -1189,11 +1237,16 @@ static void probe_pipes(uint32_t n)
 static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                         uint32_t stride_floats, const int *attr_at)
 {
-    { int is_mover = (slot >= 0 && nv2a_gl_pcache[slot].uses_a0
-                      && S.xf_mode != NV2A_XF_MODE_FIXED);
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
+    const struct Nv2aProgSlot *pcache = program_slots();
+    struct Nv2aLastSet *last_set = program_last();
+    { int is_mover = (slot >= 0 && pcache[slot].uses_a0
+                      && regs->xf_mode != NV2A_XF_MODE_FIXED);
       static double last_box; static int box_mover, box_world;
       int probe_this = 0;
-      { double now_box = g_probe_now;
+      { double now_box = prof_probe_time();
         if (now_box - last_box > 5.0) { last_box = now_box;
                                         box_mover = 0; box_world = 0; } }
       /* RECOMP_GL_CHARDIAG=1 turns on everything in this block. It runs a
@@ -1201,15 +1254,15 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
        * (a GPU stall) and prints a great deal, so it stays off in the build
        * that is actually played. */
       const int chardiag = sw_given(SW_RECOMP_GL_CHARDIAG);
-      if (chardiag && out_n >= 3 && slot >= 0 && S.xf_mode != NV2A_XF_MODE_FIXED
+      if (chardiag && out_n >= 3 && slot >= 0 && regs->xf_mode != NV2A_XF_MODE_FIXED
           /* Characters, not street furniture. Every burst so far was spent
            * on two-bone lamp posts and bollards, because they are drawn first
            * and the budget ran out before a skater arrived. A character batch
            * is hundreds of vertices; a prop is a few dozen. */
           && (is_mover ? (box_mover < 12 && out_n >= 150) : box_world < 8)) {
           Nv2aVshProgram vpb;
-          uint32_t psb = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-          int lenb = nv2a_vsh_decode(S.prog + psb * 4,
+          uint32_t psb = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+          int lenb = nv2a_vsh_decode(regs->prog + psb * 4,
                                      (int)(NV2A_VSH_MAX_INSNS - psb), &vpb);
           float vinb[16][4], opb[4];
           float lo[3], hi[3], wlo = 1e30f, whi = -1e30f;
@@ -1226,16 +1279,16 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                   if (attr_at[kb] >= 0)
                       memcpy(vinb[kb], &vbuf[(size_t)qb * stride_floats
                                              + attr_at[kb]], 16);
-                  else memcpy(vinb[kb], S.const_attr[kb], 16);
+                  else memcpy(vinb[kb], regs->const_attr[kb], 16);
               }
-              nas = nv2a_vsh_interp_a0(&vpb, vinb, S.u.c, a0s, 8);
+              nas = nv2a_vsh_interp_a0(&vpb, vinb, regs->u.c, a0s, 8);
               for (j = 0; j < nas; j++) {
                   int f, dup = 0;
                   for (f = 0; f < na0; f++)
                       if (a0seen[f] == a0s[j]) { dup = 1; break; }
                   if (!dup && na0 < 16) a0seen[na0++] = a0s[j];
               }
-              if (!nv2a_vsh_interp(&vpb, vinb, S.u.c, opb)) continue;
+              if (!nv2a_vsh_interp(&vpb, vinb, regs->u.c, opb)) continue;
               nb++;
               if (opb[3] < wlo) wlo = opb[3];
               if (opb[3] > whi) whi = opb[3];
@@ -1250,13 +1303,13 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                * Copying its three lines exactly is the only way the number
                * printed here is the number the GPU used. */
               { float n3[3]; int a;
-                n3[0] = (opb[0] - S.u.vp_off[0])
-                      / (S.u.vp_scale[0] != 0.0f ? S.u.vp_scale[0] : 1.0f);
-                n3[1] = (opb[1] - S.u.vp_off[1])
-                      / (S.u.vp_scale[1] != 0.0f ? S.u.vp_scale[1] : 1.0f);
-                n3[2] = (S.u.z_clip[1] > S.u.z_clip[0])
-                      ? (opb[2] - S.u.z_clip[0])
-                        / (S.u.z_clip[1] - S.u.z_clip[0])
+                n3[0] = (opb[0] - regs->u.vp_off[0])
+                      / (regs->u.vp_scale[0] != 0.0f ? regs->u.vp_scale[0] : 1.0f);
+                n3[1] = (opb[1] - regs->u.vp_off[1])
+                      / (regs->u.vp_scale[1] != 0.0f ? regs->u.vp_scale[1] : 1.0f);
+                n3[2] = (regs->u.z_clip[1] > regs->u.z_clip[0])
+                      ? (opb[2] - regs->u.z_clip[0])
+                        / (regs->u.z_clip[1] - regs->u.z_clip[0])
                       : opb[2];
                 for (a = 0; a < 3; a++) {
                     if (n3[a] < lo[a]) lo[a] = n3[a];
@@ -1285,7 +1338,7 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                 for (q2 = 0; q2 < out_n; q2 += step) {
                     const float *pv = attr_at[0] >= 0
                         ? &vbuf[(size_t)q2 * stride_floats + attr_at[0]]
-                        : S.const_attr[0];
+                        : regs->const_attr[0];
                     for (a2 = 0; a2 < 3; a2++) {
                         if (pv[a2] < p0lo[a2]) p0lo[a2] = pv[a2];
                         if (pv[a2] > p0hi[a2]) p0hi[a2] = pv[a2];
@@ -1296,14 +1349,14 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                         is_mover ? "MOVER" : "world", slot,
                         p0lo[0], p0hi[0], p0lo[1], p0hi[1], p0lo[2], p0hi[2]);
                 for (a2 = 0; a2 < NUM_ATTRS; a2++) {
-                    const Attr *ad = &S.attr[a2];
+                    const Attr *ad = &regs->attr[a2];
                     if (attr_at[a2] >= 0)
                         recomp_log(" v%d=type%u/size%u/stride%u",
                                 a2, ad->type, ad->size, ad->stride);
-                    else if (nv2a_gl_pcache[slot].inputs & (1u << a2))
+                    else if (pcache[slot].inputs & (1u << a2))
                         recomp_log(" v%d=const(%.2f %.2f %.2f %.2f)", a2,
-                                S.const_attr[a2][0], S.const_attr[a2][1],
-                                S.const_attr[a2][2], S.const_attr[a2][3]);
+                                regs->const_attr[a2][0], regs->const_attr[a2][1],
+                                regs->const_attr[a2][2], regs->const_attr[a2][3]);
                 }
                 /* The scale test.
                  *
@@ -1327,7 +1380,7 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                   float wm = 0.5f * (wlo + whi);
                   if (du > 0.05f && dn > 0.0f && wm > 0.0f)
                       recomp_log(" | focal %.0f px",
-                              dn * 0.5f * (float)g_fbo_h * wm / du);
+                              dn * 0.5f * (float)targets->fbo_h * wm / du);
                 }
                 recomp_log("\n"); }
 
@@ -1377,17 +1430,17 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                               if (attr_at[kk] >= 0)
                                   memcpy(vv[kk], &vbuf[(size_t)q6 * stride_floats
                                                        + attr_at[kk]], 16);
-                              else memcpy(vv[kk], S.const_attr[kk], 16);
+                              else memcpy(vv[kk], regs->const_attr[kk], 16);
                           }
-                          nas2 = nv2a_vsh_interp_a0(&vpb, vv, S.u.c, a0s2, 8);
+                          nas2 = nv2a_vsh_interp_a0(&vpb, vv, regs->u.c, a0s2, 8);
                           if (nas2 < 1) continue;
                           idx2 = base_p + a0s2[0];
                           if (idx2 < 0 || idx2 + 2 >= NV2A_VSH_NUM_CONSTS) continue;
                           for (a5 = 0; a5 < 3; a5++)
-                              wp[a5] = S.u.c[idx2+a5][0] * vv[0][0]
-                                     + S.u.c[idx2+a5][1] * vv[0][1]
-                                     + S.u.c[idx2+a5][2] * vv[0][2]
-                                     + S.u.c[idx2+a5][3];
+                              wp[a5] = regs->u.c[idx2+a5][0] * vv[0][0]
+                                     + regs->u.c[idx2+a5][1] * vv[0][1]
+                                     + regs->u.c[idx2+a5][2] * vv[0][2]
+                                     + regs->u.c[idx2+a5][3];
                           any = 1;
                           for (a5 = 0; a5 < 3; a5++) {
                               if (wp[a5] < wlo2[a5]) wlo2[a5] = wp[a5];
@@ -1423,11 +1476,11 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                           continue;
                       }
                       for (r2 = 0; r2 < 3; r2++) {
-                          const float *rw = S.u.c[idx + r2];
+                          const float *rw = regs->u.c[idx + r2];
                           len[r2] = sqrtf(rw[0]*rw[0] + rw[1]*rw[1] + rw[2]*rw[2]);
                       }
-                      { const float *a = S.u.c[idx], *b2 = S.u.c[idx+1],
-                                    *c2 = S.u.c[idx+2];
+                      { const float *a = regs->u.c[idx], *b2 = regs->u.c[idx+1],
+                                    *c2 = regs->u.c[idx+2];
                         det = a[0]*(b2[1]*c2[2] - b2[2]*c2[1])
                             - a[1]*(b2[0]*c2[2] - b2[2]*c2[0])
                             + a[2]*(b2[0]*c2[1] - b2[1]*c2[0]); }
@@ -1436,9 +1489,9 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                               " (%.2f %.2f %.2f) | row3 (%.2f %.2f %.2f %.2f)\n",
                               a0seen[bi], idx, idx + 3,
                               len[0], len[1], len[2], det,
-                              S.u.c[idx][3], S.u.c[idx+1][3], S.u.c[idx+2][3],
-                              S.u.c[idx+3][0], S.u.c[idx+3][1],
-                              S.u.c[idx+3][2], S.u.c[idx+3][3]);
+                              regs->u.c[idx][3], regs->u.c[idx+1][3], regs->u.c[idx+2][3],
+                              regs->u.c[idx+3][0], regs->u.c[idx+3][1],
+                              regs->u.c[idx+3][2], regs->u.c[idx+3][3]);
                   }
               }
               /* [VPCHK] -- the viewport the PROGRAM applied versus the one the
@@ -1460,18 +1513,18 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                 for (k0 = 0; k0 < NUM_ATTRS; k0++) {
                     if (attr_at[k0] >= 0)
                         memcpy(vin0[k0], &vbuf[(size_t)attr_at[k0]], 16);
-                    else memcpy(vin0[k0], S.const_attr[k0], 16);
+                    else memcpy(vin0[k0], regs->const_attr[k0], 16);
                 }
-                if (nv2a_vsh_interp(&vpb, vin0, S.u.c, op0))
+                if (nv2a_vsh_interp(&vpb, vin0, regs->u.c, op0))
                     recomp_log("  [VPCHK] %-5s slot %4d | raw oPos (%.2f %.2f"
                             " %.1f w=%.3f) | c58 (%.2f %.2f %.1f %.2f) c59 (%.2f"
                             " %.2f %.1f %.2f) | regs scale (%.1f %.1f) off (%.1f"
                             " %.1f)\n", is_mover ? "MOVER" : "world", slot,
                             op0[0], op0[1], op0[2], op0[3],
-                            S.u.c[58][0], S.u.c[58][1], S.u.c[58][2], S.u.c[58][3],
-                            S.u.c[59][0], S.u.c[59][1], S.u.c[59][2], S.u.c[59][3],
-                            S.u.vp_scale[0], S.u.vp_scale[1],
-                            S.u.vp_off[0], S.u.vp_off[1]); }
+                            regs->u.c[58][0], regs->u.c[58][1], regs->u.c[58][2], regs->u.c[58][3],
+                            regs->u.c[59][0], regs->u.c[59][1], regs->u.c[59][2], regs->u.c[59][3],
+                            regs->u.vp_scale[0], regs->u.vp_scale[1],
+                            regs->u.vp_off[0], regs->u.vp_off[1]); }
 
               /* [CAMDUMP] -- the program and every constant it reads, once in
                * a dialogue close-up and once on the title screen.
@@ -1490,9 +1543,9 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                   for (k1 = 0; k1 < NUM_ATTRS; k1++) {
                       if (attr_at[k1] >= 0)
                           memcpy(vin1[k1], &vbuf[(size_t)attr_at[k1]], 16);
-                      else memcpy(vin1[k1], S.const_attr[k1], 16);
+                      else memcpy(vin1[k1], regs->const_attr[k1], 16);
                   }
-                  if (nv2a_vsh_interp(&vpb, vin1, S.u.c, op1)) wv = op1[3]; }
+                  if (nv2a_vsh_interp(&vpb, vin1, regs->u.c, op1)) wv = op1[3]; }
                 if (is_mover && slot == 343
                     && ((wv > 0.0f && wv < 20.0f && shown_close < 2)
                      || (wv > 100.0f && shown_far < 1))) {
@@ -1500,10 +1553,10 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                     recomp_log("===== CAMDUMP slot %d %s (vertex 0 w=%.2f)"
                             " =====\n", slot, wv < 20.0f ? "DIALOGUE" : "TITLE",
                             wv);
-                    if (nv2a_gl_pcache[slot].dis) recomp_log("%s", nv2a_gl_pcache[slot].dis);
+                    if (pcache[slot].dis) recomp_log("%s", pcache[slot].dis);
                     recomp_log("----- non-palette constants it names -----\n");
-                    if (nv2a_gl_pcache[slot].dis) {
-                        const char *q = nv2a_gl_pcache[slot].dis;
+                    if (pcache[slot].dis) {
+                        const char *q = pcache[slot].dis;
                         int seen2[NV2A_VSH_NUM_CONSTS];
                         memset(seen2, 0, sizeof seen2);
                         while ((q = strstr(q, "c[")) != NULL) {
@@ -1512,8 +1565,8 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                             if (n2 >= 0 && n2 < 107 && !seen2[n2]) {
                                 seen2[n2] = 1;
                                 recomp_log("  c[%3d] = %12.5f %12.5f %12.5f"
-                                        " %12.5f\n", n2, S.u.c[n2][0],
-                                        S.u.c[n2][1], S.u.c[n2][2], S.u.c[n2][3]);
+                                        " %12.5f\n", n2, regs->u.c[n2][0],
+                                        regs->u.c[n2][1], regs->u.c[n2][2], regs->u.c[n2][3]);
                             }
                         }
                     }
@@ -1522,9 +1575,9 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                     { int r3;
                       for (r3 = 0; r3 < 4; r3++)
                           recomp_log("  ff[%d] = %12.5f %12.5f %12.5f"
-                                  " %12.5f\n", r3, S.u.ff_mat[r3][0],
-                                  S.u.ff_mat[r3][1], S.u.ff_mat[r3][2],
-                                  S.u.ff_mat[r3][3]); }
+                                  " %12.5f\n", r3, regs->u.ff_mat[r3][0],
+                                  regs->u.ff_mat[r3][1], regs->u.ff_mat[r3][2],
+                                  regs->u.ff_mat[r3][3]); }
                     /* Where the model's own up axis points, as the camera
                      * sees it. The palette maps model space straight to view
                      * space (the projection in c[103..106] carries no
@@ -1539,9 +1592,9 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                           recomp_log("  bone A0=%2d: model up -> view (%.3f"
                                   " %.3f %.3f)  model fwd -> view (%.3f %.3f"
                                   " %.3f)  at (%.1f %.1f %.1f)\n", a0seen[bi2],
-                                  S.u.c[ix][1], S.u.c[ix+1][1], S.u.c[ix+2][1],
-                                  S.u.c[ix][2], S.u.c[ix+1][2], S.u.c[ix+2][2],
-                                  S.u.c[ix][3], S.u.c[ix+1][3], S.u.c[ix+2][3]);
+                                  regs->u.c[ix][1], regs->u.c[ix+1][1], regs->u.c[ix+2][1],
+                                  regs->u.c[ix][2], regs->u.c[ix+1][2], regs->u.c[ix+2][2],
+                                  regs->u.c[ix][3], regs->u.c[ix+1][3], regs->u.c[ix+2][3]);
                       } }
                     /* [FINDMAT] removed: it scanned all of guest RAM and
                      * faulted on the first unmapped page, which crashed the
@@ -1591,7 +1644,7 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                   for (q9 = 0; q9 < out_n; q9 += step) {
                       const float *pv2 = attr_at[0] >= 0
                           ? &vbuf[(size_t)q9 * stride_floats + attr_at[0]]
-                          : S.const_attr[0];
+                          : regs->const_attr[0];
                       for (a7 = 0; a7 < 3; a7++) {
                           if (pv2[a7] < mlo[a7]) mlo[a7] = pv2[a7];
                           if (pv2[a7] > mhi[a7]) mhi[a7] = pv2[a7];
@@ -1615,9 +1668,9 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                               if (attr_at[kk3] >= 0)
                                   memcpy(vv3[kk3], &vbuf[(size_t)q8 * stride_floats
                                                          + attr_at[kk3]], 16);
-                              else memcpy(vv3[kk3], S.const_attr[kk3], 16);
+                              else memcpy(vv3[kk3], regs->const_attr[kk3], 16);
                           }
-                          nas3 = nv2a_vsh_interp_a0(&vpb, vv3, S.u.c, a0s3, 8);
+                          nas3 = nv2a_vsh_interp_a0(&vpb, vv3, regs->u.c, a0s3, 8);
                           if (nas3 < 1 || a0s3[0] != a0seen[b2]) continue;
                           n2++;
                           for (a6 = 0; a6 < 3; a6++) {
@@ -1652,9 +1705,9 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                 for (kk2 = 0; kk2 < NUM_ATTRS; kk2++) {
                     if (attr_at[kk2] >= 0)
                         memcpy(vinc[kk2], &vbuf[(size_t)attr_at[kk2]], 16);
-                    else memcpy(vinc[kk2], S.const_attr[kk2], 16);
+                    else memcpy(vinc[kk2], regs->const_attr[kk2], 16);
                 }
-                nv2a_vsh_interp(&vpb, vinc, S.u.c, opc);
+                nv2a_vsh_interp(&vpb, vinc, regs->u.c, opc);
                 for (kc = 0; kc < 4; kc++) {
                     d0[kc] = g_interp_out[NV2A_OREG_DIFFUSE][kc];
                     d1[kc] = g_interp_out[NV2A_OREG_SPECULAR][kc];
@@ -1671,7 +1724,7 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                         d1[0], d1[1], d1[2], fg[0],
                         (g_interp_written & (1u << NV2A_OREG_FOG))
                             ? "" : " [NOT WRITTEN]",
-                        S.shader_stage_prog, S.tex[0].enabled); }
+                        regs->shader_stage_prog, regs->tex[0].enabled); }
 
               { int writes_fog = 0, q7;
                 for (q7 = 0; q7 < lenb; q7++)
@@ -1682,7 +1735,7 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                         " %.0f..%.0f | writes fog: %s | fog enable %d colour"
                         " %08X\n", is_mover ? "MOVER" : "world", slot,
                         out_n, wlo, whi, writes_fog ? "yes" : "NO",
-                        S.fog_enable, S.fog_color); }
+                        regs->fog_enable, regs->fog_color); }
               recomp_log("  [MOVERBOX] %-5s slot %4d verts %5u sampled %3d"
                       " | ndc x[%6.2f %6.2f] y[%6.2f %6.2f] z[%.6f %.6f]"
                       " w[%9.2f %9.2f] | behind %3d onscreen %3d | prog %3d"
@@ -1694,11 +1747,11 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
               recomp_log(") | blend=%d(%04X/%04X) at=%d/%04X ref=%.2f"
                       " depth=%d/%04X w=%d tex0=%d cull=%d/%04X/%04X"
                       " surf=%08X prim=%u\n",
-                      S.blend_enable, S.blend_src, S.blend_dst,
-                      S.alpha_test, (unsigned)S.alpha_func, S.alpha_ref,
-                      S.depth_test, S.depth_func, S.depth_mask,
-                      S.tex[0].enabled, S.cull_enable, S.cull_face,
-                      S.front_face, S.color_offset, S.prim);
+                      regs->blend_enable, regs->blend_src, regs->blend_dst,
+                      regs->alpha_test, (unsigned)regs->alpha_func, regs->alpha_ref,
+                      regs->depth_test, regs->depth_func, regs->depth_mask,
+                      regs->tex[0].enabled, regs->cull_enable, regs->cull_face,
+                      regs->front_face, regs->color_offset, regs->prim);
           }
       }
 
@@ -1725,7 +1778,7 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
        */
       /* (OpenGL only: an occlusion query is a GL object, and the probe sets
        * GL state behind the device's back and puts it back afterwards.) */
-      if (g_is_gl && probe_this && !g_surf_lost && slot >= 0) {
+      if (nv2a_gl_is_opengl() && probe_this && !targets->lost && slot >= 0) {
           GLuint qo = 0;
           glGenQueries(1, &qo);
           if (qo) {
@@ -1743,7 +1796,7 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                * the batch with the test set to "greater than t" for a ladder
                * of thresholds and the surviving counts ARE the histogram of
                * the combiner's output alpha -- no readback, no guessing. */
-              int af = S.alpha_test ? (S.alpha_func - 0x0200 + 1) : 0;
+              int af = regs->alpha_test ? (regs->alpha_func - 0x0200 + 1) : 0;
               /* Alpha turned out to be innocent too: the histogram runs
                * above 0.9 on almost every batch. Depth is the only switch
                * whose removal changes the counts -- but "the depth test
@@ -1769,19 +1822,19 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
                   /* One switch at a time, then all of them, so the counts
                    * name the culprit instead of merely proving there is one.
                    * Each pass starts from the state the title asked for. */
-                  if (S.depth_test) { glEnable(GL_DEPTH_TEST);
-                                      glDepthFunc(depth_dir(gl_depth_func((uint32_t)S.depth_func))); }
+                  if (regs->depth_test) { glEnable(GL_DEPTH_TEST);
+                                      glDepthFunc(depth_dir(gl_depth_func((uint32_t)regs->depth_func))); }
                   else glDisable(GL_DEPTH_TEST);
-                  if (S.cull_enable) glEnable(GL_CULL_FACE);
+                  if (regs->cull_enable) glEnable(GL_CULL_FACE);
                   else glDisable(GL_CULL_FACE);
                   if (nv2a_gl_uses(slot, NV2A_U_ALPHAFUNC))
-                      G->uniform_i(NV2A_U_ALPHAFUNC, af);
+                      gfx->uniform_i(NV2A_U_ALPHAFUNC, af);
                   /* Every pass uses "greater than t" so the counts are
                    * directly comparable; culling stays off throughout so a
                    * back face does not masquerade as a transparent one. */
                   glDisable(GL_CULL_FACE);
                   if (nv2a_gl_uses(slot, NV2A_U_ALPHAFUNC))
-                      G->uniform_i(NV2A_U_ALPHAFUNC, 0);
+                      gfx->uniform_i(NV2A_U_ALPHAFUNC, 0);
                   glEnable(GL_DEPTH_TEST);
                   glDepthFunc(depth_dir(dfn[pass]));
 
@@ -1793,7 +1846,7 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
               }
               glDeleteQueries(1, &qo);
 
-              recomp_log("  [SAMPLES] %-5s slot %4d verts %5u |", 
+              recomp_log("  [SAMPLES] %-5s slot %4d verts %5u |",
                       is_mover ? "MOVER" : "world", slot, out_n);
               for (pass = 0; pass < 5; pass++)
                   recomp_log(" %s %u |", names[pass], r[pass]);
@@ -1802,24 +1855,24 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
               /* Put back exactly what this draw asked for. The state cache
                * believes it already set all of this, so restoring it here is
                * not optional and cannot be left to the next draw. */
-              if (S.depth_test) { glEnable(GL_DEPTH_TEST);
-                                  glDepthFunc(depth_dir(gl_depth_func((uint32_t)S.depth_func))); }
+              if (regs->depth_test) { glEnable(GL_DEPTH_TEST);
+                                  glDepthFunc(depth_dir(gl_depth_func((uint32_t)regs->depth_func))); }
               else glDisable(GL_DEPTH_TEST);
-              glDepthMask(S.depth_mask ? GL_TRUE : GL_FALSE);
-              if (S.blend_enable) { glEnable(GL_BLEND);
-                                    glBlendFunc(gl_blend((uint32_t)S.blend_src),
-                                                gl_blend((uint32_t)S.blend_dst)); }
+              glDepthMask(regs->depth_mask ? GL_TRUE : GL_FALSE);
+              if (regs->blend_enable) { glEnable(GL_BLEND);
+                                    glBlendFunc(gl_blend((uint32_t)regs->blend_src),
+                                                gl_blend((uint32_t)regs->blend_dst)); }
               else glDisable(GL_BLEND);
-              if (S.cull_enable) glEnable(GL_CULL_FACE);
+              if (regs->cull_enable) glEnable(GL_CULL_FACE);
               else glDisable(GL_CULL_FACE);
               if (nv2a_gl_uses(slot, NV2A_U_ALPHAFUNC)) {
-                  G->uniform_i(NV2A_U_ALPHAFUNC, af);
-                  nv2a_gl_uni1f(NV2A_U_ALPHAREF, S.alpha_ref);
+                  gfx->uniform_i(NV2A_U_ALPHAFUNC, af);
+                  nv2a_gl_uni1f(NV2A_U_ALPHAREF, regs->alpha_ref);
               }
               glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
               /* And the device's own idea of the state, exactly as given. */
-              G->state_invalidate();
-              G->state(&g_draw_rs);
+              gfx->state_invalidate();
+              gfx->state(draw_render_state());
           }
       }
 
@@ -1828,17 +1881,17 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
        * thing the counter above says. Off by default now that the counter
        * exists; RECOMP_GL_XRAY=1 turns it back on. */
       { const int xray = sw_int(SW_RECOMP_GL_XRAY);
-        if (xray && is_mover && !g_surf_lost) {
-            Nv2aRenderState xr = g_draw_rs;
+        if (xray && is_mover && !targets->lost) {
+            Nv2aRenderState xr = *draw_render_state();
             xr.blend_enable = 0;
             xr.cull_enable = 0;
             xr.depth_func = 0x0207;              /* ALWAYS */
-            G->state(&xr);
+            gfx->state(&xr);
             if (nv2a_gl_uses(slot, NV2A_U_ALPHAFUNC))
-                G->uniform_i(NV2A_U_ALPHAFUNC, 0);
-            PROF_T0(); G->draw(mode, out_n); PROF_ADD(draw);
-            G->state_invalidate();
-            nv2a_gl_last.alpha_func   = -1;
+                gfx->uniform_i(NV2A_U_ALPHAFUNC, 0);
+            PROF_T0(); gfx->draw(mode, out_n); PROF_ADD(draw);
+            gfx->state_invalidate();
+            last_set->alpha_func   = -1;
             return 1;
         } }
     }
@@ -1858,11 +1911,15 @@ static int probe_movers(const float *vbuf, uint32_t out_n, int mode, int slot,
 static void probe_dark_hunt(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
                             const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
+    struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
     { const char *h = sw_text(SW_RECOMP_GL_DARKHUNT), *ht = sw_text(SW_RECOMP_GL_DARKHUNT_TRIS);
       const int hunt = h ? atoi(h) : -1;
       int hunt_tris = ht ? atoi(ht) : -1;
       static uint32_t hunt_frame; static double prev_mean;
-#define hunt_at g_darkhunt_at
+#define hunt_at diag->darkhunt_at
       /* RECOMP_GL_DARKHUNT_TRIS=<n>: hunt in the first frame that has a scene
        * in it rather than in a frame number guessed in advance.
        *
@@ -1883,27 +1940,27 @@ static void probe_dark_hunt(const float *vbuf, uint32_t out_n, int slot, uint32_
        * reports, so the frame to hunt can be read off a previous run's
        * screenshots rather than guessed. */
       { const int after = sw_int(SW_RECOMP_GL_DARKHUNT_AFTER);
-        if (after > 0 && S.flips < (uint32_t)after) hunt_tris = hunt_tris; /* not yet */
-        else if (hunt_tris > 0 && hunt_at < 0 && S.frame_tris >= (uint32_t)hunt_tris
-                 && (after <= 0 || S.flips >= (uint32_t)after)) {
-            hunt_at = (int)S.frames + 1;
+        if (after > 0 && regs->flips < (uint32_t)after) hunt_tris = hunt_tris; /* not yet */
+        else if (hunt_tris > 0 && hunt_at < 0 && regs->frame_tris >= (uint32_t)hunt_tris
+                 && (after <= 0 || regs->flips >= (uint32_t)after)) {
+            hunt_at = (int)regs->frames + 1;
             recomp_log("  [DARK] present %u frame %u had %u triangles;"
                             " hunting frame %d\n",
-                    S.flips, S.frames, S.frame_tris, hunt_at);
+                    regs->flips, regs->frames, regs->frame_tris, hunt_at);
         }
       }
-      if (0 && hunt_tris > 0 && hunt_at < 0 && S.frame_tris >= (uint32_t)hunt_tris) {
-          hunt_at = (int)S.frames + 1;   /* the next whole frame, from its start */
+      if (0 && hunt_tris > 0 && hunt_at < 0 && regs->frame_tris >= (uint32_t)hunt_tris) {
+          hunt_at = (int)regs->frames + 1;   /* the next whole frame, from its start */
           recomp_log("  [DARK] frame %u had %u triangles; hunting frame %d\n",
-                  S.frames, S.frame_tris, hunt_at);
+                  regs->frames, regs->frame_tris, hunt_at);
       }
-      if ((hunt >= 0 && (int)S.frames == hunt)
-       || (hunt_at >= 0 && (int)S.frames == hunt_at)) {
+      if ((hunt >= 0 && (int)regs->frames == hunt)
+       || (hunt_at >= 0 && (int)regs->frames == hunt_at)) {
           static uint8_t small[64 * 48 * 4];
           double m = 0.0; int q;
           /* One row every ph/48, one column every pw/64: a thumbnail without
            * a downscale pass. A readback cannot stride, so read a strip. */
-          G->target_read(nv2a_gl_cur_rt, 0, (g_fbo_ph ? g_fbo_ph : g_fbo_h) / 2,
+          gfx->target_read(targets->rt, 0, (targets->fbo_ph ? targets->fbo_ph : targets->fbo_h) / 2,
                          64, 48, 0, small);
           for (q = 0; q < 64 * 48; q++)
               m += small[q*4] + small[q*4+1] + small[q*4+2];
@@ -1923,9 +1980,9 @@ static void probe_dark_hunt(const float *vbuf, uint32_t out_n, int slot, uint32_
               recomp_log("  [DARK] draw %u of this frame: mean %.1f -> "
                       "%.1f  xf=%u  verts=%u  blend=%d(%04X/%04X) "
                       "depth=%d/%04X alpha=%d prog=%d\n",
-                      hunt_frame, prev_mean, m, S.xf_mode, out_n,
-                      S.blend_enable, S.blend_src, S.blend_dst,
-                      S.depth_test, S.depth_func, S.alpha_test, slot);
+                      hunt_frame, prev_mean, m, regs->xf_mode, out_n,
+                      regs->blend_enable, regs->blend_src, regs->blend_dst,
+                      regs->depth_test, regs->depth_func, regs->alpha_test, slot);
               /* What the culprit is actually made of.
                *
                * Knowing WHICH draw darkens the frame is only half an answer.
@@ -1949,14 +2006,14 @@ static void probe_dark_hunt(const float *vbuf, uint32_t out_n, int slot, uint32_
                         }
                         (void)v0;
                         recomp_log("\n");
-                    } else if (S.const_attr[a][0] != 0.0f
-                            || S.const_attr[a][1] != 0.0f
-                            || S.const_attr[a][2] != 0.0f
-                            || S.const_attr[a][3] != 0.0f) {
+                    } else if (regs->const_attr[a][0] != 0.0f
+                            || regs->const_attr[a][1] != 0.0f
+                            || regs->const_attr[a][2] != 0.0f
+                            || regs->const_attr[a][3] != 0.0f) {
                         recomp_log("  [DARK]   attr %-2d constant : "
                                 "(%.3f %.3f %.3f %.3f)\n", a,
-                                S.const_attr[a][0], S.const_attr[a][1],
-                                S.const_attr[a][2], S.const_attr[a][3]);
+                                regs->const_attr[a][0], regs->const_attr[a][1],
+                                regs->const_attr[a][2], regs->const_attr[a][3]);
                     }
                 }
                 /* And what it is sampling. A full-screen quad whose diffuse
@@ -1967,15 +2024,15 @@ static void probe_dark_hunt(const float *vbuf, uint32_t out_n, int slot, uint32_
                 { int st;
                   for (st = 0; st < NUM_STAGES; st++) {
                       uint32_t surf;
-                      if (!S.tex[st].enabled) {
+                      if (!regs->tex[st].enabled) {
                           recomp_log("  [DARK]   tex %d: disabled\n", st);
                           continue;
                       }
-                      surf = surface_texture(S.tex[st].offset, 0, 0);
+                      surf = surface_texture(regs->tex[st].offset, 0, 0);
                       recomp_log("  [DARK]   tex %d: offset 0x%08X %ux%u "
                               "fmt 0x%08X -> %s\n", st,
-                              S.tex[st].offset, S.tex[st].width,
-                              S.tex[st].height, S.tex[st].format,
+                              regs->tex[st].offset, regs->tex[st].width,
+                              regs->tex[st].height, regs->tex[st].format,
                               surf ? "a render-target surface"
                                    : "uploaded from guest memory");
                   } }
@@ -2020,15 +2077,16 @@ static void probe_dark_hunt(const float *vbuf, uint32_t out_n, int slot, uint32_
  */
 static void probe_object_matrices(uint32_t out_n, int slot)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { const int on = sw_given(SW_RECOMP_GL_OBJMAT); static uint32_t seen[64]; static int nseen;
       if (on && slot >= 0 && nseen < 64 && out_n >= 3
-             && S.xf_mode != NV2A_XF_MODE_FIXED) {
+             && regs->xf_mode != NV2A_XF_MODE_FIXED) {
           int i, fresh = 1;
           for (i = 0; i < nseen; i++) if (seen[i] == (uint32_t)slot) { fresh = 0; break; }
           if (fresh) {
               Nv2aVshProgram vp;
-              uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-              int len = nv2a_vsh_decode(S.prog + pstart * 4,
+              uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+              int len = nv2a_vsh_decode(regs->prog + pstart * 4,
                                         (int)(NV2A_VSH_MAX_INSNS - pstart), &vp);
               int q, pos_c[4], npos = 0, rel = 0;
               for (q = 0; q < len && npos < 4; q++) {
@@ -2050,12 +2108,12 @@ static void probe_object_matrices(uint32_t out_n, int slot)
                       rel ? " (indexed by A0)" : "",
                       ok ? "" : "  <-- not four consecutive constants");
                   if (ok && base >= 0 && base + 3 < NV2A_VSH_NUM_CONSTS) {
-                      const float *r3 = S.u.c[base + 3];
+                      const float *r3 = regs->u.c[base + 3];
                       for (k = 0; k < 4; k++)
                           recomp_log("           c[%3d] = %10.3f %10.3f "
                                   "%10.3f %10.3f\n", base + k,
-                                  S.u.c[base + k][0], S.u.c[base + k][1],
-                                  S.u.c[base + k][2], S.u.c[base + k][3]);
+                                  regs->u.c[base + k][0], regs->u.c[base + k][1],
+                                  regs->u.c[base + k][2], regs->u.c[base + k][3]);
                       /* The row that gives the game away. Every affine
                        * transform ends (0,0,0,1); a projection does not, and
                        * this title's programs multiply by a combined
@@ -2093,13 +2151,15 @@ static void probe_object_matrices(uint32_t out_n, int slot)
 static void probe_movers_placed(const float *vbuf, uint32_t out_n, int slot,
                                 uint32_t stride_floats, const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
     { const int mv = sw_int(SW_RECOMP_GL_MOVERS); static int shown; static uint32_t last_frame = ~0u;
-      if (S.frames != last_frame) { last_frame = S.frames; }
-      if (mv > 0 && shown < mv && slot >= 0 && nv2a_gl_pcache[slot].uses_a0
-          && out_n >= 3 && S.xf_mode != NV2A_XF_MODE_FIXED) {
+      if (regs->frames != last_frame) { last_frame = regs->frames; }
+      if (mv > 0 && shown < mv && slot >= 0 && pcache[slot].uses_a0
+          && out_n >= 3 && regs->xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
-          uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-          int len = nv2a_vsh_decode(S.prog + pstart * 4,
+          uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+          int len = nv2a_vsh_decode(regs->prog + pstart * 4,
                                     (int)(NV2A_VSH_MAX_INSNS - pstart), &vp);
           float vin[16][4], op[4];
           int k; uint32_t q;
@@ -2110,9 +2170,9 @@ static void probe_movers_placed(const float *vbuf, uint32_t out_n, int slot,
               for (k = 0; k < NUM_ATTRS; k++) {
                   if (attr_at[k] >= 0)
                       memcpy(vin[k], &vbuf[(size_t)q * stride_floats + attr_at[k]], 16);
-                  else memcpy(vin[k], S.const_attr[k], 16);
+                  else memcpy(vin[k], regs->const_attr[k], 16);
               }
-              if (!nv2a_vsh_interp(&vp, vin, S.u.c, op)) continue;
+              if (!nv2a_vsh_interp(&vp, vin, regs->u.c, op)) continue;
               if (op[3] <= 0.0f) { behind++; continue; }
               { float sx = op[0] / op[3], sy = op[1] / op[3];
                 if (!q) { sx0 = sx; sy0 = sy; sw0 = op[3]; }
@@ -2148,9 +2208,9 @@ static void probe_movers_placed(const float *vbuf, uint32_t out_n, int slot,
                 for (k = 0; k < NUM_ATTRS; k++) {
                     if (attr_at[k] >= 0)
                         memcpy(vin2[k], &vbuf[(size_t)attr_at[k]], 16);
-                    else memcpy(vin2[k], S.const_attr[k], 16);
+                    else memcpy(vin2[k], regs->const_attr[k], 16);
                 }
-                na2 = nv2a_vsh_interp_a0(&vp, vin2, S.u.c, a0s2, 8);
+                na2 = nv2a_vsh_interp_a0(&vp, vin2, regs->u.c, a0s2, 8);
                 if (na2 > 0) {
                     int idx = rel_base + a0s2[0];
                     recomp_log("  [MOVER]   A0=%d base=%d -> c[%d..%d]\n",
@@ -2160,8 +2220,8 @@ static void probe_movers_placed(const float *vbuf, uint32_t out_n, int slot,
                         for (r = 0; r < 4; r++)
                             recomp_log("  [MOVER]     c[%3d] = %9.3f %9.3f "
                                     "%9.3f %9.3f\n", idx + r,
-                                    S.u.c[idx+r][0], S.u.c[idx+r][1],
-                                    S.u.c[idx+r][2], S.u.c[idx+r][3]);
+                                    regs->u.c[idx+r][0], regs->u.c[idx+r][1],
+                                    regs->u.c[idx+r][2], regs->u.c[idx+r][3]);
                     } else {
                         recomp_log("  [MOVER]     index out of the "
                                         "constant file\n");
@@ -2175,18 +2235,18 @@ static void probe_movers_placed(const float *vbuf, uint32_t out_n, int slot,
             } }
           { float dif[4] = {0,0,0,0};
             if (attr_at[3] >= 0) memcpy(dif, &vbuf[(size_t)attr_at[3]], 16);
-            else memcpy(dif, S.const_attr[3], 16);
+            else memcpy(dif, regs->const_attr[3], 16);
             recomp_log("  [MOVER] draw %u slot %d verts %u: v0 ndc "
                   "(%.2f %.2f) w %.1f | diffuse (%.3f %.3f %.3f a=%.3f)%s | "
                   "blend=%d(%04X/%04X) alphatest=%d func=%04X ref=%.3f "
                   "depth=%d/%04X write=%d tex0=%d(fmt 0x%08X)\n",
-                  S.draws, slot, out_n, sx0, sy0, sw0,
+                  regs->draws, slot, out_n, sx0, sy0, sw0,
                   dif[0], dif[1], dif[2], dif[3],
                   attr_at[3] >= 0 ? "" : " [constant]",
-                  S.blend_enable, S.blend_src, S.blend_dst,
-                  S.alpha_test, (unsigned)S.alpha_func, S.alpha_ref,
-                  S.depth_test, S.depth_func, S.depth_mask,
-                  S.tex[0].enabled, S.tex[0].format);
+                  regs->blend_enable, regs->blend_src, regs->blend_dst,
+                  regs->alpha_test, (unsigned)regs->alpha_func, regs->alpha_ref,
+                  regs->depth_test, regs->depth_func, regs->depth_mask,
+                  regs->tex[0].enabled, regs->tex[0].format);
             (void)on; (void)behind; }
       } }
 }
@@ -2213,13 +2273,15 @@ static void probe_movers_placed(const float *vbuf, uint32_t out_n, int slot,
 static void probe_world_heights(const float *vbuf, uint32_t out_n, int slot,
                                 uint32_t stride_floats, const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
     { const int wy = sw_given(SW_RECOMP_GL_WORLDY); static uint64_t hist[12]; static uint32_t wlast;
       static const float edges[11] = { -100,-20,-5,0,5,20,50,100,200,500,1000 };
-      if (wy && slot >= 0 && nv2a_gl_pcache[slot].uses_a0 && out_n >= 3
-             && S.xf_mode != NV2A_XF_MODE_FIXED && (S.draws & 1u) == 0) {
+      if (wy && slot >= 0 && pcache[slot].uses_a0 && out_n >= 3
+             && regs->xf_mode != NV2A_XF_MODE_FIXED && (regs->draws & 1u) == 0) {
           Nv2aVshProgram vp;
-          uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-          int len = nv2a_vsh_decode(S.prog + pstart * 4,
+          uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+          int len = nv2a_vsh_decode(regs->prog + pstart * 4,
                                     (int)(NV2A_VSH_MAX_INSNS - pstart), &vp);
           int q, rel_base = -1;
           for (q = 0; q < len; q++)
@@ -2231,17 +2293,17 @@ static void probe_world_heights(const float *vbuf, uint32_t out_n, int slot,
                   if (attr_at[k] >= 0)
                       memcpy(vin[k], &vbuf[(size_t)(out_n/2) * stride_floats
                                            + attr_at[k]], 16);
-                  else memcpy(vin[k], S.const_attr[k], 16);
+                  else memcpy(vin[k], regs->const_attr[k], 16);
               }
-              na = nv2a_vsh_interp_a0(&vp, vin, S.u.c, a0s, 8);
+              na = nv2a_vsh_interp_a0(&vp, vin, regs->u.c, a0s, 8);
               if (na > 0) {
                   int idx = rel_base + a0s[0];
                   if (idx >= 0 && idx + 3 < NV2A_VSH_NUM_CONSTS) {
-                      const float *r3 = S.u.c[idx + 3];
+                      const float *r3 = regs->u.c[idx + 3];
                       /* only genuine affine world matrices */
                       if (fabsf(r3[0]) < 1e-4f && fabsf(r3[1]) < 1e-4f
                        && fabsf(r3[2]) < 1e-4f && fabsf(r3[3]-1.0f) < 1e-3f) {
-                          float wyv = S.u.c[idx + 1][3];   /* col 3 of row Y */
+                          float wyv = regs->u.c[idx + 1][3];   /* col 3 of row Y */
                           int b; for (b = 0; b < 11 && wyv >= edges[b]; b++) ;
                           hist[b]++;
                       }
@@ -2249,8 +2311,8 @@ static void probe_world_heights(const float *vbuf, uint32_t out_n, int slot,
               }
           }
       }
-      if (wy && S.draws - wlast >= 200000u) {
-          int b; wlast = S.draws;
+      if (wy && regs->draws - wlast >= 200000u) {
+          int b; wlast = regs->draws;
           recomp_log("  [WORLDY] object world height, all dynamic objects:\n");
           recomp_log("  [WORLDY]   <-100 <-20 <-5 <0 <5 <20 <50 <100 <200 "
                           "<500 <1000 1000+\n  [WORLDY]  ");
@@ -2281,81 +2343,83 @@ static void probe_world_heights(const float *vbuf, uint32_t out_n, int slot,
 static void probe_dump_world(const float *vbuf, uint32_t out_n, int slot,
                              uint32_t stride_floats, const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
+    const struct Nv2aProgSlot *pcache = program_slots();
     { const int wd = sw_given(SW_RECOMP_GL_DUMP_WORLD); static FILE *fp; static uint32_t start_flip; static int shot;
-      extern int g_world_dump_pending;
-      if (wd && g_world_dump_pending && !fp) {
+      if (wd && diag->world_dump_pending && !fp) {
           char name[256]; const char *pfx = sw_text(SW_RECOMP_GL_DUMP_FB);
           snprintf(name, sizeof name, "%s_world_%03d.txt", pfx ? pfx : "dump", shot++);
-          fp = fopen(name, "w"); start_flip = S.flips;
+          fp = fopen(name, "w"); start_flip = regs->flips;
           if (fp) { int r;
-              fprintf(fp, "# frame at flip %u draws %u\n", S.flips, S.draws);
+              fprintf(fp, "# frame at flip %u draws %u\n", regs->flips, regs->draws);
               for (r = 103; r <= 106; r++)
-                  fprintf(fp, "# c[%d] %.6g %.6g %.6g %.6g\n", r, S.u.c[r][0], S.u.c[r][1], S.u.c[r][2], S.u.c[r][3]);
+                  fprintf(fp, "# c[%d] %.6g %.6g %.6g %.6g\n", r, regs->u.c[r][0], regs->u.c[r][1], regs->u.c[r][2], regs->u.c[r][3]);
               fprintf(fp, "# c[58] %.6g %.6g %.6g %.6g\n# c[59] %.6g %.6g %.6g %.6g\n",
-                      S.u.c[58][0], S.u.c[58][1], S.u.c[58][2], S.u.c[58][3],
-                      S.u.c[59][0], S.u.c[59][1], S.u.c[59][2], S.u.c[59][3]);
+                      regs->u.c[58][0], regs->u.c[58][1], regs->u.c[58][2], regs->u.c[58][3],
+                      regs->u.c[59][0], regs->u.c[59][1], regs->u.c[59][2], regs->u.c[59][3]);
               fprintf(fp, "# columns: draw slot a0 matrix_base tex0 prim nverts | wx wy wz | sx sy sz sw | vx vy vz\n");
           }
       }
-      if (fp && S.flips - start_flip >= 3) { fclose(fp); fp = NULL; g_world_dump_pending = 0; }
+      if (fp && regs->flips - start_flip >= 3) { fclose(fp); fp = NULL; diag->world_dump_pending = 0; }
       /* The fixed-function half of the scene: the composite matrix and the
        * homogeneous result for the same vertex sample, so the two pipelines'
        * screen positions can be laid side by side. */
-      if (fp && slot >= 0 && out_n >= 3 && S.xf_mode == NV2A_XF_MODE_FIXED) {
+      if (fp && slot >= 0 && out_n >= 3 && regs->xf_mode == NV2A_XF_MODE_FIXED) {
           uint32_t step = out_n / 48, vtx; int r; if (!step) step = 1;
-          fprintf(fp, "f %u %d %08X %u %u vpoff %.4g %.4g %.4g vpscl %.4g %.4g %.4g\n", S.draws, slot,
-                  S.tex[0].offset, S.prim, out_n, S.u.vp_off[0], S.u.vp_off[1], S.u.vp_off[2],
-                  S.u.vp_scale[0], S.u.vp_scale[1], S.u.vp_scale[2]);
+          fprintf(fp, "f %u %d %08X %u %u vpoff %.4g %.4g %.4g vpscl %.4g %.4g %.4g\n", regs->draws, slot,
+                  regs->tex[0].offset, regs->prim, out_n, regs->u.vp_off[0], regs->u.vp_off[1], regs->u.vp_off[2],
+                  regs->u.vp_scale[0], regs->u.vp_scale[1], regs->u.vp_scale[2]);
           for (r = 0; r < 4; r++)
-              fprintf(fp, "m %.6g %.6g %.6g %.6g\n", S.u.ff_mat[r][0], S.u.ff_mat[r][1],
-                      S.u.ff_mat[r][2], S.u.ff_mat[r][3]);
+              fprintf(fp, "m %.6g %.6g %.6g %.6g\n", regs->u.ff_mat[r][0], regs->u.ff_mat[r][1],
+                      regs->u.ff_mat[r][2], regs->u.ff_mat[r][3]);
           for (vtx = 0; vtx < out_n; vtx += step) {
               const float *v = &vbuf[(size_t)vtx * stride_floats + (attr_at[0] >= 0 ? attr_at[0] : 0)];
               float p[4];
               for (r = 0; r < 4; r++)
-                  p[r] = v[0]*S.u.ff_mat[r][0] + v[1]*S.u.ff_mat[r][1]
-                       + v[2]*S.u.ff_mat[r][2] + v[3]*S.u.ff_mat[r][3];
+                  p[r] = v[0]*regs->u.ff_mat[r][0] + v[1]*regs->u.ff_mat[r][1]
+                       + v[2]*regs->u.ff_mat[r][2] + v[3]*regs->u.ff_mat[r][3];
               fprintf(fp, "w %.5g %.5g %.5g %.5g %.5g %.5g %.5g\n", p[0], p[1], p[2], p[3], v[0], v[1], v[2]);
           }
       }
-      if (fp && slot >= 0 && out_n >= 3 && S.xf_mode != NV2A_XF_MODE_FIXED) {
+      if (fp && slot >= 0 && out_n >= 3 && regs->xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
-          uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-          int len = nv2a_vsh_decode(S.prog + pstart * 4,
+          uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+          int len = nv2a_vsh_decode(regs->prog + pstart * 4,
                                     (int)(NV2A_VSH_MAX_INSNS - pstart), &vp);
           int q, rel_base = -1, fixed_base = -1;
           for (q = 0; q < len; q++)
               if (vp.insns[q].rel_addr) { rel_base = vp.insns[q].const_index; break; }
-          if (rel_base < 0 && nv2a_gl_pcache[slot].dis && strstr(nv2a_gl_pcache[slot].dis, "c[107]"))
+          if (rel_base < 0 && pcache[slot].dis && strstr(pcache[slot].dis, "c[107]"))
               fixed_base = 107;
           if (rel_base >= 0 || fixed_base >= 0) {
               uint32_t step = out_n / 48; if (!step) step = 1;
               uint32_t vtx;
               fprintf(fp, "d %u %d %d %d %08X %u %u vpoff %.4g %.4g %.4g c59 %.4g %.4g %.4g c58 %.4g %.4g %.4g\n",
-                      S.draws, slot, rel_base >= 0,
-                      rel_base >= 0 ? rel_base : fixed_base, S.tex[0].offset, S.prim, out_n,
-                      S.u.vp_off[0], S.u.vp_off[1], S.u.vp_off[2],
-                      S.u.c[59][0], S.u.c[59][1], S.u.c[59][2],
-                      S.u.c[58][0], S.u.c[58][1], S.u.c[58][2]);
+                      regs->draws, slot, rel_base >= 0,
+                      rel_base >= 0 ? rel_base : fixed_base, regs->tex[0].offset, regs->prim, out_n,
+                      regs->u.vp_off[0], regs->u.vp_off[1], regs->u.vp_off[2],
+                      regs->u.c[59][0], regs->u.c[59][1], regs->u.c[59][2],
+                      regs->u.c[58][0], regs->u.c[58][1], regs->u.c[58][2]);
               for (vtx = 0; vtx < out_n; vtx += step) {
                   float vin[16][4], op[4]; int k, base = fixed_base;
                   memset(vin, 0, sizeof vin);
                   for (k = 0; k < NUM_ATTRS; k++) {
                       if (attr_at[k] >= 0)
                           memcpy(vin[k], &vbuf[(size_t)vtx * stride_floats + attr_at[k]], 16);
-                      else memcpy(vin[k], S.const_attr[k], 16);
+                      else memcpy(vin[k], regs->const_attr[k], 16);
                   }
                   if (rel_base >= 0) {
-                      int a0s[8], na = nv2a_vsh_interp_a0(&vp, vin, S.u.c, a0s, 8);
+                      int a0s[8], na = nv2a_vsh_interp_a0(&vp, vin, regs->u.c, a0s, 8);
                       if (na < 1) continue;
                       base = rel_base + a0s[0];
                   }
                   if (base < 0 || base + 3 >= NV2A_VSH_NUM_CONSTS) continue;
-                  if (!nv2a_vsh_interp(&vp, vin, S.u.c, op)) continue;
+                  if (!nv2a_vsh_interp(&vp, vin, regs->u.c, op)) continue;
                   { const float *v = vin[0]; float w[3]; int r;
                     for (r = 0; r < 3; r++)
-                        w[r] = S.u.c[base+r][0]*v[0] + S.u.c[base+r][1]*v[1]
-                             + S.u.c[base+r][2]*v[2] + S.u.c[base+r][3]*v[3];
+                        w[r] = regs->u.c[base+r][0]*v[0] + regs->u.c[base+r][1]*v[1]
+                             + regs->u.c[base+r][2]*v[2] + regs->u.c[base+r][3]*v[3];
                     fprintf(fp, "v %d %.4g %.4g %.4g %.4g %.4g %.4g %.4g %.4g %.4g %.4g\n",
                             base, w[0], w[1], w[2], op[0], op[1], op[2], op[3], v[0], v[1], v[2]);
                   }
@@ -2375,44 +2439,46 @@ static void probe_dump_world(const float *vbuf, uint32_t out_n, int slot,
 static void probe_char_log(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
                            const int *attr_at, uint32_t vc_vb)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
     { const char *dir = sw_text(SW_RECOMP_GL_CHARLOG); static uint32_t seen[64]; static int nseen;
       static uint32_t seen_prog[64], seen_psh[64]; static int nprog, npsh;
-      if (dir && nseen < 40 && slot >= 0 && S.xf_mode != NV2A_XF_MODE_FIXED
-          && nv2a_gl_pcache[slot].uses_a0 && out_n >= 30 && !vc_vb) {
+      if (dir && nseen < 40 && slot >= 0 && regs->xf_mode != NV2A_XF_MODE_FIXED
+          && pcache[slot].uses_a0 && out_n >= 30 && !vc_vb) {
           uint32_t ph = psh_hash(), key, i;
           int q, found = 0, k;
-          key = S.prog_start * KNUTH_HASH ^ ph;
-          for (i = 0; i < 4; i++) key = key * 31u + (S.psh.tex_bound[i] ? S.tex[i].offset : 0u);
+          key = regs->prog_start * KNUTH_HASH ^ ph;
+          for (i = 0; i < 4; i++) key = key * 31u + (regs->psh.tex_bound[i] ? regs->tex[i].offset : 0u);
           for (q = 0; q < nseen; q++) if (seen[q] == key) { found = 1; break; }
           if (!found) {
               Nv2aVshProgram vp;
-              uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-              int have_vp = nv2a_vsh_decode(S.prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) > 0;
+              uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+              int have_vp = nv2a_vsh_decode(regs->prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) > 0;
               seen[nseen++] = key;
               recomp_log("[CHAR] #%d draw %u flip %u: prog start %u psh %08X n %u prim %u | blend %d %04X/%04X | alpha test %d func %X ref %.3f"
                               " | depth %d func %X mask %d | cull %d face %X | stages 0x%05X\n",
-                      nseen - 1, S.draws, S.flips, S.prog_start, ph, out_n, S.prim, S.blend_enable, S.blend_src, S.blend_dst,
-                      S.alpha_test, S.alpha_func, S.alpha_ref, S.depth_test, S.depth_func, S.depth_mask,
-                      S.cull_enable, S.cull_face, S.shader_stage_prog);
+                      nseen - 1, regs->draws, regs->flips, regs->prog_start, ph, out_n, regs->prim, regs->blend_enable, regs->blend_src, regs->blend_dst,
+                      regs->alpha_test, regs->alpha_func, regs->alpha_ref, regs->depth_test, regs->depth_func, regs->depth_mask,
+                      regs->cull_enable, regs->cull_face, regs->shader_stage_prog);
               for (i = 0; i < 4; i++) {
                   recomp_log("[CHAR]   tex%u off %08X fmt %08X (colour %02X) %ux%u levels %u addr %08X ctl0 %08X filt %08X en %d bound %d mode %u\n",
-                          i, S.tex[i].offset, S.tex[i].format, S.tex[i].color, S.tex[i].width, S.tex[i].height, S.tex[i].levels,
-                          S.tex[i].addr, S.tex[i].control0, S.tex[i].filter, S.tex[i].enabled, S.psh.tex_bound[i],
-                          (unsigned)S.psh.tex_mode[i]);
+                          i, regs->tex[i].offset, regs->tex[i].format, regs->tex[i].color, regs->tex[i].width, regs->tex[i].height, regs->tex[i].levels,
+                          regs->tex[i].addr, regs->tex[i].control0, regs->tex[i].filter, regs->tex[i].enabled, regs->psh.tex_bound[i],
+                          (unsigned)regs->psh.tex_mode[i]);
                   /* the texture itself, level 0, as the title stored it */
-                  if (S.psh.tex_bound[i] && S.tex[i].width && S.tex[i].height
-                      && S.tex[i].width <= 1024 && S.tex[i].height <= 1024) {
-                      uint32_t w = S.tex[i].width, h = S.tex[i].height;
+                  if (regs->psh.tex_bound[i] && regs->tex[i].width && regs->tex[i].height
+                      && regs->tex[i].width <= 1024 && regs->tex[i].height <= 1024) {
+                      uint32_t w = regs->tex[i].width, h = regs->tex[i].height;
                       uint8_t *rgba = (uint8_t *)malloc((size_t)w * h * 4);
-                      if (rgba && decode_level(S.tex[i].color, nv2a_gl_guest(nv2a_gl_resolve(S.tex[i].offset)), w, h,
-                                               S.tex[i].pitch, rgba)) {
+                      if (rgba && decode_level(regs->tex[i].color, nv2a_gl_guest(nv2a_gl_resolve(regs->tex[i].offset)), w, h,
+                                               regs->tex[i].pitch, rgba)) {
                           char nm[512]; FILE *f;
                           snprintf(nm, sizeof nm, "%s/char%02d_t%u_%08X_f%02X_%ux%u.ppm", dir, nseen - 1, i,
-                                   S.tex[i].offset, S.tex[i].color, w, h);
+                                   regs->tex[i].offset, regs->tex[i].color, w, h);
                           f = fopen(nm, "wb");
                           if (f) { uint32_t p; fprintf(f, "P6\n%u %u\n255\n", w, h);
                                    for (p = 0; p < w * h; p++) { fwrite(rgba + p * 4, 1, 3, f); } fclose(f); }
-                          snprintf(nm, sizeof nm, "%s/char%02d_t%u_%08X_alpha.pgm", dir, nseen - 1, i, S.tex[i].offset);
+                          snprintf(nm, sizeof nm, "%s/char%02d_t%u_%08X_alpha.pgm", dir, nseen - 1, i, regs->tex[i].offset);
                           f = fopen(nm, "wb");
                           if (f) { uint32_t p; fprintf(f, "P5\n%u %u\n255\n", w, h);
                                    for (p = 0; p < w * h; p++) { fputc(rgba[p * 4 + 3], f); } fclose(f); }
@@ -2420,11 +2486,11 @@ static void probe_char_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
                       free(rgba);
                   }
               }
-              recomp_log("[CHAR]   combiners control %08X final %08X %08X c0 %08X c1 %08X\n", S.psh.control,
-                      S.psh.final_abcd, S.psh.final_efg, S.psh.final_c0, S.psh.final_c1);
-              for (k = 0; k < (int)(S.psh.control & 0xF) && k < NV2A_PSH_STAGES; k++)
+              recomp_log("[CHAR]   combiners control %08X final %08X %08X c0 %08X c1 %08X\n", regs->psh.control,
+                      regs->psh.final_abcd, regs->psh.final_efg, regs->psh.final_c0, regs->psh.final_c1);
+              for (k = 0; k < (int)(regs->psh.control & 0xF) && k < NV2A_PSH_STAGES; k++)
                   recomp_log("[CHAR]   stage %d rgb icw %08X ocw %08X | alpha icw %08X ocw %08X | c0 %08X c1 %08X\n",
-                          k, S.psh.rgb_icw[k], S.psh.rgb_ocw[k], S.psh.alpha_icw[k], S.psh.alpha_ocw[k], S.psh.c0[k], S.psh.c1[k]);
+                          k, regs->psh.rgb_icw[k], regs->psh.rgb_ocw[k], regs->psh.alpha_icw[k], regs->psh.alpha_ocw[k], regs->psh.c0[k], regs->psh.c1[k]);
               if (have_vp) {
                   uint32_t v;
                   for (v = 0; v < out_n && v < 3; v++) {
@@ -2432,9 +2498,9 @@ static void probe_char_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
                       memset(vin, 0, sizeof vin);
                       for (a = 0; a < NUM_ATTRS; a++) {
                           if (attr_at[a] >= 0) memcpy(vin[a], &vbuf[(size_t)v * stride_floats + attr_at[a]], 16);
-                          else memcpy(vin[a], S.const_attr[a], 16);
+                          else memcpy(vin[a], regs->const_attr[a], 16);
                       }
-                      if (nv2a_vsh_interp(&vp, vin, S.u.c, op))
+                      if (nv2a_vsh_interp(&vp, vin, regs->u.c, op))
                           recomp_log("[CHAR]   vertex %u: oD0 %.3f %.3f %.3f %.3f oD1 %.3f %.3f %.3f %.3f | oT0 %.4f %.4f %.4f %.4f"
                                           " | oT1 %.4f %.4f %.4f %.4f | oT2 %.4f %.4f %.4f %.4f | oT3 %.4f %.4f %.4f %.4f\n", v,
                                   g_interp_out[3][0], g_interp_out[3][1], g_interp_out[3][2], g_interp_out[3][3],
@@ -2445,17 +2511,17 @@ static void probe_char_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
                                   g_interp_out[12][0], g_interp_out[12][1], g_interp_out[12][2], g_interp_out[12][3]);
                   }
               }
-              for (q = 0; q < nprog; q++) if (seen_prog[q] == S.prog_start) break;
+              for (q = 0; q < nprog; q++) if (seen_prog[q] == regs->prog_start) break;
               if (q == nprog && nprog < 64 && have_vp) {
                   static char dis[16384];
-                  seen_prog[nprog++] = S.prog_start;
-                  if (nv2a_vsh_disasm(&vp, dis, sizeof dis)) recomp_log("[CHAR] ----- program at %u -----\n%s", S.prog_start, dis);
+                  seen_prog[nprog++] = regs->prog_start;
+                  if (nv2a_vsh_disasm(&vp, dis, sizeof dis)) recomp_log("[CHAR] ----- program at %u -----\n%s", regs->prog_start, dis);
               }
               for (q = 0; q < npsh; q++) if (seen_psh[q] == ph) break;
               if (q == npsh && npsh < 64) {
                   char *fs = (char *)malloc(96 * 1024);
                   seen_psh[npsh++] = ph;
-                  if (fs && nv2a_psh_emit_glsl(&S.psh, fs, 96 * 1024))
+                  if (fs && nv2a_psh_emit_glsl(&regs->psh, fs, 96 * 1024))
                       recomp_log("[CHAR] ----- combiners %08X -----\n%s\n", ph, fs);
                   free(fs);
               }
@@ -2471,62 +2537,63 @@ static void probe_char_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
 static void probe_spy_tex(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
                           const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { const char *v = sw_text(SW_RECOMP_GL_SPY_TEX);
       const uint32_t spy = v ? (uint32_t)strtoul(v, 0, 16) : 0; static int shown;
-      if (spy && shown < 4 && slot >= 0 && S.tex[0].offset == spy
-          && S.xf_mode != NV2A_XF_MODE_FIXED) {
+      if (spy && shown < 4 && slot >= 0 && regs->tex[0].offset == spy
+          && regs->xf_mode != NV2A_XF_MODE_FIXED) {
           int i; char *fs;
           /* Only the magnified ones: vertex 0 well outside the screen. */
           { Nv2aVshProgram vq; float vin[16][4], op[4]; int k;
-            uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-            if (nv2a_vsh_decode(S.prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vq) <= 0) goto spy_done;
+            uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+            if (nv2a_vsh_decode(regs->prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vq) <= 0) goto spy_done;
             memset(vin, 0, sizeof vin);
             for (k = 0; k < NUM_ATTRS; k++) {
                 if (attr_at[k] >= 0) memcpy(vin[k], &vbuf[attr_at[k]], 16);
-                else memcpy(vin[k], S.const_attr[k], 16);
+                else memcpy(vin[k], regs->const_attr[k], 16);
             }
-            if (!nv2a_vsh_interp(&vq, vin, S.u.c, op)) goto spy_done;
+            if (!nv2a_vsh_interp(&vq, vin, regs->u.c, op)) goto spy_done;
             if (fabsf(op[0] - 320.0f) < 900.0f && fabsf(op[1] - 240.0f) < 700.0f) goto spy_done; }
           fs = (char *)malloc(96 * 1024);
           shown++;
           recomp_log("  [SPY] draw %u flip %u surf %08X xf %u slot %d prim %u n %u | blend %d %04X/%04X | alpha test %d func %X ref %.3f"
                           " | depth %d func %X mask %d | cull %d face %X | colour mask %08X | stages prog 0x%05X | fog en %u mode %u col %08X\n",
-                  S.draws, S.flips, S.color_offset, S.xf_mode, slot, S.prim, out_n, S.blend_enable, S.blend_src, S.blend_dst,
-                  S.alpha_test, S.alpha_func, S.alpha_ref, S.depth_test, S.depth_func, S.depth_mask,
-                  S.cull_enable, S.cull_face, S.color_mask, S.shader_stage_prog, S.fog_enable, S.fog_mode, S.fog_color);
+                  regs->draws, regs->flips, regs->color_offset, regs->xf_mode, slot, regs->prim, out_n, regs->blend_enable, regs->blend_src, regs->blend_dst,
+                  regs->alpha_test, regs->alpha_func, regs->alpha_ref, regs->depth_test, regs->depth_func, regs->depth_mask,
+                  regs->cull_enable, regs->cull_face, regs->color_mask, regs->shader_stage_prog, regs->fog_enable, regs->fog_mode, regs->fog_color);
           for (i = 0; i < 4; i++)
               recomp_log("  [SPY]   tex%d off %08X fmt %08X addr %08X ctl0 %08X ctl1 %08X filt %08X rect %08X en %d %ux%u bound %d\n",
-                      i, S.tex[i].offset, S.tex[i].format, S.tex[i].addr, S.tex[i].control0, S.tex[i].control1,
-                      S.tex[i].filter, S.tex[i].image_rect, S.tex[i].enabled, S.tex[i].width, S.tex[i].height, S.psh.tex_bound[i]);
-          recomp_log("  [SPY]   combiner control %08X final %08X %08X\n", S.psh.control, S.psh.final_abcd, S.psh.final_efg);
-          for (i = 0; i < (int)(S.psh.control & 0xF) && i < NV2A_PSH_STAGES; i++)
+                      i, regs->tex[i].offset, regs->tex[i].format, regs->tex[i].addr, regs->tex[i].control0, regs->tex[i].control1,
+                      regs->tex[i].filter, regs->tex[i].image_rect, regs->tex[i].enabled, regs->tex[i].width, regs->tex[i].height, regs->psh.tex_bound[i]);
+          recomp_log("  [SPY]   combiner control %08X final %08X %08X\n", regs->psh.control, regs->psh.final_abcd, regs->psh.final_efg);
+          for (i = 0; i < (int)(regs->psh.control & 0xF) && i < NV2A_PSH_STAGES; i++)
               recomp_log("  [SPY]   stage %d rgb icw %08X ocw %08X | alpha icw %08X ocw %08X | c0 %08X c1 %08X\n",
-                      i, S.psh.rgb_icw[i], S.psh.rgb_ocw[i], S.psh.alpha_icw[i], S.psh.alpha_ocw[i], S.psh.c0[i], S.psh.c1[i]);
-          if (S.xf_mode != NV2A_XF_MODE_FIXED) {
+                      i, regs->psh.rgb_icw[i], regs->psh.rgb_ocw[i], regs->psh.alpha_icw[i], regs->psh.alpha_ocw[i], regs->psh.c0[i], regs->psh.c1[i]);
+          if (regs->xf_mode != NV2A_XF_MODE_FIXED) {
               Nv2aVshProgram vp; static char dis[16384];
-              uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-              if (nv2a_vsh_decode(S.prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) > 0
+              uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+              if (nv2a_vsh_decode(regs->prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) > 0
                && nv2a_vsh_disasm(&vp, dis, sizeof dis))
                   recomp_log("%s", dis);
               recomp_log("  [SPY]   c97 %.3g %.3g %.3g %.3g  c96 %.3g %.3g %.3g %.3g\n",
-                      S.u.c[97][0], S.u.c[97][1], S.u.c[97][2], S.u.c[97][3], S.u.c[96][0], S.u.c[96][1], S.u.c[96][2], S.u.c[96][3]);
+                      regs->u.c[97][0], regs->u.c[97][1], regs->u.c[97][2], regs->u.c[97][3], regs->u.c[96][0], regs->u.c[96][1], regs->u.c[96][2], regs->u.c[96][3]);
               { int r; for (r = 103; r <= 110; r++)
-                    recomp_log("  [SPY]   c%d %.6g %.6g %.6g %.6g\n", r, S.u.c[r][0], S.u.c[r][1], S.u.c[r][2], S.u.c[r][3]); }
+                    recomp_log("  [SPY]   c%d %.6g %.6g %.6g %.6g\n", r, regs->u.c[r][0], regs->u.c[r][1], regs->u.c[r][2], regs->u.c[r][3]); }
               recomp_log("  [SPY]   zclip %.1f..%.1f  zminmax ctl %08X  vpscale %.1f %.1f %.1f  vpoff %.2f %.2f %.2f\n",
-                      S.u.z_clip[0], S.u.z_clip[1], S.zminmax, S.u.vp_scale[0], S.u.vp_scale[1], S.u.vp_scale[2],
-                      S.u.vp_off[0], S.u.vp_off[1], S.u.vp_off[2]);
+                      regs->u.z_clip[0], regs->u.z_clip[1], regs->zminmax, regs->u.vp_scale[0], regs->u.vp_scale[1], regs->u.vp_scale[2],
+                      regs->u.vp_off[0], regs->u.vp_off[1], regs->u.vp_off[2]);
               { uint32_t v; for (v = 0; v < out_n && v < 6; v++) {
                     float vin[16][4], op[4]; int k;
                     memset(vin, 0, sizeof vin);
                     for (k = 0; k < NUM_ATTRS; k++) {
                         if (attr_at[k] >= 0) memcpy(vin[k], &vbuf[(size_t)v * stride_floats + attr_at[k]], 16);
-                        else memcpy(vin[k], S.const_attr[k], 16);
+                        else memcpy(vin[k], regs->const_attr[k], 16);
                     }
-                    if (nv2a_vsh_interp(&vp, vin, S.u.c, op))
+                    if (nv2a_vsh_interp(&vp, vin, regs->u.c, op))
                         recomp_log("  [SPY]   oPos[%u] = %.4g %.4g %.6g %.4g  (z/2^24 = %.4g)\n", v, op[0], op[1], op[2], op[3], op[2] / 16777215.0f);
               } }
           }
-          if (fs && nv2a_psh_emit_glsl(&S.psh, fs, 96 * 1024)) recomp_log("----- fragment shader -----\n%s\n", fs);
+          if (fs && nv2a_psh_emit_glsl(&regs->psh, fs, 96 * 1024)) recomp_log("----- fragment shader -----\n%s\n", fs);
           free(fs);
           { uint32_t v; int k;
             for (v = 0; v < out_n && v < 6; v++) {
@@ -2557,12 +2624,13 @@ static void probe_spy_tex(const float *vbuf, uint32_t out_n, int slot, uint32_t 
 static void probe_huge(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
                        const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { const int hg = sw_given(SW_RECOMP_GL_HUGE); static int shown;
       if (hg && shown < 40 && slot >= 0 && out_n >= 3 && out_n <= 96
-             && S.xf_mode != NV2A_XF_MODE_FIXED) {
+             && regs->xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
-          uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-          int len = nv2a_vsh_decode(S.prog + pstart * 4,
+          uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+          int len = nv2a_vsh_decode(regs->prog + pstart * 4,
                                     (int)(NV2A_VSH_MAX_INSNS - pstart), &vp);
           if (len > 0) {
               float lo[2] = { 1e30f, 1e30f }, hi[2] = { -1e30f, -1e30f }, wlo = 1e30f, whi = -1e30f;
@@ -2573,30 +2641,30 @@ static void probe_huge(const float *vbuf, uint32_t out_n, int slot, uint32_t str
                   for (k = 0; k < NUM_ATTRS; k++) {
                       if (attr_at[k] >= 0)
                           memcpy(vin[k], &vbuf[(size_t)vtx * stride_floats + attr_at[k]], 16);
-                      else memcpy(vin[k], S.const_attr[k], 16);
+                      else memcpy(vin[k], regs->const_attr[k], 16);
                   }
                   if (!vtx) memcpy(v0first, vin[0], 16);
-                  if (!nv2a_vsh_interp(&vp, vin, S.u.c, op)) continue;
+                  if (!nv2a_vsh_interp(&vp, vin, regs->u.c, op)) continue;
                   ok++;
                   if (op[0] < lo[0]) { lo[0] = op[0]; } if (op[0] > hi[0]) { hi[0] = op[0]; }
                   if (op[1] < lo[1]) { lo[1] = op[1]; } if (op[1] > hi[1]) { hi[1] = op[1]; }
                   if (op[3] < wlo) { wlo = op[3]; } if (op[3] > whi) { whi = op[3]; }
               }
-              if (ok && S.draws > 30000 && (hi[0] - lo[0] > 2700.0f || hi[1] - lo[1] > 2000.0f
+              if (ok && regs->draws > 30000 && (hi[0] - lo[0] > 2700.0f || hi[1] - lo[1] > 2000.0f
                          || lo[0] < -2000.0f || hi[0] > 3000.0f || lo[1] < -2000.0f || hi[1] > 3000.0f)) {
                   shown++;
                   recomp_log("  [HUGE] draw %u flip %u surf %08X slot %d prim %u n %u: x %.0f..%.0f y %.0f..%.0f w %.3g..%.3g"
                                   " | v0 %.4g %.4g %.4g %.4g | tex0 %08X %ux%u en%d | vpoff %.1f %.1f c59 %.1f %.1f c58 %.1f %.1f"
                                   " | blend %d alpha %d ztest %d prog %d insns\n",
-                          S.draws, S.flips, S.color_offset, slot, S.prim, out_n, lo[0], hi[0], lo[1], hi[1], wlo, whi,
+                          regs->draws, regs->flips, regs->color_offset, slot, regs->prim, out_n, lo[0], hi[0], lo[1], hi[1], wlo, whi,
                           v0first[0], v0first[1], v0first[2], v0first[3],
-                          S.tex[0].offset, S.tex[0].width, S.tex[0].height, S.tex[0].enabled,
-                          S.u.vp_off[0], S.u.vp_off[1], S.u.c[59][0], S.u.c[59][1], S.u.c[58][0], S.u.c[58][1],
-                          S.blend_enable, S.alpha_test, S.depth_test, len);
+                          regs->tex[0].offset, regs->tex[0].width, regs->tex[0].height, regs->tex[0].enabled,
+                          regs->u.vp_off[0], regs->u.vp_off[1], regs->u.c[59][0], regs->u.c[59][1], regs->u.c[58][0], regs->u.c[58][1],
+                          regs->blend_enable, regs->alpha_test, regs->depth_test, len);
                   recomp_log("  [HUGE]   c97 %.3g %.3g %.3g %.3g | blend %04X/%04X | alpha func %X ref %.2f | depth func %X mask %d | stages 0x%05X | cull %d | tex0 fmt %02X\n",
-                          S.u.c[97][0], S.u.c[97][1], S.u.c[97][2], S.u.c[97][3],
-                          S.blend_src, S.blend_dst, S.alpha_func, S.alpha_ref, S.depth_func, S.depth_mask,
-                          S.shader_stage_prog, S.cull_enable, S.tex[0].format & 0xFF);
+                          regs->u.c[97][0], regs->u.c[97][1], regs->u.c[97][2], regs->u.c[97][3],
+                          regs->blend_src, regs->blend_dst, regs->alpha_func, regs->alpha_ref, regs->depth_func, regs->depth_mask,
+                          regs->shader_stage_prog, regs->cull_enable, regs->tex[0].format & 0xFF);
                   if (shown <= 3) { static char dis[16384];
                       if (nv2a_vsh_disasm(&vp, dis, sizeof dis)) recomp_log("%s", dis); }
               }
@@ -2630,14 +2698,16 @@ static void probe_huge(const float *vbuf, uint32_t out_n, int slot, uint32_t str
 static void probe_distances(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
                             const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
     { const int dcen = sw_given(SW_RECOMP_GL_DISTCENSUS);
       static uint64_t dw[2][8], dn[2][8]; static uint32_t dlast;
       static const float edges[7] = { 50, 100, 200, 400, 800, 1600, 3200 };
-      if (dcen && slot >= 0 && out_n >= 3 && (S.draws & 3u) == 0
-             && S.xf_mode != NV2A_XF_MODE_FIXED) {
+      if (dcen && slot >= 0 && out_n >= 3 && (regs->draws & 3u) == 0
+             && regs->xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
-          uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-          int len = nv2a_vsh_decode(S.prog + pstart * 4,
+          uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+          int len = nv2a_vsh_decode(regs->prog + pstart * 4,
                                     (int)(NV2A_VSH_MAX_INSNS - pstart), &vp);
           if (len > 0) {
               float vin[16][4], op[4]; int k2, cls, b;
@@ -2647,11 +2717,11 @@ static void probe_distances(const float *vbuf, uint32_t out_n, int slot, uint32_
                       memcpy(vin[k2], &vbuf[(size_t)(out_n / 2) * stride_floats
                                             + attr_at[k2]], 16);
                   else
-                      memcpy(vin[k2], S.const_attr[k2], 16);
+                      memcpy(vin[k2], regs->const_attr[k2], 16);
               }
-              if (nv2a_vsh_interp(&vp, vin, S.u.c, op)) {
+              if (nv2a_vsh_interp(&vp, vin, regs->u.c, op)) {
                   float w = op[3] < 0 ? -op[3] : op[3];
-                  cls = nv2a_gl_pcache[slot].uses_a0 ? 1 : 0;
+                  cls = pcache[slot].uses_a0 ? 1 : 0;
                   for (b = 0; b < 7 && w >= edges[b]; b++) ;
                   dw[cls][b] += out_n / 3; dn[cls][b]++;
                   /* And per program. The A0 split turned out not to be
@@ -2671,7 +2741,7 @@ static void probe_distances(const float *vbuf, uint32_t out_n, int slot, uint32_
                         if (out_n > ps[i].maxn) ps[i].maxn = out_n;
                         if (w > ps[i].maxw) ps[i].maxw = w;
                     }
-                    if (S.draws - dlast >= 200000u - 4u) {
+                    if (regs->draws - dlast >= 200000u - 4u) {
                         int j, shown = 0; char done[PS]; memset(done, 0, PS);
                         recomp_log("  [DIST] by program, biggest first "
                                 "(tris <50/<100/<200/<400/<800/<1600/<3200/3200+"
@@ -2683,7 +2753,7 @@ static void probe_distances(const float *vbuf, uint32_t out_n, int slot, uint32_
                             if (best < 0) break;
                             done[best] = 1; shown++;
                             recomp_log("  [DIST]   slot %4d %s:", ps[best].slot,
-                                    nv2a_gl_pcache[ps[best].slot].uses_a0 ? "A0" : "  ");
+                                    pcache[ps[best].slot].uses_a0 ? "A0" : "  ");
                             for (i = 0; i < 8; i++)
                                 recomp_log(" %7llu", (unsigned long long)ps[best].tri[i]);
                             recomp_log(" | %5u verts | w %.0f\n",
@@ -2693,9 +2763,9 @@ static void probe_distances(const float *vbuf, uint32_t out_n, int slot, uint32_
               }
           }
       }
-      if (dcen && S.draws - dlast >= 200000u) {
+      if (dcen && regs->draws - dlast >= 200000u) {
           int c, b;
-          dlast = S.draws;
+          dlast = regs->draws;
           recomp_log("  [DIST] triangles by distance (w), sampled 1 in 4:\n");
           recomp_log("  [DIST]   %-7s  <50      <100     <200     <400     "
                           "<800     <1600    <3200    3200+\n", "");
@@ -2733,6 +2803,7 @@ static void probe_distances(const float *vbuf, uint32_t out_n, int slot, uint32_
 static void probe_pos_range(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
                             const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { const int on = sw_given(SW_RECOMP_GL_POSRANGE); static int shown_pr;
       static uint32_t pr_seen[12]; static int pr_nseen;
       int pr_fresh = 1, pr_i;
@@ -2750,11 +2821,11 @@ static void probe_pos_range(const float *vbuf, uint32_t out_n, int slot, uint32_
       for (pr_i = 0; pr_i < pr_nseen; pr_i++)
           if (pr_seen[pr_i] == (uint32_t)slot) { pr_fresh = 0; break; }
       if (on && pr_fresh && shown_pr < 12 && slot >= 0 && out_n >= 16
-             && S.xf_mode != NV2A_XF_MODE_FIXED) {
+             && regs->xf_mode != NV2A_XF_MODE_FIXED) {
           if (pr_nseen < 12) pr_seen[pr_nseen++] = (uint32_t)slot;
           Nv2aVshProgram vp;
-          uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-          int len = nv2a_vsh_decode(S.prog + pstart * 4,
+          uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+          int len = nv2a_vsh_decode(regs->prog + pstart * 4,
                                     (int)(NV2A_VSH_MAX_INSNS - pstart), &vp);
           if (len > 0) {
               float lo[4] = { 1e30f, 1e30f, 1e30f, 1e30f };
@@ -2776,9 +2847,9 @@ static void probe_pos_range(const float *vbuf, uint32_t out_n, int slot, uint32_
                           memcpy(vin[k2], &vbuf[(size_t)vi2 * stride_floats
                                                 + attr_at[k2]], 4 * sizeof(float));
                       else
-                          memcpy(vin[k2], S.const_attr[k2], 4 * sizeof(float));
+                          memcpy(vin[k2], regs->const_attr[k2], 4 * sizeof(float));
                   }
-                  if (!nv2a_vsh_interp(&vp, vin, S.u.c, op)) continue;
+                  if (!nv2a_vsh_interp(&vp, vin, regs->u.c, op)) continue;
                   any = 1;
                   for (k2 = 0; k2 < 4; k2++) {
                       if (op[k2] < lo[k2]) lo[k2] = op[k2];
@@ -2831,13 +2902,15 @@ static void probe_pos_range(const float *vbuf, uint32_t out_n, int slot, uint32_
 static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, int slot,
                        uint32_t stride_floats, const VtxLive *live, int nlive, const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
     { const int on = sw_given(SW_RECOMP_GL_SKINDBG); static int shown;
       static uint64_t a0_draws, a0_bad; static uint32_t last_report;
       static uint64_t g_a0_hist[9];
-      if (on && slot >= 0 && nv2a_gl_pcache[slot].uses_a0) a0_draws++;
-      if (on && S.draws - last_report >= 200000u) {
+      if (on && slot >= 0 && pcache[slot].uses_a0) a0_draws++;
+      if (on && regs->draws - last_report >= 200000u) {
           int hb;
-          last_report = S.draws;
+          last_report = regs->draws;
           recomp_log("  [SKIN] of %llu draws that index the constant "
                   "file, %llu picked a matrix that is not one (%.3f%%)\n",
                   (unsigned long long)a0_draws, (unsigned long long)a0_bad,
@@ -2864,11 +2937,11 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
               recomp_log("  256+ x%llu", (unsigned long long)g_a0_hist[8]);
           recomp_log("\n");
       }
-      if (on && slot >= 0 && nv2a_gl_pcache[slot].uses_a0 && out_n >= 8
-             && S.xf_mode != NV2A_XF_MODE_FIXED) {
+      if (on && slot >= 0 && pcache[slot].uses_a0 && out_n >= 8
+             && regs->xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
-          uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-          int len = nv2a_vsh_decode(S.prog + pstart * 4,
+          uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+          int len = nv2a_vsh_decode(regs->prog + pstart * 4,
                                     (int)(NV2A_VSH_MAX_INSNS - pstart), &vp);
           int rel_base = -1, q;
           for (q = 0; q < len; q++)
@@ -2884,9 +2957,9 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                           memcpy(vin[k], &vbuf[(size_t)vi * stride_floats
                                                + attr_at[k]], 4 * sizeof(float));
                       else
-                          memcpy(vin[k], S.const_attr[k], 4 * sizeof(float));
+                          memcpy(vin[k], regs->const_attr[k], 4 * sizeof(float));
                   }
-                  na = nv2a_vsh_interp_a0(&vp, vin, S.u.c, a0s, 8);
+                  na = nv2a_vsh_interp_a0(&vp, vin, regs->u.c, a0s, 8);
                   for (k = 0; k < na; k++) {
                       int hh = a0s[k] < 0 ? 0 : (a0s[k] >> 5);
                       g_a0_hist[hh > 8 ? 8 : hh]++;
@@ -2897,7 +2970,7 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                       if (idx < 0 || idx + 3 > NV2A_VSH_NUM_CONSTS - 1) {
                           bad = 1; bad_a0 = a0s[k]; bad_at = idx; break;
                       }
-                      r = S.u.c[idx + 3];
+                      r = regs->u.c[idx + 3];
                       if (fabsf(r[0]) > 1e-4f || fabsf(r[1]) > 1e-4f
                        || fabsf(r[2]) > 1e-4f || fabsf(r[3] - 1.0f) > 1e-3f) {
                           bad = 1; bad_a0 = a0s[k]; bad_at = idx; break;
@@ -2935,9 +3008,9 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                                   memcpy(vin2[kq], &vbuf[(size_t)vq * stride_floats
                                                          + attr_at[kq]], 16);
                               else
-                                  memcpy(vin2[kq], S.const_attr[kq], 16);
+                                  memcpy(vin2[kq], regs->const_attr[kq], 16);
                           }
-                          na2 = nv2a_vsh_interp_a0(&vp, vin2, S.u.c, a2, 8);
+                          na2 = nv2a_vsh_interp_a0(&vp, vin2, regs->u.c, a2, 8);
                           if (na2 > 0) {
                               int ok2 = (rel_base + a2[0] >= 0)
                                      && (rel_base + a2[0] + 3 < NV2A_VSH_NUM_CONSTS);
@@ -2958,7 +3031,7 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                   shown++;
                   recomp_log("  [SKIN] draw %u, %u verts, slot %d, "
                           "program reads c[A0%+d]; vertex %u set A0=%d, which "
-                          "is c[%d] -- %s\n", S.draws, out_n, slot, rel_base,
+                          "is c[%d] -- %s\n", regs->draws, out_n, slot, rel_base,
                           vi - 1, bad_a0, bad_at,
                           (bad_at < 0 || bad_at + 3 > NV2A_VSH_NUM_CONSTS - 1)
                               ? "outside the constant file"
@@ -2986,12 +3059,12 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                         if (d < 0 || d >= (int)out_n) continue;
                         if (fan_expand == 1) {
                             static const uint32_t qq[6] = { 0, 1, 2, 2, 3, 0 };
-                            si = S.idx[(d / 6) * 4 + qq[d % 6]];
+                            si = regs->idx[(d / 6) * 4 + qq[d % 6]];
                         } else if (fan_expand == 2) {
                             static const uint32_t qq[6] = { 0, 1, 3, 3, 2, 0 };
-                            si = S.idx[(d / 6) * 2 + qq[d % 6]];
+                            si = regs->idx[(d / 6) * 2 + qq[d % 6]];
                         } else {
-                            si = S.idx[d];
+                            si = regs->idx[d];
                         }
                         /* The source index as well as the decoded vertex.
                          *
@@ -3035,15 +3108,15 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                      * multiplies the stride. */
                     { static const uint32_t qq2[6] = { 0, 1, 3, 3, 2, 0 };
                       int dd = (int)vi - 1;
-                      uint32_t ii = (S.prim == 8 && S.idx_count >= 2)
+                      uint32_t ii = (regs->prim == 8 && regs->idx_count >= 2)
                                   ? (uint32_t)((dd / 6) * 2) + qq2[dd % 6]
                                   : (uint32_t)dd;
-                      bad_si = (dd >= 0 && ii < S.idx_count) ? S.idx[ii] : 0u; }
-                    for (q2 = 0; q2 < S.idx_count; q2++)
-                        if (S.idx[q2] > max_si) max_si = S.idx[q2];
+                      bad_si = (dd >= 0 && ii < regs->idx_count) ? regs->idx[ii] : 0u; }
+                    for (q2 = 0; q2 < regs->idx_count; q2++)
+                        if (regs->idx[q2] > max_si) max_si = regs->idx[q2];
                     recomp_log("         batch uses source indices up to "
                             "%u across %u of them; the failing one is %u\n",
-                            max_si, S.idx_count, bad_si);
+                            max_si, regs->idx_count, bad_si);
                     /* The same element read at neighbouring strides.
                      *
                      * These failures cluster on vertex ONE of small batches,
@@ -3071,7 +3144,7 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                               uint32_t st = (uint32_t)((int)live[k4].stride + dstride);
                               const uint8_t *q;
                               if ((int)live[k4].stride + dstride <= 0) continue;
-                              q = nv2a_gl_guest(nv2a_gl_resolve(S.attr[live[k4].idx].offset))
+                              q = nv2a_gl_guest(nv2a_gl_resolve(regs->attr[live[k4].idx].offset))
                                 + (size_t)bad_si * st;
                               recomp_log("  %u:(%u %u %u %u)%s",
                                       st, q[0], q[1], q[2], q[3],
@@ -3080,7 +3153,7 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                           recomp_log("\n");
                       } }
                     for (k3 = 0; k3 < nlive; k3++) {
-                        uint32_t off = S.attr[live[k3].idx].offset;
+                        uint32_t off = regs->attr[live[k3].idx].offset;
                         uint32_t va  = nv2a_gl_resolve(off);
                         size_t   at  = (size_t)bad_si * live[k3].stride;
                         const uint8_t *a1 = nv2a_gl_guest(va)  + at;
@@ -3104,8 +3177,8 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                   for (c = rel_base; c < rel_base + 8 && c < 192; c++)
                       if (c >= 0)
                           recomp_log("         c[%d] = (%9.3f %9.3f "
-                                  "%9.3f %9.3f)\n", c, S.u.c[c][0],
-                                  S.u.c[c][1], S.u.c[c][2], S.u.c[c][3]);
+                                  "%9.3f %9.3f)\n", c, regs->u.c[c][0],
+                                  regs->u.c[c][1], regs->u.c[c][2], regs->u.c[c][3]);
               }
               skin_done: ;
           }
@@ -3118,6 +3191,8 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
  * state from where it went blank. */
 static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
     {
         static long at = -2, at3d = -2, atflip = -2, atverts = -2; static int shown;
         if (at == -2) { const char *v = sw_text(SW_RECOMP_GL_STATE_AT);
@@ -3140,11 +3215,11 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
          * quads that share that viewport. */
         { const char *v = sw_text(SW_RECOMP_GL_STATE_AT_OVERLAY);
           const long atov = v ? atol(v) : -1;
-          if (atov >= 0 && shown < 6 && (long)S.flips >= atov
-           && S.u.vp_off[0] < 100.0f && out_n >= 40
-           && S.blend_enable && S.blend_src == 0x0302
-           && S.tex[0].enabled)
-              at = (long)S.draws; }
+          if (atov >= 0 && shown < 6 && (long)regs->flips >= atov
+           && regs->u.vp_off[0] < 100.0f && out_n >= 40
+           && regs->blend_enable && regs->blend_src == 0x0302
+           && regs->tex[0].enabled)
+              at = (long)regs->draws; }
         { const char *s = sw_text(SW_RECOMP_GL_STATE_AT_SINCE);
           const long atsince = s ? atol(s) : -1;
           /* RECOMP_GL_STATE_AT_SEC=<s>: only from s seconds after the
@@ -3154,57 +3229,57 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
           if (atsec == -2.0) { const char *v = sw_text(SW_RECOMP_GL_STATE_AT_SEC);
                                atsec = v ? atof(v) : -1.0; t0 = mono_now(); }
           if (atsince >= 0) {
-              if ((long)S.since_present == atsince && shown < 6
-               && (at3d < 0 || (long)S.draws_3d >= at3d)
+              if ((long)regs->since_present == atsince && shown < 6
+               && (at3d < 0 || (long)regs->draws_3d >= at3d)
                && (atsec < 0 || mono_now() - t0 >= atsec))
-                  at = (long)S.draws;
-          } else if (at3d >= 0 && (long)S.draws_3d >= at3d && shown < 6) {
-              at = (long)S.draws;
+                  at = (long)regs->draws;
+          } else if (at3d >= 0 && (long)regs->draws_3d >= at3d && shown < 6) {
+              at = (long)regs->draws;
           } }
         /* By presented frame, for the parts of a title that are a handful of
          * draws each -- a logo screen never reaches a draw or scene-draw count
          * worth naming, but it always has a frame number. */
-        if (atflip >= 0 && (long)S.flips >= atflip && shown < 6) at = (long)S.draws;
+        if (atflip >= 0 && (long)regs->flips >= atflip && shown < 6) at = (long)regs->draws;
         /* By batch size: the geometry that covers the screen is the geometry
          * with the most vertices in it, whatever phase the title is in. */
-        if (atverts >= 0 && (long)out_n >= atverts && shown < 6) at = (long)S.draws;
+        if (atverts >= 0 && (long)out_n >= atverts && shown < 6) at = (long)regs->draws;
         /* By which inputs the program reads: the family that renders flat is
          * identified by its input mask, and nothing else about the draw
          * distinguishes it from the family beside it that renders correctly. */
         { const char *v = sw_text(SW_RECOMP_GL_STATE_AT_INPUTS);
           const long atin = v ? strtol(v, 0, 16) : -1;
-          if (atin >= 0 && (long)nv2a_gl_pcache[slot].inputs == atin && shown < 6)
-              at = (long)S.draws; }
-        if (at >= 0 && (long)S.draws >= at && shown < 6) {
+          if (atin >= 0 && (long)pcache[slot].inputs == atin && shown < 6)
+              at = (long)regs->draws; }
+        if (at >= 0 && (long)regs->draws >= at && shown < 6) {
             shown++;
             recomp_log(
                 "  [GL] draw#%u prim=%u verts=%u prog=%d tex(off=%08X %ux%u "
                 "fmt=%02X en=%d ctl0=%08X) alpha(t=%d f=%04X ref=%.2f) "
                 "blend(%d %04X %04X) depth(t=%d f=%04X m=%d) surf=%08X "
                 "clear=%08X z=%08X\n",
-                S.draws, S.prim, out_n, slot, S.tex[0].offset, S.tex[0].width,
-                S.tex[0].height, S.tex[0].color, S.tex[0].enabled,
-                S.tex[0].control0, S.alpha_test, S.alpha_func, S.alpha_ref,
-                S.blend_enable, S.blend_src, S.blend_dst, S.depth_test,
-                S.depth_func, S.depth_mask, S.color_offset, S.clear_color,
-                S.clear_zstencil);
+                regs->draws, regs->prim, out_n, slot, regs->tex[0].offset, regs->tex[0].width,
+                regs->tex[0].height, regs->tex[0].color, regs->tex[0].enabled,
+                regs->tex[0].control0, regs->alpha_test, regs->alpha_func, regs->alpha_ref,
+                regs->blend_enable, regs->blend_src, regs->blend_dst, regs->depth_test,
+                regs->depth_func, regs->depth_mask, regs->color_offset, regs->clear_color,
+                regs->clear_zstencil);
             { uint32_t st;
               for (st = 0; st < 4; st++)
-                  if (S.tex[st].enabled || S.tex[st].offset)
+                  if (regs->tex[st].enabled || regs->tex[st].offset)
                       recomp_log("        tex%u off=%08X %ux%u fmt=%02X "
                               "en=%d pitch=%u ctl0=%08X ctl1=%08X filt=%08X "
                               "src=%s\n",
-                              st, S.tex[st].offset, S.tex[st].width,
-                              S.tex[st].height, S.tex[st].color,
-                              S.tex[st].enabled, S.tex[st].pitch,
-                              S.tex[st].control0, S.tex[st].control1,
-                              S.tex[st].filter,
+                              st, regs->tex[st].offset, regs->tex[st].width,
+                              regs->tex[st].height, regs->tex[st].color,
+                              regs->tex[st].enabled, regs->tex[st].pitch,
+                              regs->tex[st].control0, regs->tex[st].control1,
+                              regs->tex[st].filter,
                               /* Which of the two ways this stage gets its
                                * pixels. A stage reading a surface the title
                                * rendered into is render-to-texture, and an
                                * empty one there looks exactly like a texture
                                * that decoded to black. */
-                              surface_texture(S.tex[st].offset, 0, 0)
+                              surface_texture(regs->tex[st].offset, 0, 0)
                                   ? "surface" : "memory"); }
             /* The combiner wiring for this draw, at the draw rather than at
              * shader-compile time: a program compiles once and is cached, so
@@ -3213,36 +3288,36 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
             { uint32_t k;
               recomp_log("        combiners: %u stage(s) ctl %08X "
                       "final %08X/%08X\n",
-                      (unsigned)(S.psh.control & 0xF), S.psh.control,
-                      S.psh.final_abcd, S.psh.final_efg);
-              for (k = 0; k < (S.psh.control & 0xF) && k < NV2A_PSH_STAGES; k++)
+                      (unsigned)(regs->psh.control & 0xF), regs->psh.control,
+                      regs->psh.final_abcd, regs->psh.final_efg);
+              for (k = 0; k < (regs->psh.control & 0xF) && k < NV2A_PSH_STAGES; k++)
                   recomp_log("          stage %u: rgb %08X -> %08X | "
                           "a %08X -> %08X | c0 %08X c1 %08X\n",
-                          k, S.psh.rgb_icw[k], S.psh.rgb_ocw[k],
-                          S.psh.alpha_icw[k], S.psh.alpha_ocw[k],
-                          S.psh.c0[k], S.psh.c1[k]); }
+                          k, regs->psh.rgb_icw[k], regs->psh.rgb_ocw[k],
+                          regs->psh.alpha_icw[k], regs->psh.alpha_ocw[k],
+                          regs->psh.c0[k], regs->psh.c1[k]); }
             recomp_log("        viewport scale=(%.2f %.2f %.2f %.2f) "
                     "offset=(%.2f %.2f %.2f %.2f)\n",
-                    S.u.vp_scale[0], S.u.vp_scale[1], S.u.vp_scale[2], S.u.vp_scale[3],
-                    S.u.vp_off[0], S.u.vp_off[1], S.u.vp_off[2], S.u.vp_off[3]);
+                    regs->u.vp_scale[0], regs->u.vp_scale[1], regs->u.vp_scale[2], regs->u.vp_scale[3],
+                    regs->u.vp_off[0], regs->u.vp_off[1], regs->u.vp_off[2], regs->u.vp_off[3]);
             {
                 uint32_t j;
                 recomp_log("        program inputs=%04X, arrays:",
-                        nv2a_gl_pcache[slot].inputs);
+                        pcache[slot].inputs);
                 for (j = 0; j < NUM_ATTRS; j++)
-                    if (S.attr[j].size)
-                        recomp_log(" v%u(t%u s%u st%u)", j, S.attr[j].type,
-                                S.attr[j].size, S.attr[j].stride);
+                    if (regs->attr[j].size)
+                        recomp_log(" v%u(t%u s%u st%u)", j, regs->attr[j].type,
+                                regs->attr[j].size, regs->attr[j].stride);
                 recomp_log("\n");
                 /* Every attribute the program reads, as the title described
                  * it -- including the ones it described as absent. "Never
                  * mentioned" and "mentioned, size zero" are different bugs. */
                 for (j = 0; j < NUM_ATTRS; j++)
-                    if (nv2a_gl_pcache[slot].inputs & (1u << j))
+                    if (pcache[slot].inputs & (1u << j))
                         recomp_log("        v%-2u fmt=%08X %s off=%08X\n",
-                                j, S.attr[j].raw,
-                                S.attr[j].seen ? "set" : "NEVER SET",
-                                S.attr[j].offset);
+                                j, regs->attr[j].raw,
+                                regs->attr[j].seen ? "set" : "NEVER SET",
+                                regs->attr[j].offset);
                 /* The vertex buffer as bytes.
                  *
                  * An attribute that reads zero while its neighbour in the
@@ -3252,16 +3327,16 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
                  * settles which, and interpreting them as floats shows
                  * whether the coordinates are present at some other offset. */
                 for (j = 0; j < NUM_ATTRS; j++) {
-                    if (!(nv2a_gl_pcache[slot].inputs & (1u << j))) continue;
-                    if (!S.attr[j].size || !S.attr[j].stride) continue;
-                    { const uint8_t *base = nv2a_gl_guest(nv2a_gl_resolve(S.attr[j].offset));
+                    if (!(pcache[slot].inputs & (1u << j))) continue;
+                    if (!regs->attr[j].size || !regs->attr[j].stride) continue;
+                    { const uint8_t *base = nv2a_gl_guest(nv2a_gl_resolve(regs->attr[j].offset));
                       uint32_t v, k;
                       if (!base) { recomp_log("        v%-2u -> unmapped\n", j);
                                    continue; }
                       recomp_log("        v%-2u bytes:", j);
                       for (v = 0; v < 2; v++) {
-                          const uint8_t *q = base + (size_t)v * S.attr[j].stride;
-                          for (k = 0; k < 8 && k < S.attr[j].size * 4u; k++)
+                          const uint8_t *q = base + (size_t)v * regs->attr[j].stride;
+                          for (k = 0; k < 8 && k < regs->attr[j].size * 4u; k++)
                               recomp_log(" %02X", q[k]);
                           recomp_log(" |");
                       }
@@ -3269,12 +3344,12 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
                 }
                 /* And the whole first vertex, so a coordinate sitting at an
                  * offset we did not expect is visible rather than inferred. */
-                if (S.attr[0].stride) {
-                    const uint8_t *base = nv2a_gl_guest(nv2a_gl_resolve(S.attr[0].offset));
+                if (regs->attr[0].stride) {
+                    const uint8_t *base = nv2a_gl_guest(nv2a_gl_resolve(regs->attr[0].offset));
                     if (base) {
                         uint32_t k;
                         recomp_log("        vertex 0 as floats:");
-                        for (k = 0; k + 4 <= S.attr[0].stride && k < 64; k += 4) {
+                        for (k = 0; k + 4 <= regs->attr[0].stride && k < 64; k += 4) {
                             float f; memcpy(&f, base + k, 4);
                             recomp_log(" %+.3f", f);
                         }
@@ -3282,7 +3357,7 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
                     }
                 }
                 for (j = 0; j < NUM_ATTRS; j++)
-                    if ((nv2a_gl_pcache[slot].inputs & (1u << j)) || S.attr[j].size)
+                    if ((pcache[slot].inputs & (1u << j)) || regs->attr[j].size)
                         recomp_log("        v%-2u = (%.3f %.3f %.3f %.3f)\n",
                                 j, vbuf[j*4+0], vbuf[j*4+1],
                                 vbuf[j*4+2], vbuf[j*4+3]);
@@ -3299,6 +3374,9 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
  * of the title to reach the same draw again. */
 static void probe_capture(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
+    const struct Nv2aProgSlot *pcache = program_slots();
     {
         static int caps;
         static const char *cpfx; static int cinit;
@@ -3313,8 +3391,8 @@ static void probe_capture(const float *vbuf, uint32_t out_n, int slot, uint32_t 
          * enough to be scenery: a twelve-vertex sprite replays fine and says
          * nothing about why the streets are dark. */
         if (cpfx && caps < 4
-            && (cat3d >= 0 ? ((long)S.draws_3d >= cat3d && out_n >= 300)
-                           : (long)S.draws >= cat)) {
+            && (cat3d >= 0 ? ((long)regs->draws_3d >= cat3d && out_n >= 300)
+                           : (long)regs->draws >= cat)) {
             char nm[128];
             FILE *f;
             snprintf(nm, sizeof nm, "%s%d.bin", cpfx, caps++);
@@ -3324,20 +3402,20 @@ static void probe_capture(const float *vbuf, uint32_t out_n, int slot, uint32_t 
                 hdr[0] = 0x42544143u;          /* "CATB" */
                 hdr[1] = out_n;
                 hdr[2] = stride_floats;
-                hdr[3] = nv2a_gl_pcache[slot].inputs;
-                hdr[4] = S.prim;
-                hdr[5] = g_fbo_w;
-                hdr[6] = g_fbo_h;
+                hdr[3] = pcache[slot].inputs;
+                hdr[4] = regs->prim;
+                hdr[5] = targets->fbo_w;
+                hdr[6] = targets->fbo_h;
                 hdr[7] = NV2A_VSH_MAX_INSNS;
                 fwrite(hdr, sizeof hdr, 1, f);
-                fwrite(S.u.vp_scale, sizeof S.u.vp_scale, 1, f);
-                fwrite(S.u.vp_off, sizeof S.u.vp_off, 1, f);
-                fwrite(S.prog, sizeof S.prog, 1, f);
-                fwrite(S.u.c, sizeof S.u.c, 1, f);
+                fwrite(regs->u.vp_scale, sizeof regs->u.vp_scale, 1, f);
+                fwrite(regs->u.vp_off, sizeof regs->u.vp_off, 1, f);
+                fwrite(regs->prog, sizeof regs->prog, 1, f);
+                fwrite(regs->u.c, sizeof regs->u.c, 1, f);
                 fwrite(vbuf, sizeof(float) * out_n * stride_floats, 1, f);
                 fclose(f);
                 recomp_log("  [GL] captured %s (%u verts, prim %u)\n",
-                        nm, out_n, S.prim);
+                        nm, out_n, regs->prim);
             }
         }
     }
@@ -3348,10 +3426,12 @@ static void probe_capture(const float *vbuf, uint32_t out_n, int slot, uint32_t 
  * geometry that was overwritten before the frame ended. */
 static void probe_dump_draw(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
     {
         static int shots;
         const char *pfx = sw_text(SW_RECOMP_GL_DUMP_DRAW);
-        if (pfx && (S.draws % 4000) == 3999) dump_fbo(nv2a_gl_cur_rt, pfx, &shots, 12);
+        if (pfx && (regs->draws % 4000) == 3999) dump_fbo(targets->rt, pfx, &shots, 12);
     }
 }
 
@@ -3373,8 +3453,10 @@ static void probe_dump_draw(void)
 static void probe_draw_log(const float *vbuf, uint32_t out_n, int slot, uint32_t stride_floats,
                            const int *attr_at)
 {
-    if (g_draw_log_flip >= 0 && (long)S.flips >= g_draw_log_flip
-     && (long)S.flips < g_draw_log_flip + 6) {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aWideFrame *wide = nv2a_wide_frame();
+    const struct Nv2aProgSlot *pcache = program_slots();
+    if (draw_log_active(regs->flips, 6)) {
         /* The texture coordinate as it comes out of the vertex buffer.
          *
          * Everything measured so far about the flat backdrop was measured
@@ -3413,75 +3495,75 @@ static void probe_draw_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
                 "| xf%u a9 off=%08X t%u s%u st%u u[%.3f..%.3f] v[%.3f..%.3f] "
                 "in%04X | sten %u f%X r%X m%X w%X op%X/%X/%X dfunc %X cm %08X | cull %d %X %X zc %X"
                 " | a0 off=%08X st%u p0 %.3f %.3f %.3f box %.3f..%.3f %.3f..%.3f %.3f..%.3f%s%s%s%s\n",
-                (long)S.flips, S.since_present, out_n, S.prim, slot,
-                S.u.vp_off[0] > 100.0f ? "3D" : "2D",
-                S.tex[0].offset, S.tex[0].width, S.tex[0].height,
-                S.tex[0].color, S.tex[0].enabled, S.tex[1].enabled,
-                S.blend_enable, S.blend_src, S.blend_dst,
-                S.depth_test, S.depth_mask,
-                S.psh.control, S.psh.final_abcd, S.psh.final_efg,
-                S.xf_mode,
-                S.attr[9].offset, S.attr[9].type, S.attr[9].size,
-                S.attr[9].stride, t0lo[0], t0hi[0], t0lo[1], t0hi[1],
-                nv2a_gl_pcache[slot].inputs,
-                S.stencil_en, S.stencil_func, S.stencil_ref, S.stencil_fmask,
-                S.stencil_wmask, S.stencil_op[0], S.stencil_op[1], S.stencil_op[2],
-                (unsigned)S.depth_func, S.color_mask,
-                S.cull_enable, (unsigned)S.cull_face, (unsigned)S.front_face, S.zminmax,
-                S.attr[0].offset, S.attr[0].stride, p0[0], p0[1], p0[2],
+                (long)regs->flips, regs->since_present, out_n, regs->prim, slot,
+                regs->u.vp_off[0] > 100.0f ? "3D" : "2D",
+                regs->tex[0].offset, regs->tex[0].width, regs->tex[0].height,
+                regs->tex[0].color, regs->tex[0].enabled, regs->tex[1].enabled,
+                regs->blend_enable, regs->blend_src, regs->blend_dst,
+                regs->depth_test, regs->depth_mask,
+                regs->psh.control, regs->psh.final_abcd, regs->psh.final_efg,
+                regs->xf_mode,
+                regs->attr[9].offset, regs->attr[9].type, regs->attr[9].size,
+                regs->attr[9].stride, t0lo[0], t0hi[0], t0lo[1], t0hi[1],
+                pcache[slot].inputs,
+                regs->stencil_en, regs->stencil_func, regs->stencil_ref, regs->stencil_fmask,
+                regs->stencil_wmask, regs->stencil_op[0], regs->stencil_op[1], regs->stencil_op[2],
+                (unsigned)regs->depth_func, regs->color_mask,
+                regs->cull_enable, (unsigned)regs->cull_face, (unsigned)regs->front_face, regs->zminmax,
+                regs->attr[0].offset, regs->attr[0].stride, p0[0], p0[1], p0[2],
                 plo[0], phi[0], plo[1], phi[1], plo[2], phi[2],
-                g_imm_drawing ? " | IMMEDIATE" : "",
-                g_wide_squeeze ? " | WIDE-SQUEEZED" : "",
-                g_wide_hud < 0 ? " | HUD-LEFT" : g_wide_hud > 0 ? " | HUD-RIGHT" : "",
-                g_wide_slab ? " | SLAB-HALVES" : g_wide_lines ? " | LINES" : g_wide_map ? " | MAP"
-                : g_hud_side == NV2A_WIDE_HUD_ACROSS ? " | ACROSS"
-                : g_hud_side == NV2A_WIDE_HUD_OVER ? " | OVER"
-                : g_wide_bar ? " | BAR"
-                : g_wide_copy ? " | FILL-COPIES"
-                : g_wide_whole ? " | WHOLE" : g_wide_half == NV2A_WIDE_HUD_LEFT_HALF ? " | HALF-LEFT"
-                : g_wide_half == NV2A_WIDE_HUD_RIGHT_HALF ? " | HALF-RIGHT" : "");
-        if (nv2a_wide_scene() && nv2a_gl_pcache[slot].inputs == NV2A_WIDE_SCREEN_SPACE_INPUTS)
+                imm_drawing() ? " | IMMEDIATE" : "",
+                wide->squeeze ? " | WIDE-SQUEEZED" : "",
+                wide->hud < 0 ? " | HUD-LEFT" : wide->hud > 0 ? " | HUD-RIGHT" : "",
+                wide->slab ? " | SLAB-HALVES" : wide->lines ? " | LINES" : wide->map ? " | MAP"
+                : wide->hud_side == NV2A_WIDE_HUD_ACROSS ? " | ACROSS"
+                : wide->hud_side == NV2A_WIDE_HUD_OVER ? " | OVER"
+                : wide->bar ? " | BAR"
+                : wide->copy ? " | FILL-COPIES"
+                : wide->whole ? " | WHOLE" : wide->half == NV2A_WIDE_HUD_LEFT_HALF ? " | HALF-LEFT"
+                : wide->half == NV2A_WIDE_HUD_RIGHT_HALF ? " | HALF-RIGHT" : "");
+        if (nv2a_wide_scene() && pcache[slot].inputs == NV2A_WIDE_SCREEN_SPACE_INPUTS)
             recomp_log("[DRAW] f%ld %4u   2D ndc x[%.2f..%.2f] y[%.2f..%.2f]%s\n",
-                    (long)S.flips, S.since_present, g_wide_ext[0], g_wide_ext[1],
-                    g_wide_ext[2], g_wide_ext[3], g_wide_squeeze ? " squeezed" : "");
+                    (long)regs->flips, regs->since_present, draw_extent()[0], draw_extent()[1],
+                    draw_extent()[2], draw_extent()[3], wide->squeeze ? " squeezed" : "");
         /* And, for a fixed-function batch, how it is lit. */
-        if (S.xf_mode == NV2A_XF_MODE_FIXED)
+        if (regs->xf_mode == NV2A_XF_MODE_FIXED)
             recomp_log("[DRAW] f%ld %4u   lit %d mask %X colmat %02X ctl %X spec %u | sceneAmb %.3f %.3f %.3f matEm %.3f %.3f %.3f"
                     " | l0 amb %.3f %.3f %.3f dif %.3f %.3f %.3f dir %.3f %.3f %.3f | normal %u(t%u) diffuse %u specular %u"
                     " | const normal %.3f %.3f %.3f %.3f | imv %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f\n",
-                    (long)S.flips, S.since_present, S.ff_lighting, S.light_enable_mask, S.color_material,
-                    S.light_control, S.specular_enable,
-                    S.scene_ambient[0], S.scene_ambient[1], S.scene_ambient[2],
-                    S.material_emission[0], S.material_emission[1], S.material_emission[2],
-                    S.light_amb[0][0], S.light_amb[0][1], S.light_amb[0][2],
-                    S.light_dif[0][0], S.light_dif[0][1], S.light_dif[0][2],
-                    S.light_dir[0][0], S.light_dir[0][1], S.light_dir[0][2],
-                    S.attr[2].size, S.attr[2].type, S.attr[3].size, S.attr[4].size,
-                    S.const_attr[2][0], S.const_attr[2][1], S.const_attr[2][2], S.const_attr[2][3],
-                    S.ff_imv[0][0], S.ff_imv[0][1], S.ff_imv[0][2], S.ff_imv[1][0], S.ff_imv[1][1], S.ff_imv[1][2],
-                    S.ff_imv[2][0], S.ff_imv[2][1], S.ff_imv[2][2]);
+                    (long)regs->flips, regs->since_present, regs->ff_lighting, regs->light_enable_mask, regs->color_material,
+                    regs->light_control, regs->specular_enable,
+                    regs->scene_ambient[0], regs->scene_ambient[1], regs->scene_ambient[2],
+                    regs->material_emission[0], regs->material_emission[1], regs->material_emission[2],
+                    regs->light_amb[0][0], regs->light_amb[0][1], regs->light_amb[0][2],
+                    regs->light_dif[0][0], regs->light_dif[0][1], regs->light_dif[0][2],
+                    regs->light_dir[0][0], regs->light_dir[0][1], regs->light_dir[0][2],
+                    regs->attr[2].size, regs->attr[2].type, regs->attr[3].size, regs->attr[4].size,
+                    regs->const_attr[2][0], regs->const_attr[2][1], regs->const_attr[2][2], regs->const_attr[2][3],
+                    regs->ff_imv[0][0], regs->ff_imv[0][1], regs->ff_imv[0][2], regs->ff_imv[1][0], regs->ff_imv[1][1], regs->ff_imv[1][2],
+                    regs->ff_imv[2][0], regs->ff_imv[2][1], regs->ff_imv[2][2]);
         /* RECOMP_GL_VOLDUMP=1: a fixed-function shadow volume (stencil
          * incremented or decremented, colour untouched) of the first logged
          * frame, every vertex: as sent, then through the composite matrix
          * (clip x y z w, and z/w). */
         { const int vd = sw_given(SW_RECOMP_GL_VOLDUMP);
-          if (vd && (long)S.flips <= g_draw_log_flip + 1 && S.xf_mode == NV2A_XF_MODE_FIXED
-              && S.stencil_en && (S.stencil_op[2] == 0x1E02 || S.stencil_op[2] == 0x1E03)
+          if (vd && draw_log_active(regs->flips, 2) && regs->xf_mode == NV2A_XF_MODE_FIXED
+              && regs->stencil_en && (regs->stencil_op[2] == 0x1E02 || regs->stencil_op[2] == 0x1E03)
               && attr_at[0] >= 0) {
-              const float (*m)[4] = S.u.ff_mat;
+              const float (*m)[4] = regs->u.ff_mat;
               uint32_t q;
               recomp_log("[VOLM] f%ld %u mat %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g | vpoff %g %g clip %g %g\n",
-                      (long)S.flips, S.since_present,
+                      (long)regs->flips, regs->since_present,
                       m[0][0], m[0][1], m[0][2], m[0][3], m[1][0], m[1][1], m[1][2], m[1][3],
                       m[2][0], m[2][1], m[2][2], m[2][3], m[3][0], m[3][1], m[3][2], m[3][3],
-                      S.vp_off_reg[0], S.vp_off_reg[1], S.u.z_clip[0], S.u.z_clip[1]);
+                      regs->vp_off_reg[0], regs->vp_off_reg[1], regs->u.z_clip[0], regs->u.z_clip[1]);
               for (q = 0; q < out_n && q < 1200; q++) {
                   const float *vv = &vbuf[(size_t)q * stride_floats + (size_t)attr_at[0]];
                   float c4[4]; int r;
                   for (r = 0; r < 4; r++)
                       c4[r] = vv[0] * m[r][0] + vv[1] * m[r][1] + vv[2] * m[r][2] + vv[3] * m[r][3];
                   recomp_log("[VOLV] f%ld %u %u %.3f %.3f %.3f %.3f | %.3f %.3f %.1f %.4f | %.2f %.2f %.1f\n",
-                          (long)S.flips, S.since_present, q, vv[0], vv[1], vv[2], vv[3],
+                          (long)regs->flips, regs->since_present, q, vv[0], vv[1], vv[2], vv[3],
                           c4[0], c4[1], c4[2], c4[3],
                           c4[3] != 0.0f ? c4[0] / c4[3] : 0.0f, c4[3] != 0.0f ? c4[1] / c4[3] : 0.0f,
                           c4[3] != 0.0f ? c4[2] / c4[3] : 0.0f);
@@ -3496,8 +3578,10 @@ static void probe_draw_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
  * and is listed without one. */
 static void probe_ring(const float *vbuf, uint32_t out_n, uint32_t stride_floats, uint32_t vc_vb)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
     {
-        uint32_t k = nv2a_gl_ring_n % DRAW_RING, v;
+        uint32_t k = diag->ring_n % DRAW_RING, v;
         float mnx = 1e30f, mxx = -1e30f, mny = 1e30f, mxy = -1e30f;
         const int want = sw_given(SW_RECOMP_GL_DUMP_FB);
         if (want && !vc_vb)
@@ -3507,18 +3591,18 @@ static void probe_ring(const float *vbuf, uint32_t out_n, uint32_t stride_floats
             if (x < mnx) { mnx = x; } if (x > mxx) { mxx = x; }
             if (y < mny) { mny = y; } if (y > mxy) { mxy = y; }
         }
-        nv2a_gl_ring[k].draw = S.draws;   nv2a_gl_ring[k].verts = out_n;
-        nv2a_gl_ring[k].prim = S.prim;
-        nv2a_gl_ring[k].tex0_off = S.tex[0].offset;
-        nv2a_gl_ring[k].tex0_w = S.tex[0].width; nv2a_gl_ring[k].tex0_h = S.tex[0].height;
-        nv2a_gl_ring[k].blend = S.blend_enable;  nv2a_gl_ring[k].src = S.blend_src;
-        nv2a_gl_ring[k].dst = S.blend_dst;       nv2a_gl_ring[k].depth_test = S.depth_test;
-        nv2a_gl_ring[k].depth_mask = S.depth_mask;
-        nv2a_gl_ring[k].alpha_test = S.alpha_test;
-        nv2a_gl_ring[k].stages = S.psh.control & 0xF;
-        nv2a_gl_ring[k].minx = mnx; nv2a_gl_ring[k].maxx = mxx;
-        nv2a_gl_ring[k].miny = mny; nv2a_gl_ring[k].maxy = mxy;
-        nv2a_gl_ring_n++;
+        diag->ring[k].draw = regs->draws;   diag->ring[k].verts = out_n;
+        diag->ring[k].prim = regs->prim;
+        diag->ring[k].tex0_off = regs->tex[0].offset;
+        diag->ring[k].tex0_w = regs->tex[0].width; diag->ring[k].tex0_h = regs->tex[0].height;
+        diag->ring[k].blend = regs->blend_enable;  diag->ring[k].src = regs->blend_src;
+        diag->ring[k].dst = regs->blend_dst;       diag->ring[k].depth_test = regs->depth_test;
+        diag->ring[k].depth_mask = regs->depth_mask;
+        diag->ring[k].alpha_test = regs->alpha_test;
+        diag->ring[k].stages = regs->psh.control & 0xF;
+        diag->ring[k].minx = mnx; diag->ring[k].maxx = mxx;
+        diag->ring[k].miny = mny; diag->ring[k].maxy = mxy;
+        diag->ring_n++;
     }
 }
 
@@ -3527,53 +3611,54 @@ static void probe_ring(const float *vbuf, uint32_t out_n, uint32_t stride_floats
  * (first 80 changes; directions and matrices are shown, not compared). */
 static void probe_lights(uint32_t out_n)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { static int on = -1, n; static float last[64]; static double from, t0;
       if (on < 0) { const char *v = sw_text(SW_RECOMP_GL_LITLOG);
                     on = v ? 1 : 0; from = v ? atof(v) : 0.0; t0 = mono_now(); }
-      if (on && n < 80 && S.xf_mode == NV2A_XF_MODE_FIXED && S.ff_lighting
+      if (on && n < 80 && regs->xf_mode == NV2A_XF_MODE_FIXED && regs->ff_lighting
           && mono_now() - t0 >= from) {
           float cur[64]; int k = 0, li;
           memset(cur, 0, sizeof cur);
-          cur[k++] = (float)S.light_enable_mask; cur[k++] = (float)S.color_material;
-          cur[k++] = (float)S.light_control; cur[k++] = (float)S.specular_enable;
-          cur[k++] = (float)S.normalization;
-          memcpy(&cur[k], S.scene_ambient, 12); k += 3;
-          memcpy(&cur[k], S.material_emission, 12); k += 3;
-          cur[k++] = S.material_alpha;
+          cur[k++] = (float)regs->light_enable_mask; cur[k++] = (float)regs->color_material;
+          cur[k++] = (float)regs->light_control; cur[k++] = (float)regs->specular_enable;
+          cur[k++] = (float)regs->normalization;
+          memcpy(&cur[k], regs->scene_ambient, 12); k += 3;
+          memcpy(&cur[k], regs->material_emission, 12); k += 3;
+          cur[k++] = regs->material_alpha;
           for (li = 0; li < 2; li++) {
-              memcpy(&cur[k], S.light_amb[li], 12); k += 3;
-              memcpy(&cur[k], S.light_dif[li], 12); k += 3;
-              memcpy(&cur[k], S.light_spc[li], 12); k += 3;
+              memcpy(&cur[k], regs->light_amb[li], 12); k += 3;
+              memcpy(&cur[k], regs->light_dif[li], 12); k += 3;
+              memcpy(&cur[k], regs->light_spc[li], 12); k += 3;
           }
-          cur[k++] = (float)out_n; cur[k++] = (float)S.tex[0].enabled;
-          cur[k++] = (float)S.attr[2].size; cur[k++] = (float)S.attr[3].size;
+          cur[k++] = (float)out_n; cur[k++] = (float)regs->tex[0].enabled;
+          cur[k++] = (float)regs->attr[2].size; cur[k++] = (float)regs->attr[3].size;
           if (memcmp(cur, last, sizeof cur)) {
               memcpy(last, cur, sizeof cur); n++;
               recomp_log("[LIT] draw %u flip %u verts %u: mask %08X colmat %08X ctl %08X spec %u norm %u | "
                       "sceneAmb %.3f %.3f %.3f matEm %.3f %.3f %.3f matA %.3f | normal %s diffuse %s tex0 %d\n",
-                      S.draws, S.flips, out_n, S.light_enable_mask, S.color_material, S.light_control,
-                      S.specular_enable, S.normalization,
-                      S.scene_ambient[0], S.scene_ambient[1], S.scene_ambient[2],
-                      S.material_emission[0], S.material_emission[1], S.material_emission[2], S.material_alpha,
-                      S.attr[2].size ? "yes" : "no", S.attr[3].size ? "yes" : "no", S.tex[0].enabled);
+                      regs->draws, regs->flips, out_n, regs->light_enable_mask, regs->color_material, regs->light_control,
+                      regs->specular_enable, regs->normalization,
+                      regs->scene_ambient[0], regs->scene_ambient[1], regs->scene_ambient[2],
+                      regs->material_emission[0], regs->material_emission[1], regs->material_emission[2], regs->material_alpha,
+                      regs->attr[2].size ? "yes" : "no", regs->attr[3].size ? "yes" : "no", regs->tex[0].enabled);
               for (li = 0; li < 8; li++) {
-                  uint32_t mode = (S.light_enable_mask >> (2 * li)) & 3;
+                  uint32_t mode = (regs->light_enable_mask >> (2 * li)) & 3;
                   if (!mode) continue;
                   recomp_log("[LIT]   light%d mode %u amb %.3f %.3f %.3f dif %.3f %.3f %.3f spc %.3f %.3f %.3f"
                           " dir %.3f %.3f %.3f half %.3f %.3f %.3f pos %.1f %.1f %.1f att %.3f %.3f %.3f range %g\n",
-                          li, mode, S.light_amb[li][0], S.light_amb[li][1], S.light_amb[li][2],
-                          S.light_dif[li][0], S.light_dif[li][1], S.light_dif[li][2],
-                          S.light_spc[li][0], S.light_spc[li][1], S.light_spc[li][2],
-                          S.light_dir[li][0], S.light_dir[li][1], S.light_dir[li][2],
-                          S.light_half[li][0], S.light_half[li][1], S.light_half[li][2],
-                          S.light_pos[li][0], S.light_pos[li][1], S.light_pos[li][2],
-                          S.light_att[li][0], S.light_att[li][1], S.light_att[li][2], S.light_range[li]);
+                          li, mode, regs->light_amb[li][0], regs->light_amb[li][1], regs->light_amb[li][2],
+                          regs->light_dif[li][0], regs->light_dif[li][1], regs->light_dif[li][2],
+                          regs->light_spc[li][0], regs->light_spc[li][1], regs->light_spc[li][2],
+                          regs->light_dir[li][0], regs->light_dir[li][1], regs->light_dir[li][2],
+                          regs->light_half[li][0], regs->light_half[li][1], regs->light_half[li][2],
+                          regs->light_pos[li][0], regs->light_pos[li][1], regs->light_pos[li][2],
+                          regs->light_att[li][0], regs->light_att[li][1], regs->light_att[li][2], regs->light_range[li]);
               }
               recomp_log("[LIT]   mv0 %.3f %.3f %.3f %.3f | imv0 %.3f %.3f %.3f %.3f | specpar %.3f %.3f %.3f %.3f %.3f %.3f\n",
-                      S.ff_mv[0][0], S.ff_mv[0][1], S.ff_mv[0][2], S.ff_mv[0][3],
-                      S.ff_imv[0][0], S.ff_imv[0][1], S.ff_imv[0][2], S.ff_imv[0][3],
-                      S.specular_params[0], S.specular_params[1], S.specular_params[2],
-                      S.specular_params[3], S.specular_params[4], S.specular_params[5]);
+                      regs->ff_mv[0][0], regs->ff_mv[0][1], regs->ff_mv[0][2], regs->ff_mv[0][3],
+                      regs->ff_imv[0][0], regs->ff_imv[0][1], regs->ff_imv[0][2], regs->ff_imv[0][3],
+                      regs->specular_params[0], regs->specular_params[1], regs->specular_params[2],
+                      regs->specular_params[3], regs->specular_params[4], regs->specular_params[5]);
           }
       } }
 }
@@ -3586,21 +3671,22 @@ static void probe_lights(uint32_t out_n)
  * on the first level frames. */
 static void probe_fog(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { static int n; static uint32_t seen[256][12];
       if (sw_given(SW_RECOMP_GL_FOGLOG) && n < 256) {
           uint32_t cur[12]; int k;
-          cur[0] = S.fog_enable; cur[1] = S.fog_mode; cur[2] = S.fog_gen_mode; cur[3] = S.fog_color;
-          memcpy(&cur[4], S.fog_params, 12); memcpy(&cur[7], S.fog_plane, 16);
-          cur[11] = S.xf_mode == NV2A_XF_MODE_FIXED;
+          cur[0] = regs->fog_enable; cur[1] = regs->fog_mode; cur[2] = regs->fog_gen_mode; cur[3] = regs->fog_color;
+          memcpy(&cur[4], regs->fog_params, 12); memcpy(&cur[7], regs->fog_plane, 16);
+          cur[11] = regs->xf_mode == NV2A_XF_MODE_FIXED;
           for (k = 0; k < n; k++) if (!memcmp(cur, seen[k], sizeof cur)) break;
           if (k == n) {
               memcpy(seen[n++], cur, sizeof cur);
               recomp_log("[FOG] draw %u flip %u: enable %u mode %04X gen %u colour %08X params %g %g %g"
                       " plane %g %g %g %g | %s\n",
-                      S.draws, S.flips, S.fog_enable, S.fog_mode, S.fog_gen_mode, S.fog_color,
-                      S.fog_params[0], S.fog_params[1], S.fog_params[2],
-                      S.fog_plane[0], S.fog_plane[1], S.fog_plane[2], S.fog_plane[3],
-                      S.xf_mode == NV2A_XF_MODE_FIXED ? "fixed-function" : "program");
+                      regs->draws, regs->flips, regs->fog_enable, regs->fog_mode, regs->fog_gen_mode, regs->fog_color,
+                      regs->fog_params[0], regs->fog_params[1], regs->fog_params[2],
+                      regs->fog_plane[0], regs->fog_plane[1], regs->fog_plane[2], regs->fog_plane[3],
+                      regs->xf_mode == NV2A_XF_MODE_FIXED ? "fixed-function" : "program");
           }
       } }
 }
@@ -3618,11 +3704,12 @@ static void probe_fog(void)
  */
 static void probe_interp(const float *vbuf, uint32_t out_n, const int *attr_at)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { static int shown;
-      if (sw_given(SW_RECOMP_GL_INTERP) && shown < 6 && out_n >= 3 && S.xf_mode != NV2A_XF_MODE_FIXED) {
+      if (sw_given(SW_RECOMP_GL_INTERP) && shown < 6 && out_n >= 3 && regs->xf_mode != NV2A_XF_MODE_FIXED) {
           Nv2aVshProgram vp;
-          uint32_t start = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-          int len = nv2a_vsh_decode(S.prog + start * 4,
+          uint32_t start = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+          int len = nv2a_vsh_decode(regs->prog + start * 4,
                                     (int)(NV2A_VSH_MAX_INSNS - start), &vp);
           if (len > 0 && (vp.outputs_written & 1u)) {
               float vin[16][4], pos[4];
@@ -3632,9 +3719,9 @@ static void probe_interp(const float *vbuf, uint32_t out_n, const int *attr_at)
                   if (attr_at[a] >= 0)
                       memcpy(vin[a], &vbuf[attr_at[a]], 4 * sizeof(float));
                   else
-                      memcpy(vin[a], S.const_attr[a], 4 * sizeof(float));
+                      memcpy(vin[a], regs->const_attr[a], 4 * sizeof(float));
               }
-              cmp = nv2a_vsh_interp(&vp, vin, S.u.c, pos);
+              cmp = nv2a_vsh_interp(&vp, vin, regs->u.c, pos);
               if (cmp) {
                   float sx = pos[3] != 0.0f ? pos[0] / pos[3] : pos[0];
                   float sy = pos[3] != 0.0f ? pos[1] / pos[3] : pos[1];
@@ -3646,12 +3733,12 @@ static void probe_interp(const float *vbuf, uint32_t out_n, const int *attr_at)
                       if (nv2a_vsh_disasm(&vp, dis, sizeof dis))
                           recomp_log("  [INTERP] the program:\n%s", dis);
                       for (q = 0; q < NV2A_VSH_NUM_CONSTS; q++)
-                          if (S.u.c[q][0] || S.u.c[q][1]
-                           || S.u.c[q][2] || S.u.c[q][3]) nz++;
+                          if (regs->u.c[q][0] || regs->u.c[q][1]
+                           || regs->u.c[q][2] || regs->u.c[q][3]) nz++;
                       recomp_log("  [INTERP] %d non-zero constants; "
                               "c[0]=(%.3f %.3f %.3f %.3f)\n", nz,
-                              S.u.c[0][0], S.u.c[0][1],
-                              S.u.c[0][2], S.u.c[0][3]);
+                              regs->u.c[0][0], regs->u.c[0][1],
+                              regs->u.c[0][2], regs->u.c[0][3]);
                   }
                   recomp_log("  [INTERP] %d-instruction program, "
                           "v0=(%.1f %.1f %.1f %.1f) -> oPos=(%.1f %.1f %.1f "
@@ -3672,11 +3759,12 @@ static void probe_interp(const float *vbuf, uint32_t out_n, const int *attr_at)
  * are plain floats, it is not. */
 static void probe_attr_formats(const VtxLive *live, int nlive)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     { const int on = sw_given(SW_RECOMP_GL_ATTRFMT);
       static uint32_t seen[2][8];
       static uint32_t n;
       if (on) {
-          int pipe = (S.xf_mode == NV2A_XF_MODE_FIXED) ? 0 : 1, j;
+          int pipe = (regs->xf_mode == NV2A_XF_MODE_FIXED) ? 0 : 1, j;
           for (j = 0; j < nlive; j++)
               if (live[j].idx == 0 && live[j].type < 8)
                   seen[pipe][live[j].type]++;
@@ -3765,7 +3853,7 @@ void draw_probes_counted(const Nv2aDraw *d)
     probe_ring(d->vbuf, d->out_n, d->stride_floats, d->vc_vb);
 }
 
-/* Once it has its number (S.draws). */
+/* Once it has its number (regs->draws). */
 void draw_probes_numbered(const Nv2aDraw *d)
 {
     probe_lights(d->out_n);

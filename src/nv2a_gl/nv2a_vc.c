@@ -1,8 +1,29 @@
 /* The vertex cache: the title's vertices converted once and kept. Moved from
  * nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_vc.h"
+#include "nv2a_backend.h"
+#include "nv2a_draw.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_hash.h"
+#include "nv2a_prof.h"
+#include "nv2a_regs.h"
 #include "nv2a_vc_debug.h"
+
+typedef struct {
+    uint64_t key, content;
+    uint32_t vb, bytes, last_frame;
+    int32_t  next;             /* in its bucket */
+    int32_t  newer, older;     /* in drawing order */
+    uint8_t  used;
+    uint8_t *shadow;           /* RECOMP_GL_VCACHE_VERIFY: what it holds */
+} VcEntry;
+
+struct Nv2aVcStats {
+    unsigned long hit, changed, kept, stream, old_path, evicted;
+    unsigned long long hashed, converted, uploaded;
+};
 
 /* One vertex, from the console's formats into four floats an attribute. */
 void vtx_convert(const VtxLive *live, int nlive, uint32_t src_i, float *dst)
@@ -92,8 +113,7 @@ static uint32_t vtx_bytes(const VtxLive *l)
 #define VC_NHASH   16384       /* buckets: a power of two */
 #define VC_NSEEN   8192        /* the second-sighting filter: a power of two */
 
-
-VcEntry  *nv2a_vc;
+static VcEntry  *nv2a_vc;
 static int32_t   g_vc_bucket[VC_NHASH];
 static int32_t   g_vc_newest = -1, g_vc_oldest = -1, g_vc_free = -1;
 static int       g_vc_n;
@@ -103,7 +123,7 @@ static uint32_t  g_vc_stream;         /* the shared buffer */
 static uint8_t  *g_vc_buf;            /* converted vertices, then indices */
 static size_t    g_vc_buf_cap;
 static int       g_vc_on = -1;
-struct Nv2aVcStats g_vc_st;
+static struct Nv2aVcStats g_vc_st;
 
 static uint64_t vc_rotl(uint64_t x, int r) { return (x << r) | (x >> (64 - r)); }
 
@@ -154,18 +174,19 @@ static uint64_t vc_mix(uint64_t h, uint64_t v)
 
 int vc_on(void)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     const char *v, *mb, *why = NULL;
     int i;
     if (g_vc_on >= 0) return g_vc_on;
     v = sw_text(SW_RECOMP_GL_VCACHE);
     mb = sw_text(SW_RECOMP_GL_VCACHE_MB);
     g_vc_on = (v ? atoi(v) != 0 : 1)
-           && G->vbuf_new && G->vbuf_free && G->vbuf_fill && G->vbuf_bind && G->draw_indexed;
+           && gfx->vbuf_new && gfx->vbuf_free && gfx->vbuf_fill && gfx->vbuf_bind && gfx->draw_indexed;
     if (g_vc_on && !v && (why = nv2a_vc_debug_switch()) != NULL) g_vc_on = 0;
     g_vc_budget = (uint64_t)(mb && atoi(mb) > 0 ? atoi(mb) : 128) << 20;
     if (g_vc_on) {
         nv2a_vc = (VcEntry *)calloc(VC_MAX, sizeof *nv2a_vc);
-        g_vc_stream = nv2a_vc ? G->vbuf_new(1) : 0;
+        g_vc_stream = nv2a_vc ? gfx->vbuf_new(1) : 0;
         if (!nv2a_vc || !g_vc_stream) { free(nv2a_vc); nv2a_vc = NULL; g_vc_on = 0; }
     }
     if (g_vc_on) {
@@ -210,8 +231,9 @@ static void vc_link_newest(int32_t e)
 
 static void vc_touch(int32_t e)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     if (g_vc_newest != e) { vc_unlink(e); vc_link_newest(e); }
-    nv2a_vc[e].last_frame = S.frames;
+    nv2a_vc[e].last_frame = regs->frames;
 }
 
 /*
@@ -230,6 +252,7 @@ static void vc_verify(const VtxLive *live, int nlive, uint32_t stride_floats,
                       uint32_t fan, uint32_t out_n, const uint8_t *data,
                       uint32_t vbytes, int seq, int idx32, const char *what)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     static unsigned long checked, bad;
     static const uint32_t q1[6] = { 0, 1, 2, 2, 3, 0 }, q2[6] = { 0, 1, 3, 3, 2, 0 };
     float want[NUM_ATTRS * 4];
@@ -239,15 +262,15 @@ static void vc_verify(const VtxLive *live, int nlive, uint32_t stride_floats,
     if (!nlive) return;
     checked++;
     for (k = 0; k < out_n; k++) {
-        uint32_t src_i = fan == 1 ? S.idx[(k / 6) * 4 + q1[k % 6]]
-                       : fan == 2 ? S.idx[(k / 6) * 2 + q2[k % 6]] : S.idx[k];
+        uint32_t src_i = fan == 1 ? regs->idx[(k / 6) * 4 + q1[k % 6]]
+                       : fan == 2 ? regs->idx[(k / 6) * 2 + q2[k % 6]] : regs->idx[k];
         uint32_t at = seq ? k : idx32 ? ((const uint32_t *)ib)[k] : ((const uint16_t *)ib)[k];
         vtx_convert(live, nlive, src_i, want);
         if (memcmp(want, verts + (size_t)at * stride_floats, (size_t)nlive * 16)) {
             if (bad++ < 20)
                 recomp_log("[VCVERIFY] %s: draw %u, vertex %u of %u (index %u) "
                         "is not what the title's memory holds now\n",
-                        what, S.draws, k, out_n, src_i);
+                        what, regs->draws, k, out_n, src_i);
             break;
         }
     }
@@ -259,11 +282,12 @@ static void vc_verify(const VtxLive *live, int nlive, uint32_t stride_floats,
  * are done, so this is safe at any point in a frame. */
 static void vc_evict(int32_t e)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     int32_t *pp = &g_vc_bucket[nv2a_vc[e].key & (VC_NHASH - 1)];
     while (*pp >= 0 && *pp != e) pp = &nv2a_vc[*pp].next;
     if (*pp == e) *pp = nv2a_vc[e].next;
     vc_unlink(e);
-    G->vbuf_free(nv2a_vc[e].vb);
+    gfx->vbuf_free(nv2a_vc[e].vb);
     free(nv2a_vc[e].shadow);
     nv2a_vc[e].shadow = NULL;
     g_vc_held -= nv2a_vc[e].bytes;
@@ -276,12 +300,14 @@ static void vc_evict(int32_t e)
 
 static int32_t vc_insert(uint64_t key, uint64_t content, uint32_t bytes)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
     int32_t e;
     uint32_t vb;
     while (g_vc_oldest >= 0 && (g_vc_n >= VC_MAX || g_vc_held + bytes > g_vc_budget))
         vc_evict(g_vc_oldest);
     if (g_vc_free < 0 || bytes > g_vc_budget) return -1;
-    vb = G->vbuf_new(0);
+    vb = gfx->vbuf_new(0);
     if (!vb) return -1;
     e = g_vc_free;
     g_vc_free = nv2a_vc[e].next;
@@ -293,7 +319,7 @@ static int32_t vc_insert(uint64_t key, uint64_t content, uint32_t bytes)
     nv2a_vc[e].next = g_vc_bucket[key & (VC_NHASH - 1)];
     g_vc_bucket[key & (VC_NHASH - 1)] = e;
     vc_link_newest(e);
-    nv2a_vc[e].last_frame = S.frames;
+    nv2a_vc[e].last_frame = regs->frames;
     g_vc_n++;
     g_vc_held += bytes;
     return e;
@@ -335,8 +361,9 @@ static uint64_t vc_content(const VtxLive *live, int nlive, uint32_t lo, uint32_t
  * lowest, quads turned into two triangles each as the old path did. */
 static void vc_indices(uint32_t fan, uint32_t out_n, uint32_t lo, int idx32, void *dst)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     static const uint8_t q1[6] = { 0, 1, 2, 2, 3, 0 }, q2[6] = { 0, 1, 3, 3, 2, 0 };
-    const uint32_t *ix = S.idx;
+    const uint32_t *ix = regs->idx;
     uint16_t *d16 = (uint16_t *)dst;
     uint32_t *d32 = (uint32_t *)dst;
     uint32_t k, b, j;
@@ -363,7 +390,10 @@ uint32_t vc_prepare(const VtxLive *live, int nlive, uint32_t stride_floats,
                            uint32_t n, uint32_t fan, uint32_t out_n,
                            int *idx32, int *seq_out)
 {
-    const uint32_t *ix = S.idx;
+    GlProfile *profile = nv2a_profile();
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const uint32_t *ix = regs->idx;
     uint32_t lo = ix[0], hi = ix[0], first = ix[0], k, nuniq, vbytes, ibytes, vb;
     uint64_t key, content;
     int seq = (fan == 0), i32;
@@ -429,9 +459,9 @@ uint32_t vc_prepare(const VtxLive *live, int nlive, uint32_t stride_floats,
         nv2a_vc[e].content = content;
         vc_touch(e);
         g_vc_st.changed++;
-        { PROF_T0(); G->vbuf_fill(vb, (const float *)g_vc_buf, vbytes, NULL, 0); PROF_ADD(vbo); }
+        { PROF_T0(); gfx->vbuf_fill(vb, (const float *)g_vc_buf, vbytes, NULL, 0); PROF_ADD(vbo); }
         g_vc_st.uploaded += vbytes;
-        nv2a_prof.vbo_bytes += vbytes;
+        profile->vbo_bytes += vbytes;
         if (nv2a_vc[e].shadow) {
             memcpy(nv2a_vc[e].shadow, g_vc_buf, vbytes);
             vc_verify(live, nlive, stride_floats, fan, out_n, nv2a_vc[e].shadow,
@@ -456,11 +486,11 @@ uint32_t vc_prepare(const VtxLive *live, int nlive, uint32_t stride_floats,
           g_vc_st.stream++;
       } }
     { PROF_T0();
-      G->vbuf_fill(vb, (const float *)g_vc_buf, vbytes,
+      gfx->vbuf_fill(vb, (const float *)g_vc_buf, vbytes,
                    seq ? NULL : g_vc_buf + vbytes, ibytes);
       PROF_ADD(vbo); }
     g_vc_st.uploaded += (unsigned long long)vbytes + ibytes;
-    nv2a_prof.vbo_bytes += (unsigned long)vbytes + ibytes;
+    profile->vbo_bytes += (unsigned long)vbytes + ibytes;
     *idx32 = i32; *seq_out = seq;
     return vb;
 }
@@ -475,4 +505,9 @@ void vc_report(const char *when)
             g_vc_st.hit, g_vc_st.changed, g_vc_st.kept, g_vc_st.stream,
             g_vc_st.old_path, g_vc_st.evicted,
             g_vc_st.converted / 1000, g_vc_st.hashed >> 10, g_vc_st.uploaded >> 10);
+}
+
+void vc_note_old_path(void)
+{
+    if (nv2a_vc) g_vc_st.old_path++;
 }

@@ -1,8 +1,8 @@
 """Check that attr_method turns away only methods imm_method would turn away.
 
 Cut by text: from src/nv2a_gl/nv2a_imm.c, unchanged, and the defines it
-reads from src/nv2a_gl/nv2a_gl_units.h; it doesn't link on its own: the
-renderer's header it takes needs SDL's and GL's.
+reads from src/nv2a_gl/nv2a_regs.h. A register-file stand-in supplies the
+attributes and primitive for both builds.
 
 imm_method (src/nv2a_gl/nv2a_imm.c, from upstream 0.5.6) handles the per-vertex
 attribute methods. It asks attr_method first, so that every other method, the
@@ -24,11 +24,11 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "cc"))
-units_h = (root / "src/nv2a_gl/nv2a_gl_units.h").read_text(encoding="utf-8")
+regs_h = (root / "src/nv2a_gl/nv2a_regs.h").read_text(encoding="utf-8")
 imm_c = (root / "src/nv2a_gl/nv2a_imm.c").read_text(encoding="utf-8")
 names = ("NUM_ATTRS", "M_SET_VERTEX3F", "M_SET_VERTEX_ARRAY_OFFSET",
          "M_SET_VERTEX_DATA2F_M", "M_SET_TEXTURE_OFFSET")
-defines = "".join(re.search(r"^#define %s\b.*\n" % n, units_h, re.M).group(0) for n in names)
+defines = "".join(re.search(r"^#define %s\b.*\n" % n, regs_h, re.M).group(0) for n in names)
 imm = imm_c[imm_c.index("#define MAX_IMM"):imm_c.index("/* The batch Begin/End sent one vertex at a time")]
 guard = "#ifndef IMM_WITHOUT_ATTR_METHOD\n    if (!attr_method(method)) return 0;\n#endif\n"
 if guard not in imm:
@@ -39,7 +39,8 @@ head = """#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 """ + defines + """
-static struct { float const_attr[NUM_ATTRS][4], const_set[NUM_ATTRS][4]; uint32_t prim; } S;
+static struct Nv2aRegs { float const_attr[NUM_ATTRS][4], const_set[NUM_ATTRS][4]; uint32_t prim; } S;
+static struct Nv2aRegs *nv2a_regs_mut(void) { return &S; }
 """
 main = (root / "tests/attr_method/test_main.c").read_text(encoding="utf-8")
 

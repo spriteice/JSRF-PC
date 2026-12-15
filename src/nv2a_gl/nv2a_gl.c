@@ -27,20 +27,40 @@
  * presentation window -- keeps working unchanged and the two rasterisers can
  * be compared frame for frame.
  */
-#include "nv2a_gl_units.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_backend.h"
+#include "nv2a_diag.h"
+#include "nv2a_display_clock.h"
+#include "nv2a_draw.h"
 #include "nv2a_flip.h"
+#include "nv2a_gl.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_hud_scale.h"
+#include "nv2a_imm.h"
+#include "nv2a_latency.h"
+#include "nv2a_pace.h"
+#include "nv2a_present.h"
+#include "nv2a_prof.h"
+#include "nv2a_program.h"
+#include "nv2a_prompts.h"
+#include "nv2a_prompts_draw.h"
+#include "nv2a_psh.h"
+#include "nv2a_regs.h"
+#include "nv2a_scale.h"
+#include "nv2a_seethru.h"
+#include "nv2a_settings.h"
+#include "nv2a_shader_cache.h"
+#include "nv2a_surface.h"
+#include "nv2a_tex_cache.h"
+#include "nv2a_tex_decode.h"
+#include "nv2a_upscale.h"
+#include "nv2a_vc.h"
+#include "nv2a_vsh.h"
+#include "nv2a_wide.h"
+#include "nv2a_widescreen.h"
+#include "nv2a_window.h"
 
-/* The guest-thread lock, if this is linked into the runtime.
- *
- * Weak, because the GL backend also builds standalone for its own capture
- * test harness, where there is no guest and no lock. */
-extern int  xbox_guest_lock_drop(void)   __attribute__((weak));
-extern unsigned long g_vblank_count      __attribute__((weak));
-extern void xbox_guest_lock_retake(int)  __attribute__((weak));
-
-extern ptrdiff_t xbox_GetMemoryOffset(void);
-extern uint32_t  xbox_ContiguousAllocatedBytes(void);
-extern uint32_t  xbox_ContiguousBlockSerial(uint32_t va);
+static struct Nv2aDisplayOptions s_display_options = { .res_want = -1, .msaa_want = 1, .hud_tenths = NV2A_HUD_TENTHS_DEFAULT };
 
 /* ---- NV097 methods ------------------------------------------------------ */
 
@@ -76,7 +96,6 @@ extern uint32_t  xbox_ContiguousBlockSerial(uint32_t va);
 #define NV2A_XFCTX_VPOFF            59
 
 #define M_SET_TRANSFORM_PROGRAM     0x0B00   /* +0..0x7C, 32 dwords    */
-#define M_SET_TRANSFORM_CONSTANT    0x0B80   /* +0..0x7C, 32 dwords    */
 #define M_SET_TRANSFORM_EXEC_MODE   0x1E94
 #define M_SET_WINDOW_CLIP_TYPE      0x02B4   /* 0 inclusive, 1 exclusive */
 #define M_SET_WINDOW_CLIP_HORZ      0x02C0   /* +i*4, 8 rectangles */
@@ -98,7 +117,6 @@ extern uint32_t  xbox_ContiguousBlockSerial(uint32_t va);
 #define M_SET_TEXTURE_MATRIX        0x06C0   /* +i*64, 4 matrices of 16 */
 #define M_SET_TRANSFORM_PROGRAM_LD  0x1E9C
 #define M_SET_TRANSFORM_PROGRAM_ST  0x1EA0
-#define M_SET_TRANSFORM_CONSTANT_LD 0x1EA4
 
 #define M_SET_VERTEX_DATA4UB        0x1940   /* +i*4,  constant attribute */
 #define M_SET_VERTEX_DATA4F         0x1A00   /* +i*16, constant attribute */
@@ -201,31 +219,25 @@ extern uint32_t  xbox_ContiguousBlockSerial(uint32_t va);
 
 /* ---- state -------------------------------------------------------------- */
 
-struct Nv2aRegs S;
-
-/* do_draw is drawing a batch sent one vertex at a time (see imm_draw). */
-int g_imm_drawing;
-
+static struct Nv2aRegs s_regs;
 
 /* ---- GL objects --------------------------------------------------------- */
 
-int      nv2a_gl_ready;
+static int      nv2a_gl_ready;
 static int      g_failed;
 
 /* The device everything below draws through: OpenGL's (nv2a_gfx_gl.c), set up
  * once, in gfx_init(). */
-const Nv2aGfx *G;
-int g_is_gl;        /* G is OpenGL: the GL-only diagnostics may run */
-int nv2a_gl_revz;         /* depth is reversed (revz_start) */
-unsigned nv2a_gfx_gl_fbo(uint32_t rt);   /* nv2a_gfx_gl.c */
+static const Nv2aGfx *s_gfx;
+static int g_is_gl;        /* The device is OpenGL: the GL-only diagnostics may run */
+static int nv2a_gl_revz;         /* depth is reversed (revz_start) */
 #if defined(NV2A_GL_USE_SDL)
-SDL_Window   *nv2a_gl_window;
-SDL_GLContext g_sdl_ctx;
+static SDL_Window   *nv2a_gl_window;
+static SDL_GLContext g_sdl_ctx;
 /* The input latency log (nv2a_latency.h): the presses read, the flips, and
  * the frames handed over and swapped. Its flips are placed by the walk's
  * address (nv2a_pb_scan.c), and its presses by the title's DMA_PUT. */
-Nv2aLat nv2a_gl_lat;
-uint32_t xbox_Nv2aDmaPut(void);             /* xbox_memory_layout.c */
+static Nv2aLat nv2a_gl_lat;
 uint32_t nv2a_pb_scan_at(void);             /* nv2a_pb_scan.c */
 void     nv2a_pb_scan_keep_at(int on);
 #else
@@ -233,28 +245,6 @@ static EGLDisplay g_dpy;
 static EGLContext g_ctx;
 static EGLSurface g_egl_surf;
 #endif
-
-struct Nv2aSurf nv2a_gl_surf[SURF_CACHE];
-int      g_dump_burst_left, g_dump_burst_every = 1;
-int      g_cur_surf = -1;
-/* nv2a_gl_trace_frames(): per-pass log for the next few frames. */
-uint32_t g_pass_trace_until;
-uint32_t nv2a_gl_cur_rt;            /* the bound surface's render target */
-/* The surface the title is drawing into could not be made (a target the
- * device refused): its draws and clears go nowhere until a surface binds,
- * rather than landing on whichever surface was bound before. */
-int      g_surf_lost;
-uint32_t g_fbo_w, g_fbo_h;
-uint32_t g_slot_draws[SLOTCENSUS_MAX];
-/* Which frame the per-draw hunt should examine. Set either from the env at
- * the hunt itself, or by the end-of-frame brightness watcher below. */
-int g_darkhunt_at = -1;
-/* The current surface's raster, its real size (nv2a_gl_surf[].pw, ph). Equal to
- * the logical size at Display > Resolution's Default, and larger at the
- * others -- see gl_lines(). Everything the title can observe uses the
- * logical size; only the pixels use this one. */
-uint32_t g_fbo_pw, g_fbo_ph;
-uint8_t *nv2a_gl_readback;
 
 /* RECOMP_GL_DUMP_SLOT=<n>: the program a particular cache slot holds, printed
  * once, together with the value of every constant it reads.
@@ -280,11 +270,6 @@ long dump_big(void)
     return v ? atol(v) : -1;
 }
 
-struct Nv2aProgSlot nv2a_gl_pcache[PROG_CACHE];
-
-struct Nv2aHitchFrame nv2a_gl_hf;
-struct Nv2aHitchTotals nv2a_gl_ht;
-struct Nv2aTexMade nv2a_gl_tmake;
 /*
  * Internal resolution.
  *
@@ -304,7 +289,6 @@ struct Nv2aTexMade nv2a_gl_tmake;
  * This is where an idle GPU goes. At 640x480 an M2 Pro is bounded entirely by
  * the CPU side of the emulation and the GPU has nothing to do.
  */
-volatile int g_res_want = -1;   /* the choice asked for; -1 none read yet */
 static int          g_res_now = -1;    /* and in use */
 static uint32_t     g_res_lines;       /* the lines it gives now; 0 none read yet */
 static void     res_start(void);
@@ -325,18 +309,27 @@ static uint32_t raster_px(uint32_t v, uint32_t logical, uint32_t raster)
     if (!logical || !raster) return nv2a_scale_px(v, gl_lines());
     return (uint32_t)(((uint64_t)v * raster + logical / 2) / logical);
 }
-uint32_t nv2a_gl_raster_x(uint32_t x) { return raster_px(x, g_fbo_w, g_fbo_pw); }
-uint32_t nv2a_gl_raster_y(uint32_t y) { return raster_px(y, g_fbo_h, g_fbo_ph); }
+uint32_t nv2a_gl_raster_x(uint32_t x)
+{
+    struct Nv2aSurfaces *targets = nv2a_surfaces();
+    return raster_px(x, targets->fbo_w, targets->fbo_pw);
+}
+uint32_t nv2a_gl_raster_y(uint32_t y)
+{
+    struct Nv2aSurfaces *targets = nv2a_surfaces();
+    return raster_px(y, targets->fbo_h, targets->fbo_ph);
+}
 
 /* How many of the raster's pixels one of the current surface's is across,
  * on the axis that has more of them: the resolution's lines over 480. */
 static float raster_scale(void)
 {
+    struct Nv2aSurfaces *targets = nv2a_surfaces();
     float sx, sy;
-    if (!g_fbo_w || !g_fbo_h || !g_fbo_pw || !g_fbo_ph)
+    if (!targets->fbo_w || !targets->fbo_h || !targets->fbo_pw || !targets->fbo_ph)
         return (float)gl_lines() / (float)NV2A_SCALE_FRAME_H;
-    sx = (float)g_fbo_pw / (float)g_fbo_w;
-    sy = (float)g_fbo_ph / (float)g_fbo_h;
+    sx = (float)targets->fbo_pw / (float)targets->fbo_w;
+    sy = (float)targets->fbo_ph / (float)targets->fbo_h;
     return sx > sy ? sx : sy;
 }
 
@@ -351,211 +344,57 @@ static float raster_scale(void)
  * title's. */
 void poly_offset_gl(float *factor, float *units)
 {
-    int z16 = SURFACE_FORMAT_ZETA(S.surf_format) == SURFACE_FORMAT_ZETA_Z16;
-    if (!S.poly_fill_en) { *factor = *units = 0.0f; return; }
-    *factor = S.poly_factor * raster_scale();
-    *units  = S.poly_bias * (z16 ? (float)(1u << (DEPTH_BITS - DEPTH_BITS_Z16)) : 1.0f);
+    int z16 = SURFACE_FORMAT_ZETA(s_regs.surf_format) == SURFACE_FORMAT_ZETA_Z16;
+    if (!s_regs.poly_fill_en) { *factor = *units = 0.0f; return; }
+    *factor = s_regs.poly_factor * raster_scale();
+    *units  = s_regs.poly_bias * (z16 ? (float)(1u << (DEPTH_BITS - DEPTH_BITS_Z16)) : 1.0f);
 }
 
-volatile int g_smaa_want;       /* asked for */
-int          g_smaa_now;        /* and in use */
-volatile int g_msaa_want = 1;   /* samples a pixel asked for, 1 none */
 static int          g_msaa_now = 1;    /* and in use */
-int          g_msaa_max;        /* the most the device offers; 0 not up yet */
 
 static int g_msaa_live;                /* the device takes a new count while running */
 
 void smaa_take(void)
 {
-    if (g_smaa_want == g_smaa_now || !G->target_smaa) return;
-    g_smaa_now = g_smaa_want;
-    recomp_log("  [GL] SMAA: %s from present %u\n", g_smaa_now ? "on" : "off", S.flips);
+    if (s_display_options.smaa_want == s_display_options.smaa_now || !s_gfx->target_smaa) return;
+    s_display_options.smaa_now = s_display_options.smaa_want;
+    recomp_log("  [GL] SMAA: %s from present %u\n", s_display_options.smaa_now ? "on" : "off", s_regs.flips);
 }
 
 void msaa_take(void)
 {
-    int want = g_msaa_want, was = g_msaa_now;
-    if (want == was || !G->samples || !g_msaa_live) return;
-    g_msaa_now = G->samples(want);
+    int want = s_display_options.msaa_want, was = g_msaa_now;
+    if (want == was || !s_gfx->samples || !g_msaa_live) return;
+    g_msaa_now = s_gfx->samples(want);
     recomp_log("  [GL] MSAA: %dx from present %u (was %dx%s)\n",
-            g_msaa_now, S.flips, was, g_msaa_now != want ? "; fewer than asked" : "");
-    g_msaa_want = g_msaa_now;
+            g_msaa_now, s_regs.flips, was, g_msaa_now != want ? "; fewer than asked" : "");
+    s_display_options.msaa_want = g_msaa_now;
 }
 
 /* Bumped by every write to the vertex program pool, so that a draw whose
  * program is the one the last draw looked up skips decoding and hashing it
  * (program_for_current). */
-uint32_t g_vsh_gen = 1;
+static uint32_t g_vsh_gen = 1;
 
-/*
- * When each constant last changed, by a clock that ticks once per upload
- * that follows a change (see the upload in do_draw). A program is sent the
- * constants stamped at or after the tick it was last brought up to date at,
- * rather than all 192 whenever any one changed or the program did: this
- * title sends its matrices around nearly every draw and switches programs
- * twenty times a frame, and re-sending the whole file each time was three
- * hundred 3 KB uploads a frame -- most of it values the program already had.
- */
-uint32_t nv2a_gl_cstamp[NV2A_VSH_NUM_CONSTS];
-uint32_t nv2a_gl_cclock = 1;    /* the stamp a change gets now */
-uint32_t nv2a_gl_clast;         /* the newest stamp given out */
-static void const_changed(uint32_t i)
-{
-    nv2a_gl_cstamp[i] = nv2a_gl_cclock;
-    nv2a_gl_clast = nv2a_gl_cclock;
-}
-
-/* Uniforms, by name (nv2a_backend.h), for the program in use.
- * `nv2a_gl_uses` is whether the program at a cache slot reads one at all:
- * work for one it does not is skipped, as it always was when a GL location
- * came back -1. */
-int  nv2a_gl_uses(int slot, int id) { return G->prog_uses(nv2a_gl_pcache[slot].prog, id); }
-void nv2a_gl_uni1f(int id, float a) { G->uniform_f(id, &a, 1); }
+/* Uniforms for the program in use (nv2a_backend.h). */
+void nv2a_gl_uni1f(int id, float a) { s_gfx->uniform_f(id, &a, 1); }
 void nv2a_gl_uni2f(int id, float a, float b)
-{ float v[2]; v[0] = a; v[1] = b; G->uniform_f(id, v, 1); }
+{ float v[2]; v[0] = a; v[1] = b; s_gfx->uniform_f(id, v, 1); }
 void nv2a_gl_uni4f(int id, float a, float b, float c, float d)
-{ float v[4]; v[0] = a; v[1] = b; v[2] = c; v[3] = d; G->uniform_f(id, v, 1); }
-
-/* Find a compiled program by hash, or -1. Open addressing: a run of used slots
- * with different hashes is a collision chain, and an empty slot ends it. */
-int pcache_find(uint32_t hash)
-{
-    uint32_t i;
-    for (i = 0; i < PROG_CACHE; i++) {
-        uint32_t k = (hash + i) & (PROG_CACHE - 1);
-        if (!nv2a_gl_pcache[k].used) return -1;
-        if (nv2a_gl_pcache[k].hash == hash) {
-            nv2a_gl_pcache[k].last_draw = S.draws;
-            return (int)k;
-        }
-    }
-    return -1;
-}
-
-/* A slot to compile into. The first free one on the probe chain, or -- only if
- * the table is genuinely full -- the least recently drawn. */
-int pcache_alloc(uint32_t hash)
-{
-    uint32_t i, oldest = 0xFFFFFFFFu;
-    int victim = (int)(hash & (PROG_CACHE - 1));
-    for (i = 0; i < PROG_CACHE; i++) {
-        uint32_t k = (hash + i) & (PROG_CACHE - 1);
-        if (!nv2a_gl_pcache[k].used) return (int)k;
-        if (nv2a_gl_pcache[k].last_draw < oldest) {
-            oldest = nv2a_gl_pcache[k].last_draw; victim = (int)k;
-        }
-    }
-    return victim;
-}
-
-struct Nv2aLastSet nv2a_gl_last;
-uint32_t g_frame_chars;       /* big skinned batches this frame */
-
-struct Nv2aTexEntry nv2a_gl_tcache[TEX_CACHE];
-
-volatile int g_aniso_want = ANISO_NONE;  /* the most samples asked for */
-int          g_aniso_now = ANISO_NONE;   /* and in use */
-
-/*
- * 2D upscaling (nv2a_upscale.h): the factor its copies are made at, 0 for
- * none, from the window's upscale_2d= setting, 4x unless set otherwise
- * (NV2A_UP_DEFAULT). It can change while the game runs: asked for at any
- * time (the in-game menu) and taken at the next flip (up_take). At
- * Display > Resolution's Default, the Xbox's own 480 lines, nothing is made
- * (up_factor), as the game's own art is drawn at its own size there; the
- * copies go as the resolution comes down to it, and are made again as it
- * goes above (up_take).
- */
-volatile int g_up_want;  /* the factor asked for: 0, 2, 4 or 8 */
-int          g_up_now;   /* and in use */
-int          g_up_above; /* the resolution above Default, as up_take last saw it */
-
-/*
- * 3D upscaling (nv2a_upscale.h): the same, from the window's upscale_3d=
- * setting, off unless set otherwise (NV2A_UP3_DEFAULT), and at every
- * resolution: a surface close to the camera magnifies its texture at
- * Default too.
- */
-volatile int g_up3_want; /* the factor asked for: 0, 2, 4 or 8 */
-int          g_up3_now;  /* and in use */
-
-/*
- * Graffiti upscaling (nv2a_upscale.h): the same, from the window's
- * upscale_graffiti= setting, off unless set otherwise (NV2A_UPG_DEFAULT),
- * for the graffiti tags' sheets, with copies held under a cap of their own.
- */
-volatile int g_upg_want; /* the factor asked for: 0, 2, 4 or 8 */
-int          g_upg_now;  /* and in use */
-
-/*
- * Buttons upscaling (nv2a_upscale.h): the button prompts' pictures from
- * Super-xBR copies of them, from the window's upscale_buttons= setting,
- * Off unless set otherwise (NV2A_UPB_DEFAULT), taken at the next flip
- * (prompts_copies_take, whose g_prompt_copies_f is the factor in use).
- */
-volatile int g_upb_want; /* the factor asked for: 0, 2, 4 or 8 */
-
-/*
- * Sharpness (nv2a_upscale.h): Super-xBR's filter weight for all
- * three rows' copies, from the window's upscale_sharpness= setting, Normal
- * unless set otherwise (NV2A_UP_SHARP_DEFAULT), taken at the next flip as
- * the rows are.
- */
-volatile int g_up_sharp_want; /* the choice asked for: 0 Soft, 1 Normal, 2 Sharp */
-int          g_up_sharp_now;  /* and in use */
-float up_weight(void) { return nv2a_up_sharp_weight(g_up_sharp_now); }
-
-/*
- * Edge strength (nv2a_upscale.h): Super-xBR's edge strength for all three
- * rows' copies, from the window's upscale_edge_strength= setting, Normal
- * unless set otherwise (NV2A_UP_EDGE_DEFAULT), taken at the next flip as
- * the rows are.
- */
-volatile int g_up_edge_want; /* the choice asked for: 0 Soft, 1 Normal, 2 Strong */
-int          g_up_edge_now;  /* and in use */
-float up_edge(void) { return nv2a_up_edge_strength(g_up_edge_now); }
-
-/*
- * Cleanup (nv2a_upscale.h): what is done to a texture before any row's copy
- * of it is made, from the window's upscale_deblock= and upscale_dedither=
- * settings, both off unless set otherwise (NV2A_UP_CLEAN_DEFAULT), taken at
- * the next flip as the rows are.
- */
-volatile unsigned g_up_clean_want; /* the ticks: NV2A_UP_DEBLOCK, NV2A_UP_DEDITHER */
-unsigned          g_up_clean_now;  /* and in use */
-
-/* The cleanup the copy of the texture in cache slot k is made with, as its
- * format takes the ticks in use (nv2a_up_clean_of), into *c. */
-const Nv2aUpClean *up_clean(uint32_t k, Nv2aUpClean *c)
-{
-    nv2a_up_clean_of(g_up_clean_now, nv2a_gl_tcache[k].format, c);
-    return c;
-}
-
-/*
- * Display > HUD (nv2a_hud_scale.h): the HUD scale in tenths, from the
- * window's hudscale= setting, 1x unless set otherwise
- * (NV2A_HUD_TENTHS_DEFAULT); and Disable HUD, from hudoff=, off unless set.
- * Either can change while the game runs (the in-game menu), and the next HUD
- * piece drawn takes it. Photo mode hides the HUD as Disable HUD does while
- * it holds the world (port/photo_mode.h), without changing hudoff=.
- */
-volatile int g_hud_tenths = NV2A_HUD_TENTHS_DEFAULT;
-volatile int g_hud_off;
-volatile int g_hud_held;
+{ float v[4]; v[0] = a; v[1] = b; v[2] = c; v[3] = d; s_gfx->uniform_f(id, v, 1); }
 
 /* For the game side (port/overrides/widescreen.c): whether the HUD is drawn at
  * another size than its own, or not at all, so that its pieces are marked
  * at 4:3 too (port/widescreen_hud.h). */
 int nv2a_hud_sized(void);
-int nv2a_hud_sized(void) { return g_hud_off || g_hud_held || g_hud_tenths != NV2A_HUD_TENTHS_DEFAULT; }
+int nv2a_hud_sized(void) { return s_display_options.hud_off || s_display_options.hud_held || s_display_options.hud_tenths != NV2A_HUD_TENTHS_DEFAULT; }
 
 /* For photo mode (port/photo_mode.c): the HUD hidden, as Disable HUD hides
  * it, while on. */
 void nv2a_hud_hold(int on);
 void nv2a_hud_hold(int on)
 {
-    g_hud_held = on != 0;
+    s_display_options.hud_held = on != 0;
     recomp_log("  [HUD] HUD %s for photo mode\n", on ? "hidden" : "back");
 }
 
@@ -581,8 +420,42 @@ static int vp_trace(void)
     return sw_given(SW_RECOMP_GL_VP_TRACE);
 }
 
-int g_world_dump_pending;   /* set by nv2a_present() when a frame dump is taken */
-
+/* A DMA offset from the title, turned into something addressable.
+ *
+ * Same rule the software rasteriser uses: an offset inside the contiguous
+ * heap this runtime handed out names physical memory, which lives at
+ * 0x80000000; anything else is already a guest virtual address. Getting this
+ * wrong does not draw badly, it reads the wrong memory entirely. */
+/*
+ * A GPU address is a physical offset. Which of this runtime's two memories
+ * holds that physical page is the whole question.
+ *
+ * Contiguous memory is not an alias of RAM here -- it is a separate mapping
+ * of its own at XBOX_CONTIG_BASE, because the XBE image occupies low RAM and
+ * the two would otherwise collide. That is a workable arrangement only for
+ * as long as each physical offset is read back through the same one of the
+ * two routes the title wrote it through. Read it through the other and the
+ * bytes are simply unrelated.
+ *
+ * The second line below sent EVERY offset under sixty-four megabytes into
+ * the contiguous window, which is nearly all of them, and it made the first
+ * line -- the one that asks whether the offset is actually inside a
+ * contiguous allocation -- dead code. So a vertex buffer the title allocated
+ * as ordinary memory and filled in RAM was being read out of the window, and
+ * what came back was whatever else had been put there, or nothing.
+ *
+ * SKINDBG found it by reading one failing vertex both ways: the two routes
+ * disagreed in every case it caught, and the bone index that came out of the
+ * window was 943 where the ceiling is twenty. A model whose vertices all
+ * pick the same wrong bone matrix does not fall apart -- it moves somewhere
+ * plausible, a few metres off. Static world geometry, loaded once into
+ * contiguous memory, is unaffected, which is exactly the split the
+ * player described: the buildings and the roads are right and everything else
+ * floats.
+ *
+ * So the window is used only for offsets the contiguous allocator has
+ * actually handed out.
+ */
 uint32_t nv2a_gl_resolve(uint32_t off)
 {
     extern uint32_t nv2a_dma_resolve(uint32_t) __attribute__((weak));
@@ -670,12 +543,12 @@ static int gl_init_common(uint32_t w, uint32_t h)
     (void)w; (void)h;
     /* Through the see-through fix's wrapper (nv2a_seethru.h), which holds
      * see-through pixels back to the end of their pass. */
-    G = nv2a_seethru_wrap(nv2a_gfx_gl());
+    nv2a_gl_set_device(nv2a_seethru_wrap(nv2a_gfx_gl()));
     g_is_gl = 1;
 #if defined(NV2A_GL_USE_SDL)
     revz_start();
 #endif
-    return G->init();
+    return s_gfx->init();
 }
 
 #if defined(NV2A_GL_USE_SDL)
@@ -765,7 +638,7 @@ static int gl_init(uint32_t w, uint32_t h)
 #if defined(NV2A_DISPLAY_CLOCK)
     /* Or, on Linux, frame_pace hands frames over in step with the display's
      * refreshes as the kernel counts them (nv2a_display_clock.c). */
-    if (nv2a_presenter != 1) {
+    if (!presenter_running()) {
         SDL_DisplayMode mode;
         nv2a_dclock_open(SDL_GetWindowDisplayMode(nv2a_gl_window, &mode) == 0 ? mode.refresh_rate : 0);
     }
@@ -804,17 +677,7 @@ static int gl_init(uint32_t w, uint32_t h)
  * screen, and Widescreen with its choice remembered. All of it on
  * the thread that created the window, which is the one that presents. */
 
-int  nv2a_widescreen(void);
-int  nv2a_wide_scene(void);
-float nv2a_wide_aspect(void);
-
 _Static_assert(NV_MOUSE_BUTTONS == SDL_BUTTON_X2 - SDL_BUTTON_LEFT + 1, "the mouse's buttons are SDL's");
-
-/* For the input latency log (nv2a_latency.h): when the window's events were
- * last pumped and the time before that (sdl_pump), and as each key or mouse
- * button went down, those two: when SDL had it, and the pump it came in
- * after. */
-volatile double g_sdl_pump_at, g_sdl_pump_before;
 
 #else
 
@@ -865,17 +728,13 @@ static int gl_init(uint32_t w, uint32_t h)
 
 #endif /* NV2A_GL_USE_SDL */
 
-
-struct Nv2aDrawRing nv2a_gl_ring[DRAW_RING];
-uint32_t nv2a_gl_ring_n;
-
 /* ---- internal resolution (gl_lines) -------------------------------------- */
 
 /* The lines a choice gives on the display the window is on now: Match
  * screen's is its height, which the window says (nv2a_set_wide_display). */
 uint32_t res_lines(int choice)
 {
-    return nv2a_scale_lines(choice, g_wide_disp_h);
+    return nv2a_scale_lines(choice, wide_display_height());
 }
 
 /* The resolution from the start: the window's resolution= or scale= from
@@ -888,7 +747,7 @@ static void res_start(void)
 #if defined(NV2A_GL_USE_SDL)
     c = sdl_res_pref(&from);
 #endif
-    g_res_want = g_res_now = c;
+    s_display_options.res_want = g_res_now = c;
     g_res_lines = res_lines(c);
     recomp_log("  [GL] resolution: %s (%u lines) from %s\n", nv2a_scale_names[c],
             (unsigned)g_res_lines, from);
@@ -907,10 +766,11 @@ static void res_start(void)
  * (surface_bind), empty until the title draws it. */
 void res_take(void)
 {
+    struct Nv2aSurfaces *targets = nv2a_surfaces();
     /* Match screen's new height, refused: not asked again each flip. */
     static int refused = -1;
     static uint32_t refused_lines;
-    int want = g_res_want, was = g_res_now, i, bad = -1;
+    int want = s_display_options.res_want, was = g_res_now, i, bad = -1;
     uint32_t lines, was_lines = gl_lines(), fw, fh;
     uint32_t pw[SURF_CACHE], ph[SURF_CACHE];
     float shape;
@@ -918,28 +778,28 @@ void res_take(void)
     lines = res_lines(want);
     if (want == was && (lines == was_lines || (want == refused && lines == refused_lines))) return;
     for (i = 0; i < SURF_CACHE; i++) {
-        pw[i] = nv2a_gl_surf[i].pw; ph[i] = nv2a_gl_surf[i].ph;
-        if (!nv2a_gl_surf[i].used || !nv2a_gl_surf[i].rt) continue;
-        nv2a_wide_raster(nv2a_gl_surf[i].w, nv2a_gl_surf[i].h, lines, nv2a_gl_surf[i].shape, &pw[i], &ph[i], &shape);
-        if (!G->target_resize || (pw[i] == nv2a_gl_surf[i].pw && ph[i] == nv2a_gl_surf[i].ph)) continue;
-        if (!G->target_resize(nv2a_gl_surf[i].rt, pw[i], ph[i])) { bad = i; break; }
+        pw[i] = targets->slots[i].pw; ph[i] = targets->slots[i].ph;
+        if (!targets->slots[i].used || !targets->slots[i].rt) continue;
+        nv2a_wide_raster(targets->slots[i].w, targets->slots[i].h, lines, targets->slots[i].shape, &pw[i], &ph[i], &shape);
+        if (!s_gfx->target_resize || (pw[i] == targets->slots[i].pw && ph[i] == targets->slots[i].ph)) continue;
+        if (!s_gfx->target_resize(targets->slots[i].rt, pw[i], ph[i])) { bad = i; break; }
     }
     if (bad >= 0) {
         recomp_log("  [GL] resolution: the device refused %s (%u lines) for surface %08X "
                 "at %ux%u; %s stays\n", nv2a_scale_names[want], (unsigned)lines,
-                nv2a_gl_surf[bad].offset, (unsigned)pw[bad], (unsigned)ph[bad], nv2a_scale_names[was]);
+                targets->slots[bad].offset, (unsigned)pw[bad], (unsigned)ph[bad], nv2a_scale_names[was]);
         for (i = 0; i < bad; i++) {
-            if (!nv2a_gl_surf[i].used || !nv2a_gl_surf[i].rt || (pw[i] == nv2a_gl_surf[i].pw && ph[i] == nv2a_gl_surf[i].ph))
+            if (!targets->slots[i].used || !targets->slots[i].rt || (pw[i] == targets->slots[i].pw && ph[i] == targets->slots[i].ph))
                 continue;
             /* One that won't go back keeps its new size, which its next
              * bind finds isn't the raster it wants, and makes again. */
-            if (!G->target_resize(nv2a_gl_surf[i].rt, nv2a_gl_surf[i].pw, nv2a_gl_surf[i].ph)) {
-                nv2a_gl_surf[i].pw = pw[i]; nv2a_gl_surf[i].ph = ph[i];
+            if (!s_gfx->target_resize(targets->slots[i].rt, targets->slots[i].pw, targets->slots[i].ph)) {
+                targets->slots[i].pw = pw[i]; targets->slots[i].ph = ph[i];
             }
         }
         refused = want; refused_lines = lines;
-        if (want != was && g_res_want == want) {
-            g_res_want = was;
+        if (want != was && s_display_options.res_want == want) {
+            s_display_options.res_want = was;
 #if defined(NV2A_GL_USE_SDL)
             sdl_cfg_put(SDL_CFG_RES, nv2a_scale_key(was));     /* and kept so */
 #endif
@@ -947,9 +807,9 @@ void res_take(void)
         return;
     }
     for (i = 0; i < SURF_CACHE; i++)
-        if (nv2a_gl_surf[i].used && nv2a_gl_surf[i].rt && G->target_resize) { nv2a_gl_surf[i].pw = pw[i]; nv2a_gl_surf[i].ph = ph[i]; }
-    if (g_cur_surf >= 0 && nv2a_gl_surf[g_cur_surf].used) {
-        g_fbo_pw = nv2a_gl_surf[g_cur_surf].pw; g_fbo_ph = nv2a_gl_surf[g_cur_surf].ph;
+        if (targets->slots[i].used && targets->slots[i].rt && s_gfx->target_resize) { targets->slots[i].pw = pw[i]; targets->slots[i].ph = ph[i]; }
+    if (targets->current >= 0 && targets->slots[targets->current].used) {
+        targets->fbo_pw = targets->slots[targets->current].pw; targets->fbo_ph = targets->slots[targets->current].ph;
     }
     g_res_now = want;
     g_res_lines = lines;
@@ -957,17 +817,15 @@ void res_take(void)
     nv2a_wide_raster(NV2A_SCALE_FRAME_W, NV2A_SCALE_FRAME_H, lines,
                      nv2a_wide_scene() ? nv2a_wide_aspect() : 0.0f, &fw, &fh, &shape);
     recomp_log("  [GL] resolution: %s (%ux%u) from present %u (was %s, %u lines)%s\n",
-            nv2a_scale_names[want], (unsigned)fw, (unsigned)fh, S.flips, nv2a_scale_names[was],
-            (unsigned)was_lines, G->target_resize ? "" : "; targets made again as bound");
+            nv2a_scale_names[want], (unsigned)fw, (unsigned)fh, s_regs.flips, nv2a_scale_names[was],
+            (unsigned)was_lines, s_gfx->target_resize ? "" : "; targets made again as bound");
 }
-
-uint32_t g_prompt_mark[NV2A_PROMPT_MARK_WORDS];
-struct Nv2aPromptLine g_prompt_line;
 
 /* ---- clear and present -------------------------------------------------- */
 
 static void do_clear(uint32_t param)
 {
+    struct Nv2aSurfaces *targets = nv2a_surfaces();
     unsigned mask = 0;
     float rgba[4] = { 0, 0, 0, 1 };
     float depth = 1.0f;
@@ -984,12 +842,12 @@ static void do_clear(uint32_t param)
      * first and then clears. The clear itself is unambiguous: whatever was on
      * the surface a moment ago was the finished frame, and this is the last
      * instant it exists. Capture it, then wipe. */
-    if ((param & 0xF0) && S.since_present) {
+    if ((param & 0xF0) && s_regs.since_present) {
         nv2a_pace_fliplog("clear");
         /* Not a displayed frame, unless this title never stalls -- see the
-         * note on S.seen_flip_stall. */
-        nv2a_present(!S.seen_flip_stall);
-        S.since_present = 0;
+         * note on s_regs.seen_flip_stall. */
+        nv2a_present(!s_regs.seen_flip_stall);
+        s_regs.since_present = 0;
     }
     if (param & 0xF0) {
         float a, r, g, b;
@@ -1005,9 +863,9 @@ static void do_clear(uint32_t param)
          * Nothing about it looks like a bug in the frame: a solid, smooth,
          * correctly-fading colour is exactly what a working clear produces.
          */
-        switch (S.surf_format & 0xF) {
+        switch (s_regs.surf_format & 0xF) {
         case 1: case 2: {          /* X1R5G5B5 -- 5 bits each, no alpha */
-            uint32_t v = S.clear_color & 0xFFFFu;
+            uint32_t v = s_regs.clear_color & 0xFFFFu;
             r = ((v >> 10) & 0x1F) / 31.0f;
             g = ((v >> 5)  & 0x1F) / 31.0f;
             b = ( v        & 0x1F) / 31.0f;
@@ -1015,7 +873,7 @@ static void do_clear(uint32_t param)
             break;
         }
         case 3: {                  /* R5G6B5 -- green gets the spare bit */
-            uint32_t v = S.clear_color & 0xFFFFu;
+            uint32_t v = s_regs.clear_color & 0xFFFFu;
             r = ((v >> 11) & 0x1F) / 31.0f;
             g = ((v >> 5)  & 0x3F) / 63.0f;
             b = ( v        & 0x1F) / 31.0f;
@@ -1023,10 +881,10 @@ static void do_clear(uint32_t param)
             break;
         }
         default:                   /* the 32-bit formats */
-            a = ((S.clear_color >> 24) & 0xFF) / 255.0f;
-            r = ((S.clear_color >> 16) & 0xFF) / 255.0f;
-            g = ((S.clear_color >> 8)  & 0xFF) / 255.0f;
-            b = ( S.clear_color        & 0xFF) / 255.0f;
+            a = ((s_regs.clear_color >> 24) & 0xFF) / 255.0f;
+            r = ((s_regs.clear_color >> 16) & 0xFF) / 255.0f;
+            g = ((s_regs.clear_color >> 8)  & 0xFF) / 255.0f;
+            b = ( s_regs.clear_color        & 0xFF) / 255.0f;
             break;
         }
         rgba[0] = r; rgba[1] = g; rgba[2] = b; rgba[3] = a;
@@ -1034,7 +892,7 @@ static void do_clear(uint32_t param)
     }
     if (param & 0x01) {
         /* Z is the top 24 bits of the combined z/stencil clear value. */
-        depth = (float)((double)(S.clear_zstencil >> 8) / 16777215.0);
+        depth = (float)((double)(s_regs.clear_zstencil >> 8) / 16777215.0);
         mask |= 2u;
     }
     /* NV097_CLEAR_SURFACE_STENCIL, bit 1, is its own request: this used to
@@ -1054,23 +912,22 @@ static void do_clear(uint32_t param)
      * Taken as exclusive, the last column and the last row were never
      * cleared and kept whatever the target was made with -- the "1-pixel
      * dark line along the right edge" (and the bottom one, less seen). */
-    if (S.clear_x1 > S.clear_x0 && S.clear_y1 > S.clear_y0) {
-        rect[0] = nv2a_gl_raster_x(S.clear_x0);     rect[1] = nv2a_gl_raster_y(S.clear_y0);
-        rect[2] = nv2a_gl_raster_x(S.clear_x1 + 1); rect[3] = nv2a_gl_raster_y(S.clear_y1 + 1);
+    if (s_regs.clear_x1 > s_regs.clear_x0 && s_regs.clear_y1 > s_regs.clear_y0) {
+        rect[0] = nv2a_gl_raster_x(s_regs.clear_x0);     rect[1] = nv2a_gl_raster_y(s_regs.clear_y0);
+        rect[2] = nv2a_gl_raster_x(s_regs.clear_x1 + 1); rect[3] = nv2a_gl_raster_y(s_regs.clear_y1 + 1);
         rectp = rect;
     }
-    if (!g_surf_lost) {
-        G->clear(mask, rgba, depth, S.clear_zstencil & 0xFFu, rectp);
+    if (!targets->lost) {
+        s_gfx->clear(mask, rgba, depth, s_regs.clear_zstencil & 0xFFu, rectp);
         /* The see-through fix keeps what is drawn over the finished
          * picture, after a later depth clear, as it is (nv2a_seethru.h). */
-        if (mask & 2u) nv2a_seethru_depth_clear(S.color_offset, S.frames);
+        if (mask & 2u) nv2a_seethru_depth_clear(s_regs.color_offset, s_regs.frames);
     }
     up_over_clear((mask & 1u) != 0, (mask & 2u) != 0);
-    S.clears++;
+    s_regs.clears++;
 }
 
 /* ---- the state machine -------------------------------------------------- */
-
 
 /*
  * A batch ends where the geometry's state changes, not only where Begin/End
@@ -1123,31 +980,31 @@ static int gfx_init(uint32_t w, uint32_t h);
 
 static void split_batch_if_state_moved(void)
 {
-    if (!S.consts_since_geom && !S.arrays_since_geom) return;
-    { int by_array = S.arrays_since_geom;
-      S.consts_since_geom = 0;
-      S.arrays_since_geom = 0;
-      if (!S.prim || (S.idx_count == 0 && S.inline_count == 0)) return;
-      if (by_array) S.midbatch_array_splits++; }
+    if (!s_regs.consts_since_geom && !s_regs.arrays_since_geom) return;
+    { int by_array = s_regs.arrays_since_geom;
+      s_regs.consts_since_geom = 0;
+      s_regs.arrays_since_geom = 0;
+      if (!s_regs.prim || (s_regs.idx_count == 0 && s_regs.inline_count == 0)) return;
+      if (by_array) s_regs.midbatch_array_splits++; }
     /* 5 = triangle strip, 6 = triangle fan, 2 = line strip, 3 = line loop,
      * 9 = quad strip, 10 = polygon: all carry state between primitives. */
-    if (S.prim == 2 || S.prim == 3 || S.prim == 5 || S.prim == 6
-     || S.prim == 9 || S.prim == 10) return;
+    if (s_regs.prim == 2 || s_regs.prim == 3 || s_regs.prim == 5 || s_regs.prim == 6
+     || s_regs.prim == 9 || s_regs.prim == 10) return;
     ensure_ready();
     do_draw();
-    S.idx_count = 0;
-    S.inline_count = 0;
-    S.draw_count = 0;
-    S.midbatch_splits++;
+    s_regs.idx_count = 0;
+    s_regs.inline_count = 0;
+    s_regs.draw_count = 0;
+    s_regs.midbatch_splits++;
 }
 
 static void ensure_ready(void)
 {
     if (nv2a_gl_ready || g_failed) return;
-    if (!S.clip_w || !S.clip_h) return;      /* wait for a surface */
-    if (!gfx_init(S.clip_w, S.clip_h)) { g_failed = 1; return; }
+    if (!s_regs.clip_w || !s_regs.clip_h) return;      /* wait for a surface */
+    if (!gfx_init(s_regs.clip_w, s_regs.clip_h)) { g_failed = 1; return; }
     nv2a_gl_ready = 1;
-    surface_bind(S.color_offset, S.clip_w, S.clip_h);
+    surface_bind(s_regs.color_offset, s_regs.clip_w, s_regs.clip_h);
     /* This thread on the P cores, with Developer > Performance > Use P cores
      * (port/pcores.c): once the context is made, so the driver's own
      * threads, which it starts, run anywhere. */
@@ -1186,7 +1043,7 @@ static void methval_note(uint32_t method, uint32_t param)
     cnt[i][j]++;
     if (mono_now() >= next) {
         next = mono_now() + every;
-        recomp_log("[METHVAL] draw %u:", S.draws);
+        recomp_log("[METHVAL] draw %u:", s_regs.draws);
         for (i = 0; i < nm; i++) {
             recomp_log(" %04X{", meth[i]);
             for (j = 0; j < nv[i]; j++) recomp_log("%s%X:%u", j ? "," : "", val[i][j], cnt[i][j]);
@@ -1205,13 +1062,12 @@ static void methtrace_note(uint32_t method, uint32_t param)
     long lo = -1, hi = -1;
     float f;
     if (v) { const char *d = strchr(v, '-'); lo = atol(v); hi = d ? atol(d + 1) : lo; }
-    if (lo < 0 || g_draw_log_flip < 0) return;
-    if ((long)S.flips < g_draw_log_flip || (long)S.flips >= g_draw_log_flip + 2) return;
-    if ((long)S.since_present < lo || (long)S.since_present > hi) return;
+    if (lo < 0 || !draw_log_active(s_regs.flips, 2)) return;
+    if ((long)s_regs.since_present < lo || (long)s_regs.since_present > hi) return;
     if ((method >= 0x0B00 && method < 0x0C00) || method == 0x1800 || method == 0x1808
         || method == 0x1818) return;
     memcpy(&f, &param, 4);
-    recomp_log("[MT] f%u d%u %04X = %08X (%g)\n", S.flips, S.since_present, method, param, f);
+    recomp_log("[MT] f%u d%u %04X = %08X (%g)\n", s_regs.flips, s_regs.since_present, method, param, f);
 }
 
 /* The sizes of the windows of methods pb_kind takes whole, as the M_ list
@@ -1284,19 +1140,20 @@ static double pb_clock_cost(void)
  * words and timed as one call. */
 static void pb_kind_method(uint32_t method, const uint32_t *p, uint32_t n)
 {
+    GlProfile *profile = nv2a_profile();
     static unsigned skip[PB_KINDS];
     int k = pb_kind(method);
     double cost, nested, t0;
-    nv2a_prof.pbk_words[k] += n;
+    profile->pbk_words[k] += n;
     if (++skip[k] < PB_KIND_EVERY) { gl_run(method, p, n); return; }
     skip[k] = 0;
     cost = pb_clock_cost();
-    nested = nv2a_prof.whole_draw + nv2a_prof.present + nv2a_prof.pace;
+    nested = profile->whole_draw + profile->present + profile->pace;
     t0 = prof_now();
     gl_run(method, p, n);
-    nv2a_prof.pbk_t[k] += PB_KIND_EVERY * (prof_now() - t0 - cost
-                       - (nv2a_prof.whole_draw + nv2a_prof.present + nv2a_prof.pace - nested));
-    nv2a_prof.pbk_clock += 2 * cost;
+    profile->pbk_t[k] += PB_KIND_EVERY * (prof_now() - t0 - cost
+                       - (profile->whole_draw + profile->present + profile->pace - nested));
+    profile->pbk_clock += 2 * cost;
 }
 
 void nv2a_gl_method(uint32_t method, uint32_t param)
@@ -1317,12 +1174,12 @@ void nv2a_gl_indices(uint32_t method, const uint32_t *p, uint32_t n)
  * In 99th Street the walk reads about 13 million words a second, and 55% of
  * them are indices: ARRAY_ELEMENT16 or 32, one method written
  * non-incrementing with up to 2047 words. Each word went through three calls
- * and every check gl_method makes ahead of its switch, to land in S.idx.
+ * and every check gl_method makes ahead of its switch, to land in s_regs.idx.
  *
  * The first word still goes through gl_method, which starts the batch, or
  * draws what it holds if a constant or an array moved since. The rest are
  * appended here as gl_method would append them, dropped the same way once
- * S.idx is full. Nothing gl_method checks can change between two words of
+ * s_regs.idx is full. Nothing gl_method checks can change between two words of
  * one run: only another method moves a constant or an array, and the
  * per-method logs (methval_note, methtrace_note) skip the index methods.
  */
@@ -1334,17 +1191,17 @@ static void gl_run(uint32_t method, const uint32_t *p, uint32_t n)
     p++;
     n--;
     if (method == M_ARRAY_ELEMENT16) {
-        room = (MAX_INDICES - S.idx_count) / 2;     /* two indices a word */
+        room = (MAX_INDICES - s_regs.idx_count) / 2;     /* two indices a word */
         if (n > room) n = room;
         for (i = 0; i < n; i++) {
-            S.idx[S.idx_count++] = p[i] & 0xFFFF;
-            S.idx[S.idx_count++] = p[i] >> 16;
+            s_regs.idx[s_regs.idx_count++] = p[i] & 0xFFFF;
+            s_regs.idx[s_regs.idx_count++] = p[i] >> 16;
         }
     } else if (method == M_ARRAY_ELEMENT32) {
-        room = MAX_INDICES - S.idx_count;
+        room = MAX_INDICES - s_regs.idx_count;
         if (n > room) n = room;
-        memcpy(&S.idx[S.idx_count], p, n * sizeof *p);
-        S.idx_count += n;
+        memcpy(&s_regs.idx[s_regs.idx_count], p, n * sizeof *p);
+        s_regs.idx_count += n;
     }
 }
 
@@ -1354,18 +1211,18 @@ static void gl_method(uint32_t method, uint32_t param)
     methval_note(method, param);
     methtrace_note(method, param);
 
-    if (!S.const_attr_init) {
+    if (!s_regs.const_attr_init) {
         int i;
-        S.const_attr_init = 1;
+        s_regs.const_attr_init = 1;
         for (i = 0; i < NUM_ATTRS; i++) {
-            S.const_attr[i][0] = S.const_attr[i][1] = S.const_attr[i][2] = 0.0f;
-            S.const_attr[i][3] = 1.0f;
+            s_regs.const_attr[i][0] = s_regs.const_attr[i][1] = s_regs.const_attr[i][2] = 0.0f;
+            s_regs.const_attr[i][3] = 1.0f;
         }
         /* Diffuse and specular latch to white, which is what an untextured
          * surface with no colour stream is meant to come out as. */
-        S.const_attr[3][0] = S.const_attr[3][1] = S.const_attr[3][2] = 1.0f;
-        S.const_attr[4][0] = S.const_attr[4][1] = S.const_attr[4][2] = 1.0f;
-        memcpy(S.const_set, S.const_attr, sizeof S.const_set);
+        s_regs.const_attr[3][0] = s_regs.const_attr[3][1] = s_regs.const_attr[3][2] = 1.0f;
+        s_regs.const_attr[4][0] = s_regs.const_attr[4][1] = s_regs.const_attr[4][2] = 1.0f;
+        memcpy(s_regs.const_set, s_regs.const_attr, sizeof s_regs.const_set);
     }
 
     /* Ranged methods first: they are the ones a title spends its bandwidth on. */
@@ -1382,11 +1239,11 @@ static void gl_method(uint32_t method, uint32_t param)
      * multiplies every position by zero, which draws nothing at all and looks
      * like the whole renderer being broken. */
     if (method >= M_SET_TRANSFORM_PROGRAM && method <= M_SET_TRANSFORM_PROGRAM + 0x7C) {
-        if (S.prog_load < NV2A_VSH_MAX_INSNS) {
-            S.prog[S.prog_load * 4 + S.prog_sub] = param;
+        if (s_regs.prog_load < NV2A_VSH_MAX_INSNS) {
+            s_regs.prog[s_regs.prog_load * 4 + s_regs.prog_sub] = param;
             g_vsh_gen++;
         }
-        if (++S.prog_sub == 4) { S.prog_sub = 0; S.prog_load++; S.prog_dirty = 1; }
+        if (++s_regs.prog_sub == 4) { s_regs.prog_sub = 0; s_regs.prog_load++; s_regs.prog_dirty = 1; }
         return;
     }
     if (method >= M_SET_TRANSFORM_CONSTANT && method <= M_SET_TRANSFORM_CONSTANT + 0x7C) {
@@ -1396,12 +1253,12 @@ static void gl_method(uint32_t method, uint32_t param)
          * slot separates the two. */
         { const char *w = sw_text(SW_RECOMP_GL_WATCH_CONST);
           const int wc = w ? atoi(w) : -1;
-          if (wc >= 0 && (int)S.const_load == wc) {
+          if (wc >= 0 && (int)s_regs.const_load == wc) {
               static int n;
               float fv; memcpy(&fv, &param, 4);
               if (n++ < 40)
                   recomp_log("  [GL] c[%d].%u <- %08X (%.4f)\n",
-                          wc, S.const_sub, param, fv);
+                          wc, s_regs.const_sub, param, fv);
           } }
         /* RECOMP_GL_CONST_OWNER=1: who writes which constant slot.
          *
@@ -1415,8 +1272,8 @@ static void gl_method(uint32_t method, uint32_t param)
          * writes where settles it. */
         { static unsigned char who[NV2A_VSH_NUM_CONSTS];
           static int reported;
-          if (sw_given(SW_RECOMP_GL_CONST_OWNER) && S.const_load < NV2A_VSH_NUM_CONSTS) {
-              who[S.const_load] |= 1;              /* written by the title */
+          if (sw_given(SW_RECOMP_GL_CONST_OWNER) && s_regs.const_load < NV2A_VSH_NUM_CONSTS) {
+              who[s_regs.const_load] |= 1;              /* written by the title */
               if (++reported % 200000 == 0) {
                   int k, lo = -1, hi = -1, n = 0;
                   for (k = 0; k < NV2A_VSH_NUM_CONSTS; k++)
@@ -1436,49 +1293,49 @@ static void gl_method(uint32_t method, uint32_t param)
                                   : "no"); }
               }
           } }
-        if (S.const_load < NV2A_VSH_NUM_CONSTS
-            && memcmp(&S.u.c[S.const_load][S.const_sub], &param, 4) != 0) {
-            memcpy(&S.u.c[S.const_load][S.const_sub], &param, 4);
-            const_changed(S.const_load);
+        if (s_regs.const_load < NV2A_VSH_NUM_CONSTS
+            && memcmp(&s_regs.u.c[s_regs.const_load][s_regs.const_sub], &param, 4) != 0) {
+            memcpy(&s_regs.u.c[s_regs.const_load][s_regs.const_sub], &param, 4);
+            program_const_changed(s_regs.const_load);
         }
-        if (++S.const_sub == 4) { S.const_sub = 0; S.const_load++; }
-        S.consts_dirty = 1;
-        S.consts_since_geom = 1;
+        if (++s_regs.const_sub == 4) { s_regs.const_sub = 0; s_regs.const_load++; }
+        s_regs.consts_dirty = 1;
+        s_regs.consts_since_geom = 1;
         return;
     }
     if (method >= M_SET_FOG_PARAMS && method < M_SET_FOG_PARAMS + 12) {
-        memcpy(&S.fog_params[(method - M_SET_FOG_PARAMS) / 4], &param, 4);
+        memcpy(&s_regs.fog_params[(method - M_SET_FOG_PARAMS) / 4], &param, 4);
         return;
     }
     if (method >= M_SET_FOG_PLANE && method < M_SET_FOG_PLANE + 16) {
-        memcpy(&S.fog_plane[(method - M_SET_FOG_PLANE) / 4], &param, 4);
+        memcpy(&s_regs.fog_plane[(method - M_SET_FOG_PLANE) / 4], &param, 4);
         return;
     }
     if (method >= M_SET_WINDOW_CLIP_HORZ && method < M_SET_WINDOW_CLIP_HORZ + 32) {
-        S.wclip_h[(method - M_SET_WINDOW_CLIP_HORZ) / 4] = param;
-        S.wclip_valid = 1; return;
+        s_regs.wclip_h[(method - M_SET_WINDOW_CLIP_HORZ) / 4] = param;
+        s_regs.wclip_valid = 1; return;
     }
     if (method >= M_SET_WINDOW_CLIP_VERT && method < M_SET_WINDOW_CLIP_VERT + 32) {
-        S.wclip_v[(method - M_SET_WINDOW_CLIP_VERT) / 4] = param;
-        S.wclip_valid = 1; return;
+        s_regs.wclip_v[(method - M_SET_WINDOW_CLIP_VERT) / 4] = param;
+        s_regs.wclip_valid = 1; return;
     }
     if (method >= M_SET_COMBINER_ALPHA_ICW && method < M_SET_COMBINER_ALPHA_ICW + 32) {
-        S.psh.alpha_icw[(method - M_SET_COMBINER_ALPHA_ICW) / 4] = param; return;
+        s_regs.psh.alpha_icw[(method - M_SET_COMBINER_ALPHA_ICW) / 4] = param; return;
     }
     if (method >= M_SET_COMBINER_FACTOR0 && method < M_SET_COMBINER_FACTOR0 + 32) {
-        S.psh.c0[(method - M_SET_COMBINER_FACTOR0) / 4] = param; return;
+        s_regs.psh.c0[(method - M_SET_COMBINER_FACTOR0) / 4] = param; return;
     }
     if (method >= M_SET_COMBINER_FACTOR1 && method < M_SET_COMBINER_FACTOR1 + 32) {
-        S.psh.c1[(method - M_SET_COMBINER_FACTOR1) / 4] = param; return;
+        s_regs.psh.c1[(method - M_SET_COMBINER_FACTOR1) / 4] = param; return;
     }
     if (method >= M_SET_COMBINER_ALPHA_OCW && method < M_SET_COMBINER_ALPHA_OCW + 32) {
-        S.psh.alpha_ocw[(method - M_SET_COMBINER_ALPHA_OCW) / 4] = param; return;
+        s_regs.psh.alpha_ocw[(method - M_SET_COMBINER_ALPHA_OCW) / 4] = param; return;
     }
     if (method >= M_SET_COMBINER_COLOR_ICW && method < M_SET_COMBINER_COLOR_ICW + 32) {
-        S.psh.rgb_icw[(method - M_SET_COMBINER_COLOR_ICW) / 4] = param; return;
+        s_regs.psh.rgb_icw[(method - M_SET_COMBINER_COLOR_ICW) / 4] = param; return;
     }
     if (method >= M_SET_COMBINER_COLOR_OCW && method < M_SET_COMBINER_COLOR_OCW + 32) {
-        S.psh.rgb_ocw[(method - M_SET_COMBINER_COLOR_OCW) / 4] = param; return;
+        s_regs.psh.rgb_ocw[(method - M_SET_COMBINER_COLOR_OCW) / 4] = param; return;
     }
     /* The fixed-function matrices arrive by their own methods rather than
      * through the constant file, and the hardware mirrors them into fixed
@@ -1495,9 +1352,9 @@ static void gl_method(uint32_t method, uint32_t param)
          * something to be reasoned out from a convention -- RECOMP_GL_FF_T
          * swaps it, so both can be looked at rather than argued about. */
         const int tr = sw_given(SW_RECOMP_GL_FF_T);
-        if (tr) memcpy(&S.u.ff_mat[k & 3][k / 4], &param, 4);
-        else    memcpy(&S.u.ff_mat[k / 4][k & 3], &param, 4);
-        S.ff_mats_dirty = 1;
+        if (tr) memcpy(&s_regs.u.ff_mat[k & 3][k / 4], &param, 4);
+        else    memcpy(&s_regs.u.ff_mat[k / 4][k & 3], &param, 4);
+        s_regs.ff_mats_dirty = 1;
         return;
     }
     if (method >= M_SET_MODEL_VIEW_MATRIX
@@ -1515,43 +1372,43 @@ static void gl_method(uint32_t method, uint32_t param)
          * with -- the composite matrix's own arrangement (xemu: no
          * transpose). */
         uint32_t k = (method - M_SET_MODEL_VIEW_MATRIX) / 4;
-        if (k < 16) memcpy(&S.ff_mv[k / 4][k & 3], &param, 4);
+        if (k < 16) memcpy(&s_regs.ff_mv[k / 4][k & 3], &param, 4);
         return;
     }
     if (method >= 0x0580 && method < 0x0580 + 4 * 64) {  /* NV097_SET_INVERSE_MODEL_VIEW_MATRIX */
         /* Its matrix 0 turns normals into eye space for the lighting:
          * tNormal = (normal, 0) against these, as xemu's vsh-ff does. */
         uint32_t k = (method - 0x0580) / 4;
-        if (k < 16) memcpy(&S.ff_imv[k / 4][k & 3], &param, 4);
+        if (k < 16) memcpy(&s_regs.ff_imv[k / 4][k & 3], &param, 4);
         return;
     }
     if (method >= M_SET_TEXTURE_MATRIX && method < M_SET_TEXTURE_MATRIX + 4 * 64) {
         uint32_t k = (method - M_SET_TEXTURE_MATRIX) / 4;   /* 0..63 */
-        memcpy(&S.u.ff_texmat[(k / 16) * 4 + ((k / 4) & 3)][k & 3], &param, 4);
-        S.ff_mats_dirty = 1;
+        memcpy(&s_regs.u.ff_texmat[(k / 16) * 4 + ((k / 4) & 3)][k & 3], &param, 4);
+        s_regs.ff_mats_dirty = 1;
         return;
     }
     if (method >= M_SET_TEXTURE_MATRIX_ENABLE
      && method < M_SET_TEXTURE_MATRIX_ENABLE + 16) {
         uint32_t i = (method - M_SET_TEXTURE_MATRIX_ENABLE) / 4;
-        if (param) S.ff_texmat_enable |= 1u << i;
-        else       S.ff_texmat_enable &= ~(1u << i);
+        if (param) s_regs.ff_texmat_enable |= 1u << i;
+        else       s_regs.ff_texmat_enable &= ~(1u << i);
         return;
     }
     if (method >= M_SET_TEXGEN_S && method < M_SET_TEXGEN_S + 0x40) {
-        S.texgen[(method - M_SET_TEXGEN_S) >> 4][((method - M_SET_TEXGEN_S) >> 2) & 3] = param;
+        s_regs.texgen[(method - M_SET_TEXGEN_S) >> 4][((method - M_SET_TEXGEN_S) >> 2) & 3] = param;
         return;
     }
     if (method >= M_SET_TEXGEN_PLANE_S && method < M_SET_TEXGEN_PLANE_S + 0x100) {
         uint32_t k = (method - M_SET_TEXGEN_PLANE_S) >> 2;   /* stage*16 + comp*4 + element */
-        memcpy(&S.texgen_plane[k >> 2][k & 3], &param, 4);
+        memcpy(&s_regs.texgen_plane[k >> 2][k & 3], &param, 4);
         return;
     }
-    if (method == M_SET_POINT_PARAMS_ENABLE) { S.point_params_enable = param; return; }
-    if (method == M_SET_POINT_SMOOTH_ENABLE) { S.point_smooth_enable = param; return; }
-    if (method == M_SET_POINT_SIZE)          { S.point_size = param; return; }
+    if (method == M_SET_POINT_PARAMS_ENABLE) { s_regs.point_params_enable = param; return; }
+    if (method == M_SET_POINT_SMOOTH_ENABLE) { s_regs.point_smooth_enable = param; return; }
+    if (method == M_SET_POINT_SIZE)          { s_regs.point_size = param; return; }
     if (method >= M_SET_POINT_PARAMS && method < M_SET_POINT_PARAMS + 32) {
-        memcpy(&S.point_params[(method - M_SET_POINT_PARAMS) >> 2], &param, 4);
+        memcpy(&s_regs.point_params[(method - M_SET_POINT_PARAMS) >> 2], &param, 4);
         return;
     }
     /* RECOMP_GL_INLINELOG=1: the named per-vertex constant methods
@@ -1564,20 +1421,20 @@ static void gl_method(uint32_t method, uint32_t param)
          * and every route to the normal's constant, attribute 2. */
         static int n;
         if (sw_given(SW_RECOMP_GL_INLINELOG) && n < 200) { float fv; memcpy(&fv, &param, 4); n++;
-            recomp_log("[INLINE] m %04X = %08X (%g) at draw %u flip %u\n", method, param, fv, S.draws, S.flips); }
+            recomp_log("[INLINE] m %04X = %08X (%g) at draw %u flip %u\n", method, param, fv, s_regs.draws, s_regs.flips); }
     }
     /* Every per-vertex attribute method: the attribute's current value, and
      * inside Begin/End the position's last component sends a vertex. */
     if (imm_method(method, param)) return;
     if (method >= M_SET_VERTEX_ARRAY_OFFSET && method < M_SET_VERTEX_ARRAY_OFFSET + 0x40) {
         uint32_t ai = (method - M_SET_VERTEX_ARRAY_OFFSET) / 4;
-        if (S.attr[ai].offset != param) S.arrays_since_geom = 1;
-        S.attr[ai].offset = param;
+        if (s_regs.attr[ai].offset != param) s_regs.arrays_since_geom = 1;
+        s_regs.attr[ai].offset = param;
         return;
     }
     if (method >= M_SET_VERTEX_ARRAY_FORMAT && method < M_SET_VERTEX_ARRAY_FORMAT + 0x40) {
-        Attr *a = &S.attr[(method - M_SET_VERTEX_ARRAY_FORMAT) / 4];
-        if (a->raw != param) S.arrays_since_geom = 1;
+        Attr *a = &s_regs.attr[(method - M_SET_VERTEX_ARRAY_FORMAT) / 4];
+        if (a->raw != param) s_regs.arrays_since_geom = 1;
         a->raw    = param;
         a->seen   = 1;
         a->type   = param & 0xF;
@@ -1592,7 +1449,7 @@ static void gl_method(uint32_t method, uint32_t param)
     if (method >= M_SET_TEXTURE_OFFSET && method < M_SET_TEXTURE_OFFSET + NUM_STAGES * 0x40) {
         uint32_t stage = (method - M_SET_TEXTURE_OFFSET) / 0x40;
         uint32_t reg   = (method - M_SET_TEXTURE_OFFSET) % 0x40;
-        TexStage *t = &S.tex[stage];
+        TexStage *t = &s_regs.tex[stage];
         switch (reg) {
         case 0x00: t->offset = param; break;
         case 0x04:
@@ -1646,28 +1503,28 @@ static void gl_method(uint32_t method, uint32_t param)
          * notes was this decoder. */
         uint32_t li = (method - 0x1000) / 0x80, off = (method - 0x1000) % 0x80; float fv;
         memcpy(&fv, &param, 4);
-        if      (off < 0x0C) S.light_amb[li][off / 4] = fv;
-        else if (off < 0x18) S.light_dif[li][(off - 0x0C) / 4] = fv;
-        else if (off < 0x24) S.light_spc[li][(off - 0x18) / 4] = fv;
-        else if (off < 0x28) S.light_range[li] = fv;
-        else if (off < 0x34) S.light_half[li][(off - 0x28) / 4] = fv;
-        else if (off < 0x40) S.light_dir[li][(off - 0x34) / 4] = fv;
-        else if (off < 0x4C) S.light_spot_falloff[li][(off - 0x40) / 4] = fv;
-        else if (off < 0x5C) S.light_spot_dir[li][(off - 0x4C) / 4] = fv;
-        else if (off < 0x68) S.light_pos[li][(off - 0x5C) / 4] = fv;
-        else if (off < 0x74) S.light_att[li][(off - 0x68) / 4] = fv;
+        if      (off < 0x0C) s_regs.light_amb[li][off / 4] = fv;
+        else if (off < 0x18) s_regs.light_dif[li][(off - 0x0C) / 4] = fv;
+        else if (off < 0x24) s_regs.light_spc[li][(off - 0x18) / 4] = fv;
+        else if (off < 0x28) s_regs.light_range[li] = fv;
+        else if (off < 0x34) s_regs.light_half[li][(off - 0x28) / 4] = fv;
+        else if (off < 0x40) s_regs.light_dir[li][(off - 0x34) / 4] = fv;
+        else if (off < 0x4C) s_regs.light_spot_falloff[li][(off - 0x40) / 4] = fv;
+        else if (off < 0x5C) s_regs.light_spot_dir[li][(off - 0x4C) / 4] = fv;
+        else if (off < 0x68) s_regs.light_pos[li][(off - 0x5C) / 4] = fv;
+        else if (off < 0x74) s_regs.light_att[li][(off - 0x68) / 4] = fv;
         if (li == 0 && off == 0x3C) { static int said; if (said++ < 4)
             recomp_log("  [LIGHT] light0 amb %.2f %.2f %.2f dif %.2f %.2f %.2f spc %.2f %.2f %.2f dir %.3f %.3f %.3f half %.3f %.3f %.3f at draw %u\n",
-                    S.light_amb[0][0], S.light_amb[0][1], S.light_amb[0][2], S.light_dif[0][0], S.light_dif[0][1], S.light_dif[0][2],
-                    S.light_spc[0][0], S.light_spc[0][1], S.light_spc[0][2], S.light_dir[0][0], S.light_dir[0][1], S.light_dir[0][2],
-                    S.light_half[0][0], S.light_half[0][1], S.light_half[0][2], S.draws); }
+                    s_regs.light_amb[0][0], s_regs.light_amb[0][1], s_regs.light_amb[0][2], s_regs.light_dif[0][0], s_regs.light_dif[0][1], s_regs.light_dif[0][2],
+                    s_regs.light_spc[0][0], s_regs.light_spc[0][1], s_regs.light_spc[0][2], s_regs.light_dir[0][0], s_regs.light_dir[0][1], s_regs.light_dir[0][2],
+                    s_regs.light_half[0][0], s_regs.light_half[0][1], s_regs.light_half[0][2], s_regs.draws); }
         return;
     }
     if (method >= 0x0A50 && method < 0x0A50 + 16) {   /* NV097_SET_EYE_POSITION (was 0x181C: wrong) */
-        memcpy(&S.eye_position[(method - 0x0A50) / 4], &param, 4); return;
+        memcpy(&s_regs.eye_position[(method - 0x0A50) / 4], &param, 4); return;
     }
     if (method >= 0x09E0 && method < 0x09E0 + 24) {   /* NV097_SET_SPECULAR_PARAMS, six floats */
-        memcpy(&S.specular_params[(method - 0x09E0) / 4], &param, 4); return;
+        memcpy(&s_regs.specular_params[(method - 0x09E0) / 4], &param, 4); return;
     }
 
     if (method >= M_SET_VIEWPORT_OFFSET && method < M_SET_VIEWPORT_OFFSET + 0x10) {
@@ -1676,17 +1533,16 @@ static void gl_method(uint32_t method, uint32_t param)
                                : ((method - M_SET_VIEWPORT_OFFSET) / 4);
         last = method;
         if (vp_trace()) { float fv; memcpy(&fv, &param, 4);
-            if (fv != S.u.vp_off[sub])
+            if (fv != s_regs.u.vp_off[sub])
                 recomp_log("[VP] off m=%04X sub=%u %.5f (draw %u)\n",
-                        method, sub, fv, S.draws); }
+                        method, sub, fv, s_regs.draws); }
         /* Interleaved with the per-frame draw log, so the order of viewport
          * writes and draws inside one frame is visible. A value that arrives
          * and a value that is live at the draw are different things. */
-        if (g_draw_log_flip >= 0 && (long)S.flips >= g_draw_log_flip
-         && (long)S.flips < g_draw_log_flip + 6) {
+        if (draw_log_active(s_regs.flips, 6)) {
             float fv; memcpy(&fv, &param, 4);
             recomp_log("[VPW] f%ld after draw %u  off sub=%u %.5f\n",
-                    (long)S.flips, S.since_present, sub, fv);
+                    (long)s_regs.flips, s_regs.since_present, sub, fv);
         }
         /* RECOMP_GL_VP_FORCE: ignore an offset that arrives without a scale
          * to go with it.
@@ -1703,17 +1559,17 @@ static void gl_method(uint32_t method, uint32_t param)
         { const int force = sw_given(SW_RECOMP_GL_VP_FORCE);
           if (force && sub < 2) {
               float fv; memcpy(&fv, &param, 4);
-              if (fv < 100.0f && S.u.vp_scale[0] > 100.0f) return;
+              if (fv < 100.0f && s_regs.u.vp_scale[0] > 100.0f) return;
           } }
-        memcpy(&S.u.vp_off[sub], &param, 4);
-        memcpy(&S.vp_off_reg[sub], &param, 4);
+        memcpy(&s_regs.u.vp_off[sub], &param, 4);
+        memcpy(&s_regs.vp_off_reg[sub], &param, 4);
         /* Only dirty the bank on a real change: the title rewrites the
          * viewport around most draws, and re-uploading 192 vec4s each time
          * costs more than the draw does. */
-        if (memcmp(&S.u.c[NV2A_XFCTX_VPOFF][sub], &param, 4) != 0) {
-            memcpy(&S.u.c[NV2A_XFCTX_VPOFF][sub], &param, 4);
-            const_changed(NV2A_XFCTX_VPOFF);
-            S.consts_dirty = 1;
+        if (memcmp(&s_regs.u.c[NV2A_XFCTX_VPOFF][sub], &param, 4) != 0) {
+            memcpy(&s_regs.u.c[NV2A_XFCTX_VPOFF][sub], &param, 4);
+            program_const_changed(NV2A_XFCTX_VPOFF);
+            s_regs.consts_dirty = 1;
         }
         return;
     }
@@ -1723,20 +1579,19 @@ static void gl_method(uint32_t method, uint32_t param)
                                : ((method - M_SET_VIEWPORT_SCALE) / 4);
         last = method;
         if (vp_trace()) { float fv; memcpy(&fv, &param, 4);
-            if (fv != S.u.vp_scale[sub])
+            if (fv != s_regs.u.vp_scale[sub])
                 recomp_log("[VP] scl m=%04X sub=%u %.5f (draw %u)\n",
-                        method, sub, fv, S.draws); }
-        if (g_draw_log_flip >= 0 && (long)S.flips >= g_draw_log_flip
-         && (long)S.flips < g_draw_log_flip + 6) {
+                        method, sub, fv, s_regs.draws); }
+        if (draw_log_active(s_regs.flips, 6)) {
             float fv; memcpy(&fv, &param, 4);
             recomp_log("[VPW] f%ld after draw %u  scl sub=%u %.5f\n",
-                    (long)S.flips, S.since_present, sub, fv);
+                    (long)s_regs.flips, s_regs.since_present, sub, fv);
         }
-        memcpy(&S.u.vp_scale[sub], &param, 4);
-        if (memcmp(&S.u.c[NV2A_XFCTX_VPSCL][sub], &param, 4) != 0) {
-            memcpy(&S.u.c[NV2A_XFCTX_VPSCL][sub], &param, 4);
-            const_changed(NV2A_XFCTX_VPSCL);
-            S.consts_dirty = 1;
+        memcpy(&s_regs.u.vp_scale[sub], &param, 4);
+        if (memcmp(&s_regs.u.c[NV2A_XFCTX_VPSCL][sub], &param, 4) != 0) {
+            memcpy(&s_regs.u.c[NV2A_XFCTX_VPSCL][sub], &param, 4);
+            program_const_changed(NV2A_XFCTX_VPSCL);
+            s_regs.consts_dirty = 1;
         }
         return;
     }
@@ -1750,47 +1605,47 @@ static void gl_method(uint32_t method, uint32_t param)
 
     switch (method) {
     case M_SET_SURFACE_CLIP_H:
-        S.clip_x = param & 0xFFFF; S.clip_w = (param >> 16) & 0xFFFF; break;
+        s_regs.clip_x = param & 0xFFFF; s_regs.clip_w = (param >> 16) & 0xFFFF; break;
     case M_SET_SURFACE_CLIP_V:
-        S.clip_y = param & 0xFFFF; S.clip_h = (param >> 16) & 0xFFFF;
+        s_regs.clip_y = param & 0xFFFF; s_regs.clip_h = (param >> 16) & 0xFFFF;
         ensure_ready();
         /* Bound at the next draw or clear, not here: see surface_sync. */
-        S.surf_dirty = 1;
+        s_regs.surf_dirty = 1;
         break;
-    case M_SET_SURFACE_FORMAT:       S.surf_format = param; break;
-    case M_SET_SURFACE_PITCH:        S.surf_pitch = param & 0xFFFF; break;
+    case M_SET_SURFACE_FORMAT:       s_regs.surf_format = param; break;
+    case M_SET_SURFACE_PITCH:        s_regs.surf_pitch = param & 0xFFFF; break;
     case M_SET_SURFACE_COLOR_OFFSET:
         /* Which surfaces a title draws into, and how big they are. More than
          * two means render-to-texture: the scene is being built off-screen and
          * composited, and a backend with a single framebuffer silently merges
          * all of them -- which looks like the final frame being empty. */
-        if (S.color_offset != param) {
+        if (s_regs.color_offset != param) {
             static struct { uint32_t off, w, h, n; } seen[16];
             static int nseen;
             int i;
             for (i = 0; i < nseen; i++)
                 if (seen[i].off == param) break;
             if (i == nseen && nseen < 16) {
-                seen[nseen].off = param; seen[nseen].w = S.clip_w;
-                seen[nseen].h = S.clip_h; nseen++;
+                seen[nseen].off = param; seen[nseen].w = s_regs.clip_w;
+                seen[nseen].h = s_regs.clip_h; nseen++;
                 if (nv2a_gl_verbose())
                     recomp_log("  [GL] surface %d: offset %08X  %ux%u\n",
-                            i, param, S.clip_w, S.clip_h);
+                            i, param, s_regs.clip_w, s_regs.clip_h);
             }
             if (i < 16) seen[i].n++;
-            S.surface_switches++;
+            s_regs.surface_switches++;
         }
-        S.color_offset = param;
-        S.surf_dirty = 1;     /* see surface_sync */
+        s_regs.color_offset = param;
+        s_regs.surf_dirty = 1;     /* see surface_sync */
         break;
-    case M_SET_SURFACE_ZETA_OFFSET:  S.zeta_offset = param; break;
+    case M_SET_SURFACE_ZETA_OFFSET:  s_regs.zeta_offset = param; break;
 
-    case M_SET_COMBINER_CONTROL:     S.psh.control = param; break;
-    case M_SET_COMBINER_SPECFOG_CW0: S.psh.final_abcd = param; break;
-    case M_SET_COMBINER_SPECFOG_CW1: S.psh.final_efg = param; break;
-    case 0x1E20: S.psh.final_c0 = param; break;   /* NV097_SET_SPECULAR_FOG_FACTOR */
-    case 0x1E24: S.psh.final_c1 = param; break;
-    case M_SET_FOG_COLOR:            S.fog_color = param; break;
+    case M_SET_COMBINER_CONTROL:     s_regs.psh.control = param; break;
+    case M_SET_COMBINER_SPECFOG_CW0: s_regs.psh.final_abcd = param; break;
+    case M_SET_COMBINER_SPECFOG_CW1: s_regs.psh.final_efg = param; break;
+    case 0x1E20: s_regs.psh.final_c0 = param; break;   /* NV097_SET_SPECULAR_FOG_FACTOR */
+    case 0x1E24: s_regs.psh.final_c1 = param; break;
+    case M_SET_FOG_COLOR:            s_regs.fog_color = param; break;
     /* The texture shaders: what each of the four stages does with its
      * coordinates before the combiners see it. Not decoded before -- every
      * bound stage was a plain 2D sample. Logged per distinct value first,
@@ -1798,32 +1653,32 @@ static void gl_method(uint32_t method, uint32_t param)
      * to NONE is never sampled, and either would explain a title screen
      * that flashes whole quads the console never shows. */
     case M_SET_SHADER_STAGE_PROGRAM:
-        if (param != S.shader_stage_prog) {
+        if (param != s_regs.shader_stage_prog) {
             static uint32_t seen[16]; static int nseen; int i, fresh = 1;
             for (i = 0; i < nseen; i++) if (seen[i] == param) { fresh = 0; break; }
             if (fresh && nseen < 16) { seen[nseen++] = param;
                 recomp_log("  [GL] shader stage program #%d: 0x%05X = stages %u/%u/%u/%u"
                                 " (0 none 1 2D 4 passthru 5 clipplane 6 bumpenv) at draw %u\n",
                         nseen, param, param & 31, (param >> 5) & 31, (param >> 10) & 31,
-                        (param >> 15) & 31, S.draws); }
+                        (param >> 15) & 31, s_regs.draws); }
         }
-        S.shader_stage_prog = param; break;
+        s_regs.shader_stage_prog = param; break;
     case M_SET_SHADER_CLIP_PLANE_MODE:
-        if (param != S.shader_clip_mode) {
-            static int said; if (said++ < 8) recomp_log("  [GL] shader clip plane mode 0x%08X at draw %u\n", param, S.draws); }
-        S.shader_clip_mode = param; break;
-    case M_SET_SHADER_OTHER_STAGE_INPUT: S.shader_other_input = param; break;
-    case M_SET_FOG_MODE:             S.fog_mode = param; break;
-    case M_SET_FOG_GEN_MODE:         S.fog_gen_mode = param; break;
-    case M_SET_FOG_ENABLE:           S.fog_enable = param; break;
+        if (param != s_regs.shader_clip_mode) {
+            static int said; if (said++ < 8) recomp_log("  [GL] shader clip plane mode 0x%08X at draw %u\n", param, s_regs.draws); }
+        s_regs.shader_clip_mode = param; break;
+    case M_SET_SHADER_OTHER_STAGE_INPUT: s_regs.shader_other_input = param; break;
+    case M_SET_FOG_MODE:             s_regs.fog_mode = param; break;
+    case M_SET_FOG_GEN_MODE:         s_regs.fog_gen_mode = param; break;
+    case M_SET_FOG_ENABLE:           s_regs.fog_enable = param; break;
     case M_SET_CONTROL0: {
         static uint32_t said = 0xFFFFFFFFu;
-        S.control0 = param;
+        s_regs.control0 = param;
         if (param != said) {
             said = param;
             recomp_log("  [GL] CONTROL0 = %08X at draw %u, flip %u: z_format=%s  "
                     "w-buffering(Z_PERSPECTIVE)=%s  stencil_write=%s\n", param,
-                    S.draws, S.flips,
+                    s_regs.draws, s_regs.flips,
                     (param & (1u << 12)) ? "float" : "fixed",
                     (param & (1u << 16)) ? "ON" : "off",
                     (param & 1u) ? "on" : "off");
@@ -1831,21 +1686,21 @@ static void gl_method(uint32_t method, uint32_t param)
         break; }
     case M_SET_ZMIN_MAX_CONTROL: {
         static uint32_t said = 0xFFFFFFFFu;
-        S.zminmax = param;
+        s_regs.zminmax = param;
         if (param != said) {
             said = param;
             recomp_log("  [GL] ZMIN_MAX_CONTROL = %08X at draw %u: past the near/far "
-                    "plane a fragment is %s\n", param, S.draws,
+                    "plane a fragment is %s\n", param, s_regs.draws,
                     (param & 0xF0u) ? "CLAMPED to it (GL_DEPTH_CLAMP)"
                                     : "culled");
         }
         break; }
-    case M_SET_COLOR_CLEAR_VALUE:    S.clear_color = param; break;
-    case M_SET_ZSTENCIL_CLEAR_VALUE: S.clear_zstencil = param; break;
+    case M_SET_COLOR_CLEAR_VALUE:    s_regs.clear_color = param; break;
+    case M_SET_ZSTENCIL_CLEAR_VALUE: s_regs.clear_zstencil = param; break;
     case M_SET_CLEAR_RECT_H:
-        S.clear_x0 = param & 0xFFFF; S.clear_x1 = (param >> 16) & 0xFFFF; break;
+        s_regs.clear_x0 = param & 0xFFFF; s_regs.clear_x1 = (param >> 16) & 0xFFFF; break;
     case M_SET_CLEAR_RECT_V:
-        S.clear_y0 = param & 0xFFFF; S.clear_y1 = (param >> 16) & 0xFFFF; break;
+        s_regs.clear_y0 = param & 0xFFFF; s_regs.clear_y1 = (param >> 16) & 0xFFFF; break;
     case M_CLEAR_SURFACE:            ensure_ready(); do_clear(param); break;
 
     /* Fixed-function transform.
@@ -1861,8 +1716,8 @@ static void gl_method(uint32_t method, uint32_t param)
      * which is exactly the shape of the flat backdrop: right place, right
      * texture, coordinate stuck at zero. Count it first, before building a
      * fixed-function emitter on a guess. */
-    case M_SET_TRANSFORM_EXEC_MODE:   S.xf_mode = param & 3; break;
-    case M_SET_WINDOW_CLIP_TYPE: S.wclip_type = param; break;
+    case M_SET_TRANSFORM_EXEC_MODE:   s_regs.xf_mode = param & 3; break;
+    case M_SET_WINDOW_CLIP_TYPE: s_regs.wclip_type = param; break;
     case 0x1E98:   /* NV097_SET_TRANSFORM_PROGRAM_CXT_WRITE_EN */
         /* Whether writes to the transform context are enabled.
          *
@@ -1883,42 +1738,42 @@ static void gl_method(uint32_t method, uint32_t param)
                       param ? "ENABLED" : "DISABLED", n_on, n_off);
           } }
         break;
-    case M_SET_CLIP_MIN: memcpy(&S.u.z_clip[0], &param, 4); break;
+    case M_SET_CLIP_MIN: memcpy(&s_regs.u.z_clip[0], &param, 4); break;
     case M_SET_CLIP_MAX:
-        memcpy(&S.u.z_clip[1], &param, 4);
+        memcpy(&s_regs.u.z_clip[1], &param, 4);
         { static int said; static float lo = -1, hi = -1;
-          if (said < 6 && (S.u.z_clip[0] != lo || S.u.z_clip[1] != hi)) {
-              said++; lo = S.u.z_clip[0]; hi = S.u.z_clip[1];
+          if (said < 6 && (s_regs.u.z_clip[0] != lo || s_regs.u.z_clip[1] != hi)) {
+              said++; lo = s_regs.u.z_clip[0]; hi = s_regs.u.z_clip[1];
               recomp_log("  [GL] depth clip range %.1f .. %.1f "
                       "(the backend assumed 0 .. 16777215)\n",
-                      (double)S.u.z_clip[0], (double)S.u.z_clip[1]);
+                      (double)s_regs.u.z_clip[0], (double)s_regs.u.z_clip[1]);
           } }
         break;
     case 0x03BC: /* NV097_SET_LIGHT_ENABLE_MASK */
-        if (param != S.light_enable_mask) { static int said;
+        if (param != s_regs.light_enable_mask) { static int said;
             if (said++ < 6) recomp_log("  [LIGHT] enable mask %08X (light0 %u light1 %u light2 %u light3 %u) at draw %u\n",
-                                    param, param & 3, (param >> 2) & 3, (param >> 4) & 3, (param >> 6) & 3, S.draws); }
-        S.light_enable_mask = param; break;
+                                    param, param & 3, (param >> 2) & 3, (param >> 4) & 3, (param >> 6) & 3, s_regs.draws); }
+        s_regs.light_enable_mask = param; break;
     case 0x0298: /* NV097_SET_COLOR_MATERIAL */
-        if (param != S.color_material) { static int said;
-            if (said++ < 6) recomp_log("  [LIGHT] color material %08X at draw %u\n", param, S.draws); }
-        S.color_material = param; break;
+        if (param != s_regs.color_material) { static int said;
+            if (said++ < 6) recomp_log("  [LIGHT] color material %08X at draw %u\n", param, s_regs.draws); }
+        s_regs.color_material = param; break;
     case 0x0294: /* NV097_SET_LIGHT_CONTROL */
-        if (param != S.light_control) { static int said;
-            if (said++ < 6) recomp_log("  [LIGHT] light control %08X at draw %u\n", param, S.draws); }
-        S.light_control = param; break;
-    case 0x03A4: S.normalization = param; break;   /* NV097_SET_NORMALIZATION_ENABLE */
-    case 0x03B8: S.specular_enable = param; break; /* NV097_SET_SPECULAR_ENABLE */
-    case 0x03B4: memcpy(&S.material_alpha, &param, 4); break;
+        if (param != s_regs.light_control) { static int said;
+            if (said++ < 6) recomp_log("  [LIGHT] light control %08X at draw %u\n", param, s_regs.draws); }
+        s_regs.light_control = param; break;
+    case 0x03A4: s_regs.normalization = param; break;   /* NV097_SET_NORMALIZATION_ENABLE */
+    case 0x03B8: s_regs.specular_enable = param; break; /* NV097_SET_SPECULAR_ENABLE */
+    case 0x03B4: memcpy(&s_regs.material_alpha, &param, 4); break;
     case 0x0A10: case 0x0A14: case 0x0A18:
-        memcpy(&S.scene_ambient[(method - 0x0A10) / 4], &param, 4);
+        memcpy(&s_regs.scene_ambient[(method - 0x0A10) / 4], &param, 4);
         if (method == 0x0A18) { static int said; if (said++ < 4)
-            recomp_log("  [LIGHT] scene ambient %.3f %.3f %.3f at draw %u\n", S.scene_ambient[0], S.scene_ambient[1], S.scene_ambient[2], S.draws); }
+            recomp_log("  [LIGHT] scene ambient %.3f %.3f %.3f at draw %u\n", s_regs.scene_ambient[0], s_regs.scene_ambient[1], s_regs.scene_ambient[2], s_regs.draws); }
         break;
     case 0x03A8: case 0x03AC: case 0x03B0:
-        memcpy(&S.material_emission[(method - 0x03A8) / 4], &param, 4);
+        memcpy(&s_regs.material_emission[(method - 0x03A8) / 4], &param, 4);
         if (method == 0x03B0) { static int said; if (said++ < 4)
-            recomp_log("  [LIGHT] material emission %.3f %.3f %.3f at draw %u\n", S.material_emission[0], S.material_emission[1], S.material_emission[2], S.draws); }
+            recomp_log("  [LIGHT] material emission %.3f %.3f %.3f at draw %u\n", s_regs.material_emission[0], s_regs.material_emission[1], s_regs.material_emission[2], s_regs.draws); }
         break;
     case M_SET_LIGHTING_ENABLE:
         /* Whether the hardware T&L unit is lighting these vertices.
@@ -1929,16 +1784,16 @@ static void gl_method(uint32_t method, uint32_t param)
          * expects a sun is dark. This scene comes out about two and a half
          * times darker than the reference, so it is worth knowing which. */
         { static int said, was = -1;
-          if (S.ff_lighting != (int)param || was < 0) {
+          if (s_regs.ff_lighting != (int)param || was < 0) {
               if (said++ < 4)
                   recomp_log("  [GL] fixed-function lighting %s\n",
                           param ? "ENABLED by the title" : "off");
               was = (int)param;
           } }
-        S.ff_lighting = (int)param; break;
-    case M_SET_SKIN_MODE:             S.ff_skin_mode = param; break;
-    case M_SET_TRANSFORM_PROGRAM_LD:  S.prog_load = param; S.prog_sub = 0; break;
-    case M_SET_TRANSFORM_PROGRAM_ST:  S.prog_start = param; break;
+        s_regs.ff_lighting = (int)param; break;
+    case M_SET_SKIN_MODE:             s_regs.ff_skin_mode = param; break;
+    case M_SET_TRANSFORM_PROGRAM_LD:  s_regs.prog_load = param; s_regs.prog_sub = 0; break;
+    case M_SET_TRANSFORM_PROGRAM_ST:  s_regs.prog_start = param; break;
     case M_SET_TRANSFORM_CONSTANT_LD:
         /* A histogram of where a title loads constants, reported once. Which
          * slots are written, and how many at a time, is the only way to line
@@ -1948,7 +1803,7 @@ static void gl_method(uint32_t method, uint32_t param)
           if (on) {
               if (have && prev < 192) {
                   hist[prev]++;
-                  counts[prev] = S.const_load > prev ? S.const_load - prev : 0;
+                  counts[prev] = s_regs.const_load > prev ? s_regs.const_load - prev : 0;
               }
               prev = param; have = 1;
               { static uint64_t n;
@@ -1961,39 +1816,38 @@ static void gl_method(uint32_t method, uint32_t param)
                                     k, hist[k], counts[k]);
                 } }
           } }
-        S.const_load = param; S.const_sub = 0; break;
+        s_regs.const_load = param; s_regs.const_sub = 0; break;
 
     case M_SET_BEGIN_END:
         if (param) {
-            S.prim = param;
-            S.idx_count = 0;
-            S.inline_count = 0;
-            S.draw_count = 0;
-            S.consts_since_geom = 0;
-            S.arrays_since_geom = 0;
-            g_imm_n = 0;
-            g_imm_dropped = 0;
+            s_regs.prim = param;
+            s_regs.idx_count = 0;
+            s_regs.inline_count = 0;
+            s_regs.draw_count = 0;
+            s_regs.consts_since_geom = 0;
+            s_regs.arrays_since_geom = 0;
+            imm_begin();
         } else {
             ensure_ready();
             /* No array or inline vertices, but some sent one at a time. */
-            if (g_imm_n && !S.idx_count && !S.inline_count) imm_draw();
+            if (imm_pending() && !s_regs.idx_count && !s_regs.inline_count) imm_draw();
             else do_draw();
-            S.prim = 0;
-            S.idx_count = 0;
-            S.inline_count = 0;
-            g_imm_n = 0;
+            s_regs.prim = 0;
+            s_regs.idx_count = 0;
+            s_regs.inline_count = 0;
+            imm_end();
         }
         break;
     case M_ARRAY_ELEMENT16:
         split_batch_if_state_moved();
-        if (S.idx_count + 2 <= MAX_INDICES) {
-            S.idx[S.idx_count++] = param & 0xFFFF;
-            S.idx[S.idx_count++] = param >> 16;
+        if (s_regs.idx_count + 2 <= MAX_INDICES) {
+            s_regs.idx[s_regs.idx_count++] = param & 0xFFFF;
+            s_regs.idx[s_regs.idx_count++] = param >> 16;
         }
         break;
     case M_ARRAY_ELEMENT32:
         split_batch_if_state_moved();
-        if (S.idx_count < MAX_INDICES) S.idx[S.idx_count++] = param;
+        if (s_regs.idx_count < MAX_INDICES) s_regs.idx[s_regs.idx_count++] = param;
         break;
     case M_DRAW_ARRAYS:
         split_batch_if_state_moved();
@@ -2018,55 +1872,53 @@ static void gl_method(uint32_t method, uint32_t param)
         uint32_t first = param & 0xFFFFFF;
         uint32_t count = ((param >> 24) & 0xFF) + 1;
         uint32_t q;
-        for (q = 0; q < count && S.idx_count < MAX_INDICES; q++)
-            S.idx[S.idx_count++] = first + q;
-        S.draw_first = first;
-        S.draw_count = 0;
+        for (q = 0; q < count && s_regs.idx_count < MAX_INDICES; q++)
+            s_regs.idx[s_regs.idx_count++] = first + q;
+        s_regs.draw_first = first;
+        s_regs.draw_count = 0;
     }
         break;
     case M_INLINE_ARRAY:
         split_batch_if_state_moved();
-        if (S.inline_count < MAX_INLINE) S.inline_buf[S.inline_count++] = param;
+        if (s_regs.inline_count < MAX_INLINE) s_regs.inline_buf[s_regs.inline_count++] = param;
         break;
 
-    case M_SET_DEPTH_TEST_ENABLE: S.depth_test = (int)param; break;
-    case M_SET_DEPTH_MASK:        S.depth_mask = (int)param; break;
+    case M_SET_DEPTH_TEST_ENABLE: s_regs.depth_test = (int)param; break;
+    case M_SET_DEPTH_MASK:        s_regs.depth_mask = (int)param; break;
     /* Was never decoded. A title that draws a depth-only pass -- colour
      * writes off, to prime the depth buffer or to lay down an invisible
      * occluder -- had that pass painted in full here. */
-    case M_SET_COLOR_MASK:        S.color_mask = param; break;
-    case 0x032C: S.stencil_en = param;              /* SET_STENCIL_TEST_ENABLE */
-        if (g_draw_log_flip >= 0 && (long)S.flips >= g_draw_log_flip
-         && (long)S.flips < g_draw_log_flip + 6)
+    case M_SET_COLOR_MASK:        s_regs.color_mask = param; break;
+    case 0x032C: s_regs.stencil_en = param;              /* SET_STENCIL_TEST_ENABLE */
+        if (draw_log_active(s_regs.flips, 6))
             recomp_log("[STW] f%ld after draw %u: stencil test %u (func %X ref %X ops %X/%X/%X)\n",
-                    (long)S.flips, S.since_present, param, S.stencil_func, S.stencil_ref,
-                    S.stencil_op[0], S.stencil_op[1], S.stencil_op[2]);
+                    (long)s_regs.flips, s_regs.since_present, param, s_regs.stencil_func, s_regs.stencil_ref,
+                    s_regs.stencil_op[0], s_regs.stencil_op[1], s_regs.stencil_op[2]);
         break;
-    case 0x0360: S.stencil_wmask = param; break;    /* SET_STENCIL_MASK (writes) */
-    case 0x0364: S.stencil_func = param;            /* SET_STENCIL_FUNC */
-        if (g_draw_log_flip >= 0 && (long)S.flips >= g_draw_log_flip
-         && (long)S.flips < g_draw_log_flip + 6)
+    case 0x0360: s_regs.stencil_wmask = param; break;    /* SET_STENCIL_MASK (writes) */
+    case 0x0364: s_regs.stencil_func = param;            /* SET_STENCIL_FUNC */
+        if (draw_log_active(s_regs.flips, 6))
             recomp_log("[STW] f%ld after draw %u: stencil func %X (test %u)\n",
-                    (long)S.flips, S.since_present, param, S.stencil_en);
+                    (long)s_regs.flips, s_regs.since_present, param, s_regs.stencil_en);
         break;
-    case 0x0368: S.stencil_ref = param; break;      /* SET_STENCIL_FUNC_REF */
-    case 0x036C: S.stencil_fmask = param; break;    /* SET_STENCIL_FUNC_MASK */
-    case 0x0370: S.stencil_op[0] = param; break;    /* SET_STENCIL_OP_FAIL */
-    case 0x0374: S.stencil_op[1] = param; break;    /* SET_STENCIL_OP_ZFAIL */
-    case 0x0378: S.stencil_op[2] = param; break;    /* SET_STENCIL_OP_ZPASS */
-    case M_SET_POLY_OFFSET_FILL_ENABLE:     S.poly_fill_en = param; break;
-    case M_SET_POLYGON_OFFSET_SCALE_FACTOR: memcpy(&S.poly_factor, &param, sizeof param); break;
-    case M_SET_POLYGON_OFFSET_BIAS:         memcpy(&S.poly_bias, &param, sizeof param); break;
-    case M_SET_DEPTH_FUNC:        S.depth_func = (int)param; break;
-    case M_SET_ALPHA_TEST_ENABLE: S.alpha_test = (int)param; break;
-    case M_SET_ALPHA_FUNC:        S.alpha_func = (int)param; break;
-    case M_SET_ALPHA_REF:         S.alpha_ref = (float)param / 255.0f; break;
-    case M_SET_BLEND_ENABLE:      S.blend_enable = (int)param; break;
-    case M_SET_BLEND_FUNC_SFACTOR:S.blend_src = (int)param; break;
-    case M_SET_BLEND_FUNC_DFACTOR:S.blend_dst = (int)param; break;
-    case M_SET_CULL_FACE_ENABLE:  S.cull_enable = (int)param; break;
-    case M_SET_CULL_FACE:         S.cull_face = (int)param; break;
-    case M_SET_FRONT_FACE:        S.front_face = (int)param; break;
+    case 0x0368: s_regs.stencil_ref = param; break;      /* SET_STENCIL_FUNC_REF */
+    case 0x036C: s_regs.stencil_fmask = param; break;    /* SET_STENCIL_FUNC_MASK */
+    case 0x0370: s_regs.stencil_op[0] = param; break;    /* SET_STENCIL_OP_FAIL */
+    case 0x0374: s_regs.stencil_op[1] = param; break;    /* SET_STENCIL_OP_ZFAIL */
+    case 0x0378: s_regs.stencil_op[2] = param; break;    /* SET_STENCIL_OP_ZPASS */
+    case M_SET_POLY_OFFSET_FILL_ENABLE:     s_regs.poly_fill_en = param; break;
+    case M_SET_POLYGON_OFFSET_SCALE_FACTOR: memcpy(&s_regs.poly_factor, &param, sizeof param); break;
+    case M_SET_POLYGON_OFFSET_BIAS:         memcpy(&s_regs.poly_bias, &param, sizeof param); break;
+    case M_SET_DEPTH_FUNC:        s_regs.depth_func = (int)param; break;
+    case M_SET_ALPHA_TEST_ENABLE: s_regs.alpha_test = (int)param; break;
+    case M_SET_ALPHA_FUNC:        s_regs.alpha_func = (int)param; break;
+    case M_SET_ALPHA_REF:         s_regs.alpha_ref = (float)param / 255.0f; break;
+    case M_SET_BLEND_ENABLE:      s_regs.blend_enable = (int)param; break;
+    case M_SET_BLEND_FUNC_SFACTOR:s_regs.blend_src = (int)param; break;
+    case M_SET_BLEND_FUNC_DFACTOR:s_regs.blend_dst = (int)param; break;
+    case M_SET_CULL_FACE_ENABLE:  s_regs.cull_enable = (int)param; break;
+    case M_SET_CULL_FACE:         s_regs.cull_face = (int)param; break;
+    case M_SET_FRONT_FACE:        s_regs.front_face = (int)param; break;
 
     case NV2A_PROMPT_MARK_METHOD:
     case NV2A_PROMPT_MARK_METHOD + 4u:
@@ -2074,7 +1926,7 @@ static void gl_method(uint32_t method, uint32_t param)
     case NV2A_PROMPT_MARK_METHOD + 4u * (NV2A_PROMPT_MARK_WORDS - 1u):
         /* A flat button's mark, or an upright size's (nv2a_prompts.h):
          * taken on its last word. */
-        g_prompt_mark[(method - NV2A_PROMPT_MARK_METHOD) / 4u] = param;
+        prompts_mark_word((method - NV2A_PROMPT_MARK_METHOD) / 4u, param);
         if (method == NV2A_PROMPT_MARK_METHOD + 4u * (NV2A_PROMPT_MARK_WORDS - 1u)) prompts_mark();
         break;
 
@@ -2083,15 +1935,16 @@ static void gl_method(uint32_t method, uint32_t param)
          * its, on its side, or none. Any other value is left alone. */
         { unsigned piece, flags; int side;
           if (nv2a_wide_hud_read(param, &piece, &side, &flags)) {
+              struct Nv2aWideFrame *wide = nv2a_wide_frame();
               /* A plain menu's: the frame's, not a piece's (the side fill). */
               if (side == NV2A_WIDE_HUD_FILL) {
-                  g_wide_fill = 1;
-                  g_wide_fill_piece = piece;
+                  wide->fill = 1;
+                  wide->fill_piece = piece;
               } else if (side == NV2A_WIDE_HUD_STRIP) {
-                  g_wide_strip = piece + 1u;
+                  wide->strip = piece + 1u;
               } else {
-                  g_hud_side = side; g_hud_piece = piece; g_hud_flags = flags;
-                  g_hud_whole = nv2a_wide_hud_whole_view(S.u.vp_scale[0]);
+                  wide->hud_side = side; wide->hud_piece = piece; wide->hud_flags = flags;
+                  wide->hud_whole = nv2a_wide_hud_whole_view(s_regs.u.vp_scale[0]);
                   /* A part over a filled frame's sides moves nothing to an
                    * edge: the frame is still filled, under it. Nor does a
                    * part whose bars go across, the pause map, or a HUD
@@ -2099,7 +1952,7 @@ static void gl_method(uint32_t method, uint32_t param)
                   if (side != NV2A_WIDE_HUD_NONE && side != NV2A_WIDE_HUD_OVER
                       && side != NV2A_WIDE_HUD_BARS && side != NV2A_WIDE_HUD_LINES
                       && side != NV2A_WIDE_HUD_MIDDLE)
-                      g_wide_moved = 1;
+                      wide->moved = 1;
               }
           } else {
               static int told;
@@ -2126,14 +1979,14 @@ static void gl_method(uint32_t method, uint32_t param)
          * So the stall is the frame, when a title uses one, and the clear
          * stays the frame for a title that does not.
          */
-        S.seen_flip_stall = 1;
+        s_regs.seen_flip_stall = 1;
         /* Which surface the window shows, and whether there is a frame to
          * show (nv2a_flip.c). */
         { const struct Nv2aFlipRegs r = {
-              .color_offset = S.color_offset, .clip_w = S.clip_w, .clip_h = S.clip_h,
-              .surf_format = S.surf_format, .draws = S.draws,
-              .since_present = S.since_present, .clear_color = S.clear_color };
-          if (nv2a_flip(nv2a_gl_surf, &r)) {
+              .color_offset = s_regs.color_offset, .clip_w = s_regs.clip_w, .clip_h = s_regs.clip_h,
+              .surf_format = s_regs.surf_format, .draws = s_regs.draws,
+              .since_present = s_regs.since_present, .clear_color = s_regs.clear_color };
+          if (nv2a_flip(nv2a_surfaces()->slots, &r)) {
               nv2a_pace_fliplog("flip_stall"); nv2a_present(1);
           }
           else {
@@ -2193,12 +2046,13 @@ static void gl_method(uint32_t method, uint32_t param)
 /* One cached render target, for the end-of-run report. */
 static const char *surf_desc(int i)
 {
+    struct Nv2aSurfaces *targets = nv2a_surfaces();
     static char buf[8][96];
-    if (i < 0 || i >= (int)(sizeof buf / sizeof buf[0]) || !nv2a_gl_surf[i].used) return "";
+    if (i < 0 || i >= (int)(sizeof buf / sizeof buf[0]) || !targets->slots[i].used) return "";
     snprintf(buf[i], sizeof buf[i], " [%d]%08X %ux%u (target %u: %u draws depth- or "
              "stencil-tested, %u not)",
-             i, nv2a_gl_surf[i].offset, nv2a_gl_surf[i].w, nv2a_gl_surf[i].h, nv2a_gl_surf[i].rt,
-             nv2a_gl_surf[i].dtest, nv2a_gl_surf[i].dother);
+             i, targets->slots[i].offset, targets->slots[i].w, targets->slots[i].h, targets->slots[i].rt,
+             targets->slots[i].dtest, targets->slots[i].dother);
     return buf[i];
 }
 
@@ -2213,34 +2067,37 @@ static const char *surf_desc(int i)
  * The freeze watchdog in the kernel bridge reads this and nothing else; the
  * frame its report names is the title's own (nv2a_gl_flips). */
 unsigned long nv2a_gl_progress(void);
-unsigned long nv2a_gl_progress(void) { return (unsigned long)S.flips + S.shows; }
+unsigned long nv2a_gl_progress(void) { return (unsigned long)s_regs.flips + s_regs.shows; }
 
 void nv2a_gl_report(void)
 {
+    const struct Nv2aPaceStats *pacing = pace_stats();
+    const struct Nv2aTexMade *tex_stats = texture_totals();
+    const struct Nv2aHitchTotals *totals = pace_totals();
     if (!nv2a_gl_enabled()) return;
     vc_report("");
 #if defined(NV2A_SDL_PRESENTER)
-    if (nv2a_presenter == 1) ps_line("the whole run", nv2a_present_ps.on, nv2a_present_ps.shown, nv2a_present_ps.dropped);
+    presenter_report();
 #endif
-    if (g_pace_st.frames) {
-        uint64_t n = g_pace_st.iv[0] + g_pace_st.iv[1] + g_pace_st.iv[2]
-                   + g_pace_st.iv[3] + g_pace_st.iv[4];
+    if (pacing->frames) {
+        uint64_t n = pacing->iv[0] + pacing->iv[1] + pacing->iv[2]
+                   + pacing->iv[3] + pacing->iv[4];
         recomp_log("  [PACE] %llu frames paced at the flip: %llu reached it late "
                 "(worst %.1f ms), %llu let go late by the wait (worst %.1f ms), %llu restarts; "
                 "flip to flip: under 14 ms %llu, "
                 "a 60th of a second %llu, 19-30 ms %llu, 30-45 ms %llu, longer %llu (%llu)",
-                (unsigned long long)g_pace_st.frames, (unsigned long long)g_pace_st.late,
-                g_pace_st.late_max, (unsigned long long)g_pace_st.overslept,
-                1000.0 * g_pace_st.overslept_max, (unsigned long long)g_pace_st.restarts,
-                (unsigned long long)g_pace_st.iv[0], (unsigned long long)g_pace_st.iv[1],
-                (unsigned long long)g_pace_st.iv[2], (unsigned long long)g_pace_st.iv[3],
-                (unsigned long long)g_pace_st.iv[4], (unsigned long long)n);
+                (unsigned long long)pacing->frames, (unsigned long long)pacing->late,
+                pacing->late_max, (unsigned long long)pacing->overslept,
+                1000.0 * pacing->overslept_max, (unsigned long long)pacing->restarts,
+                (unsigned long long)pacing->iv[0], (unsigned long long)pacing->iv[1],
+                (unsigned long long)pacing->iv[2], (unsigned long long)pacing->iv[3],
+                (unsigned long long)pacing->iv[4], (unsigned long long)n);
 #if defined(PACE_ABSOLUTE)
-        if (g_pace_margin >= 0.0)
+        if (pace_spin_margin() >= 0.0)
             recomp_log("; spinning the last %.2f ms (at most %.2f, widened %llu times; "
                     "a sleep ran up to %.2f ms past the spin's start)",
-                    1000.0 * g_pace_margin, 1000.0 * g_pace_st.margin_max,
-                    (unsigned long long)g_pace_st.widened, 1000.0 * g_pace_st.ran_over_max);
+                    1000.0 * pace_spin_margin(), 1000.0 * pacing->margin_max,
+                    (unsigned long long)pacing->widened, 1000.0 * pacing->ran_over_max);
 #endif
         recomp_log("%c", '\n');
     }
@@ -2262,13 +2119,13 @@ void nv2a_gl_report(void)
         tprev = now;
     }
 #if defined(NV2A_DISPLAY_CLOCK)
-    if (g_pace_st.frames) nv2a_dclock_report();
+    if (pacing->frames) nv2a_dclock_report();
 #endif
-    if (nv2a_gl_ht.compiles)
+    if (totals->compiles)
         recomp_log("  [HITCH] %llu frames half again the period or longer; %llu programs "
                 "built in %.0f ms in all (%.1f ms each, worst %.1f)\n",
-                nv2a_gl_ht.hitches, nv2a_gl_ht.compiles, 1000.0 * nv2a_gl_ht.compile_s,
-                1000.0 * nv2a_gl_ht.compile_s / (double)nv2a_gl_ht.compiles, 1000.0 * nv2a_gl_ht.compile_worst);
+                totals->hitches, totals->compiles, 1000.0 * totals->compile_s,
+                1000.0 * totals->compile_s / (double)totals->compiles, 1000.0 * totals->compile_worst);
     recomp_log(
         "  [GL] %u draws, %llu triangles, %u clears, %u presents, "
         "%u programs compiled\n"
@@ -2285,31 +2142,30 @@ void nv2a_gl_report(void)
         "  [GL] surfaces:%s%s%s%s%s%s%s%s\n"
         "  [GL] stage 0 not textured: %u disabled, %u no offset, %u no size; "
         "stage 1: %u/%u/%u\n",
-        S.draws, (unsigned long long)S.tris, S.clears, S.flips, S.prog_switches,
-        S.midbatch_splits, S.midbatch_array_splits,
-        S.skipped_no_prog, S.skipped_no_pos, S.shader_fails,
-        S.draws_inline, S.draws_array, S.draws_depth_on, S.surface_switches,
-        S.draws_3d,
-        S.draws_xf[0], S.draws_xf[1], S.draws_xf[2], S.draws_xf[3],
-        (unsigned long long)S.tris_ff, (unsigned long long)S.tris_ff_lit,
-        (unsigned long long)S.tris_pm, S.wclip_applied,
-        S.draws_skinned,
+        s_regs.draws, (unsigned long long)s_regs.tris, s_regs.clears, s_regs.flips, s_regs.prog_switches,
+        s_regs.midbatch_splits, s_regs.midbatch_array_splits,
+        s_regs.skipped_no_prog, s_regs.skipped_no_pos, s_regs.shader_fails,
+        s_regs.draws_inline, s_regs.draws_array, s_regs.draws_depth_on, s_regs.surface_switches,
+        s_regs.draws_3d,
+        s_regs.draws_xf[0], s_regs.draws_xf[1], s_regs.draws_xf[2], s_regs.draws_xf[3],
+        (unsigned long long)s_regs.tris_ff, (unsigned long long)s_regs.tris_ff_lit,
+        (unsigned long long)s_regs.tris_pm, s_regs.wclip_applied,
+        s_regs.draws_skinned,
         surf_desc(0), surf_desc(1), surf_desc(2), surf_desc(3),
         surf_desc(4), surf_desc(5), surf_desc(6), surf_desc(7),
-        g_tex_dead[0][0], g_tex_dead[0][1], g_tex_dead[0][2],
-        g_tex_dead[1][0], g_tex_dead[1][1], g_tex_dead[1][2]);
-    if (nv2a_gl_tmake.n)
+        program_dead_count(0, 0), program_dead_count(0, 1), program_dead_count(0, 2),
+        program_dead_count(1, 0), program_dead_count(1, 1), program_dead_count(1, 2));
+    if (tex_stats->n)
         recomp_log("  [GL] %u textures made in %.0f ms: %.0f ms decoding, %.0f ms handing "
                 "them to the device; %.2f ms each, the longest %.1f ms; DXT: %u as they are "
                 "(%.0f ms), %u decoded (%.0f ms)\n",
-                nv2a_gl_tmake.n, 1000.0 * (nv2a_gl_tmake.decode_s + nv2a_gl_tmake.upload_s),
-                1000.0 * nv2a_gl_tmake.decode_s, 1000.0 * nv2a_gl_tmake.upload_s,
-                1000.0 * (nv2a_gl_tmake.decode_s + nv2a_gl_tmake.upload_s) / (double)nv2a_gl_tmake.n,
-                1000.0 * nv2a_gl_tmake.worst, nv2a_gl_tmake.dxt, 1000.0 * nv2a_gl_tmake.dxt_s,
-                nv2a_gl_tmake.dxt_dec, 1000.0 * nv2a_gl_tmake.dxt_dec_s);
-    if (G) G->report();
+                tex_stats->n, 1000.0 * (tex_stats->decode_s + tex_stats->upload_s),
+                1000.0 * tex_stats->decode_s, 1000.0 * tex_stats->upload_s,
+                1000.0 * (tex_stats->decode_s + tex_stats->upload_s) / (double)tex_stats->n,
+                1000.0 * tex_stats->worst, tex_stats->dxt, 1000.0 * tex_stats->dxt_s,
+                tex_stats->dxt_dec, 1000.0 * tex_stats->dxt_dec_s);
+    if (s_gfx) s_gfx->report();
 }
-
 
 /* ---- the device ---------------------------------------------------------
  *
@@ -2398,7 +2254,7 @@ static void sdl_menu_shaders(void)
           .confirm = "Delete the shader cache, losing unsaved progress?",
           .hint = "Deletes the shader cache, and restarts the game." },
     };
-    if (G->cache_open) xbox_MenuAdd(rows, (int)(sizeof rows / sizeof rows[0]));
+    if (s_gfx->cache_open) xbox_MenuAdd(rows, (int)(sizeof rows / sizeof rows[0]));
 }
 
 /*
@@ -2421,19 +2277,19 @@ static void sdl_shader_cache(void)
     int total, left, held;
     uint32_t rt;
     double t0, period = 0.0, shown = 0.0;
-    if (!nv2a_sc_is_open() || !G->cache_idle || !G->cache_rebuild) return;
+    if (!nv2a_sc_is_open() || !s_gfx->cache_idle || !s_gfx->cache_rebuild) return;
     nv2a_sc_sweep();
-    if ((total = G->cache_rebuild()) <= 0) return;
+    if ((total = s_gfx->cache_rebuild()) <= 0) return;
     /* Black behind the box: nothing of the game's has been drawn yet. It is
      * only cleared, so any size would do; 640x480 is the console's own. */
-    if (!(rt = G->target_new(640, 480))) return;
-    G->target_bind(rt);
-    G->clear(1u, black, 1.0f, 0, NULL);
+    if (!(rt = s_gfx->target_new(640, 480))) return;
+    s_gfx->target_bind(rt);
+    s_gfx->clear(1u, black, 1.0f, 0, NULL);
     if (SDL_GetWindowDisplayMode(nv2a_gl_window, &mode) == 0 && mode.refresh_rate > 0)
         period = 1.0 / mode.refresh_rate;
     t0 = mono_now();
     held = xbox_guest_lock_drop ? xbox_guest_lock_drop() : 0;
-    for (left = total; left > 0; left = G->cache_idle(0.0)) {       /* one program a call */
+    for (left = total; left > 0; left = s_gfx->cache_idle(0.0)) {       /* one program a call */
         if (shown > 0.0 && mono_now() - shown < period) continue;
         xbox_MenuBusy("Building shaders", total - left, total);
         sdl_show(nv2a_gfx_gl_fbo(rt), 640, 480, 0.0f);
@@ -2441,8 +2297,8 @@ static void sdl_shader_cache(void)
     }
     xbox_MenuBusy(NULL, 0, 0);
     if (held && xbox_guest_lock_retake) xbox_guest_lock_retake(held);
-    G->target_free(rt);
-    G->state_invalidate();
+    s_gfx->target_free(rt);
+    s_gfx->state_invalidate();
     recomp_log("  [SHADERS] rebuilt %d programs from the cache before the first frame, in %.0f ms\n",
             total, 1000.0 * (mono_now() - t0));
 }
@@ -2508,9 +2364,9 @@ static void shader_cache_start(void)
     Nv2aVshFixed f0;
     Nv2aPshState p0;
 #if defined(XBOXRECOMP_MENU)
-    if (G) sdl_menu_shaders();
+    if (s_gfx) sdl_menu_shaders();
 #endif
-    if (!G || !G->cache_open || !save || !*save) return;
+    if (!s_gfx || !s_gfx->cache_open || !save || !*save) return;
     snprintf(dir, sizeof dir, "%s/shaders", save);
 #if defined(NV2A_GL_USE_SDL)
     shader_cache_purge(dir);
@@ -2525,9 +2381,9 @@ static void shader_cache_start(void)
         fp = nv2a_sc_key(v, f);
     free(v);
     free(f);
-    snprintf(tag, sizeof tag, "%s-%08X", G->name, (unsigned)(fp ^ (fp >> 32)));
+    snprintf(tag, sizeof tag, "%s-%08X", s_gfx->name, (unsigned)(fp ^ (fp >> 32)));
     if (nv2a_sc_open(dir, tag)) shader_cache_states();
-    G->cache_open(dir, tag);
+    s_gfx->cache_open(dir, tag);
 }
 
 /* Anti-aliasing from the start: RECOMP_GL_SMAA and RECOMP_GL_MSAA, else the
@@ -2542,16 +2398,16 @@ static void aa_start(void)
 #endif
     if (vs && *vs) smaa = atoi(vs) != 0;
     if (vm && *vm) msaa = atoi(vm);
-    g_msaa_max = G->samples_max ? G->samples_max() : 1;
-    g_msaa_live = g_is_gl && G->samples != NULL;
-    if (G->samples) g_msaa_now = G->samples(msaa > 1 ? msaa : 1);
-    else if (msaa > 1) recomp_log("  [GL] MSAA: not on the %s backend\n", G->name);
-    g_msaa_want = g_msaa_now;
-    if (G->target_smaa) g_smaa_now = g_smaa_want = smaa;
-    else if (smaa) recomp_log("  [GL] SMAA: not on the %s backend\n", G->name);
+    s_display_options.msaa_max = s_gfx->samples_max ? s_gfx->samples_max() : 1;
+    g_msaa_live = g_is_gl && s_gfx->samples != NULL;
+    if (s_gfx->samples) g_msaa_now = s_gfx->samples(msaa > 1 ? msaa : 1);
+    else if (msaa > 1) recomp_log("  [GL] MSAA: not on the %s backend\n", s_gfx->name);
+    s_display_options.msaa_want = g_msaa_now;
+    if (s_gfx->target_smaa) s_display_options.smaa_now = s_display_options.smaa_want = smaa;
+    else if (smaa) recomp_log("  [GL] SMAA: not on the %s backend\n", s_gfx->name);
     recomp_log("  [GL] anti-aliasing: SMAA %s, MSAA %dx (from %s; up to %dx here%s)\n",
-            g_smaa_now ? "on" : "off", g_msaa_now,
-            (vs && *vs) || (vm && *vm) ? "the environment" : "the settings", g_msaa_max,
+            s_display_options.smaa_now ? "on" : "off", g_msaa_now,
+            (vs && *vs) || (vm && *vm) ? "the environment" : "the settings", s_display_options.msaa_max,
             g_msaa_live ? ", changed while running" : ", changed at the next start");
 }
 
@@ -2561,18 +2417,19 @@ static void aa_start(void)
  * its menu row. */
 static void aniso_start(void)
 {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
     const char *v = sw_text(SW_RECOMP_GL_ANISO);
     int n = (v && *v) ? atoi(v) : ANISO_DEFAULT, max = 16, a = 1;
 #if defined(NV2A_GL_USE_SDL)
     if (!(v && *v)) n = sdl_cfg_get("aniso", ANISO_DEFAULT);
 #endif
-    if (G->aniso_max) max = G->aniso_max();
+    if (s_gfx->aniso_max) max = s_gfx->aniso_max();
     while (a * 2 <= n && a * 2 <= max) a *= 2;
-    g_aniso_now = g_aniso_want = a;
+    tex_opts->aniso_now = tex_opts->aniso_want = a;
     recomp_log("  [GL] anisotropic filtering: %dx from %s (1x is none; up to %dx here)\n",
             a, (v && *v) ? "RECOMP_GL_ANISO" : "the settings", max);
 #if defined(XBOXRECOMP_MENU)
-    if (G->aniso_max) sdl_menu_aniso();
+    if (s_gfx->aniso_max) sdl_menu_aniso();
 #endif
 }
 
@@ -2609,8 +2466,8 @@ static void hud_start(void)
     v = 0.0;
     off = nv_window_pref_num("hudoff", &v) > 0 && v != 0.0;
 #endif
-    g_hud_tenths = tenths;
-    g_hud_off = off;
+    s_display_options.hud_tenths = tenths;
+    s_display_options.hud_off = off;
     recomp_log("  [HUD] HUD scale %.1fx, the HUD %s (settings)\n", tenths / 10.0,
             off ? "disabled" : "shown");
 }
@@ -2620,17 +2477,18 @@ static void hud_start(void)
  * (gfx_init). */
 static void up_start(void)
 {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
     int n = NV2A_UP_DEFAULT;
 #if defined(NV2A_GL_USE_SDL)
     n = sdl_cfg_get("upscale_2d", NV2A_UP_DEFAULT);
 #endif
-    g_up_now = g_up_want = nv2a_up_factor(n);
-    g_up_above = up_res_above();
-    if (g_up_now && !G->tex_upscale)
-        recomp_log("  [GL] 2D upscaling: not on the %s backend\n", G->name);
+    tex_opts->up_now = tex_opts->up_want = nv2a_up_factor(n);
+    tex_opts->up_above = up_res_above();
+    if (tex_opts->up_now && !s_gfx->tex_upscale)
+        recomp_log("  [GL] 2D upscaling: not on the %s backend\n", s_gfx->name);
     else
-        recomp_log("  [GL] 2D upscaling: %dx from the settings (0 is off)%s\n", g_up_now,
-                g_up_now && !g_up_above ? ", nothing made at Default's resolution" : "");
+        recomp_log("  [GL] 2D upscaling: %dx from the settings (0 is off)%s\n", tex_opts->up_now,
+                tex_opts->up_now && !tex_opts->up_above ? ", nothing made at Default's resolution" : "");
 }
 
 /* 3D upscaling from the start: the window's setting, else off
@@ -2638,15 +2496,16 @@ static void up_start(void)
  * (gfx_init). */
 static void up3_start(void)
 {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
     int n = NV2A_UP3_DEFAULT;
 #if defined(NV2A_GL_USE_SDL)
     n = sdl_cfg_get("upscale_3d", NV2A_UP3_DEFAULT);
 #endif
-    g_up3_now = g_up3_want = nv2a_up_factor(n);
-    if (g_up3_now && !G->tex_upscale)
-        recomp_log("  [GL] 3D upscaling: not on the %s backend\n", G->name);
+    tex_opts->up3_now = tex_opts->up3_want = nv2a_up_factor(n);
+    if (tex_opts->up3_now && !s_gfx->tex_upscale)
+        recomp_log("  [GL] 3D upscaling: not on the %s backend\n", s_gfx->name);
     else
-        recomp_log("  [GL] 3D upscaling: %dx from the settings (0 is off)\n", g_up3_now);
+        recomp_log("  [GL] 3D upscaling: %dx from the settings (0 is off)\n", tex_opts->up3_now);
 }
 
 /* Graffiti upscaling from the start: the window's setting, else off
@@ -2654,15 +2513,16 @@ static void up3_start(void)
  * (gfx_init). */
 static void upg_start(void)
 {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
     int n = NV2A_UPG_DEFAULT;
 #if defined(NV2A_GL_USE_SDL)
     n = sdl_cfg_get("upscale_graffiti", NV2A_UPG_DEFAULT);
 #endif
-    g_upg_now = g_upg_want = nv2a_up_factor(n);
-    if (g_upg_now && !G->tex_upscale)
-        recomp_log("  [GL] graffiti upscaling: not on the %s backend\n", G->name);
+    tex_opts->upg_now = tex_opts->upg_want = nv2a_up_factor(n);
+    if (tex_opts->upg_now && !s_gfx->tex_upscale)
+        recomp_log("  [GL] graffiti upscaling: not on the %s backend\n", s_gfx->name);
     else
-        recomp_log("  [GL] graffiti upscaling: %dx from the settings (0 is off)\n", g_upg_now);
+        recomp_log("  [GL] graffiti upscaling: %dx from the settings (0 is off)\n", tex_opts->upg_now);
 }
 
 /* Buttons upscaling from the start: the window's setting, else Off
@@ -2673,21 +2533,10 @@ static void upg_start(void)
 static void upb_start(void)
 {
 #if defined(NV2A_GL_USE_SDL)
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
     int n = sdl_cfg_get("upscale_buttons", NV2A_UPB_DEFAULT);
-    g_upb_want = nv2a_up_factor(n);
-    g_prompt_copies_mu = SDL_CreateMutex();
-    if (g_upb_want && !G->tex_upscale) {
-        recomp_log("  [GL] button prompts: no upscaled pictures on the %s backend\n", G->name);
-        return;
-    }
-    if (!g_prompt_copies_mu) {
-        recomp_log("  [GL] button prompts: no upscaled pictures (%s)\n", SDL_GetError());
-        return;
-    }
-    g_prompt_copies_f = g_upb_want;
-    g_prompt_copies_w = up_weight();
-    g_prompt_copies_e = up_edge();
-    recomp_log("  [GL] button prompts: pictures at %dx from the settings (0 is off)\n", g_prompt_copies_f);
+    tex_opts->upb_want = nv2a_up_factor(n);
+    prompts_copies_start();
 #endif
 }
 
@@ -2695,26 +2544,28 @@ static void upb_start(void)
  * (NV2A_UP_SHARP_DEFAULT). Its menu row comes after Graffiti's (gfx_init). */
 static void up_sharp_start(void)
 {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
     int n = NV2A_UP_SHARP_DEFAULT;
 #if defined(NV2A_GL_USE_SDL)
     n = sdl_cfg_get("upscale_sharpness", NV2A_UP_SHARP_DEFAULT);
 #endif
-    g_up_sharp_now = g_up_sharp_want = nv2a_up_sharp(n);
+    tex_opts->up_sharp_now = tex_opts->up_sharp_want = nv2a_up_sharp(n);
     recomp_log("  [GL] upscale sharpness: %s from the settings (weight %.1f)\n",
-            nv2a_up_sharp_names[g_up_sharp_now], (double)up_weight());
+            nv2a_up_sharp_names[tex_opts->up_sharp_now], (double)up_weight());
 }
 
 /* Edge strength from the start: the window's setting, else Normal
  * (NV2A_UP_EDGE_DEFAULT). Its menu row comes after Sharpness's (gfx_init). */
 static void up_edge_start(void)
 {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
     int n = NV2A_UP_EDGE_DEFAULT;
 #if defined(NV2A_GL_USE_SDL)
     n = sdl_cfg_get("upscale_edge_strength", NV2A_UP_EDGE_DEFAULT);
 #endif
-    g_up_edge_now = g_up_edge_want = nv2a_up_edge(n);
+    tex_opts->up_edge_now = tex_opts->up_edge_want = nv2a_up_edge(n);
     recomp_log("  [GL] upscale edge strength: %s from the settings (strength %.1f)\n",
-            nv2a_up_edge_names[g_up_edge_now], (double)up_edge());
+            nv2a_up_edge_names[tex_opts->up_edge_now], (double)up_edge());
 }
 
 /* Cleanup from the start: the window's two settings, else both off
@@ -2722,19 +2573,20 @@ static void up_edge_start(void)
  * (gfx_init). */
 static void up_clean_start(void)
 {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
     unsigned c = NV2A_UP_CLEAN_DEFAULT;
 #if defined(NV2A_GL_USE_SDL)
     c = nv2a_up_clean(sdl_cfg_get("upscale_deblock", (NV2A_UP_CLEAN_DEFAULT & NV2A_UP_DEBLOCK) != 0),
                       sdl_cfg_get("upscale_dedither", (NV2A_UP_CLEAN_DEFAULT & NV2A_UP_DEDITHER) != 0));
 #endif
-    g_up_clean_now = g_up_clean_want = c;
+    tex_opts->up_clean_now = tex_opts->up_clean_want = c;
     recomp_log("  [GL] upscale cleanup: %s from the settings\n", nv2a_up_clean_said(c));
 }
 
 static int gfx_init(uint32_t w, uint32_t h)
 {
     if (!gl_init(w, h)) return 0;     /* the context, then the device */
-    recomp_log("  [GL] backend: %s\n", G->name);
+    recomp_log("  [GL] backend: %s\n", s_gfx->name);
     draw_probes_arm();
     aa_start();
     shader_cache_start();
@@ -2765,23 +2617,47 @@ static int gfx_init(uint32_t w, uint32_t h)
 
 /* The present count -- the same number RECOMP_GL_DUMP_AFTER counts in -- for
  * diagnostics outside this file that want to act on one particular frame. */
-uint32_t nv2a_gl_flips(void) { return S.flips; }
+uint32_t nv2a_gl_flips(void) { return s_regs.flips; }
 /* The see-through fix's second draws so far, for the [DRAW] line (read on the
  * game's thread: a figure a moment old at worst). */
-unsigned long long nv2a_gl_seethru_second(void) { return (unsigned long long)S.see_second; }
+unsigned long long nv2a_gl_seethru_second(void) { return (unsigned long long)s_regs.see_second; }
 
 /* Test hooks for the game side (port/overrides/input.c): capture a burst
  * of frames (every surface, as RECOMP_GL_DUMP_FB does) starting now, and
  * log every pass of the next few frames. */
 void nv2a_gl_dump_burst(int shots, int every)
 {
-    g_dump_burst_every = every > 0 ? every : 1;
-    g_dump_burst_left = shots;
+    struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
+    diag->dump_burst_every = every > 0 ? every : 1;
+    diag->dump_burst_left = shots;
     recomp_log("  [GL] dump burst: %d shots every %d frames from frame %u\n",
-            shots, g_dump_burst_every, S.frames);
+            shots, diag->dump_burst_every, s_regs.frames);
 }
 void nv2a_gl_trace_frames(int n)
 {
-    g_pass_trace_until = S.frames + (uint32_t)n;
-    recomp_log("  [GL] pass trace for frames %u..%u\n", S.frames, g_pass_trace_until);
+    struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
+    diag->pass_trace_until = s_regs.frames + (uint32_t)n;
+    recomp_log("  [GL] pass trace for frames %u..%u\n", s_regs.frames, diag->pass_trace_until);
 }
+
+const struct Nv2aRegs *nv2a_regs(void) { return &s_regs; }
+struct Nv2aRegs *nv2a_regs_mut(void) { return &s_regs; }
+
+const Nv2aGfx *nv2a_gl_device(void) { return s_gfx; }
+void nv2a_gl_set_device(const Nv2aGfx *device) { s_gfx = device; }
+
+int nv2a_gl_is_ready(void) { return nv2a_gl_ready; }
+
+int nv2a_gl_is_opengl(void) { return g_is_gl; }
+
+int nv2a_gl_reversed(void) { return nv2a_gl_revz; }
+
+uint32_t nv2a_gl_vsh_generation(void) { return g_vsh_gen; }
+
+#if defined(NV2A_GL_USE_SDL)
+SDL_Window *nv2a_window(void) { return nv2a_gl_window; }
+SDL_GLContext nv2a_context(void) { return g_sdl_ctx; }
+Nv2aLat *nv2a_latency(void) { return &nv2a_gl_lat; }
+#endif
+
+struct Nv2aDisplayOptions *nv2a_display_options(void) { return &s_display_options; }

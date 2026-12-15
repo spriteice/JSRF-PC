@@ -38,6 +38,7 @@ static void kept(const char *way, const uint32_t *list, uint32_t count, uint32_t
 /* The index words of the batch, one at a time or in runs, kept whole. */
 static void indices(uint32_t method, uint32_t words, int in_runs, const char *way)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     uint32_t k, n;
     nv2a_gl_method(M_SET_BEGIN_END, PRIM_TRIANGLES);
     for (k = 0; k < words; k += n) {
@@ -45,16 +46,17 @@ static void indices(uint32_t method, uint32_t words, int in_runs, const char *wa
         if (in_runs) nv2a_gl_indices(method, s_words + k, n);
         else         nv2a_gl_method(method, s_words[k]);
     }
-    kept(way, S.idx, S.idx_count, BATCH);
+    kept(way, regs->idx, regs->idx_count, BATCH);
     nv2a_gl_method(M_SET_BEGIN_END, 0);
 }
 
 int main(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     uint32_t k, n;
 
     switches_put(SW_RECOMP_GL, "1");   /* the renderer on, as RECOMP_GL=1 */
-    g_prof_on = 0;
+    prof_enable(0);
 
     for (k = 0; k < BATCH / PAIR; k++) s_words[k] = PAIR * k | (PAIR * k + 1) << PAIR_SHIFT;
     indices(M_ARRAY_ELEMENT16, BATCH / PAIR, 0, "16-bit, one at a time");
@@ -68,12 +70,12 @@ int main(void)
         n = BATCH - k < RANGE_MAX ? BATCH - k : RANGE_MAX;
         nv2a_gl_method(M_DRAW_ARRAYS, k | (n - 1) << COUNT_SHIFT);
     }
-    kept("DRAW_ARRAYS ranges", S.idx, S.idx_count, BATCH);
+    kept("DRAW_ARRAYS ranges", regs->idx, regs->idx_count, BATCH);
     nv2a_gl_method(M_SET_BEGIN_END, 0);
 
     nv2a_gl_method(M_SET_BEGIN_END, PRIM_TRIANGLES);
     for (k = 0; k < BATCH * INLINE_WORDS; k++) nv2a_gl_method(M_INLINE_ARRAY, k);
-    kept("inline vertices", S.inline_buf, S.inline_count, BATCH * INLINE_WORDS);
+    kept("inline vertices", regs->inline_buf, regs->inline_count, BATCH * INLINE_WORDS);
     nv2a_gl_method(M_SET_BEGIN_END, 0);
 
     if (s_fails) { printf("big_batch: %d way(s) FAIL\n", s_fails); return 1; }

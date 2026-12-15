@@ -105,7 +105,7 @@ if ".last" in rows["SDL_HUD_GROUP"]:
 # (nv2a_gl.c)
 for w, text, name in (('sdl_cfg_put("hudscale", key)', window, "nv2a_window.c"),
                       ('nv_window_pref_num("hudscale", &v)', gl, "nv2a_gl.c"),
-                      ('sdl_cfg_set("hudoff", g_hud_off)', window, "nv2a_window.c"),
+                      ('sdl_cfg_set("hudoff", video->hud_off)', window, "nv2a_window.c"),
                       ('nv_window_pref_num("hudoff", &v)', gl, "nv2a_gl.c")):
     if w not in text:
         sys.exit(f"hud_scale: no {w} in {name}")

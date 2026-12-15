@@ -62,7 +62,7 @@ static int sent_as(void)
 {
     uint32_t w[NV2A_PSH_NCONSTS];
     float v[NV2A_PSH_NCONSTS * 4];
-    nv2a_psh_const_words(w, &S.psh);
+    nv2a_psh_const_words(w, &nv2a_regs()->psh);
     nv2a_psh_const_values(v, w);
     return s_sent_n == NV2A_PSH_NCONSTS && !memcmp(v, s_sent_v, sizeof v);
 }
@@ -74,7 +74,7 @@ int main(void)
     int i, sent;
 
     switches_put(SW_RECOMP_GL, "1");   /* the renderer on, as RECOMP_GL=1 */
-    g_prof_on = 0;
+    prof_enable(0);
 
     /* Two stages and a final combiner, as a title sets them up. */
     nv2a_gl_method(M_SET_COMBINER_CONTROL, 2u | (1u << 12) | (1u << 16));
@@ -90,7 +90,7 @@ int main(void)
     }
     nv2a_gl_method(0x1E20, 0x11223344u);   /* NV097_SET_SPECULAR_FOG_FACTOR */
     nv2a_gl_method(0x1E24, 0x55667788u);
-    S.psh.alpha_ref = 0.25f;
+    nv2a_regs_mut()->psh.alpha_ref = 0.25f;
 
     /* The key, through a fade: each constant and the reference changed. */
     h = psh_hash();
@@ -104,7 +104,7 @@ int main(void)
     expect(psh_hash() == h, "the key, with the final combiner's C0 changed");
     nv2a_gl_method(0x1E24, 0x0A0B0C0Du);
     expect(psh_hash() == h, "the key, with the final combiner's C1 changed");
-    S.psh.alpha_ref = 0.75f;
+    nv2a_regs_mut()->psh.alpha_ref = 0.75f;
     expect(psh_hash() == h, "the key, with the alpha reference changed");
     sc_state_note(SC_PROGRAM, head, sizeof head);
 
@@ -113,7 +113,7 @@ int main(void)
            && s_state_len[1] == s_state_len[0], "two states handed over, each the whole state");
     expect(!memcmp(s_state[0], s_state[1], s_state_len[0]), "the same state for both");
     { Nv2aPshState key;
-      nv2a_psh_key(&key, &S.psh);
+      nv2a_psh_key(&key, &nv2a_regs()->psh);
       expect(!memcmp(s_state[1] + sizeof head, &key, sizeof key), "the combiner part is the key"); }
 
     /* ... and a different program when a combiner changes. */
@@ -126,8 +126,8 @@ int main(void)
      * after a program switch, and never to a program that doesn't read them. */
     s_dev.prog_uses = dev_prog_uses;
     s_dev.uniform_f = dev_uniform_f;
-    G = &s_dev;
-    nv2a_gl_pcache[0].prog = 1;
+    nv2a_gl_set_device(&s_dev);
+    program_slots()[0].prog = 1;
     psh_consts_send(0);
     expect(s_sent == 1 && sent_as(), "sent the first time, as pshC[] holds them");
     psh_consts_send(0);
@@ -140,7 +140,7 @@ int main(void)
     nv2a_gl_method(0x1E24, 0x40000000u);
     psh_consts_send(0);
     expect(s_sent == 3 && sent_as(), "sent when the final combiner's C1 changed");
-    nv2a_gl_last.psh_ok = 0;                      /* as a program switch leaves it */
+    program_last()->psh_ok = 0;                   /* as a program switch leaves it */
     psh_consts_send(0);
     expect(s_sent == 4 && sent_as(), "sent after a program switch");
     sent = s_sent;

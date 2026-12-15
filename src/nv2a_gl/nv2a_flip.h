@@ -26,7 +26,7 @@ struct Nv2aFlipRegs {
     uint32_t clear_color;                   /* the last clear's */
 };
 
-/* At the title's flip, with the surfaces' cache as it is (nv2a_gl_surf):
+/* At the title's flip, with the surfaces' cache as it is:
  * chooses the surface the window shows (nv2a_flip_slot), and says whether
  * there is a frame to show, 1, or nothing has been drawn since the last flip,
  * not even a copy into a display buffer, 0: that flip is held, and paced. */

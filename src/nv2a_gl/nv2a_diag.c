@@ -1,39 +1,49 @@
 /* The diagnostics: the draw ring and log, the surface dumps, the per-draw
  * notes and the GL error check. Moved from nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_diag.h"
+#include "nv2a_backend.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_pace.h"
+#include "nv2a_regs.h"
+#include "nv2a_surface.h"
+
+static struct Nv2aDrawDiagnostics s_draw_diagnostics = { .dump_burst_every = 1, .darkhunt_at = -1 };
 
 void ring_dump(void)
 {
-    uint32_t i, n = nv2a_gl_ring_n < DRAW_RING ? nv2a_gl_ring_n : DRAW_RING;
+    uint32_t i, n = s_draw_diagnostics.ring_n < DRAW_RING ? s_draw_diagnostics.ring_n : DRAW_RING;
     recomp_log("  [GL] last %u draws of the frame (oldest first):\n", n);
     for (i = 0; i < n; i++) {
-        uint32_t k = (nv2a_gl_ring_n - n + i) % DRAW_RING;
+        uint32_t k = (s_draw_diagnostics.ring_n - n + i) % DRAW_RING;
+        const struct Nv2aDrawRing *entry = &s_draw_diagnostics.ring[k];
         recomp_log("    #%-8u %4u verts prim %u  tex %08X %ux%u  "
                 "%u stage(s)  blend %d %04X/%04X  depth %d/%d  atest %d  "
                 "v0 x %.0f..%.0f y %.0f..%.0f\n",
-                nv2a_gl_ring[k].draw, nv2a_gl_ring[k].verts, nv2a_gl_ring[k].prim,
-                nv2a_gl_ring[k].tex0_off, nv2a_gl_ring[k].tex0_w, nv2a_gl_ring[k].tex0_h,
-                nv2a_gl_ring[k].stages, nv2a_gl_ring[k].blend, nv2a_gl_ring[k].src, nv2a_gl_ring[k].dst,
-                nv2a_gl_ring[k].depth_test, nv2a_gl_ring[k].depth_mask, nv2a_gl_ring[k].alpha_test,
-                nv2a_gl_ring[k].minx, nv2a_gl_ring[k].maxx, nv2a_gl_ring[k].miny, nv2a_gl_ring[k].maxy);
+                entry->draw, entry->verts, entry->prim,
+                entry->tex0_off, entry->tex0_w, entry->tex0_h,
+                entry->stages, entry->blend, entry->src, entry->dst,
+                entry->depth_test, entry->depth_mask, entry->alpha_test,
+                entry->minx, entry->maxx, entry->miny, entry->maxy);
     }
 }
 
 /* Which frame the per-draw log is following, latched at present time once a
  * frame turns out to be busy enough to be the phase under investigation. */
-long g_draw_log_flip = -1;
+static long g_draw_log_flip = -1;
 
 void draw_log_latch(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     /* RECOMP_GL_DRAW_LOG_SEC=<s>: and not before s seconds into the run. */
     static long want = -2; static double sec, t0;
     if (want == -2) { const char *v = sw_text(SW_RECOMP_GL_DRAW_LOG);
                       const char *w = sw_text(SW_RECOMP_GL_DRAW_LOG_SEC);
                       want = v ? atol(v) : -1; sec = w ? atof(w) : 0.0; t0 = mono_now(); }
-    if (want >= 0 && g_draw_log_flip < 0 && (long)S.since_present >= want
+    if (want >= 0 && g_draw_log_flip < 0 && (long)regs->since_present >= want
         && (sec <= 0.0 || mono_now() - t0 >= sec))
-        g_draw_log_flip = (long)S.flips + 1;
+        g_draw_log_flip = (long)regs->flips + 1;
 }
 
 /* One BMP from a BGRA buffer.
@@ -99,20 +109,22 @@ int dump_max(void)
  * draw -- and the whole value of the second is that it is not the first. */
 void dump_fbo(uint32_t rt, const char *prefix, int *counter, int limit)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
     static uint8_t *buf;
     static uint32_t cap;
     uint32_t need, nz = 0, i;
     char nm[128];
     uint32_t pw, ph;
-    if (!nv2a_gl_ready || !g_fbo_w || !g_fbo_h || *counter >= limit) return;
-    pw = g_fbo_pw ? g_fbo_pw : g_fbo_w;
-    ph = g_fbo_ph ? g_fbo_ph : g_fbo_h;
+    if (!nv2a_gl_is_ready() || !targets->fbo_w || !targets->fbo_h || *counter >= limit) return;
+    pw = targets->fbo_pw ? targets->fbo_pw : targets->fbo_w;
+    ph = targets->fbo_ph ? targets->fbo_ph : targets->fbo_h;
     need = pw * ph * 4;
     if (cap < need) { free(buf); buf = (uint8_t *)malloc(need); cap = need; }
     if (!buf) return;
 
     /* Colour first, always. */
-    if (!G->target_read(rt, 0, 0, pw, ph, 1, buf)) return;
+    if (!gfx->target_read(rt, 0, 0, pw, ph, 1, buf)) return;
     for (i = 0; i < pw * ph; i++)
         if (buf[i*4] | buf[i*4+1] | buf[i*4+2]) nz++;
     snprintf(nm, sizeof nm, "%s%03d.bmp", prefix, (*counter)++);
@@ -143,8 +155,8 @@ void dump_fbo(uint32_t rt, const char *prefix, int *counter, int limit)
           if (zb) {
               float lo = 1e30f, hi = -1e30f;
               unsigned h[10] = {0}, at1 = 0, j;
-              if (!G->target_read_depth(rt, pw, ph, zb)) {
-                  recomp_log("  [GL] depth readback: not on the %s backend\n", G->name);
+              if (!gfx->target_read_depth(rt, pw, ph, zb)) {
+                  recomp_log("  [GL] depth readback: not on the %s backend\n", gfx->name);
                   return;
               }
               for (i = 0; i < np; i++) {
@@ -198,17 +210,18 @@ void dump_fbo(uint32_t rt, const char *prefix, int *counter, int limit)
  * even today's room says so. */
 void batch_size_note(int inl, uint32_t n)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     static unsigned long over_idx, over_inl, said, full;
     static uint32_t big_idx, big_inl;
     if (inl) {
-        if (S.inline_count >= MAX_INLINE && full++ < CUT_BATCH_SAID)
-            recomp_log("  [GL] draw %u: an inline batch filled %u words and was cut\n", S.draws, MAX_INLINE);
-        if (S.inline_count <= OLD_BATCH_MAX) return;
+        if (regs->inline_count >= MAX_INLINE && full++ < CUT_BATCH_SAID)
+            recomp_log("  [GL] draw %u: an inline batch filled %u words and was cut\n", regs->draws, MAX_INLINE);
+        if (regs->inline_count <= OLD_BATCH_MAX) return;
         over_inl++;
-        if (S.inline_count > big_inl) big_inl = S.inline_count;
+        if (regs->inline_count > big_inl) big_inl = regs->inline_count;
     } else {
         if (n >= MAX_INDICES && full++ < CUT_BATCH_SAID)
-            recomp_log("  [GL] draw %u: a batch filled %u indices and was cut\n", S.draws, MAX_INDICES);
+            recomp_log("  [GL] draw %u: a batch filled %u indices and was cut\n", regs->draws, MAX_INDICES);
         if (n <= OLD_BATCH_MAX) return;
         over_idx++;
         if (n > big_idx) big_idx = n;
@@ -217,8 +230,8 @@ void batch_size_note(int inl, uint32_t n)
         said++;
         recomp_log("  [GL] big batch: draw %u flip %u prim %u %s %u %s -- past the old %u "
                         "(%lu index batches so far, largest %u; %lu inline, largest %u words)\n",
-                S.draws, S.flips, S.prim, S.xf_mode == NV2A_XF_MODE_FIXED ? "ff" : "vp",
-                inl ? S.inline_count : n, inl ? "inline words" : "indices", OLD_BATCH_MAX,
+                regs->draws, regs->flips, regs->prim, regs->xf_mode == NV2A_XF_MODE_FIXED ? "ff" : "vp",
+                inl ? regs->inline_count : n, inl ? "inline words" : "indices", OLD_BATCH_MAX,
                 over_idx, big_idx, over_inl, big_inl);
     }
 }
@@ -230,27 +243,28 @@ void batch_size_note(int inl, uint32_t n)
  */
 void points_note(int inl)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     static int on = -1, lines; static double every, next;
     static unsigned long draws[2], verts[2];
     int k;
-    uint32_t n = inl ? S.inline_count : S.idx_count;
+    uint32_t n = inl ? regs->inline_count : regs->idx_count;
     if (on < 0) { const char *v = sw_text(SW_RECOMP_GL_POINTLOG);
                   on = v ? 1 : 0; every = v ? atof(v) : 0.0; if (every <= 0) every = 10.0;
                   next = mono_now() + every; }
     if (!on) return;
-    k = (S.xf_mode == NV2A_XF_MODE_FIXED) ? 0 : 1;
+    k = (regs->xf_mode == NV2A_XF_MODE_FIXED) ? 0 : 1;
     draws[k]++; verts[k] += n;
     if (lines < 24) {
         lines++;
         recomp_log("[POINTS] draw %u flip %u %s start %u, %u %s; size %u/8, params %s "
                 "(%g %g %g %g %g %g %g %g), smooth %s; tex0 %s %ux%u fmt %08X; blend %d, depth test %d mask %d\n",
-                S.draws, S.flips, k ? "prog" : "ff", S.prog_start, n, inl ? "inline words" : "indices",
-                S.point_size, S.point_params_enable ? "on" : "off",
-                S.point_params[0], S.point_params[1], S.point_params[2], S.point_params[3],
-                S.point_params[4], S.point_params[5], S.point_params[6], S.point_params[7],
-                S.point_smooth_enable ? "on" : "off",
-                S.tex[0].enabled ? "on" : "off", S.tex[0].width, S.tex[0].height, S.tex[0].format,
-                S.blend_enable, S.depth_test, S.depth_mask);
+                regs->draws, regs->flips, k ? "prog" : "ff", regs->prog_start, n, inl ? "inline words" : "indices",
+                regs->point_size, regs->point_params_enable ? "on" : "off",
+                regs->point_params[0], regs->point_params[1], regs->point_params[2], regs->point_params[3],
+                regs->point_params[4], regs->point_params[5], regs->point_params[6], regs->point_params[7],
+                regs->point_smooth_enable ? "on" : "off",
+                regs->tex[0].enabled ? "on" : "off", regs->tex[0].width, regs->tex[0].height, regs->tex[0].format,
+                regs->blend_enable, regs->depth_test, regs->depth_mask);
     }
     if (mono_now() >= next) {
         next = mono_now() + every;
@@ -268,6 +282,7 @@ void points_note(int inl)
  */
 int texgen_note(uint32_t n)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     static int on = -1, skip, lines; static double every, next;
     static unsigned long draws, tris;
     static uint32_t seen[64]; static int nseen;
@@ -281,26 +296,26 @@ int texgen_note(uint32_t n)
     if (!on && !skip) return 0;
     for (s = 0; s < 4; s++)
         for (c = 0; c < 4; c++)
-            if (S.texgen[s][c]) { any = 1; key = key * 31u + (uint32_t)(s * 4 + c) * 0x10001u + S.texgen[s][c]; }
+            if (regs->texgen[s][c]) { any = 1; key = key * 31u + (uint32_t)(s * 4 + c) * 0x10001u + regs->texgen[s][c]; }
     if (!any) return 0;
     if (on) {
         int i, found = 0;
         draws++; tris += n / 3;
-        key = key * 31u + S.ff_texmat_enable * 7u + (uint32_t)S.ff_lighting * 3u
-            + (S.attr[2].size ? 1u : 0u) + (S.tex[0].enabled ? 0x100u : 0u) + (S.tex[1].enabled ? 0x200u : 0u);
+        key = key * 31u + regs->ff_texmat_enable * 7u + (uint32_t)regs->ff_lighting * 3u
+            + (regs->attr[2].size ? 1u : 0u) + (regs->tex[0].enabled ? 0x100u : 0u) + (regs->tex[1].enabled ? 0x200u : 0u);
         for (i = 0; i < nseen; i++) if (seen[i] == key) { found = 1; break; }
         if (!found && nseen < 64 && lines < 40) {
-            const float *m = &S.u.ff_texmat[0][0];
+            const float *m = &regs->u.ff_texmat[0][0];
             seen[nseen++] = key; lines++;
             recomp_log("[TEXGEN] draw %u flip %u n %u: stage0 %04X %04X %04X %04X stage1 %04X %04X %04X %04X; "
                     "texmat %X; lit %d normal array %d normalize %u; tex0 %s %ux%u fmt %08X tex1 %s %ux%u fmt %08X; "
                     "texmat0 [%g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g]\n",
-                    S.draws, S.flips, n,
-                    S.texgen[0][0], S.texgen[0][1], S.texgen[0][2], S.texgen[0][3],
-                    S.texgen[1][0], S.texgen[1][1], S.texgen[1][2], S.texgen[1][3],
-                    S.ff_texmat_enable, S.ff_lighting, S.attr[2].size ? 1 : 0, S.normalization,
-                    S.tex[0].enabled ? "on" : "off", S.tex[0].width, S.tex[0].height, S.tex[0].format,
-                    S.tex[1].enabled ? "on" : "off", S.tex[1].width, S.tex[1].height, S.tex[1].format,
+                    regs->draws, regs->flips, n,
+                    regs->texgen[0][0], regs->texgen[0][1], regs->texgen[0][2], regs->texgen[0][3],
+                    regs->texgen[1][0], regs->texgen[1][1], regs->texgen[1][2], regs->texgen[1][3],
+                    regs->ff_texmat_enable, regs->ff_lighting, regs->attr[2].size ? 1 : 0, regs->normalization,
+                    regs->tex[0].enabled ? "on" : "off", regs->tex[0].width, regs->tex[0].height, regs->tex[0].format,
+                    regs->tex[1].enabled ? "on" : "off", regs->tex[1].width, regs->tex[1].height, regs->tex[1].format,
                     m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7],
                     m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15]);
         }
@@ -310,7 +325,7 @@ int texgen_note(uint32_t n)
         }
     }
     /* =ab: every other displayed frame without them */
-    return skip == 2 ? (int)(S.frames & 1u) : skip;
+    return skip == 2 ? (int)(regs->frames & 1u) : skip;
 }
 
 /* A GL error turns every later call into a no-op, so a single bad enum
@@ -330,21 +345,31 @@ int gl_errors_per_draw(void)
 }
 void gl_error_check(int after_draw, uint32_t verts)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
     static int said;
     GLenum e;
-    if (!g_is_gl || said >= 8) return;
+    if (!nv2a_gl_is_opengl() || said >= 8) return;
     e = glGetError();
     if (e == GL_NO_ERROR) return;
     if (after_draw)
         recomp_log("  [GL] glGetError 0x%04X after draw %u "
                 "(prim=%u verts=%u fbo=%ux%u status=0x%04X)\n",
-                e, S.draws, S.prim, verts, g_fbo_w, g_fbo_h,
+                e, regs->draws, regs->prim, verts, targets->fbo_w, targets->fbo_h,
                 glCheckFramebufferStatus(GL_FRAMEBUFFER));
     else
         recomp_log("  [GL] glGetError 0x%04X in frame %u, by draw %u "
                 "(fbo=%ux%u status=0x%04X); RECOMP_GL_ERRORS_PER_DRAW=1 "
                 "names the draw\n",
-                e, S.frames, S.draws, g_fbo_w, g_fbo_h,
+                e, regs->frames, regs->draws, targets->fbo_w, targets->fbo_h,
                 glCheckFramebufferStatus(GL_FRAMEBUFFER));
     said++;
+}
+
+struct Nv2aDrawDiagnostics *nv2a_draw_diagnostics(void) { return &s_draw_diagnostics; }
+
+int draw_log_active(uint32_t flip, long count)
+{
+    return g_draw_log_flip >= 0 && (long)flip >= g_draw_log_flip
+        && (long)flip < g_draw_log_flip + count;
 }

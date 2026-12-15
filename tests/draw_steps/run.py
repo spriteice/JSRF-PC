@@ -8,7 +8,8 @@ would fail. The device is a stand-in in test_main.c, which logs what it is
 handed. Each step must do with the state the title's methods leave what the
 draw did before it was cut into steps: the indices, the vertex count after
 quads, the layout of what the program reads, the order the vertices are
-gathered in, the window clip, widescreen's decisions, and the draw call.
+gathered in, the window clip, widescreen's decisions, the draw call and
+constant uploads across program switches.
 
 And, from the text, the probes' gate: each function the draw calls only when
 draw_probes_arm opened it, and each function of the renderer's those reach,

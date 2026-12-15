@@ -41,7 +41,7 @@ source = ("""
 #include <stdio.h>
 #include "platform/recomp_log.h"
 #include <time.h>
-static int g_is_gl = 1;
+static int nv2a_gl_is_opengl(void) { return 1; }
 #define PROF_ON() 1
 """ + cut(prof, "double prof_now(void)", "\n}\n") + "\n}\n"
           + prof[prof.index("#define CARD_QUERIES"):]

@@ -15,7 +15,7 @@ the part in use, as nothing reads past it (at the batch limits the state is
 over 20 MB, too much to copy whole for every run). It is built at the
 renderer's own batch limits (MAX_INDICES, MAX_INLINE), where a list is filled
 past 16384 to its end, and again with them set at build time (-D, which
-nv2a_gl_units.h takes in place of its own) to the renderer's OLD_BATCH_MAX
+nv2a_regs.h takes in place of its own) to the renderer's OLD_BATCH_MAX
 (nv2a_diag.c), the 16384 they were before upstream's 9d21bd8, where the many
 runs at random fill a list now and then. Both builds are of the files as
 they are.
@@ -81,10 +81,10 @@ with tempfile.TemporaryDirectory(prefix="index-runs-") as directory:
     old = re.search(r"^#define OLD_BATCH_MAX\s+(\d+)u?\b", diag, flags=re.M)
     if not old:
         raise SystemExit("index_runs: nv2a_diag.c no longer defines OLD_BATCH_MAX")
-    header = (root / "src/nv2a_gl/nv2a_gl_units.h").read_text(encoding="utf-8")
+    header = (root / "src/nv2a_gl/nv2a_regs.h").read_text(encoding="utf-8")
     for limit in ("MAX_INDICES", "MAX_INLINE"):
         if not re.search(rf"^#ifndef {limit}\n#define {limit}\b", header, flags=re.M):
-            raise SystemExit(f"index_runs: nv2a_gl_units.h no longer lets a build set {limit}")
+            raise SystemExit(f"index_runs: nv2a_regs.h no longer lets a build set {limit}")
     limits = [f"-D{limit}={old.group(1)}u" for limit in ("MAX_INDICES", "MAX_INLINE")]
     # The renderer's own limits, then OLD_BATCH_MAX's.
     for name, first in (("the renderer's limits", []), ("OLD_BATCH_MAX", limits)):

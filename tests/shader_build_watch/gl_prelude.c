@@ -13,8 +13,9 @@ typedef unsigned int GLuint;
 
 /* The renderer's counters the cut code reads and writes: the game's presents
  * and the frames put in the window. */
-static struct { uint32_t flips, shows; } S;
-static const Nv2aGfx *G;
+static struct Nv2aRegs { uint32_t flips, shows; } s_regs;
+static struct Nv2aRegs *nv2a_regs_mut(void) { return &s_regs; }
+static const Nv2aGfx *s_gfx;
 
 static double mono_now(void);
 extern int  xbox_guest_lock_drop(void)   __attribute__((weak));
@@ -40,6 +41,7 @@ static void sdl_pump(void) {}
 
 /* The input latency log, off. */
 static int nv2a_gl_lat;
+static int *nv2a_latency(void) { return &nv2a_gl_lat; }
 static int nv2a_lat_on(void) { return 0; }
 static void nv2a_lat_handed(int *lat, uint64_t serial, double t)
 {

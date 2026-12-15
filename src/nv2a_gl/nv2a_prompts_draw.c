@@ -1,7 +1,34 @@
 /* The button prompts drawn: their pictures' copies, the flat ones, and the
  * upright ones in the world. Moved from nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_prompts_draw.h"
+#include "nv2a_backend.h"
+#include "nv2a_draw.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_hud_scale.h"
+#include "nv2a_program.h"
+#include "nv2a_prompts.h"
+#include "nv2a_regs.h"
+#include "nv2a_scale.h"
+#include "nv2a_surface.h"
+#include "nv2a_tex_cache.h"
+#include "nv2a_tex_decode.h"
+#include "nv2a_upscale.h"
+#include "nv2a_vc.h"
+#include "nv2a_vsh.h"
+#include "nv2a_wide.h"
+#include "nv2a_widescreen.h"
+#include "nv2a_window.h"
+
+/* A line of the game's text with pictures in it, while it's open (the game
+ * side's line marks, nv2a_prompts.h, NV2A_PROMPT_LINE_TAG; shut again at
+ * each frame's end), and the depth of its letters, GL's NDC z, once one of
+ * its draws has given it (prompts_line_depth): its pictures, which come
+ * after its last piece, are drawn there. */
+struct Nv2aPromptLine { int open, have; float z; };
+static uint32_t g_prompt_mark[NV2A_PROMPT_MARK_WORDS];
+static struct Nv2aPromptLine g_prompt_line;
 
 #if defined(NV2A_GL_USE_SDL)
 /*
@@ -27,9 +54,9 @@ typedef struct {
     int asked;      /* a draw asked for it: made at the next flip */
 } PromptCopy;
 static PromptCopy *g_prompt_copies;       /* prompt_art_nfiles, by prompt_art_files' order */
-SDL_mutex  *g_prompt_copies_mu;
-int        g_prompt_copies_f;      /* the factor they are made at: 0 none (Off) */
-float      g_prompt_copies_w, g_prompt_copies_e;   /* ... and the weight and strength */
+static SDL_mutex  *g_prompt_copies_mu;
+static int        g_prompt_copies_f;      /* the factor they are made at: 0 none (Off) */
+static float      g_prompt_copies_w, g_prompt_copies_e;   /* ... and the weight and strength */
 static unsigned   g_prompt_copies_gen;    /* +1 whenever what a picture is drawn from changes */
 static int        g_prompt_copies_asked;  /* a draw asked for one since the last flip */
 
@@ -85,28 +112,29 @@ static int prompts_picture(const char *name, PromptImage *out)
  * picture larger than a built-in one, or the device's refusal). */
 static int prompts_copy_make(int i, int f, float w, float e, PromptCopy *c)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     uint8_t *read, *rgba;
     PromptImage im;
     Nv2aSampler smp;
     uint32_t tex, copy;
     size_t bytes;
     int ok;
-    if (!G->tex_new || !G->tex_upscale || !G->tex_read) return 0;
+    if (!gfx->tex_new || !gfx->tex_upscale || !gfx->tex_read) return 0;
     if (!prompt_art_image(prompt_art_files[i].name, &im) || im.w > NV2A_PROMPT_SIDE || im.h > NV2A_PROMPT_SIDE)
         return 0;
     /* Clamped, nearest, no chain. */
     memset(&smp, 0, sizeof smp);
-    tex = G->tex_new((uint32_t)im.w, (uint32_t)im.h, im.rgba, &smp);
+    tex = gfx->tex_new((uint32_t)im.w, (uint32_t)im.h, im.rgba, &smp);
     if (!tex) return 0;
-    copy = G->tex_upscale(tex, (uint32_t)im.w, (uint32_t)im.h, f, 0, w, e, NULL, &smp);
-    G->tex_free(tex);
+    copy = gfx->tex_upscale(tex, (uint32_t)im.w, (uint32_t)im.h, f, 0, w, e, NULL, &smp);
+    gfx->tex_free(tex);
     if (!copy) return 0;
     bytes = (size_t)im.w * (size_t)f * (size_t)im.h * (size_t)f * 4;
     read = (uint8_t *)malloc(bytes);
     rgba = (uint8_t *)malloc(bytes);
-    ok = read && rgba && G->tex_read(copy, (uint32_t)(im.w * f), (uint32_t)(im.h * f), read)
+    ok = read && rgba && gfx->tex_read(copy, (uint32_t)(im.w * f), (uint32_t)(im.h * f), read)
       && nv2a_prompts_copy(read, im.w, im.h, f, rgba);
-    G->tex_free(copy);
+    gfx->tex_free(copy);
     free(read);
     if (!ok) {
         free(rgba);
@@ -125,10 +153,13 @@ static int prompts_copy_make(int i, int f, float w, float e, PromptCopy *c)
  * changed, so the prompts' textures are made again. */
 static int prompts_copies_take(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
     static unsigned said;
-    const int f = G->tex_upscale ? nv2a_up_factor(g_upb_want) : 0;
-    const float w = nv2a_up_sharp_weight(nv2a_up_sharp(g_up_sharp_want));
-    const float e = nv2a_up_edge_strength(nv2a_up_edge(g_up_edge_want));
+    const int f = gfx->tex_upscale ? nv2a_up_factor(tex_opts->upb_want) : 0;
+    const float w = nv2a_up_sharp_weight(nv2a_up_sharp(tex_opts->up_sharp_want));
+    const float e = nv2a_up_edge_strength(nv2a_up_edge(tex_opts->up_edge_want));
     int i, made = 0, failed = 0, changed = 0;
     if (!g_prompt_copies_mu) return 0;
     if (!g_prompt_copies) {
@@ -150,10 +181,10 @@ static int prompts_copies_take(void)
         SDL_UnlockMutex(g_prompt_copies_mu);
         if (was != f)
             recomp_log("  [GL] button prompts: pictures at %dx from present %u (was %dx; 0 is off), "
-                    "made again\n", f, S.flips, was);
+                    "made again\n", f, regs->flips, was);
         else
             recomp_log("  [GL] button prompts: pictures' copies made again from present %u, for "
-                    "Sharpness or Edge strength\n", S.flips);
+                    "Sharpness or Edge strength\n", regs->flips);
         changed = 1;
     }
     if (!f || !g_prompt_copies_asked) return changed;
@@ -185,7 +216,7 @@ static int prompts_copies_take(void)
     }
     if ((made || failed) && said++ < 64)
         recomp_log("  [GL] button prompts: %d pictures' copies made at %dx from present %u%s\n",
-                made, f, S.flips, failed ? ", and some couldn't be: drawn as they are" : "");
+                made, f, regs->flips, failed ? ", and some couldn't be: drawn as they are" : "");
     return made > 0 || changed;
 }
 #endif
@@ -251,13 +282,15 @@ static unsigned g_prompt_gen;
 void prompts_take(void)
 {
 #if defined(NV2A_GL_USE_SDL)
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aTexEntry *entries = texture_entries();
     unsigned gen = input_prompts_generation();
     int pictures = prompts_copies_take(), restyled = gen != g_prompt_gen;
     uint32_t k, n = 0;
     if (!restyled && !pictures) return;
     g_prompt_gen = gen;
     for (k = 0; k < TEX_CACHE; k++)
-        if (nv2a_gl_tcache[k].tex && nv2a_gl_tcache[k].prompt) { tcache_drop(k); n++; }
+        if (entries[k].tex && entries[k].prompt) { tcache_drop(k); n++; }
     if (n && restyled) {
         static const char *const arts[PROMPT_ARTS] = {
             "the game's own", "Xbox", "PlayStation", "Nintendo", "keys"
@@ -266,7 +299,7 @@ void prompts_take(void)
         int art = input_prompts_art_now();
         if (said++ < 64)
             recomp_log("  [GL] button prompts: %s art from present %u, %u textures made again\n",
-                    art >= 0 && art < PROMPT_ARTS ? arts[art] : "?", S.flips, n);
+                    art >= 0 && art < PROMPT_ARTS ? arts[art] : "?", regs->flips, n);
     }
 #endif
 }
@@ -301,6 +334,7 @@ int nv_window_prompt_keys(void)
 
 int nv_window_prompt_picture(int keys, int input, int px, uint64_t *tex)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     static unsigned uses;
     int art = input_prompts_art(input_prompts_strip_style(input_prompts_style()), input_prompts_pad_now(), keys),
         i, old = 0;
@@ -313,7 +347,7 @@ int nv_window_prompt_picture(int keys, int input, int px, uint64_t *tex)
     uint8_t *rgba;
     unsigned gen;
     int copied = 0;
-    if (!name || px < 1 || px > NV2A_PROMPT_PICTURE_MAX || !G || !G->tex_new) return 0;
+    if (!name || px < 1 || px > NV2A_PROMPT_PICTURE_MAX || !gfx || !gfx->tex_new) return 0;
     if (g_prompt_copies_mu) SDL_LockMutex(g_prompt_copies_mu);
     gen = g_prompt_copies_gen;
     if (g_prompt_copies_mu) SDL_UnlockMutex(g_prompt_copies_mu);
@@ -345,8 +379,8 @@ int nv_window_prompt_picture(int keys, int input, int px, uint64_t *tex)
         nv2a_prompts_fit(im.rgba, im.w, im.h, rgba, px, px, (size_t)px * 4);
     }
     memset(&smp, 0, sizeof smp);
-    if (g_prompt_pictures[old].tex) G->tex_free(g_prompt_pictures[old].tex);
-    g_prompt_pictures[old].tex = G->tex_new((uint32_t)px, (uint32_t)px, rgba, &smp);
+    if (g_prompt_pictures[old].tex) gfx->tex_free(g_prompt_pictures[old].tex);
+    g_prompt_pictures[old].tex = gfx->tex_new((uint32_t)px, (uint32_t)px, rgba, &smp);
     free(rgba);
     g_prompt_pictures[old].name = name;
     g_prompt_pictures[old].px = px;
@@ -364,12 +398,14 @@ int nv_window_prompt_picture(int keys, int input, int px, uint64_t *tex)
  * up from the game's size. The game's own art is the copy's as made. */
 void prompts_copy(uint32_t k, int f)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const struct Nv2aTexEntry *entries = texture_entries();
     const Nv2aPromptTexture *pt;
     Nv2aPromptShows s;
     uint8_t *px = NULL;
     int i, l;
-    if (!nv2a_gl_tcache[k].prompt || !G->tex_put || f < 2) return;
-    pt = &nv2a_prompt_textures[nv2a_gl_tcache[k].prompt - 1];
+    if (!entries[k].prompt || !gfx->tex_put || f < 2) return;
+    pt = &nv2a_prompt_textures[entries[k].prompt - 1];
     prompts_shows(&s);
     for (l = 0; (f >> l) >= 2; l++) {
         int fl = f >> l;
@@ -379,7 +415,7 @@ void prompts_copy(uint32_t k, int f)
             if (!more) break;
             px = more;
             if (nv2a_prompts_icon_at(pt, i, fl, &s, px))
-                G->tex_put(nv2a_gl_tcache[k].tex, (uint32_t)l, (uint32_t)c->x * fl, (uint32_t)c->y * fl,
+                gfx->tex_put(entries[k].tex, (uint32_t)l, (uint32_t)c->x * fl, (uint32_t)c->y * fl,
                            (uint32_t)c->w * fl, (uint32_t)c->h * fl, px);
         }
     }
@@ -428,6 +464,8 @@ static float g_prompt_window[2];
 /* what: a control, or NV2A_PROMPT_MARK_GROUP and a group (nv2a_prompts.h). */
 static uint32_t prompts_flat_picture(int art, int what, int px, int box)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
     static unsigned uses, said;
     static uint64_t told[PROMPT_ARTS];
     unsigned gen = 0, pics = 0;
@@ -447,7 +485,7 @@ static uint32_t prompts_flat_picture(int art, int what, int px, int box)
         }
         if (g_prompt_flats[i].used < g_prompt_flats[old].used) old = i;
     }
-    if (!G->tex_new || art < 0 || art >= PROMPT_ARTS) return 0;
+    if (!gfx->tex_new || art < 0 || art >= PROMPT_ARTS) return 0;
     rgba = (uint8_t *)malloc((size_t)px * px * 4);
     if (!rgba) return 0;
     prompts_shows_in(art, &shows);
@@ -459,8 +497,8 @@ static uint32_t prompts_flat_picture(int art, int what, int px, int box)
         return 0;
     }
     memset(&smp, 0, sizeof smp);
-    if (g_prompt_flats[old].tex) G->tex_free(g_prompt_flats[old].tex);
-    g_prompt_flats[old].tex = G->tex_new((uint32_t)px, (uint32_t)px, rgba, &smp);
+    if (g_prompt_flats[old].tex) gfx->tex_free(g_prompt_flats[old].tex);
+    g_prompt_flats[old].tex = gfx->tex_new((uint32_t)px, (uint32_t)px, rgba, &smp);
     free(rgba);
     g_prompt_flats[old].art = art;
     g_prompt_flats[old].c = what;
@@ -473,17 +511,22 @@ static uint32_t prompts_flat_picture(int art, int what, int px, int box)
         if (what >= NV2A_PROMPT_MARK_GROUP)
             recomp_log("  [GL] button prompts: the flat picture of a pad's D-pad or left stick (group "
                     "%d) in art %d, %d pixels across, from present %u\n", what - NV2A_PROMPT_MARK_GROUP,
-                    art, px, S.flips);
+                    art, px, regs->flips);
         else
             recomp_log("  [GL] button prompts: the flat picture of control %d in art %d, %d pixels "
                     "across%s, from present %u\n", what, art, px, box ? ", in the message box" : "",
-                    S.flips);
+                    regs->flips);
     }
     return g_prompt_flats[old].tex;
 }
 
 static void prompts_flat(void)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
+    const struct Nv2aWideFrame *wide = nv2a_wide_frame();
+    const struct Nv2aDisplayOptions *video = nv2a_display_options();
     int what, box, art, moved = 0, px;
     float x, y, half, sq = 1.0f, shift = 0.0f, k = 1.0f, ax = 0.0f, ay = 0.0f, rect[4], uv[4], opacity;
     const float *part = NULL;
@@ -500,30 +543,30 @@ static void prompts_flat(void)
     memcpy(&x, &g_prompt_mark[1], sizeof x);
     memcpy(&y, &g_prompt_mark[2], sizeof y);
     memcpy(&half, &g_prompt_mark[3], sizeof half);
-    if (!nv2a_gl_ready || !G->picture || !(half > 0.0f) || x != x || y != y || !(opacity > 0.0f)) return;
-    if (S.surf_dirty) {
-        S.surf_dirty = 0;
-        surface_bind(S.color_offset, S.clip_w, S.clip_h);
+    if (!nv2a_gl_is_ready() || !gfx->picture || !(half > 0.0f) || x != x || y != y || !(opacity > 0.0f)) return;
+    if (regs->surf_dirty) {
+        regs->surf_dirty = 0;
+        surface_bind(regs->color_offset, regs->clip_w, regs->clip_h);
     }
-    if (g_surf_lost || g_cur_surf < 0 || !nv2a_gl_cur_rt) return;
-    if ((g_hud_flags & NV2A_WIDE_HUD_SIZED) && (g_hud_off || g_hud_held)) return;
-    if (nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h)) {
-        sq = g_wide_s;
-        if (g_hud_side == NV2A_WIDE_HUD_LEFT || g_hud_side == NV2A_WIDE_HUD_RIGHT) {
+    if (targets->lost || targets->current < 0 || !targets->rt) return;
+    if ((wide->hud_flags & NV2A_WIDE_HUD_SIZED) && (video->hud_off || video->hud_held)) return;
+    if (nv2a_wide_scene() && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h)) {
+        sq = wide_scale();
+        if (wide->hud_side == NV2A_WIDE_HUD_LEFT || wide->hud_side == NV2A_WIDE_HUD_RIGHT) {
             const float centre = 0.5f * (float)NV2A_SCALE_FRAME_W;
-            shift = (g_hud_flags & NV2A_WIDE_HUD_ON_GRID)
-                ? nv2a_wide_hud_grid_shift(g_hud_side, sq, 0, centre)
-                : nv2a_wide_hud_shift(g_hud_side, sq, 0, centre);
+            shift = (wide->hud_flags & NV2A_WIDE_HUD_ON_GRID)
+                ? nv2a_wide_hud_grid_shift(wide->hud_side, sq, 0, centre)
+                : nv2a_wide_hud_shift(wide->hud_side, sq, 0, centre);
             moved = 1;
         }
     }
-    if ((g_hud_flags & NV2A_WIDE_HUD_SIZED) && g_hud_whole && nv2a_wide_frame_sized(S.clip_w, S.clip_h)) {
-        k = nv2a_hud_size(g_hud_tenths);
+    if ((wide->hud_flags & NV2A_WIDE_HUD_SIZED) && wide->hud_whole && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h)) {
+        k = nv2a_hud_size(video->hud_tenths);
         if (k != 1.0f)
-            nv2a_hud_anchor(g_hud_side, (g_hud_flags & NV2A_WIDE_HUD_LOW) != 0, moved ? sq : 1.0f, &ax, &ay);
+            nv2a_hud_anchor(wide->hud_side, (wide->hud_flags & NV2A_WIDE_HUD_LOW) != 0, moved ? sq : 1.0f, &ax, &ay);
     }
     nv2a_prompts_place(x, y, half, sq, shift, k, ax, ay, rect);
-    px = (int)((rect[3] - rect[1]) * 0.5f * (float)g_fbo_ph + 0.5f);
+    px = (int)((rect[3] - rect[1]) * 0.5f * (float)targets->fbo_ph + 0.5f);
     if (px < 1) return;
     if (px > NV2A_PROMPT_PICTURE_MAX) px = NV2A_PROMPT_PICTURE_MAX;
     /* In a window (a ticker's): what of it is inside, or none. */
@@ -542,20 +585,20 @@ static void prompts_flat(void)
      * once. */
     if (!box && g_prompt_line.open && g_prompt_line.have) {
         static int told;
-        const float z = nv2a_prompts_behind(g_prompt_line.z, nv2a_gl_revz);
+        const float z = nv2a_prompts_behind(g_prompt_line.z, nv2a_gl_reversed());
         if (!told++)
             recomp_log("  [GL] button prompts: a line's pictures drawn at its letters' depth (%.9f in "
-                    "GL's depth%s), from present %u\n", (double)z, nv2a_gl_revz ? ", reversed" : "", S.flips);
-        G->picture(tex, rect, part, opacity, &z);
+                    "GL's depth%s), from present %u\n", (double)z, nv2a_gl_reversed() ? ", reversed" : "", regs->flips);
+        gfx->picture(tex, rect, part, opacity, &z);
         return;
     }
     if (!box && g_prompt_line.open) {
         static int told;
         if (!told++)
             recomp_log("  [GL] button prompts: a line's picture with no depth from its letters (no "
-                    "vertex program's draw in the line): drawn over the frame, from present %u\n", S.flips);
+                    "vertex program's draw in the line): drawn over the frame, from present %u\n", regs->flips);
     }
-    G->picture(tex, rect, part, opacity, NULL);
+    gfx->picture(tex, rect, part, opacity, NULL);
 }
 
 /* The mark's last word: an upright size's (nv2a_prompts.h,
@@ -565,6 +608,7 @@ static void prompts_flat(void)
  * drawn. */
 void prompts_mark(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     static float said[8];
     static int nsaid, window_said;
     float grow, left, right;
@@ -582,7 +626,7 @@ void prompts_mark(void)
         if (right > left && !window_said++)
             recomp_log("  [GL] button prompts: the flat pictures cut to a window from %.1f to %.1f of "
                     "the title's pixels across, from present %u, as the game side marks\n", (double)left,
-                    (double)right, S.flips);
+                    (double)right, regs->flips);
         return;
     }
     if (!nv2a_prompts_upright_read(g_prompt_mark, &grow)) {
@@ -595,7 +639,7 @@ void prompts_mark(void)
     if (nsaid >= (int)(sizeof said / sizeof said[0])) return;
     said[nsaid++] = grow;
     recomp_log("  [GL] button prompts: the menus' upright buttons at %.2f of their faces' size from "
-            "present %u, as the game side marks\n", (double)grow, S.flips);
+            "present %u, as the game side marks\n", (double)grow, regs->flips);
 }
 
 /* The faces laid upright in this frame, for a second copy of one at the same
@@ -632,21 +676,22 @@ void prompts_upright_frame_end(void)
  * log, with whether it was screen space. */
 void prompts_line_depth(const VtxLive *live, int nlive, const int *attr_at, int slot)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     static Nv2aVshProgram vp;
     static int told;
-    const uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
+    const uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
     float v[NUM_ATTRS * 4], in[NV2A_VSH_NUM_INPUTS][4], op[4], z;
     int a;
     if (attr_at[0] < 0) return;
-    vtx_convert(live, nlive, S.idx[0], v);
-    if (nv2a_vsh_decode(S.prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) <= 0) return;
+    vtx_convert(live, nlive, regs->idx[0], v);
+    if (nv2a_vsh_decode(regs->prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) <= 0) return;
     for (a = 0; a < NV2A_VSH_NUM_INPUTS; a++) {
         if (a < NUM_ATTRS && attr_at[a] >= 0) memcpy(in[a], v + attr_at[a], sizeof in[a]);
-        else if (a < NUM_ATTRS) memcpy(in[a], S.const_attr[a], sizeof in[a]);
+        else if (a < NUM_ATTRS) memcpy(in[a], regs->const_attr[a], sizeof in[a]);
         else memset(in[a], 0, sizeof in[a]);
     }
-    if (!nv2a_vsh_interp(&vp, in, S.u.c, op)) return;
-    z = nv2a_vsh_ndc_z(op, draw_pos_mode(), S.u.z_clip, S.u.vp_off[2], S.u.vp_scale[2], gl_z01());
+    if (!nv2a_vsh_interp(&vp, in, regs->u.c, op)) return;
+    z = nv2a_vsh_ndc_z(op, draw_pos_mode(), regs->u.z_clip, regs->u.vp_off[2], regs->u.vp_scale[2], gl_z01());
     if (z != z) return;
     g_prompt_line.z = z;
     g_prompt_line.have = 1;
@@ -654,8 +699,8 @@ void prompts_line_depth(const VtxLive *live, int nlive, const int *attr_at, int 
         recomp_log("  [GL] button prompts: a line's letters%s at z %.1f (w %.4f), %.9f in GL's "
                 "depth%s, posMode %d, clip range %.1f to %.1f, from present %u\n",
                 draw_screen_space(slot) ? " in screen space" : ", not in screen space", (double)op[2],
-                (double)op[3], (double)z, nv2a_gl_revz ? ", reversed" : "", draw_pos_mode(),
-                (double)S.u.z_clip[0], (double)S.u.z_clip[1], S.flips);
+                (double)op[3], (double)z, nv2a_gl_reversed() ? ", reversed" : "", draw_pos_mode(),
+                (double)regs->u.z_clip[0], (double)regs->u.z_clip[1], regs->flips);
 }
 
 /*
@@ -716,10 +761,12 @@ typedef struct {
  * loop makes it, after this, so a texture's first draw is left as it is. */
 static int prompts_stage(int st)
 {
-    const TexStage *t = &S.tex[st];
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aTexEntry *entries = texture_entries();
+    const TexStage *t = &regs->tex[st];
     uint32_t w = t->width, h = t->height, key, i;
     int p, any = 0;
-    if (!S.psh.tex_bound[st] || !w || !h || w > 4096 || h > 4096) return -1;
+    if (!regs->psh.tex_bound[st] || !w || !h || w > 4096 || h > 4096) return -1;
     for (p = 0; p < nv2a_prompt_ntextures && !any; p++)
         any = nv2a_prompt_textures[p].format == t->color
            && nv2a_prompt_textures[p].w == w && nv2a_prompt_textures[p].h == h;
@@ -727,10 +774,10 @@ static int prompts_stage(int st)
     key = (t->offset ^ (w << 16) ^ (h << 4) ^ t->color) * TEX_CACHE_HASH;
     for (i = 0; i < TEX_CACHE; i++) {
         uint32_t k = (key + i) % TEX_CACHE;
-        if (!nv2a_gl_tcache[k].used) break;
-        if (nv2a_gl_tcache[k].tex && nv2a_gl_tcache[k].prompt && nv2a_gl_tcache[k].offset == t->offset
-         && nv2a_gl_tcache[k].format == t->color && nv2a_gl_tcache[k].w == w && nv2a_gl_tcache[k].h == h)
-            return nv2a_gl_tcache[k].prompt - 1;
+        if (!entries[k].used) break;
+        if (entries[k].tex && entries[k].prompt && entries[k].offset == t->offset
+         && entries[k].format == t->color && entries[k].w == w && entries[k].h == h)
+            return entries[k].prompt - 1;
     }
     return -1;
 }
@@ -755,6 +802,7 @@ static int prompts_stage_other(int *prompt)
 static int upright_eval(const UprightDraw *d, uint32_t vi, const float *pos,
                         float s[3], float *u, float *v)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     const float *vv = &d->vbuf[(size_t)vi * d->stride];
     float p[4];
     int a;
@@ -764,23 +812,23 @@ static int upright_eval(const UprightDraw *d, uint32_t vi, const float *pos,
     if (!d->vp) {
         float o[4];
         for (a = 0; a < 4; a++)
-            o[a] = p[0] * S.u.ff_mat[a][0] + p[1] * S.u.ff_mat[a][1]
-                 + p[2] * S.u.ff_mat[a][2] + p[3] * S.u.ff_mat[a][3];
+            o[a] = p[0] * regs->u.ff_mat[a][0] + p[1] * regs->u.ff_mat[a][1]
+                 + p[2] * regs->u.ff_mat[a][2] + p[3] * regs->u.ff_mat[a][3];
         if (!(o[3] > 1e-6f)) return 0;
         s[0] = o[0] / o[3]; s[1] = o[1] / o[3]; s[2] = o[3];
         if (u) {
-            const float *t = d->attr_at[9] >= 0 ? vv + d->attr_at[9] : S.const_attr[9];
+            const float *t = d->attr_at[9] >= 0 ? vv + d->attr_at[9] : regs->const_attr[9];
             *u = t[0] * d->ts; *v = t[1] * d->tt;
         }
     } else {
         float in[16][4], op[4];
         for (a = 0; a < 16; a++) {
             if (a < NUM_ATTRS && d->attr_at[a] >= 0) memcpy(in[a], vv + d->attr_at[a], sizeof in[a]);
-            else if (a < NUM_ATTRS) memcpy(in[a], S.const_attr[a], sizeof in[a]);
+            else if (a < NUM_ATTRS) memcpy(in[a], regs->const_attr[a], sizeof in[a]);
             else memset(in[a], 0, sizeof in[a]);
         }
         memcpy(in[0], p, sizeof p);
-        if (!nv2a_vsh_interp(d->vp, in, S.u.c, op)) return 0;
+        if (!nv2a_vsh_interp(d->vp, in, regs->u.c, op)) return 0;
         s[0] = op[0]; s[1] = op[1]; s[2] = op[3];
         if (u) {
             if (!(g_interp_written & (1u << NV2A_OREG_TEX0))) return 0;
@@ -809,6 +857,7 @@ enum { UPRIGHT_MOVED, UPRIGHT_ALREADY, UPRIGHT_UNPLACED, UPRIGHT_UNSOLVED, UPRIG
 static void upright_say(int prompt, int kind, int how, const Nv2aPromptFace *f, float cx, float cy,
                         float scale)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     static uint32_t seen[64];
     static int nseen;
     static const char *const kinds[3] = { "in 2D", "by a vertex program", "by fixed function" };
@@ -830,7 +879,7 @@ static void upright_say(int prompt, int kind, int how, const Nv2aPromptFace *f, 
             "%s\n",
             pt->name, f->icon, pt->icons[f->icon].control, f->ntri, kinds[kind], f->u0, f->u1, f->v0,
             f->v1, cx, cy, atan2f(f->m[1][0], f->m[0][0]) * 57.29578f, across,
-            atan2f(f->m[1][1], f->m[0][1]) * 57.29578f, down, scale, S.flips, hows[how]);
+            atan2f(f->m[1][1], f->m[0][1]) * 57.29578f, down, scale, regs->flips, hows[how]);
 }
 
 /* The input a program's oT0 is a copy of (mov oT0, vN), or -1: then the
@@ -855,6 +904,7 @@ static int upright_tex0_input(const Nv2aVshProgram *p)
  * drawn, and what came of its faces, so a log says what the menus draw. */
 static int upright_draw_say(int prompt, int mode, int kind, uint32_t n, const char *what)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     static uint32_t seen[48][2];
     static int nseen;
     static const char *const kinds[3] = { "in 2D", "by a vertex program", "by fixed function" };
@@ -866,8 +916,8 @@ static int upright_draw_say(int prompt, int mode, int kind, uint32_t n, const ch
     seen[nseen][0] = key; seen[nseen][1] = n; nseen++;
     recomp_log("  [GL] button prompts: a draw of %u vertices (%s, %s) from %s, into %ux%u at 0x%x, "
             "from present %u: %s\n", n, mode >= 0 && mode < 3 ? modes[mode] : "?", kinds[kind],
-            nv2a_prompt_textures[prompt].name, (unsigned)S.clip_w, (unsigned)S.clip_h,
-            (unsigned)S.color_offset, S.flips, what);
+            nv2a_prompt_textures[prompt].name, (unsigned)regs->clip_w, (unsigned)regs->clip_h,
+            (unsigned)regs->color_offset, regs->flips, what);
     return 1;
 }
 
@@ -945,6 +995,7 @@ void prompts_upright_draw(float *vbuf, uint32_t out_n, uint32_t stride, const in
                                  int mode, int slot)
 {
 #if defined(NV2A_GL_USE_SDL)
+    const struct Nv2aRegs *regs = nv2a_regs();
     static Nv2aVshProgram vp;
     static Nv2aPromptShows shows;
     static unsigned shows_gen = ~0u;
@@ -969,7 +1020,7 @@ void prompts_upright_draw(float *vbuf, uint32_t out_n, uint32_t stride, const in
           : mode == NV2A_PRIM_TRIANGLE_FAN ? NV2A_PROMPT_FAN : -1;
     if (strip < 0) return;
     if (input_prompts_art_now() == PROMPT_ART_GAME) return;
-    kind = S.xf_mode == NV2A_XF_MODE_FIXED ? 2 : draw_screen_space(slot) ? 0 : 1;
+    kind = regs->xf_mode == NV2A_XF_MODE_FIXED ? 2 : draw_screen_space(slot) ? 0 : 1;
     prompt = prompts_stage0();
     if (prompt < 0) {
         int st = prompts_stage_other(&prompt);
@@ -983,19 +1034,19 @@ void prompts_upright_draw(float *vbuf, uint32_t out_n, uint32_t stride, const in
 
     memset(&d, 0, sizeof d);
     d.vbuf = vbuf; d.stride = stride; d.attr_at = attr_at;
-    if (S.xf_mode == NV2A_XF_MODE_FIXED) {
+    if (regs->xf_mode == NV2A_XF_MODE_FIXED) {
         /* The vertex's own coordinates, through stage 0's matrix where it
          * has one; not made up (texgen), and the positions unskinned. */
-        if (S.ff_skin_mode || S.texgen[0][0] || S.texgen[0][1]) {
+        if (regs->ff_skin_mode || regs->texgen[0][0] || regs->texgen[0][1]) {
             upright_draw_say(prompt, strip, kind, out_n,
-                             S.ff_skin_mode ? "left: it is skinned" : "left: its texels are made up (texgen)");
+                             regs->ff_skin_mode ? "left: it is skinned" : "left: its texels are made up (texgen)");
             return;
         }
         uv_in = 9;
-        texmat = (S.ff_texmat_enable & 1u) ? &S.u.ff_texmat[0][0] : NULL;
+        texmat = (regs->ff_texmat_enable & 1u) ? &regs->u.ff_texmat[0][0] : NULL;
     } else {
-        uint32_t pstart = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
-        if (nv2a_vsh_decode(S.prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) <= 0) return;
+        uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
+        if (nv2a_vsh_decode(regs->prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) <= 0) return;
         d.vp = &vp;
         uv_in = upright_tex0_input(&vp);
     }
@@ -1006,9 +1057,9 @@ void prompts_upright_draw(float *vbuf, uint32_t out_n, uint32_t stride, const in
         return;
     }
     d.ts = d.tt = 1.0f;
-    if (fmt_is_swz(S.tex[0].color) || fmt_is_dxt(S.tex[0].color)) {
-        d.ts = (float)S.tex[0].width;
-        d.tt = (float)S.tex[0].height;
+    if (fmt_is_swz(regs->tex[0].color) || fmt_is_dxt(regs->tex[0].color)) {
+        d.ts = (float)regs->tex[0].width;
+        d.tt = (float)regs->tex[0].height;
     }
     if (cap < out_n) {
         /* Each grown on its own; cap only once all of them are. A draw has
@@ -1038,7 +1089,7 @@ void prompts_upright_draw(float *vbuf, uint32_t out_n, uint32_t stride, const in
         X[k] = Y[k] = NAN;
         if (uv_in >= 0) {
             const float *tc = attr_at[uv_in] >= 0 ? &vbuf[(size_t)k * stride + attr_at[uv_in]]
-                                                  : S.const_attr[uv_in];
+                                                  : regs->const_attr[uv_in];
             float tu = tc[0], tv = tc[1];
             if (texmat) {
                 tu = tc[0] * texmat[0] + tc[1] * texmat[1] + tc[2] * texmat[2] + tc[3] * texmat[3];
@@ -1105,7 +1156,7 @@ void prompts_upright_draw(float *vbuf, uint32_t out_n, uint32_t stride, const in
         int nv = 0, ok = 1, up = 1, first = -1;
 
         if (pi.art == PROMPT_ART_GAME || pi.input == INPUT_NONE) { game++; continue; }
-        most = (float)(S.clip_w > S.clip_h ? S.clip_w : S.clip_h);
+        most = (float)(regs->clip_w > regs->clip_h ? regs->clip_w : regs->clip_h);
         if (most < 640.0f) most = 640.0f;
         if (!nv2a_prompts_face_place(f, g_upright_grow, most, &cx, &cy, &sc)) {
             upright_say(prompt, kind, UPRIGHT_UNPLACED, f, NAN, NAN, NAN);
@@ -1143,7 +1194,7 @@ void prompts_upright_draw(float *vbuf, uint32_t out_n, uint32_t stride, const in
             if (said++ < 8)
                 recomp_log("  [GL] button prompts: %s's icon %d drawn again at the same place, as the larger "
                         "copy before it, %.2f a texel, from present %u\n", pt->name, f->icon, (double)sc,
-                        S.flips);
+                        regs->flips);
         }
         /* Solved from the face's middle, in the draw's own positions, at its
          * middle's w, into P; then written, all or none. */
@@ -1247,3 +1298,27 @@ int prompts_upright_wanted(void)
     return 0;
 #endif
 }
+
+#if defined(NV2A_GL_USE_SDL)
+void prompts_copies_start(void)
+{
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    g_prompt_copies_mu = SDL_CreateMutex();
+    if (tex_opts->upb_want && !gfx->tex_upscale) {
+        recomp_log("  [GL] button prompts: no upscaled pictures on the %s backend\n", gfx->name);
+        return;
+    }
+    if (!g_prompt_copies_mu) {
+        recomp_log("  [GL] button prompts: no upscaled pictures (%s)\n", SDL_GetError());
+        return;
+    }
+    g_prompt_copies_f = tex_opts->upb_want;
+    g_prompt_copies_w = up_weight();
+    g_prompt_copies_e = up_edge();
+    recomp_log("  [GL] button prompts: pictures at %dx from the settings (0 is off)\n", g_prompt_copies_f);
+}
+#endif
+
+void prompts_mark_word(unsigned i, uint32_t word) { g_prompt_mark[i] = word; }
+int prompts_line_open(void) { return g_prompt_line.open; }

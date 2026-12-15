@@ -2,7 +2,22 @@
  * Widescreen, the restart, the menu's display rows and the frame fitted into
  * the window. Moved from nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_window.h"
+#include "nv2a_backend.h"
+#include "nv2a_fit.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_hud_scale.h"
+#include "nv2a_latency.h"
+#include "nv2a_pace.h"
+#include "nv2a_present.h"
+#include "nv2a_scale.h"
+#include "nv2a_seethru.h"
+#include "nv2a_settings.h"
+#include "nv2a_tex_cache.h"
+#include "nv2a_upscale.h"
+#include "nv2a_wide.h"
+#include "nv2a_widescreen.h"
 
 #if defined(NV2A_GL_USE_SDL)
 static uint32_t g_sdl_held[NV_KEY_WORDS];
@@ -18,8 +33,8 @@ static void sdl_held(int k, int down)
     was = down ? __atomic_fetch_or(&g_sdl_held[k / 32], bit, __ATOMIC_RELAXED)
                : __atomic_fetch_and(&g_sdl_held[k / 32], ~bit, __ATOMIC_RELAXED);
     if (down && !(was & bit) && nv2a_lat_on()) {
-        g_sdl_kb_at[k] = g_sdl_pump_at;
-        g_sdl_kb_before[k] = g_sdl_pump_before;
+        g_sdl_kb_at[k] = nv2a_pump_at();
+        g_sdl_kb_before[k] = nv2a_pump_before();
     }
 }
 
@@ -155,7 +170,7 @@ void sdl_mouse_hold(void)
     static int told;
     int want = sdl_mouse_wanted(), i;
     int menu = nv_window_menu_open() > 0;
-    int focus = (SDL_GetWindowFlags(nv2a_gl_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    int focus = (SDL_GetWindowFlags(nv2a_window()) & SDL_WINDOW_INPUT_FOCUS) != 0;
     int hold = want && !menu && focus;
     if (hold == g_sdl_mouse_held) return;
     if (SDL_SetRelativeMouseMode(hold ? SDL_TRUE : SDL_FALSE) != 0 && !told) {
@@ -208,13 +223,13 @@ void nv_window_latency_press(const char *what, int key, unsigned pass)
         before = g_sdl_kb_before[key];
         if (sdl <= 0.0 || sdl > now) { sdl = now; before = 0.0; }
     }
-    nv2a_lat_read(&nv2a_gl_lat, what, key >= 0, pass, sdl, before, now, xbox_Nv2aDmaPut());
+    nv2a_lat_read(nv2a_latency(), what, key >= 0, pass, sdl, before, now, xbox_Nv2aDmaPut());
 }
 
 static void sdl_toggle_fullscreen(void)
 {
-    int fs = (SDL_GetWindowFlags(nv2a_gl_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
-    SDL_SetWindowFullscreen(nv2a_gl_window, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    int fs = (SDL_GetWindowFlags(nv2a_window()) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+    SDL_SetWindowFullscreen(nv2a_window(), fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
     SDL_ShowCursor(fs ? SDL_ENABLE : SDL_DISABLE);
     recomp_log("[WIN] full screen %s\n", fs ? "off" : "on");
 }
@@ -224,7 +239,7 @@ static void sdl_toggle_fullscreen(void)
 void sdl_choose_fullscreen(void)
 {
     sdl_toggle_fullscreen();
-    sdl_cfg_set("fullscreen", (SDL_GetWindowFlags(nv2a_gl_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0);
+    sdl_cfg_set("fullscreen", (SDL_GetWindowFlags(nv2a_window()) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0);
 }
 
 /* Match screen's shape: the display the window is on, at its desktop size
@@ -232,7 +247,7 @@ void sdl_choose_fullscreen(void)
 void sdl_wide_display(void)
 {
     SDL_DisplayMode m;
-    int d = SDL_GetWindowDisplayIndex(nv2a_gl_window);
+    int d = SDL_GetWindowDisplayIndex(nv2a_window());
     if (SDL_GetDesktopDisplayMode(d < 0 ? 0 : d, &m) == 0) nv2a_set_wide_display(m.w, m.h);
 }
 
@@ -242,10 +257,10 @@ static void sdl_wide_window(void)
 {
     int on = nv2a_widescreen();
     float a = on ? nv2a_wide_aspect() : NV2A_WIDE_4_3;
-    if (!(SDL_GetWindowFlags(nv2a_gl_window) & (SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_MAXIMIZED))) {
+    if (!(SDL_GetWindowFlags(nv2a_window()) & (SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_MAXIMIZED))) {
         int ww, wh;
-        SDL_GetWindowSize(nv2a_gl_window, &ww, &wh);
-        SDL_SetWindowSize(nv2a_gl_window, (int)((float)wh * a + 0.5f), wh);
+        SDL_GetWindowSize(nv2a_window(), &ww, &wh);
+        SDL_SetWindowSize(nv2a_window(), (int)((float)wh * a + 0.5f), wh);
     }
     recomp_log("[WIN] widescreen %s (%s, %.3f:1)\n", on ? "on" : "off",
             on ? nv2a_wide_shape_names[nv2a_wide_shape()] : "4:3", (double)a);
@@ -258,7 +273,7 @@ static void sdl_wide_window(void)
 extern void recomp_restart_self(void) __attribute__((weak));
 void sdl_restart(int fs)
 {
-    int minimized = (SDL_GetWindowFlags(nv2a_gl_window) & SDL_WINDOW_MINIMIZED) != 0;
+    int minimized = (SDL_GetWindowFlags(nv2a_window()) & SDL_WINDOW_MINIMIZED) != 0;
 #if defined(_WIN32)
     _putenv_s("RECOMP_FULLSCREEN", fs ? "1" : "0");
     _putenv_s("RECOMP_MINIMIZED", minimized ? "1" : "0");
@@ -310,21 +325,23 @@ int sdl_res_pref(const char **from)
 #if defined(XBOXRECOMP_MENU)
 /* The in-game menu's Display rows (menu.h): the switches F11, F10 and F9
  * are, so each setting still lives here, once, and is saved as before. */
-int  sdl_is_fullscreen(void) { return (SDL_GetWindowFlags(nv2a_gl_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0; }
+int  sdl_is_fullscreen(void) { return (SDL_GetWindowFlags(nv2a_window()) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0; }
 
 /* Display > Resolution and F9's box: the choice asked for, which the next
  * flip takes (res_take), and a choice asked for and kept. Match screen
  * looks at the display the window is on first, as Aspect ratio's does. */
 static int sdl_res_now(void)
 {
+    struct Nv2aDisplayOptions *video = nv2a_display_options();
     gl_lines();                 /* the settings read, if nothing has yet */
-    return g_res_want;
+    return video->res_want;
 }
 static void sdl_res_pick(int i)
 {
+    struct Nv2aDisplayOptions *video = nv2a_display_options();
     if (i < 0 || i >= NV2A_SCALE_CHOICES) return;
     if (i == NV2A_SCALE_MATCH) sdl_wide_display();
-    g_res_want = i;
+    video->res_want = i;
     sdl_cfg_put(SDL_CFG_RES, nv2a_scale_key(i));
 }
 
@@ -436,23 +453,32 @@ void nv_window_reset_at_start(void)
  * as hudoff= (1, or 0). Each is taken by the next piece drawn. Draw
  * distance's rows go under the submenu (port/draw_distance.c). */
 #define SDL_HUD_GROUP "HUD"
-static double sdl_hud_scale(void) { return g_hud_tenths / 10.0; }
+static double sdl_hud_scale(void) {
+    struct Nv2aDisplayOptions *video = nv2a_display_options();
+    return video->hud_tenths / 10.0;
+}
 static void sdl_hud_scale_set(double v)
 {
+    struct Nv2aDisplayOptions *video = nv2a_display_options();
     char key[16];
     int t = nv2a_hud_parse(v);
     if (t < 0) return;
-    g_hud_tenths = t;
+    video->hud_tenths = t;
     recomp_log("  [HUD] HUD scale %.1fx (the menu)\n", t / 10.0);
     snprintf(key, sizeof key, "%g", t / 10.0);
     sdl_cfg_put("hudscale", key);
 }
-static int  sdl_hud_off(void) { return g_hud_off; }
+static int  sdl_hud_off(void)
+{
+    struct Nv2aDisplayOptions *video = nv2a_display_options();
+    return video->hud_off;
+}
 static void sdl_hud_off_flip(void)
 {
-    g_hud_off = !g_hud_off;
-    recomp_log("  [HUD] HUD %s (the menu)\n", g_hud_off ? "disabled" : "shown");
-    sdl_cfg_set("hudoff", g_hud_off);
+    struct Nv2aDisplayOptions *video = nv2a_display_options();
+    video->hud_off = !video->hud_off;
+    recomp_log("  [HUD] HUD %s (the menu)\n", video->hud_off ? "disabled" : "shown");
+    sdl_cfg_set("hudoff", video->hud_off);
 }
 
 void sdl_menu_display(void)
@@ -540,16 +566,22 @@ static int sdl_msaa_index(int samples)
     while (i + 1 < SDL_MSAA_N && (2 << i) <= samples) i++;
     return i;
 }
-static int sdl_msaa_now(void) { return sdl_msaa_index(g_msaa_want); }
+static int sdl_msaa_now(void)
+{
+    struct Nv2aDisplayOptions *video = nv2a_display_options();
+    return sdl_msaa_index(video->msaa_want);
+}
 static void sdl_msaa_pick(int i)
 {
-    g_msaa_want = 1 << i;
+    struct Nv2aDisplayOptions *video = nv2a_display_options();
+    video->msaa_want = 1 << i;
     sdl_cfg_set("msaa", i ? 1 << i : 0);
 }
 void sdl_menu_msaa(void)
 {
+    struct Nv2aDisplayOptions *video = nv2a_display_options();
     int n = 1;
-    while (n < SDL_MSAA_N && (1 << n) <= g_msaa_max) n++;
+    while (n < SDL_MSAA_N && (1 << n) <= video->msaa_max) n++;
     if (n > 1) {
         const XBOX_MENU_ITEM row = {
             .menu = XBOX_MENU_GRAPHICS, .kind = XBOX_ITEM_CHOICE, .label = "Anti-aliasing (MSAA)",
@@ -565,14 +597,19 @@ void sdl_menu_msaa(void)
 /* Graphics > Anti-aliasing (SMAA): taken at the next flip and kept as smaa=,
  * as F10 keeps widescreen=. Added once the device is up (gfx_init), after
  * Anisotropic filtering's row, where the backend has it. */
-static int  sdl_smaa_on(void)   { return g_smaa_want; }
+static int  sdl_smaa_on(void)   {
+    struct Nv2aDisplayOptions *video = nv2a_display_options();
+    return video->smaa_want;
+}
 static void sdl_smaa_flip(void)
 {
-    g_smaa_want = !g_smaa_want;
-    sdl_cfg_set("smaa", g_smaa_want);
+    struct Nv2aDisplayOptions *video = nv2a_display_options();
+    video->smaa_want = !video->smaa_want;
+    sdl_cfg_set("smaa", video->smaa_want);
 }
 void sdl_menu_smaa(void)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     const XBOX_MENU_ITEM row = {
         .menu = XBOX_MENU_GRAPHICS, .kind = XBOX_ITEM_TOGGLE, .label = "Anti-aliasing (SMAA)",
         .state = sdl_smaa_on, .run = sdl_smaa_flip,
@@ -581,7 +618,7 @@ void sdl_menu_smaa(void)
          * 2026-11-23). */
         .presets = XBOX_PRESETS_SET, .preset = { 0, 0, SMAA_DEFAULT, 0, 1 },
         .hint = "Smooths some jagged edges, less effective than MSAA. Light on the GPU." };
-    if (G->target_smaa) xbox_MenuAdd(&row, 1);
+    if (gfx->target_smaa) xbox_MenuAdd(&row, 1);
 }
 
 /* Graphics > Anisotropic filtering: none, then each level the device can
@@ -597,16 +634,22 @@ static int sdl_aniso_index(int samples)
     while (i + 1 < SDL_ANISO_N && (2 << i) <= samples) i++;
     return i;
 }
-static int sdl_aniso_now(void) { return sdl_aniso_index(g_aniso_want); }
+static int sdl_aniso_now(void)
+{
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    return sdl_aniso_index(tex_opts->aniso_want);
+}
 static void sdl_aniso_pick(int i)
 {
-    g_aniso_want = 1 << i;
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    tex_opts->aniso_want = 1 << i;
     sdl_cfg_set("aniso", i ? 1 << i : 0);
 }
 void sdl_menu_aniso(void)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     int n = 1;
-    while (n < SDL_ANISO_N && (1 << n) <= G->aniso_max()) n++;
+    while (n < SDL_ANISO_N && (1 << n) <= gfx->aniso_max()) n++;
     if (n > 1) {
         const XBOX_MENU_ITEM row = {
             .menu = XBOX_MENU_GRAPHICS, .kind = XBOX_ITEM_CHOICE, .label = "Anisotropic filtering",
@@ -646,14 +689,19 @@ void sdl_menu_seethru(void)
  * the anti-aliasing rows and before Textures, where the backend can make the
  * copies. */
 static const char *const sdl_up_names[NV2A_UP_CHOICES] = { "Off", "2x", "4x", "8x" };
-static int  sdl_up_now(void)   { return nv2a_up_choice(g_up_want); }
+static int  sdl_up_now(void)   {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    return nv2a_up_choice(tex_opts->up_want);
+}
 static void sdl_up_pick(int i)
 {
-    g_up_want = nv2a_up_choice_factor(i);
-    sdl_cfg_set("upscale_2d", g_up_want);
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    tex_opts->up_want = nv2a_up_choice_factor(i);
+    sdl_cfg_set("upscale_2d", tex_opts->up_want);
 }
 void sdl_menu_up(void)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     /* The presets (File > Presets): off in Xbox, 4x in Performance and
      * Balanced, and 8x in Quality. */
     const XBOX_MENU_ITEM rows[] = {
@@ -668,20 +716,25 @@ void sdl_menu_up(void)
           .group = XBOX_GROUP_UPSCALING,
           .hint = "Sharpens menus, text and the HUD at higher resolutions." },
     };
-    if (G->tex_upscale) xbox_MenuAdd(rows, (int)(sizeof rows / sizeof rows[0]));
+    if (gfx->tex_upscale) xbox_MenuAdd(rows, (int)(sizeof rows / sizeof rows[0]));
 }
 
 /* Graphics > Upscaling > Buttons (buttons upscaling): Off, 2x, 4x or 8x,
  * taken at the next flip and kept as upscale_buttons= (0, 2, 4 or 8). Added
  * after Menus and HUD (gfx_init), so it is the submenu's row below it. */
-static int  sdl_upb_now(void)   { return nv2a_up_choice(g_upb_want); }
+static int  sdl_upb_now(void)   {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    return nv2a_up_choice(tex_opts->upb_want);
+}
 static void sdl_upb_pick(int i)
 {
-    g_upb_want = nv2a_up_choice_factor(i);
-    sdl_cfg_set("upscale_buttons", g_upb_want);
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    tex_opts->upb_want = nv2a_up_choice_factor(i);
+    sdl_cfg_set("upscale_buttons", tex_opts->upb_want);
 }
 void sdl_menu_upb(void)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     /* The presets (File > Presets): off in Xbox, Performance and Balanced,
      * and 8x in Quality. */
     const XBOX_MENU_ITEM row = {
@@ -693,20 +746,25 @@ void sdl_menu_upb(void)
                     nv2a_up_choice(NV2A_UPB_DEFAULT), nv2a_up_choice(8) },
         .group = XBOX_GROUP_UPSCALING,
         .hint = "Smooths the button prompts' pictures with Super-xBR." };
-    if (G->tex_upscale) xbox_MenuAdd(&row, 1);
+    if (gfx->tex_upscale) xbox_MenuAdd(&row, 1);
 }
 
 /* Graphics > Upscaling > Textures (3D upscaling): Off, 2x, 4x or 8x, taken
  * at the next flip and kept as upscale_3d= (0, 2, 4 or 8). Added after
  * Buttons (gfx_init), so it is the submenu's row below it. */
-static int  sdl_up3_now(void)   { return nv2a_up_choice(g_up3_want); }
+static int  sdl_up3_now(void)   {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    return nv2a_up_choice(tex_opts->up3_want);
+}
 static void sdl_up3_pick(int i)
 {
-    g_up3_want = nv2a_up_choice_factor(i);
-    sdl_cfg_set("upscale_3d", g_up3_want);
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    tex_opts->up3_want = nv2a_up_choice_factor(i);
+    sdl_cfg_set("upscale_3d", tex_opts->up3_want);
 }
 void sdl_menu_up3(void)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     /* The presets (File > Presets): off in Xbox and, as the default is, in
      * Performance, 4x in Balanced, and 8x in Quality. */
     const XBOX_MENU_ITEM row = {
@@ -718,20 +776,25 @@ void sdl_menu_up3(void)
                     nv2a_up_choice(NV2A_UP3_BALANCED), nv2a_up_choice(8) },
         .group = XBOX_GROUP_UPSCALING,
         .hint = "Sharpens textures in the 3D world at higher resolutions." };
-    if (G->tex_upscale) xbox_MenuAdd(&row, 1);
+    if (gfx->tex_upscale) xbox_MenuAdd(&row, 1);
 }
 
 /* Graphics > Upscaling > Graffiti (graffiti upscaling): Off, 2x, 4x or 8x,
  * taken at the next flip and kept as upscale_graffiti= (0, 2, 4 or 8). Added
  * after Textures (gfx_init), so it is the submenu's row below it. */
-static int  sdl_upg_now(void)   { return nv2a_up_choice(g_upg_want); }
+static int  sdl_upg_now(void)   {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    return nv2a_up_choice(tex_opts->upg_want);
+}
 static void sdl_upg_pick(int i)
 {
-    g_upg_want = nv2a_up_choice_factor(i);
-    sdl_cfg_set("upscale_graffiti", g_upg_want);
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    tex_opts->upg_want = nv2a_up_choice_factor(i);
+    sdl_cfg_set("upscale_graffiti", tex_opts->upg_want);
 }
 void sdl_menu_upg(void)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     /* The presets (File > Presets): off in Xbox and, as the default is, in
      * Performance, 4x in Balanced, and 8x in Quality. */
     const XBOX_MENU_ITEM row = {
@@ -743,20 +806,25 @@ void sdl_menu_upg(void)
                     nv2a_up_choice(NV2A_UPG_BALANCED), nv2a_up_choice(8) },
         .group = XBOX_GROUP_UPSCALING,
         .hint = "Sharpens the graffiti tags at higher resolutions." };
-    if (G->tex_upscale) xbox_MenuAdd(&row, 1);
+    if (gfx->tex_upscale) xbox_MenuAdd(&row, 1);
 }
 
 /* Graphics > Upscaling > Sharpness: Soft, Normal or Sharp, for the three
  * rows' copies, taken at the next flip and kept as upscale_sharpness= (0, 1
  * or 2). Added after Graffiti (gfx_init), so it is the submenu's row below it. */
-static int  sdl_up_sharp_now(void)   { return nv2a_up_sharp(g_up_sharp_want); }
+static int  sdl_up_sharp_now(void)   {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    return nv2a_up_sharp(tex_opts->up_sharp_want);
+}
 static void sdl_up_sharp_pick(int i)
 {
-    g_up_sharp_want = nv2a_up_sharp(i);
-    sdl_cfg_set("upscale_sharpness", g_up_sharp_want);
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    tex_opts->up_sharp_want = nv2a_up_sharp(i);
+    sdl_cfg_set("upscale_sharpness", tex_opts->up_sharp_want);
 }
 void sdl_menu_up_sharp(void)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     /* The presets (File > Presets): Normal in Xbox, Sharp in Modern, and
      * left by the others, as Edge strength and Cleanup are (spriteice, 23
      * November 2026). */
@@ -768,21 +836,26 @@ void sdl_menu_up_sharp(void)
         .preset = { NV2A_UP_SHARP_DEFAULT, 2, 0, 0, 0 }, .leave = XBOX_PRESETS_LEVELS,
         .group = XBOX_GROUP_UPSCALING,
         .hint = "How crisp the upscaled edges are." };
-    if (G->tex_upscale) xbox_MenuAdd(&row, 1);
+    if (gfx->tex_upscale) xbox_MenuAdd(&row, 1);
 }
 
 /* Graphics > Upscaling > Edge strength: Soft, Normal or Strong, for the
  * three rows' copies, taken at the next flip and kept as
  * upscale_edge_strength= (0, 1 or 2). Added after Sharpness (gfx_init), so it
  * is the submenu's row below it. */
-static int  sdl_up_edge_now(void)   { return nv2a_up_edge(g_up_edge_want); }
+static int  sdl_up_edge_now(void)   {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    return nv2a_up_edge(tex_opts->up_edge_want);
+}
 static void sdl_up_edge_pick(int i)
 {
-    g_up_edge_want = nv2a_up_edge(i);
-    sdl_cfg_set("upscale_edge_strength", g_up_edge_want);
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    tex_opts->up_edge_want = nv2a_up_edge(i);
+    sdl_cfg_set("upscale_edge_strength", tex_opts->up_edge_want);
 }
 void sdl_menu_up_edge(void)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     /* The presets (File > Presets): Normal in Xbox, Strong in Modern, and
      * left by the others. */
     const XBOX_MENU_ITEM row = {
@@ -793,23 +866,29 @@ void sdl_menu_up_edge(void)
         .preset = { NV2A_UP_EDGE_DEFAULT, 2, 0, 0, 0 }, .leave = XBOX_PRESETS_LEVELS,
         .group = XBOX_GROUP_UPSCALING,
         .hint = "How faint a diagonal the upscaling follows." };
-    if (G->tex_upscale) xbox_MenuAdd(&row, 1);
+    if (gfx->tex_upscale) xbox_MenuAdd(&row, 1);
 }
 
 /* Graphics > Upscaling > Cleanup: DXT deblock and De-dither, each ticked on
  * or off, for the three rows' copies, taken at the next flip and kept as
  * upscale_deblock= and upscale_dedither= (0 or 1). Added after Edge strength
  * (gfx_init), so it is the submenu's last row. */
-static int  sdl_up_clean_now(void) { return (int)g_up_clean_want; }
+static int  sdl_up_clean_now(void)
+{
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
+    return (int)tex_opts->up_clean_want;
+}
 static void sdl_up_clean_pick(int i)
 {
+    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
     unsigned bit = i == 0 ? NV2A_UP_DEBLOCK : NV2A_UP_DEDITHER;
-    unsigned want = g_up_clean_want ^ bit;
-    g_up_clean_want = want;
+    unsigned want = tex_opts->up_clean_want ^ bit;
+    tex_opts->up_clean_want = want;
     sdl_cfg_set(i == 0 ? "upscale_deblock" : "upscale_dedither", (want & bit) != 0);
 }
 void sdl_menu_up_clean(void)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     /* The presets (File > Presets): both off in Xbox, which has no copies
      * to clean, both on in Modern, and left by the others. */
     const XBOX_MENU_ITEM row = {
@@ -820,7 +899,7 @@ void sdl_menu_up_clean(void)
         .preset = { 0, NV2A_UP_DEBLOCK | NV2A_UP_DEDITHER, 0, 0, 0 }, .leave = XBOX_PRESETS_LEVELS,
         .group = XBOX_GROUP_UPSCALING,
         .hint = "Cleans upscaled textures slightly." };
-    if (G->tex_upscale) xbox_MenuAdd(&row, 1);
+    if (gfx->tex_upscale) xbox_MenuAdd(&row, 1);
 }
 #endif
 
@@ -863,7 +942,7 @@ int sdl_present(GLuint src_fbo, int sw, int sh, float shape)
     glGetBooleanv(GL_COLOR_WRITEMASK, cm);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &rfb);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &dfb);
-    SDL_GL_GetDrawableSize(nv2a_gl_window, &ww, &wh);
+    SDL_GL_GetDrawableSize(nv2a_window(), &ww, &wh);
     if (ww <= 0 || wh <= 0) return 0;
     sdl_fit(sw, sh, shape, ww, wh, &dw, &dh);
     glDisable(GL_SCISSOR_TEST);
@@ -876,7 +955,7 @@ int sdl_present(GLuint src_fbo, int sw, int sh, float shape)
 #if defined(XBOXRECOMP_MENU)
     xbox_MenuDraw();
 #endif
-    SDL_GL_SwapWindow(nv2a_gl_window);
+    SDL_GL_SwapWindow(nv2a_window());
     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)rfb);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)dfb);
     glViewport(vp[0], vp[1], vp[2], vp[3]);

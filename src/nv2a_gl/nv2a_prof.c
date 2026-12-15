@@ -1,10 +1,14 @@
 /* Where a frame's CPU time goes (RECOMP_GL_PROFILE), and the graphics card's
  * own clock (the card's line). Moved from nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_prof.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_regs.h"
+#include "nv2a_vc.h"
 
-GlProfile nv2a_prof;
-int g_prof_on = -1;
+static GlProfile nv2a_prof;
+static int g_prof_on = -1;
 
 double prof_now(void)
 {
@@ -12,15 +16,22 @@ double prof_now(void)
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
 }
-/* The end of a step, on a timed draw (see DRAW_STEPS). */
-int    g_step_on;    /* this draw is one of the timed ones */
-int    g_step_cur;   /* the step it is in */
-double g_step_t;     /* ... and when that began */
 
 /* The time at the last present, for the always-on probes in do_draw_body.
  * They report every few seconds, so a clock read once a pass does what one
  * read in every draw did, and the draws are spared it. */
-double g_probe_now;
+static double g_probe_now;
+
+GlProfile *nv2a_profile(void) { return &nv2a_prof; }
+void prof_enable(int on) { g_prof_on = on; }
+int prof_on(void)
+{
+    if (g_prof_on < 0) prof_enable(sw_given(SW_RECOMP_GL_PROFILE));
+    return g_prof_on;
+}
+
+void prof_set_probe_time(double now) { g_probe_now = now; }
+double prof_probe_time(void) { return g_probe_now; }
 
 /* Time spent walking the pushbuffer, measured by the walker and reported here
  * so that it lands beside the GL numbers. See nv2a_pb_scan. */
@@ -40,6 +51,7 @@ static void card_report(void);      /* the graphics card's own clock, below */
 
 void nv2a_prof_report(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     static double last;
     static GlProfile prev;
     static uint64_t prev_tris_p;
@@ -107,14 +119,14 @@ void nv2a_prof_report(void)
          * Frames are flips; passes are every render target the title finishes,
          * and this title finishes three of those per frame. */
         { static uint32_t prev_frames, prev_flips;
-          double fps = (S.frames - prev_frames) / dt;
+          double fps = (regs->frames - prev_frames) / dt;
           recomp_log(
             "[GLPROF]   %.1f fps, %.0f passes/s, %.0f draws and %.0f "
             "triangles per frame\n",
-            fps, (S.flips - prev_flips) / dt,
+            fps, (regs->flips - prev_flips) / dt,
             fps > 0 ? (nv2a_prof.n_draws - prev.n_draws) / dt / fps : 0.0,
-            fps > 0 ? (double)(S.tris - prev_tris_p) / dt / fps : 0.0);
-          prev_frames = S.frames; prev_flips = S.flips; prev_tris_p = S.tris; }
+            fps > 0 ? (double)(regs->tris - prev_tris_p) / dt / fps : 0.0);
+          prev_frames = regs->frames; prev_flips = regs->flips; prev_tris_p = regs->tris; }
         recomp_log(
             "[GLPROF]   per second: %lu KB of vertices, %lu constant vec4s, "
             "%u constant uploads, %u program switches, %u texture uploads, "
@@ -197,7 +209,7 @@ void card_mark(void)
 {
     static int made;
     unsigned i = g_card_head % CARD_QUERIES;
-    if (!g_is_gl || !PROF_ON()) return;
+    if (!nv2a_gl_is_opengl() || !PROF_ON()) return;
     if (!made) { glGenQueries(CARD_QUERIES, g_card_q); made = 1; }
     if (g_card_head - g_card_tail == CARD_QUERIES) { g_card_untimed++; return; }
     glQueryCounter(g_card_q[i], GL_TIMESTAMP);
@@ -212,7 +224,7 @@ static void card_report(void)
     GLint64 now;
     int n = 0, gaps = 0, waiting;
     char untimed[64] = "";
-    if (!g_is_gl || g_card_head == g_card_tail) return;
+    if (!nv2a_gl_is_opengl() || g_card_head == g_card_tail) return;
     t0 = prof_now();
     glGetInteger64v(GL_TIMESTAMP, &now);
     off = (double)now * 1e-9 - prof_now();   /* the card's clock less ours */

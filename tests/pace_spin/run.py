@@ -1,13 +1,12 @@
 """Compile frame pacing's spin margin and its absolute sleep, and drive them
 without the game.
 
-Cut by text: from src/nv2a_gl/nv2a_pace.c and src/nv2a_gl/nv2a_gl_units.h,
-unchanged. nv2a_pace.c doesn't link on its own: the renderer's header it
-takes needs SDL's and GL's.
+Cut by text: from src/nv2a_gl/nv2a_pace.c and src/nv2a_gl/nv2a_pace.h,
+unchanged. Only the pacing counters and the Linux sleep code are needed.
 
 Takes pace_margin, pace_margin_learn and pace_sleep_until from
 src/nv2a_gl/nv2a_pace.c, verbatim, with the pacing report's counters
-(struct Nv2aPaceStats, nv2a_gl_units.h). Linux only, as they are. Requires
+(struct Nv2aPaceStats, nv2a_pace.h). Linux only, as they are. Requires
 GCC on PATH.
 CC, when set, is the compiler instead of gcc.
 Runs on: Linux
@@ -22,18 +21,18 @@ import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
-units_h = (root / "src/nv2a_gl/nv2a_gl_units.h").read_text(encoding="utf-8")
+pace_h = (root / "src/nv2a_gl/nv2a_pace.h").read_text(encoding="utf-8")
 pace_c = (root / "src/nv2a_gl/nv2a_pace.c").read_text(encoding="utf-8")
 
 if not sys.platform.startswith("linux"):
     print("pace_spin: skipped (Linux only)")
     raise SystemExit(77)   # skipped (tests/run_all.py)
 
-stats = units_h[units_h.index("struct Nv2aPaceStats {\n    uint64_t frames, late, restarts"):]
+stats = pace_h[pace_h.index("struct Nv2aPaceStats {\n    uint64_t frames, late, restarts"):]
 stats = stats[:stats.index("};") + len("};")]
-if "\nstruct Nv2aPaceStats g_pace_st;\n" not in pace_c:
+if "\nstatic struct Nv2aPaceStats g_pace_st;\n" not in pace_c:
     raise SystemExit("pace_spin: nv2a_pace.c doesn't define g_pace_st")
-stats += "\nstruct Nv2aPaceStats g_pace_st;"
+stats += "\nstatic struct Nv2aPaceStats g_pace_st;"
 spin = pace_c[pace_c.index("#if defined(__linux__)\n#include <errno.h>\n"):
               pace_c.index("void frame_pace(void)")]
 source = ("""

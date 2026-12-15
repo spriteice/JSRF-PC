@@ -76,7 +76,7 @@ static const Nv2aGfx g_backend = {
 static void game_present(void)
 {
     sdl_show(1, 640, 480, 0.0f);
-    S.flips++;
+    s_regs.flips++;
 }
 
 /* stderr so far, from the file. */
@@ -167,7 +167,7 @@ int main(int argc, char **argv)
         return 1;
     }
     g_err_path = argv[1];
-    G = &g_backend;
+    s_gfx = &g_backend;
 
     /* A build of ten seconds, its box shown all the way: not a freeze. */
     from = err_now();
@@ -213,7 +213,7 @@ int main(int argc, char **argv)
     /* A frame the game presents without the window (it shows only every Nth
      * in a run told to) is the picture moving too. */
     before = nv2a_gl_progress();
-    S.flips++;
+    s_regs.flips++;
     if (nv2a_gl_progress() == before)
         fail("a frame presented without the window didn't count", NULL);
 

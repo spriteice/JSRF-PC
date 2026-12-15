@@ -1,8 +1,33 @@
 /* The presenter: frames reach the screen from a thread of their own, and the
  * present at each flip. Moved from nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_present.h"
+#include "nv2a_backend.h"
+#include "nv2a_diag.h"
+#include "nv2a_display_clock.h"
+#include "nv2a_fit.h"
 #include "nv2a_flip.h"
+#include "nv2a_gl.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_latency.h"
+#include "nv2a_pace.h"
+#include "nv2a_prof.h"
+#include "nv2a_prompts_draw.h"
+#include "nv2a_regs.h"
+#include "nv2a_surface.h"
+#include "nv2a_tex_cache.h"
+#include "nv2a_wide.h"
+#include "nv2a_widescreen.h"
+#include "nv2a_window.h"
+
+#if defined(NV2A_GL_USE_SDL)
+/* For the input latency log (nv2a_latency.h): when the window's events were
+ * last pumped and the time before that (sdl_pump), and as each key or mouse
+ * button went down, those two: when SDL had it, and the pump it came in
+ * after. */
+static volatile double g_sdl_pump_at, g_sdl_pump_before;
+#endif
 
 /* The finished frame's counts.
  *
@@ -36,7 +61,7 @@ static int           g_gs_new = -1;     /* the newest slot handed over */
 static int           g_gs_busy = -1;    /* the slot being put on screen */
 static uint64_t      g_gs_serial;       /* frames handed over so far */
 static SDL_GLContext g_pres_ctx;
-volatile int  nv2a_presenter;       /* 0 not used, 1 running, -1 failed */
+static volatile int  nv2a_presenter;       /* 0 not used, 1 running, -1 failed */
 
 /* The display as the presenter measured it, for frame_pace: seconds per
  * refresh (0: unknown, as when the swap does not wait for it), and when the
@@ -44,7 +69,12 @@ volatile int  nv2a_presenter;       /* 0 not used, 1 running, -1 failed */
 static volatile double g_vs_period, g_vs_last;
 static volatile int    g_vs_hz;         /* what SDL says the display runs at */
 
-struct Nv2aPresented nv2a_present_ps;
+/* How it went: frames shown, frames replaced before they could be, and how
+ * long each stayed on screen, in refreshes (1, 2, 3, 4 or more; or, with no
+ * refresh to count in, under 14 ms / about 1/60 s / up to 30 ms / up to
+ * 45 ms / longer). */
+struct Nv2aPresented { uint64_t shown, dropped, on[5]; double last; };
+static struct Nv2aPresented nv2a_present_ps;
 
 #if defined(_WIN32)
 /* Windows' compositor knows exactly when the display refreshed last and how
@@ -108,7 +138,7 @@ void sdl_show_minimized(void)
 #if defined(_WIN32)
     SDL_SysWMinfo wm;
     SDL_VERSION(&wm.version);
-    if (SDL_GetWindowWMInfo(nv2a_gl_window, &wm) && wm.subsystem == SDL_SYSWM_WINDOWS) {
+    if (SDL_GetWindowWMInfo(nv2a_window(), &wm) && wm.subsystem == SDL_SYSWM_WINDOWS) {
         g_min_hwnd = wm.info.win.window;
         ShowWindow(g_min_hwnd, SW_SHOWMINNOACTIVE);
         g_min_start = 1;
@@ -116,8 +146,8 @@ void sdl_show_minimized(void)
     }
     recomp_log("  [WIN] no handle for the window (%s): shown, then minimized\n", SDL_GetError());
 #endif
-    SDL_ShowWindow(nv2a_gl_window);
-    SDL_MinimizeWindow(nv2a_gl_window);
+    SDL_ShowWindow(nv2a_window());
+    SDL_MinimizeWindow(nv2a_window());
 }
 
 /* The window shown, after it opened minimized on Windows: SDL is told, and
@@ -137,12 +167,12 @@ static void sdl_min_shown(void)
     Uint32 f;
     if (!g_min_start || IsIconic(g_min_hwnd) || !IsWindowVisible(g_min_hwnd))
         return;
-    f = SDL_GetWindowFlags(nv2a_gl_window);
+    f = SDL_GetWindowFlags(nv2a_window());
     recomp_log("[WIN] the window shown, after starting minimized (SDL had it as %s, %s)\n",
             (f & SDL_WINDOW_HIDDEN) ? "hidden" : "shown",
             (f & SDL_WINDOW_MINIMIZED) ? "minimized" : "not minimized");
     SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
-    SDL_ShowWindow(nv2a_gl_window);
+    SDL_ShowWindow(nv2a_window());
     SDL_ResetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN);
     if (g_gs_mu) SDL_LockMutex(g_gs_mu);
     g_min_start = 0;
@@ -161,7 +191,7 @@ static int ps_bucket(double dt)
     return dt < 0.014 ? 0 : dt < 0.0195 ? 1 : dt < 0.030 ? 2 : dt < 0.045 ? 3 : 4;
 }
 
-void ps_line(const char *what, const uint64_t *on, uint64_t shown, uint64_t dropped)
+static void ps_line(const char *what, const uint64_t *on, uint64_t shown, uint64_t dropped)
 {
     if (g_vs_period > 0.0)
         recomp_log("[PRESENT] %s: %llu frames shown, %llu replaced before they could be; "
@@ -182,7 +212,7 @@ void ps_line(const char *what, const uint64_t *on, uint64_t shown, uint64_t drop
 static void pres_clear(void)
 {
     int ww = 0, wh = 0;
-    SDL_GL_GetDrawableSize(nv2a_gl_window, &ww, &wh);
+    SDL_GL_GetDrawableSize(nv2a_window(), &ww, &wh);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     glViewport(0, 0, ww > 0 ? ww : 1, wh > 0 ? wh : 1);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -252,7 +282,7 @@ static int pres_check(double (*swap)(void), double *period, double *med,
 static double pres_swap(void)
 {
     pres_clear();
-    SDL_GL_SwapWindow(nv2a_gl_window);
+    SDL_GL_SwapWindow(nv2a_window());
     glFinish();
     return mono_now();
 }
@@ -290,7 +320,7 @@ static int SDLCALL pres_main(void *arg)
     double report = 0.0;
     int told = 0;
     (void)arg;
-    if (SDL_GL_MakeCurrent(nv2a_gl_window, g_pres_ctx) != 0) {
+    if (SDL_GL_MakeCurrent(nv2a_window(), g_pres_ctx) != 0) {
         recomp_log("[WIN] the presenter has no context (%s): frames are shown at the flip\n",
                 SDL_GetError());
         nv2a_presenter = -1;
@@ -351,7 +381,7 @@ static int SDLCALL pres_main(void *arg)
          * is only promised to the other once it binds it again. */
         glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo[slot]);
         glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        SDL_GL_GetDrawableSize(nv2a_gl_window, &ww, &wh);
+        SDL_GL_GetDrawableSize(nv2a_window(), &ww, &wh);
         pres_clear();
         if (ww > 0 && wh > 0 && w > 0 && h > 0) {
             sdl_fit(w, h, shape, ww, wh, &dw, &dh);
@@ -365,10 +395,10 @@ static int SDLCALL pres_main(void *arg)
 #if defined(XBOXRECOMP_MENU)
         xbox_MenuDraw();
 #endif
-        SDL_GL_SwapWindow(nv2a_gl_window);
+        SDL_GL_SwapWindow(nv2a_window());
         glFinish();                     /* the swap done: when the display took it */
         t = mono_now();
-        if (nv2a_lat_on()) nv2a_lat_swapped(&nv2a_gl_lat, serial, t, 0.0);
+        if (nv2a_lat_on()) nv2a_lat_swapped(nv2a_latency(), serial, t, 0.0);
         SDL_LockMutex(g_gs_mu);
         g_gs_busy = -1;
         SDL_UnlockMutex(g_gs_mu);
@@ -400,16 +430,16 @@ void pres_start(void)
     int want = e && e[0] == '1';
 #endif
     if (!want) return;
-    if (SDL_GetWindowDisplayMode(nv2a_gl_window, &m) == 0) g_vs_hz = m.refresh_rate;
+    if (SDL_GetWindowDisplayMode(nv2a_window(), &m) == 0) g_vs_hz = m.refresh_rate;
 #if defined(_WIN32)
     dwm_open();
 #endif
     g_gs_mu = SDL_CreateMutex();
     g_gs_cv = SDL_CreateCond();
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
-    g_pres_ctx = SDL_GL_CreateContext(nv2a_gl_window);         /* current on this thread for now */
+    g_pres_ctx = SDL_GL_CreateContext(nv2a_window());         /* current on this thread for now */
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
-    SDL_GL_MakeCurrent(nv2a_gl_window, g_sdl_ctx);
+    SDL_GL_MakeCurrent(nv2a_window(), nv2a_context());
     if (!g_gs_mu || !g_gs_cv || !g_pres_ctx) {
         recomp_log("[WIN] no presenter (%s): frames are shown at the flip\n", SDL_GetError());
         nv2a_presenter = -1;
@@ -626,23 +656,24 @@ static double sdl_next_refresh(double t)
  * is counted, as the picture moving (nv2a_gl_progress). */
 void sdl_show(GLuint fbo, int w, int h, float shape)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
     int lat = nv2a_lat_on();
     double t = lat ? mono_now() : 0.0;
 #if defined(NV2A_SDL_PRESENTER)
     if (nv2a_presenter == 1) {
         sdl_hand_over(fbo, w, h, shape);
-        if (lat) nv2a_lat_handed(&nv2a_gl_lat, g_gs_serial, t);
+        if (lat) nv2a_lat_handed(nv2a_latency(), g_gs_serial, t);
     } else
 #endif
     {
         static uint64_t swaps;          /* frames handed over here */
-        if (lat) nv2a_lat_handed(&nv2a_gl_lat, ++swaps, t);
+        if (lat) nv2a_lat_handed(nv2a_latency(), ++swaps, t);
         if (sdl_present(fbo, w, h, shape) && lat) {
             double end = mono_now();
-            nv2a_lat_swapped(&nv2a_gl_lat, swaps, end, sdl_next_refresh(end));
+            nv2a_lat_swapped(nv2a_latency(), swaps, end, sdl_next_refresh(end));
         }
     }
-    S.shows++;
+    regs->shows++;
     sdl_pump();
 }
 
@@ -654,16 +685,18 @@ void sdl_show(GLuint fbo, int w, int h, float shape)
  * and each shape's columns, are logged. */
 static void wide_fill_sides(uint32_t rt, uint32_t pw, float shape)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
     static float told_shape;
     uint32_t x0, x1, l, r;
-    if (!nv2a_wide_scene() || !(shape > NV2A_WIDE_4_3) || !G->fill_sides) return;
+    if (!nv2a_wide_scene() || !(shape > NV2A_WIDE_4_3) || !gfx->fill_sides) return;
     if (!nv2a_wide_fill_cols(pw, nv2a_wide_squeeze_of(shape), &x0, &x1, &l, &r)) return;
-    G->fill_sides(rt, l, r);
+    gfx->fill_sides(rt, l, r);
     if (told_shape != shape) {
         told_shape = shape;
         recomp_log("[WIDE] piece %u: the side fill, at %.3f:1 on a raster %u wide, the 4:3 "
                 "screen %u..%u: column %u across 0..%u, column %u across %u..%u\n",
-                g_wide_fill_piece, (double)shape, pw, x0, x1, l, l, r, r + 1u, pw);
+                wide->fill_piece, (double)shape, pw, x0, x1, l, l, r, r + 1u, pw);
     }
 }
 
@@ -675,13 +708,15 @@ static void wide_fill_sides(uint32_t rt, uint32_t pw, float shape)
  * first time, up to eight. */
 static void wide_fill_strip(uint32_t rt, uint32_t pw, uint32_t ph, float shape, unsigned width)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
     static float told_shape[8];
     static unsigned told_width[8], n_told;
     uint32_t x1, r0, r1;
     unsigned k;
-    if (!nv2a_wide_scene() || !(shape > NV2A_WIDE_4_3) || !G->fill_strip) return;
+    if (!nv2a_wide_scene() || !(shape > NV2A_WIDE_4_3) || !gfx->fill_strip) return;
     if (!nv2a_wide_fill_strip(pw, ph, nv2a_wide_squeeze_of(shape), width, &x1, &r0, &r1)) return;
-    G->fill_strip(rt, x1, r1, r0, r1);
+    gfx->fill_strip(rt, x1, r1, r0, r1);
     for (k = 0; k < n_told; k++)
         if (told_shape[k] == shape && told_width[k] == width) break;
     if (k == n_told && n_told < 8) {
@@ -690,7 +725,7 @@ static void wide_fill_strip(uint32_t rt, uint32_t pw, uint32_t ph, float shape, 
         recomp_log("[WIDE] piece %u: its strip at the top, %u title pixels into the 4:3 "
                 "picture, hidden, at %.3f:1 on a raster %ux%u: rows %u..%u of columns 0..%u "
                 "take row %u's colour\n",
-                g_wide_fill_piece, width, (double)shape, pw, ph, r0, r1, x1, r1);
+                wide->fill_piece, width, (double)shape, pw, ph, r0, r1, x1, r1);
     }
 }
 
@@ -703,47 +738,54 @@ static uint32_t g_shot_rt, g_shot_w, g_shot_h;
 
 static int shot_write(const char *path)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     static uint8_t *buf;
     static size_t cap;
     size_t need = (size_t)g_shot_w * g_shot_h * 4;
     if (!g_shot_rt || !need) return 0;
     if (cap < need) { free(buf); buf = (uint8_t *)malloc(need); cap = buf ? need : 0; }
-    return buf && G->target_read(g_shot_rt, 0, 0, g_shot_w, g_shot_h, 1, buf)
+    return buf && gfx->target_read(g_shot_rt, 0, 0, g_shot_w, g_shot_h, 1, buf)
         && write_bmp(path, buf, g_shot_w, g_shot_h);
 }
 
 void nv2a_present(int is_frame)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    struct Nv2aSurfaces *targets = nv2a_surfaces();
+    struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
+    const struct Nv2aDisplayOptions *video = nv2a_display_options();
     uint32_t va, bpp, x, y;
     uint8_t *dst;
     /* A plain menu drew in it, and no part was moved to an edge: the side
      * fill, unless it was drawn draw by draw, under a part over the sides
      * (wide_fill_copies), which copying the columns would paint over. */
-    int fill = is_frame && g_wide_fill && !g_wide_moved && !g_wide_over;
+    int fill = is_frame && wide->fill && !wide->moved && !wide->over;
     /* Its strip at the top hidden, either way it was filled. */
-    unsigned strip = is_frame && g_wide_fill && !g_wide_moved ? g_wide_strip : 0u;
+    unsigned strip = is_frame && wide->fill && !wide->moved ? wide->strip : 0u;
 
     if (is_frame) {
         static int told_moved;
-        if (g_wide_fill && g_wide_moved && !told_moved++)
+        if (wide->fill && wide->moved && !told_moved++)
             recomp_log("[WIDE] piece %u: the side fill left out, on a frame with parts at "
-                    "the screen's edges\n", g_wide_fill_piece);
+                    "the screen's edges\n", wide->fill_piece);
         wide_hud_frame_end();
         prompts_upright_frame_end();
-        g_wide_fill_last = g_wide_fill && !g_wide_moved;
-        g_wide_fill = g_wide_moved = g_wide_over = 0;
-        g_wide_anchor_ok = 0;
-        g_wide_strip = 0;
+        wide->fill_last = wide->fill && !wide->moved;
+        wide->fill = wide->moved = wide->over = 0;
+        wide->anchor_ok = 0;
+        wide->strip = 0;
     }
-    if (!nv2a_gl_ready || !g_fbo_w || !g_fbo_h || !S.color_offset) return;
-    g_probe_now = mono_now();
-    if (is_frame) { S.frames++; nv2a_prof_report(); tcache_sweep(); tcache_verify(); aniso_take(); prompts_take(); up_take();
+    if (!nv2a_gl_is_ready() || !targets->fbo_w || !targets->fbo_h || !regs->color_offset) return;
+    prof_set_probe_time(mono_now());
+    if (is_frame) { regs->frames++; nv2a_prof_report(); tcache_sweep(); tcache_verify(); aniso_take(); prompts_take(); up_take();
                     /* the census counts one frame, not everything since the
                      * last dump -- otherwise it measures the gap, not the
                      * picture next to it */
-                    memcpy(g_slot_prev, g_slot_draws, sizeof g_slot_prev);
-                    memset(g_slot_draws, 0, sizeof g_slot_draws);
-                    g_frame_chars_prev = g_frame_chars; g_frame_chars = 0; }
+                    memcpy(g_slot_prev, diag->slot_draws, sizeof g_slot_prev);
+                    memset(diag->slot_draws, 0, sizeof diag->slot_draws);
+                    g_frame_chars_prev = diag->frame_chars; diag->frame_chars = 0; }
 
     /* RECOMP_PACE=1: one line a second saying how the boot is progressing.
      *
@@ -773,13 +815,13 @@ void nv2a_present(int is_frame)
                       + (double)(now.tv_nsec - t0.tv_nsec) * 1e-9;
                 recomp_log("[PACE] t=%6.1fs frames=%-7u (%5.1f/s) "
                                 "draws=%-8u (%6.0f/s) vbl=%-7lu (%5.1f/s)\n",
-                        since, S.frames, (double)(S.frames - fprev) / dt,
-                        S.draws, (double)(S.draws - dprev) / dt,
+                        since, regs->frames, (double)(regs->frames - fprev) / dt,
+                        regs->draws, (double)(regs->draws - dprev) / dt,
                         (&g_vblank_count ? g_vblank_count : 0UL),
                         (&g_vblank_count
                          ? (double)(g_vblank_count - vprev) / dt : 0.0));
                 vprev = (&g_vblank_count ? g_vblank_count : 0UL);
-                tprev = now; fprev = S.frames; dprev = S.draws;
+                tprev = now; fprev = regs->frames; dprev = regs->draws;
             }
         }
     }
@@ -801,19 +843,19 @@ void nv2a_present(int is_frame)
      * used at the flip is the off-screen frame instead. */
     if (is_frame) {
         PROF_T0();
-        uint32_t prt = nv2a_gl_cur_rt;
-        uint32_t pw = g_fbo_pw ? g_fbo_pw : g_fbo_w;
-        uint32_t ph = g_fbo_ph ? g_fbo_ph : g_fbo_h;
-        float shape = g_cur_surf >= 0 ? nv2a_gl_surf[g_cur_surf].shape : 0.0f;
+        uint32_t prt = targets->rt;
+        uint32_t pw = targets->fbo_pw ? targets->fbo_pw : targets->fbo_w;
+        uint32_t ph = targets->fbo_ph ? targets->fbo_ph : targets->fbo_h;
+        float shape = targets->current >= 0 ? targets->slots[targets->current].shape : 0.0f;
         const int slot = nv2a_flip_slot();
-        if (slot >= 0 && slot < SURF_CACHE && nv2a_gl_surf[slot].used) {
-            prt = nv2a_gl_surf[slot].rt;
-            pw = nv2a_gl_surf[slot].pw;
-            ph = nv2a_gl_surf[slot].ph;
-            shape = nv2a_gl_surf[slot].shape;
+        if (slot >= 0 && slot < SURF_CACHE && targets->slots[slot].used) {
+            prt = targets->slots[slot].rt;
+            pw = targets->slots[slot].pw;
+            ph = targets->slots[slot].ph;
+            shape = targets->slots[slot].shape;
         }
         /* With SMAA, what is shown is the copy of it with its edges smoothed. */
-        if (g_smaa_now && G->target_smaa) prt = G->target_smaa(prt);
+        if (video->smaa_now && gfx->target_smaa) prt = gfx->target_smaa(prt);
         /* A frame a plain menu drew in (the side fill, nv2a_wide.h): the
          * column just inside each 4:3 edge is copied out across that side,
          * when what is shown is a widened frame. */
@@ -828,20 +870,20 @@ void nv2a_present(int is_frame)
             playback_flip(shot_write);
         }
 #if defined(NV2A_GL_USE_SDL)
-        if (nv2a_gl_window) {
+        if (nv2a_window()) {
             sdl_show(nv2a_gfx_gl_fbo(prt), (int)pw, (int)ph, shape);
         }
 #endif
         (void)shape;                    /* only a window asks */
         /* The device's end of the frame: its work is handed to the GPU. */
-        G->present(prt, pw, ph);
+        gfx->present(prt, pw, ph);
         PROF_ADD(present);
     }
 
-    va = nv2a_gl_resolve(S.color_offset);
-    bpp = (S.surf_pitch && S.clip_w) ? S.surf_pitch / S.clip_w : 4;
+    va = nv2a_gl_resolve(regs->color_offset);
+    bpp = (regs->surf_pitch && regs->clip_w) ? regs->surf_pitch / regs->clip_w : 4;
     if (bpp != 2 && bpp != 4) return;
-    if (!nv2a_gl_readback) return;
+    if (!targets->readback) return;
 
     /* Reading the frame back into guest memory costs a full-surface transfer
      * and a pipeline stall, every frame. That is the price of letting the
@@ -877,8 +919,8 @@ void nv2a_present(int is_frame)
          * triangles, so triangles-per-frame separates the two far better than
          * a flip count guessed in advance. */
         { static uint64_t prev_tris; const char *tris = sw_text(SW_RECOMP_GL_DUMP_TRIS);
-          S.frame_tris = (uint32_t)(S.tris - prev_tris);
-          prev_tris = S.tris;
+          regs->frame_tris = (uint32_t)(regs->tris - prev_tris);
+          prev_tris = regs->tris;
           if (tris && *tris) dump_after_tris = (uint32_t)strtoul(tris, 0, 0); }
 
         /* RECOMP_GL_DARKHUNT_DROP=1: hunt the frame where the picture
@@ -904,10 +946,10 @@ void nv2a_present(int is_frame)
            * is tens of thousands of triangles, so requiring a real scene on
            * both sides of the fall removes every logo, flash and fade between
            * menus without needing to know where any of them are. */
-          if (drop && !armed && S.frame_tris >= (uint32_t)drop_tris) {
+          if (drop && !armed && regs->frame_tris >= (uint32_t)drop_tris) {
               static uint8_t strip[64 * 48 * 4];
               double m = 0.0; int q;
-              G->target_read(nv2a_gl_cur_rt, 0, (g_fbo_ph ? g_fbo_ph : g_fbo_h) / 2,
+              gfx->target_read(targets->rt, 0, (targets->fbo_ph ? targets->fbo_ph : targets->fbo_h) / 2,
                              64, 48, 0, strip);
               for (q = 0; q < 64 * 48; q++)
                   m += strip[q*4] + strip[q*4+1] + strip[q*4+2];
@@ -915,13 +957,13 @@ void nv2a_present(int is_frame)
               if (prev_mean >= 0.0)
                   recomp_log("  [DARK] present %u frame %u mean %.1f"
                                   " (was %.1f) tris %u\n",
-                          S.flips, S.frames, m, prev_mean, S.frame_tris);
+                          regs->flips, regs->frames, m, prev_mean, regs->frame_tris);
               if (prev_mean > 25.0 && m < prev_mean * 0.45) {
                   armed = 1;
                   recomp_log("  [DARK] the picture fell from %.1f to %.1f"
                                   " at present %u -- hunting the next frame\n",
-                          prev_mean, m, S.flips);
-                  { extern int g_darkhunt_at; g_darkhunt_at = (int)S.frames + 1; }
+                          prev_mean, m, regs->flips);
+                  { diag->darkhunt_at = (int)regs->frames + 1; }
               }
               prev_mean = m;
           } }
@@ -933,16 +975,16 @@ void nv2a_present(int is_frame)
         { const char *c = sw_text(SW_RECOMP_GL_DUMP_CHARS);
           const uint32_t want_chars = c ? (uint32_t)strtoul(c, 0, 0) : 0;
           chars_ok = !want_chars || g_frame_chars_prev >= want_chars; }
-        if (g_dump_burst_left > 0 && pfx && is_frame
-         && (S.frames % (uint32_t)g_dump_burst_every) == 0 && dump_shots < 72) {
-            g_dump_burst_left--;
+        if (diag->dump_burst_left > 0 && pfx && is_frame
+         && (regs->frames % (uint32_t)diag->dump_burst_every) == 0 && dump_shots < 72) {
+            diag->dump_burst_left--;
             dump_due = 1;
         } else
         dump_due = pfx && dump_shots < dump_max() && chars_ok
-                && (dump_after_tris ? S.frame_tris >= dump_after_tris
-                    : dump_3d ? S.draws_3d >= dump_3d
-                    : S.flips >= dump_after)
-                && (S.flips % dump_every) == 0;
+                && (dump_after_tris ? regs->frame_tris >= dump_after_tris
+                    : dump_3d ? regs->draws_3d >= dump_3d
+                    : regs->flips >= dump_after)
+                && (regs->flips % dump_every) == 0;
         /* RECOMP_GL_DUMP_SECS=<s>: none before s seconds into the run --
          * flips are no clock, a loading screen runs hundreds a second. */
         { static double t0 = -1.0, after_s = -1.0;
@@ -956,13 +998,13 @@ void nv2a_present(int is_frame)
               else if (dump_due) second = 1;
           } }
 
-        if (!dump_due && (!every || (S.flips % (uint32_t)every) != 0)) {
-            S.flips++;
-            S.since_present = 0;
+        if (!dump_due && (!every || (regs->flips % (uint32_t)every) != 0)) {
+            regs->flips++;
+            regs->since_present = 0;
             return;
         }
         if (dump_due) {
-            g_world_dump_pending = 1;   /* RECOMP_GL_DUMP_WORLD: next frame's map */
+            diag->world_dump_pending = 1;   /* RECOMP_GL_DUMP_WORLD: next frame's map */
             ring_dump();
             /* Every surface, not just the one that happens to be current: a
              * title that builds its frame off-screen and composites leaves
@@ -975,35 +1017,35 @@ void nv2a_present(int is_frame)
             for (k = 0; k < SURF_CACHE && !shown_only; k++) {
                 char pf[256];
                 static int per_surf[SURF_CACHE];
-                if (!nv2a_gl_surf[k].used) continue;
+                if (!targets->slots[k].used) continue;
                 snprintf(pf, sizeof pf, "%s_s%d_", pfx, k);
-                { uint32_t sw = g_fbo_w, sh = g_fbo_h, spw = g_fbo_pw, sph = g_fbo_ph;
-                  g_fbo_w = nv2a_gl_surf[k].w; g_fbo_h = nv2a_gl_surf[k].h;
-                  g_fbo_pw = nv2a_gl_surf[k].pw; g_fbo_ph = nv2a_gl_surf[k].ph;
-                  dump_fbo(nv2a_gl_surf[k].rt, pf, &per_surf[k], 72);
-                  g_fbo_w = sw; g_fbo_h = sh; g_fbo_pw = spw; g_fbo_ph = sph; }
+                { uint32_t sw = targets->fbo_w, sh = targets->fbo_h, spw = targets->fbo_pw, sph = targets->fbo_ph;
+                  targets->fbo_w = targets->slots[k].w; targets->fbo_h = targets->slots[k].h;
+                  targets->fbo_pw = targets->slots[k].pw; targets->fbo_ph = targets->slots[k].ph;
+                  dump_fbo(targets->slots[k].rt, pf, &per_surf[k], 72);
+                  targets->fbo_w = sw; targets->fbo_h = sh; targets->fbo_pw = spw; targets->fbo_ph = sph; }
             }
             /* And the one the window shows at this flip, under its own name,
              * so a headless run can see what a player would. */
-            if (is_frame && nv2a_flip_slot() >= 0 && nv2a_gl_surf[nv2a_flip_slot()].used) {
+            if (is_frame && nv2a_flip_slot() >= 0 && targets->slots[nv2a_flip_slot()].used) {
                 char pf[256];
                 static int shown_n;
                 int k2 = nv2a_flip_slot();
-                uint32_t sw = g_fbo_w, sh = g_fbo_h, spw = g_fbo_pw, sph = g_fbo_ph;
+                uint32_t sw = targets->fbo_w, sh = targets->fbo_h, spw = targets->fbo_pw, sph = targets->fbo_ph;
                 snprintf(pf, sizeof pf, "%s_shown_", pfx);
-                g_fbo_w = nv2a_gl_surf[k2].w; g_fbo_h = nv2a_gl_surf[k2].h;
-                g_fbo_pw = nv2a_gl_surf[k2].pw; g_fbo_ph = nv2a_gl_surf[k2].ph;
-                dump_fbo(nv2a_gl_surf[k2].rt, pf, &shown_n, 72);
+                targets->fbo_w = targets->slots[k2].w; targets->fbo_h = targets->slots[k2].h;
+                targets->fbo_pw = targets->slots[k2].pw; targets->fbo_ph = targets->slots[k2].ph;
+                dump_fbo(targets->slots[k2].rt, pf, &shown_n, 72);
                 /* And the picture the window was given, where anti-aliasing
                  * made it another one: the same frame, before and after. */
-                if (g_shown_rt && g_shown_rt != nv2a_gl_surf[k2].rt) {
+                if (g_shown_rt && g_shown_rt != targets->slots[k2].rt) {
                     static int aa_n;
                     snprintf(pf, sizeof pf, "%s_shown_aa_", pfx);
                     dump_fbo(g_shown_rt, pf, &aa_n, 72);
                 }
-                g_fbo_w = sw; g_fbo_h = sh; g_fbo_pw = spw; g_fbo_ph = sph;
+                targets->fbo_w = sw; targets->fbo_h = sh; targets->fbo_pw = spw; targets->fbo_ph = sph;
                 recomp_log("  [GL] shown at this flip: slot %d = surface %08X %ux%u (frame %u, %d shown)\n",
-                        k2, nv2a_gl_surf[k2].offset, nv2a_gl_surf[k2].w, nv2a_gl_surf[k2].h, S.frames, shown_n);
+                        k2, targets->slots[k2].offset, targets->slots[k2].w, targets->slots[k2].h, regs->frames, shown_n);
             }
             { char nm[256]; FILE *sf;
               snprintf(nm, sizeof nm, "%s_slots_%03d.txt",
@@ -1013,7 +1055,7 @@ void nv2a_present(int is_frame)
                   int s2; uint32_t tot = 0;
                   for (s2 = 0; s2 < SLOTCENSUS_MAX; s2++) tot += g_slot_prev[s2];
                   fprintf(sf, "# frame at present %u, %u draws this frame\n",
-                          S.flips, tot);
+                          regs->flips, tot);
                   for (s2 = 0; s2 < SLOTCENSUS_MAX; s2++)
                       if (g_slot_prev[s2])
                           fprintf(sf, "%d %u\n", s2, g_slot_prev[s2]);
@@ -1026,14 +1068,14 @@ void nv2a_present(int is_frame)
     }
 
     dst = (uint8_t *)xbox_GetMemoryOffset() + va;
-    for (y = 0; y < g_fbo_h; y++) {
+    for (y = 0; y < targets->fbo_h; y++) {
         /* GL's origin is bottom-left and the console's is top-left. */
-        const uint8_t *row = nv2a_gl_readback + (size_t)(g_fbo_h - 1 - y) * g_fbo_w * 4;
-        uint8_t *out = dst + (size_t)y * S.surf_pitch;
+        const uint8_t *row = targets->readback + (size_t)(targets->fbo_h - 1 - y) * targets->fbo_w * 4;
+        uint8_t *out = dst + (size_t)y * regs->surf_pitch;
         if (bpp == 4) {
-            memcpy(out, row, (size_t)g_fbo_w * 4);
+            memcpy(out, row, (size_t)targets->fbo_w * 4);
         } else {
-            for (x = 0; x < g_fbo_w; x++) {
+            for (x = 0; x < targets->fbo_w; x++) {
                 uint32_t b = row[x * 4 + 0], g = row[x * 4 + 1], r = row[x * 4 + 2];
                 ((uint16_t *)out)[x] = (uint16_t)(((r & 0xF8) << 8)
                                                 | ((g & 0xFC) << 3)
@@ -1041,6 +1083,17 @@ void nv2a_present(int is_frame)
             }
         }
     }
-    S.flips++;
-    S.since_present = 0;
+    regs->flips++;
+    regs->since_present = 0;
 }
+
+#if defined(NV2A_GL_USE_SDL)
+double nv2a_pump_at(void) { return g_sdl_pump_at; }
+double nv2a_pump_before(void) { return g_sdl_pump_before; }
+int presenter_running(void) { return nv2a_presenter == 1; }
+
+void presenter_report(void)
+{
+    if (presenter_running()) ps_line("the whole run", nv2a_present_ps.on, nv2a_present_ps.shown, nv2a_present_ps.dropped);
+}
+#endif

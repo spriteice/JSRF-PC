@@ -1,12 +1,27 @@
 /* The frame pacing: the flip log, the pace to the display or the clock, and
  * the frames the caches idle in. Moved from nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_pace.h"
+#include "nv2a_backend.h"
+#include "nv2a_display_clock.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_gl_platform.h"
 #include "nv2a_pace_lock.h"
+#include "nv2a_present.h"
+#include "nv2a_regs.h"
+#include "nv2a_surface.h"
 
-/* Copy what GL drew into the title's own surface, so the rest of the runtime
- * -- the framebuffer dump, the presentation window -- sees a finished frame
- * without knowing a GPU was involved. */
+struct Nv2aHitchFrame {
+    unsigned compiles, tex_new, tex_dxt;           /* tex_dxt: DXT as they are */
+    double   compile_s, compile_worst, tex_s;
+    double   idle_s;                            /* building ahead for the shader cache */
+    double   pso_ms0;                           /* the backend's pipeline time at the frame's start */
+    uint32_t draws0;
+};                                         /* this frame */
+
+static struct Nv2aHitchFrame s_frame;
+static struct Nv2aHitchTotals s_totals;
+
 /* Monotonic seconds, as a double. */
 double mono_now(void)
 {
@@ -17,6 +32,8 @@ double mono_now(void)
 
 void nv2a_pace_fliplog(const char *why)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
     static int budget = -1;
     static uint32_t prev_draws;
     if (budget < 0) {
@@ -28,15 +45,15 @@ void nv2a_pace_fliplog(const char *why)
      * thousand presents into a run. */
     { const char *a = sw_text(SW_RECOMP_GL_FLIPLOG_AFTER);
       const long after = a ? atol(a) : 0;
-      if ((long)S.flips < after) { prev_draws = S.draws; return; } }
-    if (budget <= 0) { prev_draws = S.draws; return; }
+      if ((long)regs->flips < after) { prev_draws = regs->draws; return; } }
+    if (budget <= 0) { prev_draws = regs->draws; return; }
     budget--;
     recomp_log("  [FLIP] %-14s flip=%u surface=%08X %ux%u  draws=%u  fbo=%u\n",
-            why, S.flips, S.color_offset, S.clip_w, S.clip_h, S.draws - prev_draws, (unsigned)nv2a_gl_cur_rt);
-    prev_draws = S.draws;
+            why, regs->flips, regs->color_offset, regs->clip_w, regs->clip_h, regs->draws - prev_draws, (unsigned)targets->rt);
+    prev_draws = regs->draws;
 }
 
-struct Nv2aPaceStats g_pace_st;
+static struct Nv2aPaceStats g_pace_st;
 
 /* Sleep for ts -- on Windows, for about as long as that.
  *
@@ -83,7 +100,7 @@ static void pace_sleep(const struct timespec *ts)
  * instead. Windows keeps 1.2 ms. */
 #if defined(__linux__)
 #include <errno.h>
-double g_pace_margin = -1.0, g_pace_margin_min;
+static double g_pace_margin = -1.0, g_pace_margin_min;
 static int    g_pace_margin_fixed;
 
 static double pace_margin(void)
@@ -127,6 +144,8 @@ static void pace_sleep_until(double until)
 
 void frame_pace(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
         const char *v = sw_text(SW_RECOMP_FPS);
         const double fps = v ? atof(v) : 60.0;
         const double period = (fps > 0.0) ? 1.0 / fps : 0.0;
@@ -196,7 +215,7 @@ void frame_pace(void)
                  * early in the refresh it is handed over in: its commands go
                  * to the card now, to be drawn while this waits, and not
                  * only with the swap after it. */
-                if (by_display && g_is_gl) glFlush();
+                if (by_display && nv2a_gl_is_opengl()) glFlush();
 #endif
                 int held = xbox_guest_lock_drop ? xbox_guest_lock_drop() : 0;
 #if defined(PACE_ABSOLUTE)
@@ -243,31 +262,31 @@ void frame_pace(void)
                   double ms = (t - g_pace_st.last) * 1000.0;
                   g_pace_st.iv[ms < 14.0 ? 0 : ms < 19.5 ? 1 : ms < 30.0 ? 2 : ms < 45.0 ? 3 : 4]++;
                   if (ms >= period * 1500.0) {
-                      nv2a_gl_ht.hitches++;
-                      if (nv2a_gl_ht.logged < 200 || nv2a_gl_ht.hitches % 50 == 0) {
-                          double pso = G->pipeline_ms ? G->pipeline_ms() - nv2a_gl_hf.pso_ms0 : 0.0;
-                          double other = ms - 1000.0 * (nv2a_gl_hf.compile_s + nv2a_gl_hf.tex_s + nv2a_gl_hf.idle_s) - pso;
+                      s_totals.hitches++;
+                      if (s_totals.logged < 200 || s_totals.hitches % 50 == 0) {
+                          double pso = gfx->pipeline_ms ? gfx->pipeline_ms() - s_frame.pso_ms0 : 0.0;
+                          double other = ms - 1000.0 * (s_frame.compile_s + s_frame.tex_s + s_frame.idle_s) - pso;
                           char pl[96] = "";
-                          if (G->pipeline_ms) snprintf(pl, sizeof pl, ", pipelines %.1f ms", pso);
-                          if (nv2a_gl_hf.idle_s > 0.0)
+                          if (gfx->pipeline_ms) snprintf(pl, sizeof pl, ", pipelines %.1f ms", pso);
+                          if (s_frame.idle_s > 0.0)
                               snprintf(pl + strlen(pl), sizeof pl - strlen(pl), ", %.1f ms building ahead",
-                                       1000.0 * nv2a_gl_hf.idle_s);
-                          nv2a_gl_ht.logged++;
+                                       1000.0 * s_frame.idle_s);
+                          s_totals.logged++;
                           recomp_log("[HITCH] frame %u: %.1f ms flip to flip, %u draws | "
                                   "%u programs built in %.1f ms (worst %.1f)%s | %u textures new, "
                                   "%.1f ms in textures | %.1f ms the rest | %u of the new textures "
                                   "DXT, as they are\n",
-                                  S.frames, ms, S.draws - nv2a_gl_hf.draws0, nv2a_gl_hf.compiles,
-                                  1000.0 * nv2a_gl_hf.compile_s, 1000.0 * nv2a_gl_hf.compile_worst, pl,
-                                  nv2a_gl_hf.tex_new, 1000.0 * nv2a_gl_hf.tex_s, other < 0.0 ? 0.0 : other,
-                                  nv2a_gl_hf.tex_dxt);
+                                  regs->frames, ms, regs->draws - s_frame.draws0, s_frame.compiles,
+                                  1000.0 * s_frame.compile_s, 1000.0 * s_frame.compile_worst, pl,
+                                  s_frame.tex_new, 1000.0 * s_frame.tex_s, other < 0.0 ? 0.0 : other,
+                                  s_frame.tex_dxt);
                       }
                   }
               }
               g_pace_st.last = t;
-              memset(&nv2a_gl_hf, 0, sizeof nv2a_gl_hf);
-              nv2a_gl_hf.draws0 = S.draws;
-              if (G->pipeline_ms) nv2a_gl_hf.pso_ms0 = G->pipeline_ms(); }
+              memset(&s_frame, 0, sizeof s_frame);
+              s_frame.draws0 = regs->draws;
+              if (gfx->pipeline_ms) s_frame.pso_ms0 = gfx->pipeline_ms(); }
         }
 }
 
@@ -279,16 +298,41 @@ void frame_pace(void)
  * behind a loading screen carries on meanwhile. */
 void cache_idle_frame(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
     static uint32_t last_draws;
     static int more = 1;
-    uint32_t nd = S.draws - last_draws;
-    last_draws = S.draws;
-    if (!more || !G || !G->cache_idle) return;
+    uint32_t nd = regs->draws - last_draws;
+    last_draws = regs->draws;
+    if (!more || !gfx || !gfx->cache_idle) return;
     if (nd < 150) {
         double t0 = mono_now();
         int held = xbox_guest_lock_drop ? xbox_guest_lock_drop() : 0;
-        more = G->cache_idle(6.0) > 0;
+        more = gfx->cache_idle(6.0) > 0;
         if (held && xbox_guest_lock_retake) xbox_guest_lock_retake(held);
-        nv2a_gl_hf.idle_s += mono_now() - t0;
+        s_frame.idle_s += mono_now() - t0;
     }
+}
+
+const struct Nv2aPaceStats *pace_stats(void) { return &g_pace_st; }
+#if defined(__linux__)
+double pace_spin_margin(void) { return g_pace_margin; }
+#endif
+const struct Nv2aHitchTotals *pace_totals(void) { return &s_totals; }
+
+void pace_note_compile(double seconds)
+{
+    s_frame.compiles++;
+    s_frame.compile_s += seconds;
+    if (seconds > s_frame.compile_worst) s_frame.compile_worst = seconds;
+    s_totals.compiles++;
+    s_totals.compile_s += seconds;
+    if (seconds > s_totals.compile_worst) s_totals.compile_worst = seconds;
+}
+
+void pace_note_texture(double seconds, int dxt)
+{
+    s_frame.tex_s += seconds;
+    if (dxt) s_frame.tex_dxt++;
+    s_frame.tex_new++;
 }

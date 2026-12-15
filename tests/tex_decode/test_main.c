@@ -39,7 +39,7 @@ static void one_at_a_time(uint32_t color, const uint8_t *src, uint32_t w, uint32
                     p = src + (size_t)y * (pitch ? pitch : w * bpp) + (size_t)x * bpp;
                 argb = decode_texel(lin, p);
             }
-            if (g_upload_bias_bg) argb ^= 0x00008080u;
+            if (tex_upload_bias()) argb ^= 0x00008080u;
             rgba[((size_t)y * w + x) * 4 + 0] = (uint8_t)(argb >> 16);
             rgba[((size_t)y * w + x) * 4 + 1] = (uint8_t)(argb >> 8);
             rgba[((size_t)y * w + x) * 4 + 2] = (uint8_t)argb;
@@ -61,7 +61,7 @@ static void same(uint32_t color, uint32_t w, uint32_t h, uint32_t pitch, const u
     if (!ok) {
         fails++;
         printf("FAIL: format 0x%02X %ux%u pitch %u bias %d: byte %zu is %u, one at a time %u\n",
-               color, w, h, pitch, g_upload_bias_bg, i, i < n ? a[i] : 0, i < n ? b[i] : 0);
+               color, w, h, pitch, tex_upload_bias(), i, i < n ? a[i] : 0, i < n ? b[i] : 0);
     }
 }
 
@@ -81,7 +81,11 @@ int main(void)
     srand(7);
     for (i = 0; i < MAX; i++) src[i] = (uint8_t)rand();
     for (bias = 0; bias < 2; bias++) {
-        g_upload_bias_bg = (int)bias;
+        tex_set_upload_bias((int)bias);
+        if (tex_upload_bias() != (int)bias) {
+            printf("FAIL: upload bias %u did not reach the decoder\n", bias);
+            return 1;
+        }
         for (k = 0; k < sizeof swizzled / sizeof *swizzled; k++)
             for (s = 0; s < sizeof shapes / sizeof *shapes; s++, checked++)
                 same(swizzled[k], shapes[s][0], shapes[s][1], 0, src, a, b);

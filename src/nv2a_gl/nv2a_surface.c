@@ -1,7 +1,16 @@
 /* The surfaces: the cache of the title's render targets, and which one a draw
  * binds. Moved from nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_surface.h"
+#include "nv2a_backend.h"
+#include "nv2a_diag.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_regs.h"
+#include "nv2a_wide.h"
+#include "nv2a_widescreen.h"
+
+static struct Nv2aSurfaces s_surfaces = { .current = -1 };
 
 static uint32_t g_surf_clock;
 
@@ -25,6 +34,7 @@ static uint32_t surf_serial(uint32_t offset)
  * time the title has drawn there. */
 void surface_bind(uint32_t offset, uint32_t w, uint32_t h)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     int i, slot = -1;
     uint32_t pw, ph;
     float shape;
@@ -37,54 +47,54 @@ void surface_bind(uint32_t offset, uint32_t w, uint32_t h)
                      &pw, &ph, &shape);
 
     for (i = 0; i < SURF_CACHE; i++) {
-        if (nv2a_gl_surf[i].used && nv2a_gl_surf[i].offset == offset
-         && nv2a_gl_surf[i].w == w && nv2a_gl_surf[i].h == h) { slot = i; break; }
-        if (!nv2a_gl_surf[i].used && slot < 0) slot = i;
+        if (s_surfaces.slots[i].used && s_surfaces.slots[i].offset == offset
+         && s_surfaces.slots[i].w == w && s_surfaces.slots[i].h == h) { slot = i; break; }
+        if (!s_surfaces.slots[i].used && slot < 0) slot = i;
     }
     if (slot < 0) {
         /* Full: evict the least recently bound, never the current one. */
         uint32_t oldest = 0xFFFFFFFFu;
         for (i = 0; i < SURF_CACHE; i++)
-            if (i != g_cur_surf && nv2a_gl_surf[i].last_use < oldest) {
-                oldest = nv2a_gl_surf[i].last_use; slot = i;
+            if (i != s_surfaces.current && s_surfaces.slots[i].last_use < oldest) {
+                oldest = s_surfaces.slots[i].last_use; slot = i;
             }
         if (slot < 0) slot = 0;
         recomp_log("  [GL] surface cache full: %08X %ux%u evicted for %08X %ux%u\n",
-                nv2a_gl_surf[slot].offset, nv2a_gl_surf[slot].w, nv2a_gl_surf[slot].h, offset, w, h);
+                s_surfaces.slots[slot].offset, s_surfaces.slots[slot].w, s_surfaces.slots[slot].h, offset, w, h);
     }
-    nv2a_gl_surf[slot].last_use = ++g_surf_clock;
-    nv2a_gl_surf[slot].serial = surf_serial(offset);
+    s_surfaces.slots[slot].last_use = ++g_surf_clock;
+    s_surfaces.slots[slot].serial = surf_serial(offset);
 
     /* Made again when the raster it wants has changed too: the frame, when
      * widescreen or its shape changes, or the scene goes from 4:3 to
      * widened. What it held is lost; the title draws it again. (A new
      * resolution resizes every target at the flip instead, with what it
      * holds: res_take.) */
-    if (!nv2a_gl_surf[slot].used || nv2a_gl_surf[slot].offset != offset
-     || nv2a_gl_surf[slot].w != w || nv2a_gl_surf[slot].h != h
-     || nv2a_gl_surf[slot].pw != pw || nv2a_gl_surf[slot].ph != ph) {
+    if (!s_surfaces.slots[slot].used || s_surfaces.slots[slot].offset != offset
+     || s_surfaces.slots[slot].w != w || s_surfaces.slots[slot].h != h
+     || s_surfaces.slots[slot].pw != pw || s_surfaces.slots[slot].ph != ph) {
         /* A colour buffer and a depth/stencil one -- with a stencil: the
          * title keeps its shadow counts there -- at the raster's size. */
         uint32_t rt;
-        if (nv2a_gl_surf[slot].rt) {
-            G->target_free(nv2a_gl_surf[slot].rt);
-            nv2a_gl_surf[slot].rt = 0;
-            nv2a_gl_surf[slot].used = 0;
-            if (g_cur_surf == slot) { g_cur_surf = -1; nv2a_gl_cur_rt = 0; }
+        if (s_surfaces.slots[slot].rt) {
+            gfx->target_free(s_surfaces.slots[slot].rt);
+            s_surfaces.slots[slot].rt = 0;
+            s_surfaces.slots[slot].used = 0;
+            if (s_surfaces.current == slot) { s_surfaces.current = -1; s_surfaces.rt = 0; }
         }
-        rt = G->target_new(pw, ph);
+        rt = gfx->target_new(pw, ph);
         if (!rt) {
             recomp_log("  [GL] no render target at %ux%u\n", w, h);
-            g_surf_lost = 1;
+            s_surfaces.lost = 1;
             return;
         }
-        nv2a_gl_surf[slot].rt = rt;
-        nv2a_gl_surf[slot].used = 1;
-        nv2a_gl_surf[slot].offset = offset;
-        nv2a_gl_surf[slot].w = w; nv2a_gl_surf[slot].h = h;
-        nv2a_gl_surf[slot].shape = shape;
-        nv2a_gl_surf[slot].pw = pw; nv2a_gl_surf[slot].ph = ph;
-        nv2a_gl_surf[slot].dtest = nv2a_gl_surf[slot].dother = 0;
+        s_surfaces.slots[slot].rt = rt;
+        s_surfaces.slots[slot].used = 1;
+        s_surfaces.slots[slot].offset = offset;
+        s_surfaces.slots[slot].w = w; s_surfaces.slots[slot].h = h;
+        s_surfaces.slots[slot].shape = shape;
+        s_surfaces.slots[slot].pw = pw; s_surfaces.slots[slot].ph = ph;
+        s_surfaces.slots[slot].dtest = s_surfaces.slots[slot].dother = 0;
         if (shape > 0.0f)
             recomp_log("  [GL] surface %08X: new %ux%u render target, a %ux%u raster "
                     "for %.3f:1\n", offset, w, h, pw, ph, (double)shape);
@@ -93,19 +103,19 @@ void surface_bind(uint32_t offset, uint32_t w, uint32_t h)
                     offset, w, h);
     }
 
-    if (g_cur_surf != slot) {
-        G->target_bind(nv2a_gl_surf[slot].rt);
-        g_cur_surf = slot;
+    if (s_surfaces.current != slot) {
+        gfx->target_bind(s_surfaces.slots[slot].rt);
+        s_surfaces.current = slot;
     }
-    nv2a_gl_cur_rt = nv2a_gl_surf[slot].rt;
-    g_surf_lost = 0;
-    g_fbo_w = w; g_fbo_h = h;
-    g_fbo_pw = nv2a_gl_surf[slot].pw; g_fbo_ph = nv2a_gl_surf[slot].ph;
+    s_surfaces.rt = s_surfaces.slots[slot].rt;
+    s_surfaces.lost = 0;
+    s_surfaces.fbo_w = w; s_surfaces.fbo_h = h;
+    s_surfaces.fbo_pw = s_surfaces.slots[slot].pw; s_surfaces.fbo_ph = s_surfaces.slots[slot].ph;
 
     if (g_readback_bytes < w * h * 4) {
-        free(nv2a_gl_readback);
+        free(s_surfaces.readback);
         g_readback_bytes = w * h * 4;
-        nv2a_gl_readback = (uint8_t *)malloc(g_readback_bytes);
+        s_surfaces.readback = (uint8_t *)malloc(g_readback_bytes);
     }
 }
 
@@ -122,22 +132,23 @@ int surface_find(uint32_t offset, uint32_t w, uint32_t h, int allow_cur)
 {
     int i, best = -1;
     for (i = 0; i < SURF_CACHE; i++) {
-        if (!nv2a_gl_surf[i].used || nv2a_gl_surf[i].offset != offset) continue;
-        if (i == g_cur_surf && !allow_cur) continue;
+        if (!s_surfaces.slots[i].used || s_surfaces.slots[i].offset != offset) continue;
+        if (i == s_surfaces.current && !allow_cur) continue;
         /* The title freed this target and the memory holds something else
          * now (contiguous memory is reused since the allocator frees): what
          * is there is a texture, not the picture drawn into it last stage. */
-        if (nv2a_gl_surf[i].serial != surf_serial(offset)) continue;
-        if (w && h && nv2a_gl_surf[i].w == w && nv2a_gl_surf[i].h == h) return i;
-        if (best < 0 || nv2a_gl_surf[i].last_draw > nv2a_gl_surf[best].last_draw) best = i;
+        if (s_surfaces.slots[i].serial != surf_serial(offset)) continue;
+        if (w && h && s_surfaces.slots[i].w == w && s_surfaces.slots[i].h == h) return i;
+        if (best < 0 || s_surfaces.slots[i].last_draw > s_surfaces.slots[best].last_draw) best = i;
     }
     return best;
 }
 
 uint32_t surface_texture(uint32_t offset, uint32_t w, uint32_t h)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     int i = surface_find(offset, w, h, 0);
-    return i >= 0 ? G->target_texture(nv2a_gl_surf[i].rt) : 0;
+    return i >= 0 ? gfx->target_texture(s_surfaces.slots[i].rt) : 0;
 }
 
 /* Build one packed vertex array from the batch's indices and draw it.
@@ -161,17 +172,21 @@ uint32_t surface_texture(uint32_t offset, uint32_t w, uint32_t h)
  */
 void surface_sync(void)
 {
-    if (!nv2a_gl_ready) return;
-    if (S.surf_dirty) {
-        S.surf_dirty = 0;
-        surface_bind(S.color_offset, S.clip_w, S.clip_h);
-        if (g_pass_trace_until && S.frames < g_pass_trace_until)
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    const struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
+    if (!nv2a_gl_is_ready()) return;
+    if (regs->surf_dirty) {
+        regs->surf_dirty = 0;
+        surface_bind(regs->color_offset, regs->clip_w, regs->clip_h);
+        if (diag->pass_trace_until && regs->frames < diag->pass_trace_until)
             recomp_log("[PASS] f%u d%u bind surface %08X %ux%u pitch %u fmt %02X zeta %08X\n",
-                    S.frames, S.draws, S.color_offset, S.clip_w, S.clip_h,
-                    S.surf_pitch, S.surf_format & 0xFF, S.zeta_offset);
+                    regs->frames, regs->draws, regs->color_offset, regs->clip_w, regs->clip_h,
+                    regs->surf_pitch, regs->surf_format & 0xFF, regs->zeta_offset);
     }
-    if (g_cur_surf >= 0) {
-        nv2a_gl_surf[g_cur_surf].last_draw = S.draws + 1;
-        nv2a_gl_surf[g_cur_surf].fmt = S.surf_format & 0xFFFFu;
+    if (s_surfaces.current >= 0) {
+        s_surfaces.slots[s_surfaces.current].last_draw = regs->draws + 1;
+        s_surfaces.slots[s_surfaces.current].fmt = regs->surf_format & 0xFFFFu;
     }
 }
+
+struct Nv2aSurfaces *nv2a_surfaces(void) { return &s_surfaces; }

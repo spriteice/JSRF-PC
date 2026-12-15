@@ -1,7 +1,90 @@
 /* The programs: the vertex and combiner programs built for a draw, their
  * constants, and the fixed-function ones. Moved from nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_program.h"
+#include "nv2a_backend.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_pace.h"
+#include "nv2a_psh.h"
+#include "nv2a_psh_consts.h"
+#include "nv2a_regs.h"
+#include "nv2a_shader_cache.h"
+#include "nv2a_surface.h"
+#include "nv2a_tex_decode.h"
+#include "nv2a_vsh.h"
+
+static struct Nv2aProgSlot nv2a_gl_pcache[PROG_CACHE];
+static struct Nv2aLastSet nv2a_gl_last;
+
+static struct Nv2aConstStamps s_const_stamps = { .clock = 1 };
+
+const struct Nv2aConstStamps *program_const_stamps(void) { return &s_const_stamps; }
+
+void program_const_changed(uint32_t i)
+{
+    s_const_stamps.stamp[i] = s_const_stamps.clock;
+    s_const_stamps.last = s_const_stamps.clock;
+}
+
+void program_consts_sent(int slot)
+{
+    /* Up to date now. A change since the clock last ticked moves it on,
+     * so that the next change is told apart from what was just sent. */
+    if (s_const_stamps.last == s_const_stamps.clock) {
+        if (++s_const_stamps.clock == 0xFFFFFFF0u) {
+            /* Four billion uploads in: start the clock again, and every
+             * program from nothing. */
+            int k;
+            memset(s_const_stamps.stamp, 0, sizeof s_const_stamps.stamp);
+            for (k = 0; k < PROG_CACHE; k++) nv2a_gl_pcache[k].csync = 0;
+            s_const_stamps.clock = 1; s_const_stamps.last = 0;
+        }
+    }
+    nv2a_gl_pcache[slot].csync = s_const_stamps.clock;
+}
+
+/* Uniforms, by name (nv2a_backend.h), for the program in use.
+ * `nv2a_gl_uses` is whether the program at a cache slot reads one at all:
+ * work for one it does not is skipped, as it always was when a GL location
+ * came back -1. */
+int nv2a_gl_uses(int slot, int id)
+{
+    return nv2a_gl_device()->prog_uses(nv2a_gl_pcache[slot].prog, id);
+}
+
+/* Find a compiled program by hash, or -1. Open addressing: a run of used slots
+ * with different hashes is a collision chain, and an empty slot ends it. */
+static int pcache_find(uint32_t hash)
+{
+    const struct Nv2aRegs *regs = nv2a_regs();
+    uint32_t i;
+    for (i = 0; i < PROG_CACHE; i++) {
+        uint32_t k = (hash + i) & (PROG_CACHE - 1);
+        if (!nv2a_gl_pcache[k].used) return -1;
+        if (nv2a_gl_pcache[k].hash == hash) {
+            nv2a_gl_pcache[k].last_draw = regs->draws;
+            return (int)k;
+        }
+    }
+    return -1;
+}
+
+/* A slot to compile into. The first free one on the probe chain, or -- only if
+ * the table is genuinely full -- the least recently drawn. */
+static int pcache_alloc(uint32_t hash)
+{
+    uint32_t i, oldest = 0xFFFFFFFFu;
+    int victim = (int)(hash & (PROG_CACHE - 1));
+    for (i = 0; i < PROG_CACHE; i++) {
+        uint32_t k = (hash + i) & (PROG_CACHE - 1);
+        if (!nv2a_gl_pcache[k].used) return (int)k;
+        if (nv2a_gl_pcache[k].last_draw < oldest) {
+            oldest = nv2a_gl_pcache[k].last_draw; victim = (int)k;
+        }
+    }
+    return victim;
+}
 
 /* ---- shaders ------------------------------------------------------------ */
 
@@ -57,18 +140,16 @@ int gl_z01(void)
 }
 static uint32_t build_program(const char *vsrc, const char *fsrc, const char *what)
 {
+    const Nv2aGfx *gfx = nv2a_gl_device();
     const int zview = sw_given(SW_RECOMP_GL_ZVIEW);
     char *v2 = NULL, *f2 = NULL;
     uint32_t prog;
     if (zview) f2 = splice_define(fsrc, "#define NV2A_ZVIEW_ON 1\n");
     if (gl_z01()) v2 = splice_define(vsrc, "#define NV2A_Z01 1\n");
     { double t0 = mono_now(), dt;
-      prog = G->prog_new(v2 ? v2 : vsrc, f2 ? f2 : fsrc, what);
+      prog = gfx->prog_new(v2 ? v2 : vsrc, f2 ? f2 : fsrc, what);
       dt = mono_now() - t0;
-      nv2a_gl_hf.compiles++; nv2a_gl_hf.compile_s += dt;
-      if (dt > nv2a_gl_hf.compile_worst) nv2a_gl_hf.compile_worst = dt;
-      nv2a_gl_ht.compiles++; nv2a_gl_ht.compile_s += dt;
-      if (dt > nv2a_gl_ht.compile_worst) nv2a_gl_ht.compile_worst = dt; }
+      pace_note_compile(dt); }
     free(v2); free(f2);
     return prog;
 }
@@ -84,13 +165,14 @@ static uint32_t build_program(const char *vsrc, const char *fsrc, const char *wh
  * and untextured looks the same whatever the reason, and the reasons are
  * different bugs: the title disabling the stage, an offset that never
  * arrived, or a size we failed to derive from the format register. */
-uint32_t g_tex_dead[4][3];   /* [stage][0=disabled 1=no offset 2=no size] */
+static uint32_t g_tex_dead[4][3];   /* [stage][0=disabled 1=no offset 2=no size] */
 
 static void psh_sync_textures(void)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
     int i;
     for (i = 0; i < 4; i++) {
-        const TexStage *t = &S.tex[i];
+        const TexStage *t = &regs->tex[i];
         int live = (t->enabled || (i == 0 && !t->control0))
                 && t->offset && t->width && t->height;
         if (!live) {
@@ -100,21 +182,21 @@ static void psh_sync_textures(void)
         }
         /* The stage's texture shader mode decides whether it is sampled at
          * all: NONE means the sampler is never touched, whatever is bound. */
-        { uint32_t mode = (S.shader_stage_prog >> (5 * i)) & 31u;
-          S.psh.tex_mode[i] = (uint8_t)mode;
+        { uint32_t mode = (regs->shader_stage_prog >> (5 * i)) & 31u;
+          regs->psh.tex_mode[i] = (uint8_t)mode;
           /* Which earlier stage a BUMPENVMAP stage takes its (du, dv) from:
            * stage 1 always from 0; 2 and 3 from SET_SHADER_OTHER_STAGE_INPUT
            * (xemu psh.c, input_tex). */
-          S.psh.bump_src[i] = (uint8_t)(i == 2 ? ((S.shader_other_input >> 16) & 1u)
-                                      : i == 3 ? ((S.shader_other_input >> 20) & 3u) : 0u);
-          if (S.psh.bump_src[i] >= i) S.psh.bump_src[i] = 0;
-          S.psh.tex_signed[i] = 0;   /* set below for bump sources */
-          S.psh.clip_cmp[i] = (uint8_t)((S.shader_clip_mode >> (4 * i)) & 15u);
+          regs->psh.bump_src[i] = (uint8_t)(i == 2 ? ((regs->shader_other_input >> 16) & 1u)
+                                      : i == 3 ? ((regs->shader_other_input >> 20) & 3u) : 0u);
+          if (regs->psh.bump_src[i] >= i) regs->psh.bump_src[i] = 0;
+          regs->psh.tex_signed[i] = 0;   /* set below for bump sources */
+          regs->psh.clip_cmp[i] = (uint8_t)((regs->shader_clip_mode >> (4 * i)) & 15u);
           if (mode == 0 || mode == 4 || mode == 5) live = 0; }
-        S.psh.tex_bound[i] = (uint8_t)(live ? 1 : 0);
+        regs->psh.tex_bound[i] = (uint8_t)(live ? 1 : 0);
         /* A8 and the swizzled A8: colour comes back as zero from GL and as
          * one from the console. */
-        S.psh.tex_alpha_only[i] = (uint8_t)((t->color == 0x19 || t->color == 0x1F)
+        regs->psh.tex_alpha_only[i] = (uint8_t)((t->color == 0x19 || t->color == 0x1F)
                                             ? 1 : 0);
     }
     /* Keep the bump fields out of the program key unless a stage uses them:
@@ -130,18 +212,18 @@ static void psh_sync_textures(void)
      * tex_signed: 0x10 = offset-binary source, 0x20 = raw two's complement. */
     { uint8_t need[4] = { 0, 0, 0, 0 }; int k;
       for (k = 1; k < 4; k++)
-          if (S.psh.tex_mode[k] == 6 || S.psh.tex_mode[k] == 7) need[S.psh.bump_src[k]] = 1;
-          else S.psh.bump_src[k] = 0;
-      S.psh.bump_src[0] = 0;
+          if (regs->psh.tex_mode[k] == 6 || regs->psh.tex_mode[k] == 7) need[regs->psh.bump_src[k]] = 1;
+          else regs->psh.bump_src[k] = 0;
+      regs->psh.bump_src[0] = 0;
       for (k = 0; k < 4; k++)
-          S.psh.tex_signed[k] = !need[k] ? 0
-              : surface_find(S.tex[k].offset, S.tex[k].width, S.tex[k].height, 1) >= 0
+          regs->psh.tex_signed[k] = !need[k] ? 0
+              : surface_find(regs->tex[k].offset, regs->tex[k].width, regs->tex[k].height, 1) >= 0
                 ? 0x20 : 0x10; }
-    S.psh.alpha_test = (uint8_t)(S.alpha_test ? 1 : 0);
-    S.psh.alpha_func = (uint32_t)S.alpha_func;
-    S.psh.alpha_ref  = S.alpha_ref;
+    regs->psh.alpha_test = (uint8_t)(regs->alpha_test ? 1 : 0);
+    regs->psh.alpha_func = (uint32_t)regs->alpha_func;
+    regs->psh.alpha_ref  = regs->alpha_ref;
     /* What the title wrote to CONTROL0; RECOMP_GL_WBUFFER=1 forces it on. */
-    S.psh.w_buffer = (uint8_t)(sw_int(SW_RECOMP_GL_WBUFFER) ? 1u : ((S.control0 >> 16) & 1u));
+    regs->psh.w_buffer = (uint8_t)(sw_int(SW_RECOMP_GL_WBUFFER) ? 1u : ((regs->control0 >> 16) & 1u));
 }
 
 /*
@@ -170,11 +252,12 @@ static void psh_sync_textures(void)
  * (nv2a_psh_key), so a fade through a constant keeps its program. */
 uint32_t psh_hash(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     static Nv2aPshState last;
     static uint32_t h;
     static int valid;
     Nv2aPshState key;
-    nv2a_psh_key(&key, &S.psh);
+    nv2a_psh_key(&key, &regs->psh);
     if (!valid || memcmp(&last, &key, sizeof last)) {
         memcpy(&last, &key, sizeof last);
         h = nv2a_gl_fnv(&key, sizeof key);
@@ -188,13 +271,15 @@ uint32_t psh_hash(void)
  * none. */
 void psh_consts_send(int slot)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
     uint32_t w[NV2A_PSH_NCONSTS];
     float v[NV2A_PSH_NCONSTS * 4];
     if (!nv2a_gl_uses(slot, NV2A_U_PSHC)) return;
-    nv2a_psh_const_words(w, &S.psh);
+    nv2a_psh_const_words(w, &regs->psh);
     if (nv2a_gl_last.psh_ok && !memcmp(w, nv2a_gl_last.psh_c, sizeof w)) return;
     nv2a_psh_const_values(v, w);
-    G->uniform_f(NV2A_U_PSHC, v, NV2A_PSH_NCONSTS);
+    gfx->uniform_f(NV2A_U_PSHC, v, NV2A_PSH_NCONSTS);
     memcpy(nv2a_gl_last.psh_c, w, sizeof w);
     nv2a_gl_last.psh_ok = 1;
 }
@@ -219,12 +304,13 @@ void psh_consts_send(int slot)
  */
 static void texgen_describe(Nv2aVshFixed *f)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     int s, c, nrm = 0;
     for (s = 0; s < 4; s++) {
         int any = 0;
         for (c = 0; c < 4; c++) {
             uint8_t code = NV2A_TEXGEN_OFF;
-            switch (S.texgen[s][c]) {
+            switch (regs->texgen[s][c]) {
             case 0x2402: if (c < 2) code = NV2A_TEXGEN_SPHERE_MAP; break;
             case 0x8511: if (c < 3) code = NV2A_TEXGEN_NORMAL_MAP; break;
             case 0x8512: if (c < 3) code = NV2A_TEXGEN_REFLECTION_MAP; break;
@@ -233,7 +319,7 @@ static void texgen_describe(Nv2aVshFixed *f)
                 static int said;
                 if (said++ < 4)
                     recomp_log("[GL] texture coordinates generated by mode %04X (stage %d, %c) "
-                            "are not made: the vertex's own are used\n", S.texgen[s][c], s, "STRQ"[c]);
+                            "are not made: the vertex's own are used\n", regs->texgen[s][c], s, "STRQ"[c]);
                 break; }
             }
             f->texgen[s][c] = code;
@@ -245,37 +331,38 @@ static void texgen_describe(Nv2aVshFixed *f)
     }
     if (nrm && !f->lit) {
         f->inputs_read |= 1u << 2; f->has_normal = 1;
-        f->tg_normalize = S.normalization ? 1 : 0;
+        f->tg_normalize = regs->normalization ? 1 : 0;
     }
 }
 
 static void ff_describe(Nv2aVshFixed *f)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     int i;
     memset(f, 0, sizeof *f);
     f->inputs_read = 1u;                       /* v0, position */
-    if (S.attr[3].size) { f->inputs_read |= 1u << 3;  f->has_diffuse = 1; }
-    if (S.attr[4].size) { f->inputs_read |= 1u << 4;  f->has_specular = 1; }
+    if (regs->attr[3].size) { f->inputs_read |= 1u << 3;  f->has_diffuse = 1; }
+    if (regs->attr[4].size) { f->inputs_read |= 1u << 4;  f->has_specular = 1; }
     for (i = 0; i < 4; i++)
-        if (S.attr[9 + i].size) f->inputs_read |= 1u << (9 + i);
-    f->tex_matrix = (uint8_t)(S.ff_texmat_enable & 0xF);
+        if (regs->attr[9 + i].size) f->inputs_read |= 1u << (9 + i);
+    f->tex_matrix = (uint8_t)(regs->ff_texmat_enable & 0xF);
     /* How the fog distance is made. Part of the shape whether or not fog is
      * on: the title switches fog on and off between neighbouring batches,
      * and with the enable left to a uniform those share one program. */
-    f->fog_gen = (uint8_t)(S.fog_gen_mode <= 6 ? S.fog_gen_mode : 0xFF);
-    if (f->fog_gen == 6 && S.attr[5].size) f->inputs_read |= 1u << 5;
-    f->lit = (uint8_t)(S.ff_lighting ? 1 : 0);
+    f->fog_gen = (uint8_t)(regs->fog_gen_mode <= 6 ? regs->fog_gen_mode : 0xFF);
+    if (f->fog_gen == 6 && regs->attr[5].size) f->inputs_read |= 1u << 5;
+    f->lit = (uint8_t)(regs->ff_lighting ? 1 : 0);
     if (f->lit) {
         /* Lit, the normal is always read: from its array when the batch has
          * one, otherwise the attribute's current value (Sticky vertex
          * attributes, above). */
         f->inputs_read |= 1u << 2; f->has_normal = 1;
-        f->colmat = (uint8_t)(S.color_material & 0xFF);
-        f->lflags = (uint8_t)(((S.light_control & 1u) ? 1 : 0)
-                            | ((S.light_control & (1u << 16)) ? 2 : 0)
-                            | (S.specular_enable ? 4 : 0)
-                            | (S.normalization ? 8 : 0));
-        f->light_mask = (uint16_t)(S.light_enable_mask & 0xFFFFu);
+        f->colmat = (uint8_t)(regs->color_material & 0xFF);
+        f->lflags = (uint8_t)(((regs->light_control & 1u) ? 1 : 0)
+                            | ((regs->light_control & (1u << 16)) ? 2 : 0)
+                            | (regs->specular_enable ? 4 : 0)
+                            | (regs->normalization ? 8 : 0));
+        f->light_mask = (uint16_t)(regs->light_enable_mask & 0xFFFFu);
     }
     texgen_describe(f);
 }
@@ -297,13 +384,14 @@ enum { SC_FIXED, SC_PROGRAM };
 
 static void sc_state_note(uint32_t kind, const void *head, uint32_t hlen)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     unsigned char st[NV2A_VSH_MAX_INSNS * 16 + sizeof(Nv2aPshState)];
     Nv2aPshState key;
     if (!nv2a_sc_is_open() || hlen > NV2A_VSH_MAX_INSNS * 16) return;
-    nv2a_psh_key(&key, &S.psh);
+    nv2a_psh_key(&key, &regs->psh);
     memcpy(st, head, hlen);
     memcpy(st + hlen, &key, sizeof key);
-    nv2a_sc_state_add(SC_LAYOUT, kind, st, hlen + (uint32_t)sizeof S.psh);
+    nv2a_sc_state_add(SC_LAYOUT, kind, st, hlen + (uint32_t)sizeof regs->psh);
 }
 
 /* A state's sources, as the draw that kept it made them: 1, or 0 for one
@@ -331,6 +419,8 @@ int sc_state_emit(uint32_t kind, const unsigned char *st, uint32_t len, char *v,
 
 static int ff_program_for_current(void)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    const Nv2aGfx *gfx = nv2a_gl_device();
     Nv2aVshFixed f;
     uint32_t hash, prog;
     char *vsrc, *fsrc;
@@ -351,7 +441,7 @@ static int ff_program_for_current(void)
     vsrc = (char *)malloc(96 * 1024);
     if (!vsrc) return -1;
     if (!nv2a_vsh_emit_ff_glsl(&f, vsrc, 96 * 1024)) {
-        free(vsrc); S.shader_fails++; return -1;
+        free(vsrc); regs->shader_fails++; return -1;
     }
     if (sw_given(SW_RECOMP_GL_DUMP_FF)) {
         static int shown;
@@ -362,20 +452,20 @@ static int ff_program_for_current(void)
     }
     fsrc = (char *)malloc(96 * 1024);
     if (!fsrc) { free(vsrc); return -1; }
-    if (!nv2a_psh_emit_glsl(&S.psh, fsrc, 96 * 1024)) {
-        free(fsrc); free(vsrc); S.shader_fails++; return -1;
+    if (!nv2a_psh_emit_glsl(&regs->psh, fsrc, 96 * 1024)) {
+        free(fsrc); free(vsrc); regs->shader_fails++; return -1;
     }
     prog = build_program(vsrc, fsrc, "fixed-function transform + combiners");
     free(vsrc);
     free(fsrc);
-    if (!prog) { S.shader_fails++; return -1; }
+    if (!prog) { regs->shader_fails++; return -1; }
     sc_state_note(SC_FIXED, &f, sizeof f);
-    if (nv2a_gl_pcache[slot].used && nv2a_gl_pcache[slot].prog) G->prog_free(nv2a_gl_pcache[slot].prog);
+    if (nv2a_gl_pcache[slot].used && nv2a_gl_pcache[slot].prog) gfx->prog_free(nv2a_gl_pcache[slot].prog);
     free(nv2a_gl_pcache[slot].dis);
     memset(&nv2a_gl_pcache[slot], 0, sizeof nv2a_gl_pcache[slot]);
     nv2a_gl_pcache[slot].used = 1;
     nv2a_gl_pcache[slot].hash = hash;
-    nv2a_gl_pcache[slot].last_draw = S.draws;
+    nv2a_gl_pcache[slot].last_draw = regs->draws;
     nv2a_gl_pcache[slot].prog = prog;
     nv2a_gl_pcache[slot].inputs = f.inputs_read;
     /* A stage whose coordinates any texgen makes: not the vertex's own. */
@@ -387,12 +477,14 @@ static int ff_program_for_current(void)
     nv2a_gl_pcache[slot].dis = (dump_slot() >= 0 || dump_big() > 0)
                        ? strdup("  (fixed-function transform, no microcode)\n")
                        : NULL;
-    S.prog_switches++;
+    regs->prog_switches++;
     return slot;
 }
 
 int program_for_current(void)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    const Nv2aGfx *gfx = nv2a_gl_device();
     uint32_t hash, start;
     Nv2aVshProgram vp;
     char *vsrc, *fsrc;
@@ -429,9 +521,9 @@ int program_for_current(void)
      * program was loaded last, which is how the scenery ended up being drawn
      * by the driver's pre-transformed-vertex passthrough.
      */
-    if (S.xf_mode == NV2A_XF_MODE_FIXED) return ff_program_for_current();
+    if (regs->xf_mode == NV2A_XF_MODE_FIXED) return ff_program_for_current();
 
-    start = S.prog_start < NV2A_VSH_MAX_INSNS ? S.prog_start : 0;
+    start = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
     /* Decoding the program and hashing it was most of a draw's own cost here
      * (a hundred instructions, and two kilobytes hashed a byte at a time),
      * for a program that is nearly always the one the last draw used. The
@@ -440,19 +532,19 @@ int program_for_current(void)
      * never seen. */
     { static uint32_t m_gen, m_start, m_hash; static int m_len, m_ok;
       int decoded = 0;
-      if (m_gen != g_vsh_gen || m_start != start) {
-          len = nv2a_vsh_decode(S.prog + start * 4,
+      if (m_gen != nv2a_gl_vsh_generation() || m_start != start) {
+          len = nv2a_vsh_decode(regs->prog + start * 4,
                                 (int)(NV2A_VSH_MAX_INSNS - start), &vp);
-          m_gen = g_vsh_gen; m_start = start; m_len = len;
+          m_gen = nv2a_gl_vsh_generation(); m_start = start; m_len = len;
           /* No write to oPos means every vertex lands on the origin. That is
            * not a program the title expects to draw with -- it is the state
            * before one has been uploaded -- and compiling it wastes a slot
            * and a shader. */
           m_ok = len > 0 && (vp.outputs_written & 1u);
-          m_hash = m_ok ? nv2a_gl_fnv(S.prog + start * 4, (size_t)len * 16) : 0;
+          m_hash = m_ok ? nv2a_gl_fnv(regs->prog + start * 4, (size_t)len * 16) : 0;
           decoded = 1;
       }
-      if (!m_ok) { S.skipped_no_prog++; return -1; }
+      if (!m_ok) { regs->skipped_no_prog++; return -1; }
       len = m_len;
 
       psh_sync_textures();
@@ -463,14 +555,14 @@ int program_for_current(void)
       { int hit = pcache_find(hash);
         if (hit >= 0) return hit; }
       if (!decoded)
-          len = nv2a_vsh_decode(S.prog + start * 4,
+          len = nv2a_vsh_decode(regs->prog + start * 4,
                                 (int)(NV2A_VSH_MAX_INSNS - start), &vp); }
     slot = pcache_alloc(hash);
 
     vsrc = (char *)malloc(96 * 1024);
     if (!vsrc) return -1;
     if (!nv2a_vsh_emit_glsl(&vp, vsrc, 96 * 1024)) {
-        free(vsrc); S.shader_fails++; return -1;
+        free(vsrc); regs->shader_fails++; return -1;
     }
     if (sw_given(SW_RECOMP_GL_DUMP_RAW)) {
         /* The microcode itself, so a decoder can be checked against it
@@ -481,9 +573,9 @@ int program_for_current(void)
             FILE *f;
             snprintf(nm, sizeof nm, "vsh_%08X.bin", hash);
             f = fopen(nm, "wb");
-            if (f) { fwrite(S.prog + start * 4, 1, (size_t)len * 16, f); fclose(f); }
+            if (f) { fwrite(regs->prog + start * 4, 1, (size_t)len * 16, f); fclose(f); }
             recomp_log("  [GL] wrote %s (%d slots, start=%u load=%u)\n",
-                    nm, len, S.prog_start, S.prog_load);
+                    nm, len, regs->prog_start, regs->prog_load);
             dumped++;
         }
     }
@@ -503,8 +595,8 @@ int program_for_current(void)
 
     fsrc = (char *)malloc(96 * 1024);
     if (!fsrc) { free(vsrc); return -1; }
-    if (!nv2a_psh_emit_glsl(&S.psh, fsrc, 96 * 1024)) {
-        free(fsrc); free(vsrc); S.shader_fails++; return -1;
+    if (!nv2a_psh_emit_glsl(&regs->psh, fsrc, 96 * 1024)) {
+        free(fsrc); free(vsrc); regs->shader_fails++; return -1;
     }
     if (sw_given(SW_RECOMP_GL_SOLID) || sw_given(SW_RECOMP_GL_DRAWID)
         || sw_given(SW_RECOMP_GL_TINT_XF) || sw_given(SW_RECOMP_GL_TINT_GEQUAL)
@@ -520,39 +612,39 @@ int program_for_current(void)
       long at3d = v ? atol(v) : -1;
       if (sw_given(SW_RECOMP_GL_DUMP_PSH)
        || (dump_slot() >= 0 && slot == dump_slot())
-       || (at3d >= 0 && (long)S.draws_3d >= at3d && psh_shots < 4)) {
+       || (at3d >= 0 && (long)regs->draws_3d >= at3d && psh_shots < 4)) {
         int k;
         psh_shots++;
         recomp_log("----- combiners: %u stage(s), control %08X, "
                         "final %08X/%08X c0 %08X c1 %08X -----\n",
-                (unsigned)(S.psh.control & 0xF), S.psh.control,
-                S.psh.final_abcd, S.psh.final_efg, S.psh.final_c0, S.psh.final_c1);
-        for (k = 0; k < (int)(S.psh.control & 0xF) && k < NV2A_PSH_STAGES; k++)
+                (unsigned)(regs->psh.control & 0xF), regs->psh.control,
+                regs->psh.final_abcd, regs->psh.final_efg, regs->psh.final_c0, regs->psh.final_c1);
+        for (k = 0; k < (int)(regs->psh.control & 0xF) && k < NV2A_PSH_STAGES; k++)
             recomp_log("  stage %d: rgb in %08X out %08X | "
                             "a in %08X out %08X | c0 %08X c1 %08X\n",
-                    k, S.psh.rgb_icw[k], S.psh.rgb_ocw[k],
-                    S.psh.alpha_icw[k], S.psh.alpha_ocw[k],
-                    S.psh.c0[k], S.psh.c1[k]);
+                    k, regs->psh.rgb_icw[k], regs->psh.rgb_ocw[k],
+                    regs->psh.alpha_icw[k], regs->psh.alpha_ocw[k],
+                    regs->psh.c0[k], regs->psh.c1[k]);
         recomp_log("  tex bound %d%d%d%d, alpha-only %d%d%d%d, "
                         "alpha test %d func %04X ref %.3f\n%s\n",
-                S.psh.tex_bound[0], S.psh.tex_bound[1], S.psh.tex_bound[2],
-                S.psh.tex_bound[3], S.psh.tex_alpha_only[0],
-                S.psh.tex_alpha_only[1], S.psh.tex_alpha_only[2],
-                S.psh.tex_alpha_only[3], S.psh.alpha_test, S.psh.alpha_func,
-                S.psh.alpha_ref, fsrc ? fsrc : "(solid)");
+                regs->psh.tex_bound[0], regs->psh.tex_bound[1], regs->psh.tex_bound[2],
+                regs->psh.tex_bound[3], regs->psh.tex_alpha_only[0],
+                regs->psh.tex_alpha_only[1], regs->psh.tex_alpha_only[2],
+                regs->psh.tex_alpha_only[3], regs->psh.alpha_test, regs->psh.alpha_func,
+                regs->psh.alpha_ref, fsrc ? fsrc : "(solid)");
       } }
     prog = build_program(vsrc, fsrc ? fsrc : frag_solid(),
                          "translated vertex program + combiners");
     free(vsrc);
     free(fsrc);
-    if (!prog) { S.shader_fails++; return -1; }
-    sc_state_note(SC_PROGRAM, S.prog + start * 4, (uint32_t)len * 16);
+    if (!prog) { regs->shader_fails++; return -1; }
+    sc_state_note(SC_PROGRAM, regs->prog + start * 4, (uint32_t)len * 16);
 
     if (nv2a_gl_pcache[slot].used && nv2a_gl_pcache[slot].prog)
-        G->prog_free(nv2a_gl_pcache[slot].prog);
+        gfx->prog_free(nv2a_gl_pcache[slot].prog);
     nv2a_gl_pcache[slot].used   = 1;
     nv2a_gl_pcache[slot].hash   = hash;
-    nv2a_gl_pcache[slot].last_draw = S.draws;
+    nv2a_gl_pcache[slot].last_draw = regs->draws;
     nv2a_gl_pcache[slot].prog   = prog;
     nv2a_gl_pcache[slot].csync  = 0;     /* a new program has no constants yet */
     nv2a_gl_pcache[slot].inputs = vp.inputs_read;
@@ -597,9 +689,13 @@ int program_for_current(void)
           }
           break;
       } }
-    S.prog_switches++;
+    regs->prog_switches++;
     if (nv2a_gl_verbose())
         recomp_log("  [GL] compiled vertex program %08X (%d slots, "
                 "inputs %04X)\n", hash, len, vp.inputs_read);
     return slot;
 }
+
+struct Nv2aProgSlot *program_slots(void) { return nv2a_gl_pcache; }
+struct Nv2aLastSet *program_last(void) { return &nv2a_gl_last; }
+uint32_t program_dead_count(unsigned stage, unsigned reason) { return g_tex_dead[stage][reason]; }

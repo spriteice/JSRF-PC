@@ -1,6 +1,5 @@
 /*
  * The surfaces (nv2a_surface.c): the cache of the title's render targets.
- * Its entry, so far; what the unit's functions take is in nv2a_gl_units.h.
  *
  * Plain C, with nothing of GL's or SDL's, so a test can read the cache
  * (tests/flip_load).
@@ -35,7 +34,7 @@ struct Nv2aSurf {
     uint32_t rt;          /* the device's render target */
     int      used;
     uint32_t last_use;    /* bind order, for eviction */
-    uint32_t last_draw;   /* S.draws when last drawn or cleared into */
+    uint32_t last_draw;   /* Draw count when last drawn or cleared into */
     uint32_t fmt;         /* SET_SURFACE_FORMAT when it was last bound */
     uint32_t serial;      /* allocation holding its memory when last bound */
     /* Draws into it since it was made: with the depth or stencil test on,
@@ -43,5 +42,29 @@ struct Nv2aSurf {
      * the first has no use for depth samples. */
     uint32_t dtest, dother;
 };
+uint32_t contig_serial(uint32_t va);
+void surface_bind(uint32_t offset, uint32_t w, uint32_t h);
+int surface_find(uint32_t offset, uint32_t w, uint32_t h, int allow_cur);
+uint32_t surface_texture(uint32_t offset, uint32_t w, uint32_t h);
+void surface_sync(void);
 
-#endif
+struct Nv2aSurfaces {
+    struct Nv2aSurf slots[SURF_CACHE];
+    int      current;
+    uint32_t rt;            /* the bound surface's render target */
+    /* The surface the title is drawing into could not be made (a target the
+     * device refused): its draws and clears go nowhere until a surface binds,
+     * rather than landing on whichever surface was bound before. */
+    int      lost;
+    uint32_t fbo_w, fbo_h;
+    /* The current surface's raster, its real size (slots[].pw, ph). Equal to
+     * the logical size at Display > Resolution's Default, and larger at the
+     * others -- see gl_lines(). Everything the title can observe uses the
+     * logical size; only the pixels use this one. */
+    uint32_t fbo_pw, fbo_ph;
+    uint8_t *readback;
+};
+
+struct Nv2aSurfaces *nv2a_surfaces(void);
+
+#endif /* NV2A_SURFACE_H */

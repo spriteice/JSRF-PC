@@ -29,7 +29,8 @@ uint32_t linear_bpp(uint32_t f);
 uint32_t swz_to_linear(uint32_t f);
 int fmt_opaque(uint32_t f);
 void tex_alpha_census(const uint8_t *rgba, uint32_t w, uint32_t h, uint32_t fmt, int is_dxt);
-extern int g_upload_bias_bg;
+int tex_upload_bias(void);
+void tex_set_upload_bias(int bias);
 int decode_level(uint32_t color, const uint8_t *src, uint32_t w, uint32_t h, uint32_t pitch, uint8_t *rgba);
 uint32_t tex_title_levels(const TexStage *t, uint32_t w, uint32_t h);
 

@@ -2,7 +2,35 @@
  * from its indices to the draw call, each step a function on the draw's
  * Nv2aDraw. Moved from nv2a_gl.c as it was. */
 
-#include "nv2a_gl_units.h"
+#include "nv2a_draw.h"
+#include "nv2a_backend.h"
+#include "nv2a_diag.h"
+#include "nv2a_draw_probes.h"
+#include "nv2a_gl_internal.h"
+#include "nv2a_gl_platform.h"
+#include "nv2a_hud_scale.h"
+#include "nv2a_prof.h"
+#include "nv2a_program.h"
+#include "nv2a_prompts_draw.h"
+#include "nv2a_psh.h"
+#include "nv2a_regs.h"
+#include "nv2a_scale.h"
+#include "nv2a_seethru.h"
+#include "nv2a_surface.h"
+#include "nv2a_tex_cache.h"
+#include "nv2a_tex_decode.h"
+#include "nv2a_upscale.h"
+#include "nv2a_vc.h"
+#include "nv2a_vsh.h"
+#include "nv2a_wide.h"
+#include "nv2a_widescreen.h"
+
+/* The end of a step, on a timed draw (see DRAW_STEPS). */
+static int    g_step_on;    /* this draw is one of the timed ones */
+static int    g_step_cur;   /* the step it is in */
+static double g_step_t;     /* ... and when that began */
+#define PROF_STEP(s) do { if (g_step_on) { double t_ = prof_now();      \
+        nv2a_profile()->step[s] += t_ - g_step_t; g_step_t = t_; g_step_cur = (s) + 1; } } while (0)
 
 static uint32_t g_cur_prog;
 static int      g_cur_slot = -1;
@@ -37,17 +65,18 @@ void draw_probes_arm(void)
 
 static void fetch(const Attr *a, uint32_t index, float out[4], int inl)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     const uint8_t *p;
     uint32_t i;
 
     out[0] = out[1] = out[2] = 0.0f; out[3] = 1.0f;
     if (!a->size || !a->stride) {
-        memcpy(out, S.const_attr[a - S.attr], sizeof(float) * 4);
+        memcpy(out, regs->const_attr[a - regs->attr], sizeof(float) * 4);
         return;
     }
 
     if (inl)
-        p = (const uint8_t *)S.inline_buf + a->offset + index * a->stride;
+        p = (const uint8_t *)regs->inline_buf + a->offset + index * a->stride;
     else {
         if (!a->offset) return;
         p = nv2a_gl_guest(nv2a_gl_resolve(a->offset)) + (size_t)index * a->stride;
@@ -109,8 +138,8 @@ static int nv2a_prim(uint32_t p, uint32_t *fan_expand)
     }
 }
 
-Nv2aRenderState g_draw_rs;   /* the state this draw was given */
-float g_wide_ext[4];  /* its x and y extent, for the draw log */
+static Nv2aRenderState g_draw_rs;   /* the state this draw was given */
+static float g_wide_ext[4];  /* its x and y extent, for the draw log */
 
 static void do_draw_body(void);
 
@@ -120,16 +149,17 @@ void do_draw(void)
 {
     if (PROF_ON()) {
         static unsigned nth;
+        GlProfile *profile = nv2a_profile();
         double t0 = prof_now(), t1;
         g_step_on = (nth++ % DRAW_STEP_EVERY) == 0;
         g_step_cur = STEP_SETUP;
         g_step_t = t0;
         do_draw_body();
         t1 = prof_now();
-        nv2a_prof.whole_draw += t1 - t0;
+        profile->whole_draw += t1 - t0;
         if (g_step_on) {
-            nv2a_prof.step[g_step_cur] += t1 - g_step_t;
-            nv2a_prof.n_step++;
+            profile->step[g_step_cur] += t1 - g_step_t;
+            profile->n_step++;
             g_step_on = 0;
         }
     } else {
@@ -142,17 +172,18 @@ void do_draw(void)
  * end is exact. The far end and range are REVZ_FROM_RANGE's. */
 static void ff_revz_row(float out[4])
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     double far_end, range;
     int c;
-    if (S.u.z_clip[1] > S.u.z_clip[0]) {
-        far_end = S.u.z_clip[1];
-        range = (double)S.u.z_clip[1] - S.u.z_clip[0];
+    if (regs->u.z_clip[1] > regs->u.z_clip[0]) {
+        far_end = regs->u.z_clip[1];
+        range = (double)regs->u.z_clip[1] - regs->u.z_clip[0];
     } else {
-        range = S.u.vp_scale[2] != 0.0f ? S.u.vp_scale[2] : 1.0;
-        far_end = (double)S.u.vp_off[2] + range;
+        range = regs->u.vp_scale[2] != 0.0f ? regs->u.vp_scale[2] : 1.0;
+        far_end = (double)regs->u.vp_off[2] + range;
     }
     for (c = 0; c < 4; c++)
-        out[c] = (float)((far_end * S.u.ff_mat[3][c] - S.u.ff_mat[2][c]) / range);
+        out[c] = (float)((far_end * regs->u.ff_mat[3][c] - regs->u.ff_mat[2][c]) / range);
 }
 
 /* The posMode a draw's program is given (draw_pos_fog_uniforms, "Which space the
@@ -160,8 +191,9 @@ static void ff_revz_row(float out[4])
  * one mode per pipeline. */
 int draw_pos_mode(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     const int mode = sw_int(SW_RECOMP_GL_POSMODE);
-    return mode == 9 ? (S.xf_mode == NV2A_XF_MODE_FIXED ? 0 : 1) : mode;
+    return mode == 9 ? (regs->xf_mode == NV2A_XF_MODE_FIXED ? 0 : 1) : mode;
 }
 
 /* Whether the draw, through program cache slot `slot`, comes through D3D's
@@ -169,8 +201,10 @@ int draw_pos_mode(void)
  * text, menus, and its copies of whole frames (nv2a_wide.h). */
 int draw_screen_space(int slot)
 {
-    return S.xf_mode != NV2A_XF_MODE_FIXED
-        && nv2a_gl_pcache[slot].inputs == NV2A_WIDE_SCREEN_SPACE_INPUTS;
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
+    return regs->xf_mode != NV2A_XF_MODE_FIXED
+        && pcache[slot].inputs == NV2A_WIDE_SCREEN_SPACE_INPUTS;
 }
 
 /* Indices: an explicit list, a DRAW_ARRAYS range, or the implicit
@@ -179,12 +213,13 @@ int draw_screen_space(int slot)
  * 0 when there is nothing to draw. */
 static int draw_indices(Nv2aDraw *d)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
     const int inl = d->inl;
     uint32_t n, i;
     if (inl) {
         uint32_t vsize = 0;
         for (i = 0; i < NUM_ATTRS; i++) {
-            const Attr *a = &S.attr[i];
+            const Attr *a = &regs->attr[i];
             uint32_t bytes = !a->size ? 0
                            : (a->type == 0) ? 4
                            : (a->type == 2) ? 4 * a->size
@@ -192,20 +227,20 @@ static int draw_indices(Nv2aDraw *d)
                            : (a->type == 6) ? 4 : a->size;
             if (!bytes) continue;
             bytes = (bytes + 3) & ~3u;
-            S.attr[i].offset = vsize;
+            regs->attr[i].offset = vsize;
             vsize += bytes;
         }
         if (!vsize) return 0;
         for (i = 0; i < NUM_ATTRS; i++)
-            if (S.attr[i].size) S.attr[i].stride = vsize;
-        n = S.inline_count * 4 / vsize;
+            if (regs->attr[i].size) regs->attr[i].stride = vsize;
+        n = regs->inline_count * 4 / vsize;
         if (n > MAX_INDICES) n = MAX_INDICES;
-        for (i = 0; i < n; i++) S.idx[i] = i;
-        S.idx_count = n;
+        for (i = 0; i < n; i++) regs->idx[i] = i;
+        regs->idx_count = n;
     } else {
         /* Both kinds of batch arrive here now: NV097_ARRAY_ELEMENT appends
          * indices, and NV097_DRAW_ARRAYS appends the ranges it names. */
-        n = S.idx_count;
+        n = regs->idx_count;
     }
     batch_size_note(inl, n);
     d->n = n;
@@ -219,13 +254,14 @@ static int draw_indices(Nv2aDraw *d)
  * array, which this leaves alone. */
 static void draw_sticky(const Nv2aDraw *d)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
     const uint32_t n = d->n;
     const int inl = d->inl;
     uint32_t i;
     {
-        uint32_t last = S.idx[n - 1];
+        uint32_t last = regs->idx[n - 1];
         for (i = 0; i < NUM_ATTRS; i++) {
-            const Attr *a = &S.attr[i];
+            const Attr *a = &regs->attr[i];
             if (!a->size || !a->stride || (!inl && !a->offset)) continue;
             /* This reads arrays the draw's program may not read -- the
              * hardware fetches every enabled one -- so an array left enabled
@@ -240,7 +276,7 @@ static void draw_sticky(const Nv2aDraw *d)
                       || (va >= 0xF0000000u && end <= 0xF4000000u)))
                     continue;
             }
-            fetch(a, last, S.const_attr[i], inl);
+            fetch(a, last, regs->const_attr[i], inl);
         }
     }
 }
@@ -254,12 +290,14 @@ static void draw_sticky(const Nv2aDraw *d)
  * 1 when the draw is left out. */
 static int draw_hud_hidden(void)
 {
-    if ((g_hud_flags & NV2A_WIDE_HUD_SIZED) && (g_hud_off || g_hud_held)) {
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
+    const struct Nv2aDisplayOptions *video = nv2a_display_options();
+    if ((wide->hud_flags & NV2A_WIDE_HUD_SIZED) && (video->hud_off || video->hud_held)) {
         static unsigned char told[256];
-        if (!told[g_hud_piece & 0xFFu]) {
-            told[g_hud_piece & 0xFFu] = 1;
-            recomp_log("[HUD] piece %u: not drawn (HUD %s)\n", g_hud_piece,
-                    g_hud_off ? "disabled" : "hidden for photo mode");
+        if (!told[wide->hud_piece & 0xFFu]) {
+            told[wide->hud_piece & 0xFFu] = 1;
+            recomp_log("[HUD] piece %u: not drawn (HUD %s)\n", wide->hud_piece,
+                    video->hud_off ? "disabled" : "hidden for photo mode");
         }
         return 1;
     }
@@ -304,15 +342,17 @@ static uint32_t draw_out_count(uint32_t n, uint32_t fan_expand)
  */
 static void draw_layout(Nv2aDraw *d)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aProgSlot *pcache = program_slots();
     const int inl = d->inl, slot = d->slot;
     VtxLive *live = d->live;
     int *attr_at = d->attr_at;
     int nlive = 0;
     uint32_t const_mask = 0, stride_floats, i;
     {
-        uint32_t inputs = nv2a_gl_pcache[slot].inputs;
+        uint32_t inputs = pcache[slot].inputs;
         for (i = 0; i < NUM_ATTRS; i++) {
-            const Attr *a = &S.attr[i];
+            const Attr *a = &regs->attr[i];
             attr_at[i] = -1;
             if (!(inputs & (1u << i))) continue;
             if (!a->size || !a->stride || (!inl && !a->offset)) {
@@ -320,7 +360,7 @@ static void draw_layout(Nv2aDraw *d)
                 continue;
             }
             live[nlive].base = inl
-                ? (const uint8_t *)S.inline_buf + a->offset
+                ? (const uint8_t *)regs->inline_buf + a->offset
                 : nv2a_gl_guest(nv2a_gl_resolve(a->offset));
             live[nlive].stride = a->stride;
             live[nlive].type   = (uint8_t)a->type;
@@ -342,6 +382,9 @@ static void draw_layout(Nv2aDraw *d)
  * vbuf. 0 when vbuf can't be had. */
 static int draw_gather(Nv2aDraw *d)
 {
+    GlProfile *profile = nv2a_profile();
+    const struct Nv2aRegs *regs = nv2a_regs();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
     static float *vbuf;
     static uint32_t vbuf_cap;
     const uint32_t n = d->n, out_n = d->out_n, fan_expand = d->fan_expand, stride_floats = d->stride_floats;
@@ -353,19 +396,19 @@ static int draw_gather(Nv2aDraw *d)
     /* The 2D draws the widescreen squeeze measures (below): it reads their
      * converted positions back, so they take the old path. */
     wide2d = nv2a_wide_scene() && draw_screen_space(slot) && attr_at[0] >= 0
-          && nv2a_wide_frame_sized(S.clip_w, S.clip_h);
+          && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h);
 
-    { double vbo0 = nv2a_prof.vbo;   /* vc_prepare's uploads count as vbo */
+    { double vbo0 = profile->vbo;   /* vc_prepare's uploads count as vbo */
       PROF_T0();
     /* The pause map's (NV2A_WIDE_HUD_LINES) too, whose lines' positions are
      * made longer in place (below). */
     /* And the prompts' textures' (prompts_upright_draw), whose button faces it moves. */
-    if (!inl && out_n >= VC_MIN_N && !wide2d && g_hud_side != NV2A_WIDE_HUD_LINES && vc_on()
+    if (!inl && out_n >= VC_MIN_N && !wide2d && wide->hud_side != NV2A_WIDE_HUD_LINES && vc_on()
      && !prompts_upright_wanted())
         vc_vb = vc_prepare(live, nlive, stride_floats, n, fan_expand, out_n,
                            &vc_i32, &vc_seq);
     if (!vc_vb) {
-        if (nv2a_vc) g_vc_st.old_path++;
+        vc_note_old_path();
         if (vbuf_cap < out_n * stride_floats) {
             vbuf_cap = out_n * stride_floats + 4096;
             free(vbuf);
@@ -376,19 +419,19 @@ static int draw_gather(Nv2aDraw *d)
             uint32_t src_i;
             if (fan_expand == 1) {
                 static const uint32_t q[6] = { 0, 1, 2, 2, 3, 0 };
-                src_i = S.idx[(k / 6) * 4 + q[k % 6]];
+                src_i = regs->idx[(k / 6) * 4 + q[k % 6]];
             } else if (fan_expand == 2) {
                 static const uint32_t q[6] = { 0, 1, 3, 3, 2, 0 };
-                src_i = S.idx[(k / 6) * 2 + q[k % 6]];
+                src_i = regs->idx[(k / 6) * 2 + q[k % 6]];
             } else {
-                src_i = S.idx[k];
+                src_i = regs->idx[k];
             }
             vtx_convert(live, nlive, src_i, &vbuf[k * stride_floats]);
         }
         /* A pack's button pictures on the menus' turned buttons, upright. */
         prompts_upright_draw(vbuf, out_n, stride_floats, attr_at, mode, slot);
     }
-    if (PROF_ON()) nv2a_prof.verts += prof_now() - _t0 - (nv2a_prof.vbo - vbo0); }
+    if (PROF_ON()) profile->verts += prof_now() - _t0 - (profile->vbo - vbo0); }
     d->vbuf = vbuf;
     d->vc_vb = vc_vb;
     d->vc_i32 = vc_i32;
@@ -400,14 +443,16 @@ static int draw_gather(Nv2aDraw *d)
  * squeezed into the 4:3 screen, from its extent. */
 static void draw_wide_squeeze(const Nv2aDraw *d)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
     const float *vbuf = d->vbuf;
     const uint32_t out_n = d->out_n, stride_floats = d->stride_floats;
     const int slot = d->slot;
     const int *attr_at = d->attr_at;
-    g_wide_squeeze = 0;
+    wide->squeeze = 0;
     memset(g_wide_ext, 0, sizeof g_wide_ext);
     if (nv2a_wide_scene() && draw_screen_space(slot) && attr_at[0] >= 0
-        && nv2a_wide_frame_sized(S.clip_w, S.clip_h)) {
+        && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h)) {
         float lo = 1e30f, hi = -1e30f, ylo = 1e30f, yhi = -1e30f;
         uint32_t k3;
         for (k3 = 0; k3 < out_n; k3++) {
@@ -421,26 +466,26 @@ static void draw_wide_squeeze(const Nv2aDraw *d)
          * copy of the scene to the display works in the surface's scaled
          * pixels (0..2560 at 4x), the title's overlays in 640x480 ones. */
         g_wide_ext[0] = lo; g_wide_ext[1] = hi; g_wide_ext[2] = ylo; g_wide_ext[3] = yhi;
-        nv2a_wide_extent_ndc(g_wide_ext, S.u.vp_off, S.u.vp_scale);
+        nv2a_wide_extent_ndc(g_wide_ext, regs->u.vp_off, regs->u.vp_scale);
         /* Spanning (nearly) the whole width or the whole height: a backdrop,
          * a fade, a frame -- left to fill the 16:9 screen. Anything smaller
          * is an overlay and keeps its shape. */
-        if (nv2a_wide_overlay(g_wide_ext)) g_wide_squeeze = 1;
+        if (nv2a_wide_overlay(g_wide_ext)) wide->squeeze = 1;
         /* On a frame a plain menu draws in (the side fill, nv2a_wide.h), from
          * its mark on, or from the start of the frame after a filled one:
          * its full-screen art, textured and no copy of the frame, is fitted
          * into the 4:3 screen with the rest of the menu, keeping its shape;
          * the fill carries its edges out to the screen's at the flip. */
-        if ((g_wide_fill || g_wide_fill_last || g_hud_side == NV2A_WIDE_HUD_BARS)
-            && !g_wide_squeeze) {
+        if ((wide->fill || wide->fill_last || wide->hud_side == NV2A_WIDE_HUD_BARS)
+            && !wide->squeeze) {
             int st, textured = 0, copy = 0, tst = -1;
             for (st = 0; st < 4; st++) {
-                if (!S.psh.tex_bound[st]) continue;
+                if (!regs->psh.tex_bound[st]) continue;
                 textured = 1;
                 if (tst < 0) tst = st;
-                if (surface_find(S.tex[st].offset, 0, 0, 1) >= 0) copy = 1;
+                if (surface_find(regs->tex[st].offset, 0, 0, 1) >= 0) copy = 1;
             }
-            if (nv2a_wide_fill_fits(g_wide_ext, textured, copy)) g_wide_squeeze = 1;
+            if (nv2a_wide_fill_fits(g_wide_ext, textured, copy)) wide->squeeze = 1;
             /* A part whose bars go across (NV2A_WIDE_HUD_BARS, the title's
              * own draws) is fitted the same way: its full-screen art
              * squeezed, keeping its shape; an untextured layer (a fade, a
@@ -448,36 +493,36 @@ static void draw_wide_squeeze(const Nv2aDraw *d)
             /* The first few full-screen draws on filled frames, each kind
              * once, with what decided it: what each plain menu's frames
              * hold is known from the game's log, not the code. */
-            if (g_wide_fill || g_wide_fill_last) { static unsigned told[8]; static int lines;
-              unsigned kind = (unsigned)(g_wide_squeeze ? 1 : 0) | (copy ? 2u : textured ? 4u : 0u);
-              if (lines < 12 && !(told[kind] & (1u << (g_wide_fill ? 1 : 0)))) {
-                  told[kind] |= 1u << (g_wide_fill ? 1 : 0);
+            if (wide->fill || wide->fill_last) { static unsigned told[8]; static int lines;
+              unsigned kind = (unsigned)(wide->squeeze ? 1 : 0) | (copy ? 2u : textured ? 4u : 0u);
+              if (lines < 12 && !(told[kind] & (1u << (wide->fill ? 1 : 0)))) {
+                  told[kind] |= 1u << (wide->fill ? 1 : 0);
                   lines++;
                   recomp_log("[WIDE] piece %u: full-screen %s (x %.2f..%.2f, y %.2f..%.2f in "
-                          "NDC, texture %ux%u, stencil %s) %s, %s\n", g_wide_fill_piece,
+                          "NDC, texture %ux%u, stencil %s) %s, %s\n", wide->fill_piece,
                           copy ? "copy of the frame" : textured ? "art" : "layer, untextured",
                           (double)g_wide_ext[0], (double)g_wide_ext[1], (double)g_wide_ext[2],
-                          (double)g_wide_ext[3], tst >= 0 ? (unsigned)S.tex[tst].width : 0u,
-                          tst >= 0 ? (unsigned)S.tex[tst].height : 0u, S.stencil_en ? "on" : "off",
-                          g_wide_squeeze ? "fitted into the 4:3 screen for the side fill"
+                          (double)g_wide_ext[3], tst >= 0 ? (unsigned)regs->tex[tst].width : 0u,
+                          tst >= 0 ? (unsigned)regs->tex[tst].height : 0u, regs->stencil_en ? "on" : "off",
+                          wide->squeeze ? "fitted into the 4:3 screen for the side fill"
                                          : "left full width",
-                          g_wide_fill ? "after the menu's mark"
+                          wide->fill ? "after the menu's mark"
                                       : "before the menu's mark, on the frame after a filled one");
               } }
         }
         /* RECOMP_WIDE_NOSQUEEZE=1 (test only): measure, never squeeze. */
         { const int nosq = sw_given(SW_RECOMP_WIDE_NOSQUEEZE);
-          if (nosq) g_wide_squeeze = 0; }
+          if (nosq) wide->squeeze = 0; }
     }
     /* A menu part drawn across the width (nv2a_wide.h, NV2A_WIDE_HUD_ACROSS):
      * its 2D is left unsqueezed, which stretches it across with the frame,
      * as its 3D is below. Text that runs the whole width (_WHOLE), a
      * ticker, is squeezed whatever its span: a long line spans more than an
      * overlay does, and would be stretched. */
-    if (g_hud_side == NV2A_WIDE_HUD_ACROSS || g_hud_side == NV2A_WIDE_HUD_OVER) g_wide_squeeze = 0;
-    if (g_hud_side == NV2A_WIDE_HUD_WHOLE && nv2a_wide_scene() && draw_screen_space(slot)
-        && nv2a_wide_frame_sized(S.clip_w, S.clip_h))
-        g_wide_squeeze = 1;
+    if (wide->hud_side == NV2A_WIDE_HUD_ACROSS || wide->hud_side == NV2A_WIDE_HUD_OVER) wide->squeeze = 0;
+    if (wide->hud_side == NV2A_WIDE_HUD_WHOLE && nv2a_wide_scene() && draw_screen_space(slot)
+        && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h))
+        wide->squeeze = 1;
 }
 
 /*
@@ -499,17 +544,19 @@ static void draw_wide_squeeze(const Nv2aDraw *d)
  */
 static float draw_wide_framed(int slot)
 {
-    g_wide_shift = 0.0f;
-    if (nv2a_wide_scene() && !g_wide_squeeze && nv2a_wide_frame_sized(S.clip_w, S.clip_h)
+    const struct Nv2aRegs *regs = nv2a_regs();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
+    wide->shift = 0.0f;
+    if (nv2a_wide_scene() && !wide->squeeze && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h)
         && !draw_screen_space(slot)
-        && S.wclip_valid && S.wclip_type == 0) {
-        uint32_t x0 =  S.wclip_h[0]        & 0xFFFu;
-        uint32_t x1 = (S.wclip_h[0] >> 16) & 0xFFFu;
-        uint32_t y0 =  S.wclip_v[0]        & 0xFFFu;
-        uint32_t y1 = (S.wclip_v[0] >> 16) & 0xFFFu;
-        g_wide_shift = nv2a_wide_shift(x0, x1, y0, y1, g_wide_s);
+        && regs->wclip_valid && regs->wclip_type == 0) {
+        uint32_t x0 =  regs->wclip_h[0]        & 0xFFFu;
+        uint32_t x1 = (regs->wclip_h[0] >> 16) & 0xFFFu;
+        uint32_t y0 =  regs->wclip_v[0]        & 0xFFFu;
+        uint32_t y1 = (regs->wclip_v[0] >> 16) & 0xFFFu;
+        wide->shift = nv2a_wide_shift(x0, x1, y0, y1, wide_scale());
     }
-    float framed = g_wide_shift;   /* the framed rule's move, before any other */
+    float framed = wide->shift;   /* the framed rule's move, before any other */
     /*
      * A squeezed overlay in a viewport narrower than the frame -- a split
      * screen's HUD, in its player's viewport -- squeezed about the frame's
@@ -520,10 +567,10 @@ static float draw_wide_framed(int slot)
      * One player's viewport is the frame, and moves nothing. A HUD piece
      * moved to its edge, below, takes the place of this.
      */
-    if (g_wide_squeeze) {
-        float centre = S.u.vp_off[0] - NV2A_D3D_NUDGE;
-        g_wide_shift = nv2a_wide_overlay_shift(centre, S.u.vp_scale[0], g_wide_s);
-        if (g_wide_shift != 0.0f) {
+    if (wide->squeeze) {
+        float centre = regs->u.vp_off[0] - NV2A_D3D_NUDGE;
+        wide->shift = nv2a_wide_overlay_shift(centre, regs->u.vp_scale[0], wide_scale());
+        if (wide->shift != 0.0f) {
             /* Each viewport's first, up to eight of them. */
             static float told[8];
             static unsigned n_told;
@@ -533,7 +580,7 @@ static float draw_wide_framed(int slot)
                 told[n_told++] = centre;
                 recomp_log("[WIDE] 2D in a viewport centred at %.1f, %.1f wide: squeezed "
                         "about the frame's centre, moved %.1f title pixels\n",
-                        (double)centre, 2.0 * (double)S.u.vp_scale[0], (double)g_wide_shift);
+                        (double)centre, 2.0 * (double)regs->u.vp_scale[0], (double)wide->shift);
             }
         }
     }
@@ -584,97 +631,99 @@ static float draw_wide_framed(int slot)
  */
 static void draw_wide_hud(const Nv2aDraw *d, float framed)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
     float *vbuf = d->vbuf;
     const uint32_t out_n = d->out_n, stride_floats = d->stride_floats, vc_vb = d->vc_vb;
     const int slot = d->slot;
     const int *attr_at = d->attr_at;
-    g_wide_hud = NV2A_WIDE_HUD_NONE;
-    g_wide_across = 0.0f;
-    g_wide_off = 0.0f;
-    g_wide_whole = 0;
-    g_wide_half = NV2A_WIDE_HUD_NONE;
-    g_wide_bar = 0;
-    g_wide_slab = 0;
-    g_wide_lines = 0;
-    g_wide_map = 0;
-    if ((g_hud_side == NV2A_WIDE_HUD_ACROSS || g_hud_side == NV2A_WIDE_HUD_OVER)
-        && nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
+    wide->hud = NV2A_WIDE_HUD_NONE;
+    wide->across = 0.0f;
+    wide->off = 0.0f;
+    wide->whole = 0;
+    wide->half = NV2A_WIDE_HUD_NONE;
+    wide->bar = 0;
+    wide->slab = 0;
+    wide->lines = 0;
+    wide->map = 0;
+    if ((wide->hud_side == NV2A_WIDE_HUD_ACROSS || wide->hud_side == NV2A_WIDE_HUD_OVER)
+        && nv2a_wide_scene() && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h) && framed == 0.0f) {
         static unsigned char told[256];
         int screen = draw_screen_space(slot);
-        int over = g_hud_side == NV2A_WIDE_HUD_OVER;
-        if (!screen && !over && !(g_hud_flags & NV2A_WIDE_HUD_PLAIN) && nv2a_wide_slab(out_n, g_wide_s)) {
+        int over = wide->hud_side == NV2A_WIDE_HUD_OVER;
+        if (!screen && !over && !(wide->hud_flags & NV2A_WIDE_HUD_PLAIN) && nv2a_wide_slab(out_n, wide_scale())) {
             /* The part's grid: not stretched, but drawn as a backdrop's two
              * copies are, the left one here and the right one after it
              * (wide_slab_right), each on its half of the screen. */
             static unsigned char slab_told[256];
-            g_wide_slab = 1;
-            g_wide_half = NV2A_WIDE_HUD_LEFT_HALF;
-            g_wide_shift = nv2a_wide_half_shift(NV2A_WIDE_HUD_LEFT_HALF, g_wide_s, 0);
-            if (!slab_told[g_hud_piece & 0xFFu]) {
-                slab_told[g_hud_piece & 0xFFu] = 1;
+            wide->slab = 1;
+            wide->half = NV2A_WIDE_HUD_LEFT_HALF;
+            wide->shift = nv2a_wide_half_shift(NV2A_WIDE_HUD_LEFT_HALF, wide_scale(), 0);
+            if (!slab_told[wide->hud_piece & 0xFFu]) {
+                slab_told[wide->hud_piece & 0xFFu] = 1;
                 recomp_log("[WIDE] piece %u: its grid (%u vertices) drawn as the backdrop's "
                         "two copies, each moved %.1f title pixels out, not stretched\n",
-                        g_hud_piece, out_n, (double)nv2a_wide_half_move(g_wide_s));
+                        wide->hud_piece, out_n, (double)nv2a_wide_half_move(wide_scale()));
             }
-        } else if (!screen) g_wide_across = nv2a_wide_across_stretch(g_wide_s) - 1.0f;
+        } else if (!screen) wide->across = nv2a_wide_across_stretch(wide_scale()) - 1.0f;
         /* A chain of sliding parts over the sides: about its anchor. */
         if (over && !screen) wide_chain_anchor();
         /* Over a filled frame's sides: they're filled draw by draw, under it. */
-        if (over && g_wide_fill && !g_wide_moved) g_wide_over = 1;
-        if (!g_wide_slab && !told[g_hud_piece & 0xFFu]) {
-            told[g_hud_piece & 0xFFu] = 1;
+        if (over && wide->fill && !wide->moved) wide->over = 1;
+        if (!wide->slab && !told[wide->hud_piece & 0xFFu]) {
+            told[wide->hud_piece & 0xFFu] = 1;
             recomp_log("[WIDE] piece %u: drawn across the width%s, %s, %.3f times as wide\n",
-                    g_hud_piece, !over ? "" : g_wide_fill ? ", over the filled sides"
+                    wide->hud_piece, !over ? "" : wide->fill ? ", over the filled sides"
                                                            : ", over the sides (no fill this frame)",
                     screen ? "2D unsqueezed" : "3D stretched",
-                    (double)nv2a_wide_across_stretch(g_wide_s));
+                    (double)nv2a_wide_across_stretch(wide_scale()));
         }
-    } else if (g_hud_side == NV2A_WIDE_HUD_LEFT_HALF || g_hud_side == NV2A_WIDE_HUD_RIGHT_HALF) {
-        if (nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
+    } else if (wide->hud_side == NV2A_WIDE_HUD_LEFT_HALF || wide->hud_side == NV2A_WIDE_HUD_RIGHT_HALF) {
+        if (nv2a_wide_scene() && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h) && framed == 0.0f) {
             static unsigned char told[2][256];
             int screen = draw_screen_space(slot);
-            int right = g_hud_side == NV2A_WIDE_HUD_RIGHT_HALF;
-            g_wide_half = g_hud_side;
-            if (!screen || g_wide_squeeze)
-                g_wide_shift = nv2a_wide_half_shift(g_hud_side, g_wide_s, g_wide_squeeze);
-            if (!told[right][g_hud_piece & 0xFFu]) {
-                told[right][g_hud_piece & 0xFFu] = 1;
+            int right = wide->hud_side == NV2A_WIDE_HUD_RIGHT_HALF;
+            wide->half = wide->hud_side;
+            if (!screen || wide->squeeze)
+                wide->shift = nv2a_wide_half_shift(wide->hud_side, wide_scale(), wide->squeeze);
+            if (!told[right][wide->hud_piece & 0xFFu]) {
+                told[right][wide->hud_piece & 0xFFu] = 1;
                 recomp_log("[WIDE] piece %u: a copy moved %.1f title pixels %s, %s, "
-                        "shown on the screen's %s half\n", g_hud_piece, (double)fabsf(g_wide_shift),
-                        right ? "right" : "left", !screen ? "3D" : g_wide_squeeze
+                        "shown on the screen's %s half\n", wide->hud_piece, (double)fabsf(wide->shift),
+                        right ? "right" : "left", !screen ? "3D" : wide->squeeze
                             ? "2D squeezed" : "2D unsqueezed, not moved", right ? "right" : "left");
             }
         }
-    } else if (g_hud_side == NV2A_WIDE_HUD_WHOLE) {
+    } else if (wide->hud_side == NV2A_WIDE_HUD_WHOLE) {
         /* In the whole view, or in a viewport of its own that the game
          * side says is its window across the frame (NV2A_WIDE_HUD_OWN_VIEW,
          * the graffiti editor's ticker): the window stays where it is on
          * the frame, with the bar stretched under it. */
-        if (g_wide_squeeze && (nv2a_wide_hud_whole_view(S.u.vp_scale[0])
-                               || (g_hud_flags & NV2A_WIDE_HUD_OWN_VIEW))) {
+        if (wide->squeeze && (nv2a_wide_hud_whole_view(regs->u.vp_scale[0])
+                               || (wide->hud_flags & NV2A_WIDE_HUD_OWN_VIEW))) {
             static unsigned char told[256];
-            g_wide_whole = 1;
-            if (!told[g_hud_piece & 0xFFu]) {
-                told[g_hud_piece & 0xFFu] = 1;
+            wide->whole = 1;
+            if (!told[wide->hud_piece & 0xFFu]) {
+                told[wide->hud_piece & 0xFFu] = 1;
                 recomp_log("[WIDE] piece %u: text across the whole width, squeezed, "
-                        "not clipped to 4:3\n", g_hud_piece);
+                        "not clipped to 4:3\n", wide->hud_piece);
             }
         }
-    } else if (g_hud_side == NV2A_WIDE_HUD_LINES) {
+    } else if (wide->hud_side == NV2A_WIDE_HUD_LINES) {
         /* A menu's 3D map (the pause menus', the race preview's): drawn as
          * it is, widened with the scene, but shown only from the grey bar's
          * top down, in the light grid (the clip, below), and its yellow
          * lines made longer, as thin, to run past the screen's edges. */
-        if (nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
+        if (nv2a_wide_scene() && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h) && framed == 0.0f) {
             static unsigned char map_told[256];
-            g_wide_map = 1;
-            if (!map_told[g_hud_piece & 0xFFu]) {
-                map_told[g_hud_piece & 0xFFu] = 1;
+            wide->map = 1;
+            if (!map_told[wide->hud_piece & 0xFFu]) {
+                map_told[wide->hud_piece & 0xFFu] = 1;
                 recomp_log("[WIDE] piece %u: a menu's map, shown from row %u down, in the "
-                        "light grid\n", g_hud_piece, NV2A_WIDE_LINES_TOP);
+                        "light grid\n", wide->hud_piece, NV2A_WIDE_LINES_TOP);
             }
         }
-        if (g_wide_map && !vc_vb && attr_at[0] >= 0 && out_n) {
+        if (wide->map && !vc_vb && attr_at[0] >= 0 && out_n) {
             float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f }, span = 0.0f;
             uint32_t k3;
             int c3;
@@ -688,7 +737,7 @@ static void draw_wide_hud(const Nv2aDraw *d, float framed)
             for (c3 = 0; c3 < 3; c3++) if (hi[c3] - lo[c3] > span) span = hi[c3] - lo[c3];
             if (nv2a_wide_lines(span)) {
                 static unsigned lines_told;
-                g_wide_lines = 1;
+                wide->lines = 1;
                 for (k3 = 0; k3 < out_n; k3++) {
                     float *p3 = &vbuf[(size_t)k3 * stride_floats + (uint32_t)attr_at[0]];
                     for (c3 = 0; c3 < 3; c3++) p3[c3] = nv2a_wide_lines_coord(p3[c3], span);
@@ -697,13 +746,13 @@ static void draw_wide_hud(const Nv2aDraw *d, float framed)
                     lines_told++;
                     recomp_log("[WIDE] piece %u: the map's yellow lines (%u vertices, %.1f "
                             "long as they come in): %.0f times as long, shown from row %u down\n",
-                            g_hud_piece, out_n, (double)span, (double)NV2A_WIDE_LINES_LONGER,
+                            wide->hud_piece, out_n, (double)span, (double)NV2A_WIDE_LINES_LONGER,
                             NV2A_WIDE_LINES_TOP);
                 }
             }
         }
-    } else if (g_hud_side == NV2A_WIDE_HUD_BARS) {
-        if (nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
+    } else if (wide->hud_side == NV2A_WIDE_HUD_BARS) {
+        if (nv2a_wide_scene() && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h) && framed == 0.0f) {
             static unsigned char told[2][256];
             static unsigned bars_told;
             int screen = draw_screen_space(slot);
@@ -719,37 +768,37 @@ static void draw_wide_hud(const Nv2aDraw *d, float framed)
                     if (p3[1] > yhi) yhi = p3[1];
                 }
                 bw = hi - lo; bh = yhi - ylo;
-                g_wide_bar = nv2a_wide_bar(out_n, bw, bh);
+                wide->bar = nv2a_wide_bar(out_n, bw, bh);
             }
-            if (g_wide_bar) {
-                g_wide_across = nv2a_wide_across_stretch(g_wide_s) - 1.0f;
+            if (wide->bar) {
+                wide->across = nv2a_wide_across_stretch(wide_scale()) - 1.0f;
                 /* The first few bars, with their sizes. */
                 if (bars_told < 6) {
                     bars_told++;
                     recomp_log("[WIDE] piece %u: a bar (%u vertices, %.3f wide, %.3f tall as "
                             "they come in), 3D stretched across, %.3f times as wide\n",
-                            g_hud_piece, out_n, (double)bw, (double)bh,
-                            (double)nv2a_wide_across_stretch(g_wide_s));
+                            wide->hud_piece, out_n, (double)bw, (double)bh,
+                            (double)nv2a_wide_across_stretch(wide_scale()));
                 }
-            } else if (!told[screen][g_hud_piece & 0xFFu]) {
-                told[screen][g_hud_piece & 0xFFu] = 1;
+            } else if (!told[screen][wide->hud_piece & 0xFFu]) {
+                told[screen][wide->hud_piece & 0xFFu] = 1;
                 recomp_log("[WIDE] piece %u: %s, not clipped to the 4:3 screen\n",
-                        g_hud_piece, screen ? (g_wide_squeeze ? "2D squeezed" : "2D left full width")
+                        wide->hud_piece, screen ? (wide->squeeze ? "2D squeezed" : "2D left full width")
                                             : "3D drawn as it is");
             }
         }
-    } else if (g_hud_side != NV2A_WIDE_HUD_NONE && g_hud_side != NV2A_WIDE_HUD_MIDDLE
-        && nv2a_wide_scene() && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && framed == 0.0f) {
+    } else if (wide->hud_side != NV2A_WIDE_HUD_NONE && wide->hud_side != NV2A_WIDE_HUD_MIDDLE
+        && nv2a_wide_scene() && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h) && framed == 0.0f) {
         int screen = draw_screen_space(slot);
-        int own = screen && (g_hud_flags & NV2A_WIDE_HUD_OWN_VIEW)
-               && fabsf(S.u.vp_scale[0]) > 1e-6f;
-        if (own) g_wide_squeeze = 1;
-        if (!screen || (g_wide_squeeze && (own || nv2a_wide_hud_whole_view(S.u.vp_scale[0])))) {
-            float centre = own ? S.u.vp_off[0] - NV2A_D3D_NUDGE : 0.5f * (float)NV2A_SCALE_FRAME_W;
-            g_wide_hud = g_hud_side;
-            g_wide_shift = (g_hud_flags & NV2A_WIDE_HUD_ON_GRID)
-                ? nv2a_wide_hud_grid_shift(g_hud_side, g_wide_s, g_wide_squeeze, centre)
-                : nv2a_wide_hud_shift(g_hud_side, g_wide_s, g_wide_squeeze, centre);
+        int own = screen && (wide->hud_flags & NV2A_WIDE_HUD_OWN_VIEW)
+               && fabsf(regs->u.vp_scale[0]) > 1e-6f;
+        if (own) wide->squeeze = 1;
+        if (!screen || (wide->squeeze && (own || nv2a_wide_hud_whole_view(regs->u.vp_scale[0])))) {
+            float centre = own ? regs->u.vp_off[0] - NV2A_D3D_NUDGE : 0.5f * (float)NV2A_SCALE_FRAME_W;
+            wide->hud = wide->hud_side;
+            wide->shift = (wide->hud_flags & NV2A_WIDE_HUD_ON_GRID)
+                ? nv2a_wide_hud_grid_shift(wide->hud_side, wide_scale(), wide->squeeze, centre)
+                : nv2a_wide_hud_shift(wide->hud_side, wide_scale(), wide->squeeze, centre);
         }
     }
 }
@@ -767,25 +816,28 @@ static void draw_wide_hud(const Nv2aDraw *d, float framed)
  */
 static void draw_hud_size(const Nv2aDraw *d)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
+    const struct Nv2aDisplayOptions *video = nv2a_display_options();
     const float *vbuf = d->vbuf;
     const uint32_t out_n = d->out_n, stride_floats = d->stride_floats, vc_vb = d->vc_vb;
     const int slot = d->slot;
     const int *attr_at = d->attr_at;
-    g_hud_size[0] = g_hud_size[1] = g_hud_size[2] = 0.0f;
-    if ((g_hud_flags & NV2A_WIDE_HUD_SIZED) && g_hud_whole
-        && nv2a_wide_frame_sized(S.clip_w, S.clip_h)) {
-        int tenths = g_hud_tenths;
+    wide->hud_size[0] = wide->hud_size[1] = wide->hud_size[2] = 0.0f;
+    if ((wide->hud_flags & NV2A_WIDE_HUD_SIZED) && wide->hud_whole
+        && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h)) {
+        int tenths = video->hud_tenths;
         float k = nv2a_hud_size(tenths);
         if (k != 1.0f) {
             static unsigned char told[256];
-            int moved = g_wide_hud == NV2A_WIDE_HUD_LEFT || g_wide_hud == NV2A_WIDE_HUD_RIGHT;
-            nv2a_hud_anchor(g_hud_side, (g_hud_flags & NV2A_WIDE_HUD_LOW) != 0,
-                            moved ? g_wide_s : 1.0f, &g_hud_size[1], &g_hud_size[2]);
-            g_hud_size[0] = k - 1.0f;
-            if (told[g_hud_piece & 0xFFu] != (unsigned char)tenths
+            int moved = wide->hud == NV2A_WIDE_HUD_LEFT || wide->hud == NV2A_WIDE_HUD_RIGHT;
+            nv2a_hud_anchor(wide->hud_side, (wide->hud_flags & NV2A_WIDE_HUD_LOW) != 0,
+                            moved ? wide_scale() : 1.0f, &wide->hud_size[1], &wide->hud_size[2]);
+            wide->hud_size[0] = k - 1.0f;
+            if (told[wide->hud_piece & 0xFFu] != (unsigned char)tenths
                 && (!draw_screen_space(slot) || (!vc_vb && attr_at[0] >= 0))) {
                 char ext[96] = ", 3D";
-                told[g_hud_piece & 0xFFu] = (unsigned char)tenths;
+                told[wide->hud_piece & 0xFFu] = (unsigned char)tenths;
                 if (draw_screen_space(slot)) {
                     float lo = 1e30f, hi = -1e30f, ylo = 1e30f, yhi = -1e30f;
                     uint32_t k4;
@@ -800,8 +852,8 @@ static void draw_hud_size(const Nv2aDraw *d)
                              (double)lo, (double)hi, (double)ylo, (double)yhi);
                 }
                 recomp_log("[HUD] piece %u: drawn at %.1fx about (%.3f, %.3f) in NDC%s%s\n",
-                        g_hud_piece, (double)k, (double)g_hud_size[1],
-                        (double)g_hud_size[2], moved ? ", at the wide screen's edge" : "", ext);
+                        wide->hud_piece, (double)k, (double)wide->hud_size[1],
+                        (double)wide->hud_size[2], moved ? ", at the wide screen's edge" : "", ext);
             }
         }
     }
@@ -820,14 +872,17 @@ static void draw_hud_size(const Nv2aDraw *d)
  */
 static void draw_wide_copy(void)
 {
-    g_wide_copy = 0;
-    if (g_wide_fill && !g_wide_moved && g_hud_side == NV2A_WIDE_HUD_NONE && nv2a_wide_scene()
-        && nv2a_wide_frame_sized(S.clip_w, S.clip_h) && g_cur_surf >= 0
-        && nv2a_gl_surf[g_cur_surf].shape > NV2A_WIDE_4_3 && g_fbo_pw && g_fbo_ph) {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
+    wide->copy = 0;
+    if (wide->fill && !wide->moved && wide->hud_side == NV2A_WIDE_HUD_NONE && nv2a_wide_scene()
+        && nv2a_wide_frame_sized(regs->clip_w, regs->clip_h) && targets->current >= 0
+        && targets->slots[targets->current].shape > NV2A_WIDE_4_3 && targets->fbo_pw && targets->fbo_ph) {
         int st, copy = 0;
         for (st = 0; st < 4; st++)
-            if (S.psh.tex_bound[st] && surface_find(S.tex[st].offset, 0, 0, 1) >= 0) copy = 1;
-        g_wide_copy = !copy;
+            if (regs->psh.tex_bound[st] && surface_find(regs->tex[st].offset, 0, 0, 1) >= 0) copy = 1;
+        wide->copy = !copy;
     }
 }
 
@@ -835,17 +890,19 @@ static void draw_wide_copy(void)
  * each one the program reads that has no array (see the device). */
 static void draw_vertices(const Nv2aDraw *d)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
     const float *vbuf = d->vbuf;
     const uint32_t out_n = d->out_n, stride_floats = d->stride_floats, const_mask = d->const_mask, vc_vb = d->vc_vb;
     const int *attr_at = d->attr_at;
     { PROF_T0();
       if (vc_vb) {
-          G->vbuf_bind(vc_vb, stride_floats, attr_at, const_mask,
-                       (const float (*)[4])S.const_attr);
+          gfx->vbuf_bind(vc_vb, stride_floats, attr_at, const_mask,
+                       (const float (*)[4])regs->const_attr);
       } else {
-          G->vertices(vbuf, out_n, stride_floats, attr_at, const_mask,
-                      (const float (*)[4])S.const_attr);
-          nv2a_prof.vbo_bytes += (unsigned long)out_n * stride_floats * sizeof(float);
+          gfx->vertices(vbuf, out_n, stride_floats, attr_at, const_mask,
+                      (const float (*)[4])regs->const_attr);
+          nv2a_profile()->vbo_bytes += (unsigned long)out_n * stride_floats * sizeof(float);
       }
       PROF_ADD(vbo); }
 }
@@ -853,18 +910,22 @@ static void draw_vertices(const Nv2aDraw *d)
 /* The draw's program, made current. */
 static void draw_program(int slot)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const struct Nv2aProgSlot *pcache = program_slots();
+    struct Nv2aLastSet *last_set = program_last();
     if (g_cur_slot != slot) {
-        nv2a_prof.n_prog_switch++;
-        G->prog_use(nv2a_gl_pcache[slot].prog);
-        g_cur_prog = nv2a_gl_pcache[slot].prog;
+        nv2a_profile()->n_prog_switch++;
+        gfx->prog_use(pcache[slot].prog);
+        g_cur_prog = pcache[slot].prog;
         g_cur_slot = slot;
         /* Uniforms belong to the program object, so a switch invalidates
          * everything remembered about them. */
-        S.consts_dirty = 1;
-        nv2a_gl_last.tex_enable = -1;
-        nv2a_gl_last.alpha_func = -1;
-        nv2a_gl_last.vp_scale[0] = 1e30f;
-        nv2a_gl_last.psh_ok = 0;
+        regs->consts_dirty = 1;
+        last_set->tex_enable = -1;
+        last_set->alpha_func = -1;
+        last_set->vp_scale[0] = 1e30f;
+        last_set->psh_ok = 0;
     }
 }
 
@@ -877,13 +938,15 @@ static void draw_program(int slot)
  * every vertex onto the origin. */
 static void draw_viewport_default(void)
 {
-    if (S.u.vp_scale[0] == 0.0f && S.u.vp_scale[1] == 0.0f) {
-        S.u.vp_scale[0] = (float)g_fbo_w * 0.5f;
-        S.u.vp_scale[1] = (float)g_fbo_h * -0.5f;
-        S.u.vp_scale[2] = 1.0f; S.u.vp_scale[3] = 1.0f;
-        S.u.vp_off[0] = (float)g_fbo_w * 0.5f;
-        S.u.vp_off[1] = (float)g_fbo_h * 0.5f;
-        S.u.vp_off[2] = 0.0f; S.u.vp_off[3] = 0.0f;
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
+    if (regs->u.vp_scale[0] == 0.0f && regs->u.vp_scale[1] == 0.0f) {
+        regs->u.vp_scale[0] = (float)targets->fbo_w * 0.5f;
+        regs->u.vp_scale[1] = (float)targets->fbo_h * -0.5f;
+        regs->u.vp_scale[2] = 1.0f; regs->u.vp_scale[3] = 1.0f;
+        regs->u.vp_off[0] = (float)targets->fbo_w * 0.5f;
+        regs->u.vp_off[1] = (float)targets->fbo_h * 0.5f;
+        regs->u.vp_off[2] = 0.0f; regs->u.vp_off[3] = 0.0f;
     }
 }
 
@@ -905,19 +968,21 @@ static void draw_viewport_default(void)
  */
 static void draw_pos_fog_uniforms(int slot)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
     if (nv2a_gl_uses(slot, NV2A_U_POSMODE))
-        G->uniform_i(NV2A_U_POSMODE, draw_pos_mode());
+        gfx->uniform_i(NV2A_U_POSMODE, draw_pos_mode());
     /* Whether the fog register carries a real factor or a flat 1.0, and how
      * a fog distance becomes that factor. Uniforms belong to the program
      * object, so these go in per draw like the rest -- the last three only
      * with fog on, since with it off the shader never reads them. */
     if (nv2a_gl_uses(slot, NV2A_U_FOGENABLE))
-        G->uniform_i(NV2A_U_FOGENABLE, S.fog_enable ? 1 : 0);
-    if (S.fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGMODE)) {
+        gfx->uniform_i(NV2A_U_FOGENABLE, regs->fog_enable ? 1 : 0);
+    if (regs->fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGMODE)) {
         /* NV097_SET_FOG_MODE, folded for the shader: 0 linear, 1 exp,
          * 2 exp2, plus 4 for the forms that take the absolute value. */
         int m;
-        switch (S.fog_mode) {
+        switch (regs->fog_mode) {
         case 0x0800: m = 1; break;   /* EXP */
         case 0x0801: m = 2; break;   /* EXP2 */
         case 0x0802: m = 5; break;   /* EXP_ABS */
@@ -925,12 +990,12 @@ static void draw_pos_fog_uniforms(int slot)
         case 0x0804: m = 4; break;   /* LINEAR_ABS */
         default:     m = 0; break;   /* LINEAR (0x2601) */
         }
-        G->uniform_i(NV2A_U_FOGMODE, m);
+        gfx->uniform_i(NV2A_U_FOGMODE, m);
     }
-    if (S.fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGPARAM))
-        nv2a_gl_uni2f(NV2A_U_FOGPARAM, S.fog_params[0], S.fog_params[1]);
-    if (S.fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGPLANE))
-        G->uniform_f(NV2A_U_FOGPLANE, S.fog_plane, 1);
+    if (regs->fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGPARAM))
+        nv2a_gl_uni2f(NV2A_U_FOGPARAM, regs->fog_params[0], regs->fog_params[1]);
+    if (regs->fog_enable && nv2a_gl_uses(slot, NV2A_U_FOGPLANE))
+        gfx->uniform_f(NV2A_U_FOGPLANE, regs->fog_plane, 1);
 }
 
 /* The fixed-function transform, for the shaders that use it. Uploaded
@@ -938,8 +1003,10 @@ static void draw_pos_fog_uniforms(int slot)
  * program object. */
 static void draw_ff_uniforms(int slot)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
     if (nv2a_gl_uses(slot, NV2A_U_ZCLIP))
-        nv2a_gl_uni2f(NV2A_U_ZCLIP, S.u.z_clip[0], S.u.z_clip[1]);
+        nv2a_gl_uni2f(NV2A_U_ZCLIP, regs->u.z_clip[0], regs->u.z_clip[1]);
     if (nv2a_gl_uses(slot, NV2A_U_LITAMBIENT)) {
         /* RECOMP_GL_FF_LIGHT=<f>: how much light to add to a batch the title
          * asked the hardware to light. 0 keeps today's behaviour exactly. */
@@ -952,27 +1019,27 @@ static void draw_ff_uniforms(int slot)
      * map colours each element that way), and uniforms are per program. */
     /* Model-view 0: the lighting's eye space, and the fog distance's. */
     if (nv2a_gl_uses(slot, NV2A_U_FFMV))
-        G->uniform_f(NV2A_U_FFMV, &S.ff_mv[0][0], 4);
+        gfx->uniform_f(NV2A_U_FFMV, &regs->ff_mv[0][0], 4);
     /* Its inverse: the lighting's normals, and the generated texture
      * coordinates' of an unlit batch. */
     if (nv2a_gl_uses(slot, NV2A_U_FFIMV))
-        G->uniform_f(NV2A_U_FFIMV, &S.ff_imv[0][0], 4);
+        gfx->uniform_f(NV2A_U_FFIMV, &regs->ff_imv[0][0], 4);
     if (nv2a_gl_uses(slot, NV2A_U_LTSCENEAMB)) {
-        G->uniform_f(NV2A_U_LTSCENEAMB, S.scene_ambient, 1);
-        G->uniform_f(NV2A_U_LTMATEM, S.material_emission, 1);
-        nv2a_gl_uni1f(NV2A_U_LTMATALPHA, S.material_alpha);
-        G->uniform_f(NV2A_U_LTAMB, &S.light_amb[0][0], 8);
-        G->uniform_f(NV2A_U_LTDIF, &S.light_dif[0][0], 8);
-        G->uniform_f(NV2A_U_LTSPC, &S.light_spc[0][0], 8);
-        G->uniform_f(NV2A_U_LTDIR, &S.light_dir[0][0], 8);
-        G->uniform_f(NV2A_U_LTHALF, &S.light_half[0][0], 8);
-        G->uniform_f(NV2A_U_LTPOS, &S.light_pos[0][0], 8);
-        G->uniform_f(NV2A_U_LTATT, &S.light_att[0][0], 8);
-        G->uniform_f(NV2A_U_LTRANGE, S.light_range, 8);
-        G->uniform_f(NV2A_U_LTSPOTDIR, &S.light_spot_dir[0][0], 8);
-        { float eye[4]; memcpy(eye, S.eye_position, sizeof eye);
+        gfx->uniform_f(NV2A_U_LTSCENEAMB, regs->scene_ambient, 1);
+        gfx->uniform_f(NV2A_U_LTMATEM, regs->material_emission, 1);
+        nv2a_gl_uni1f(NV2A_U_LTMATALPHA, regs->material_alpha);
+        gfx->uniform_f(NV2A_U_LTAMB, &regs->light_amb[0][0], 8);
+        gfx->uniform_f(NV2A_U_LTDIF, &regs->light_dif[0][0], 8);
+        gfx->uniform_f(NV2A_U_LTSPC, &regs->light_spc[0][0], 8);
+        gfx->uniform_f(NV2A_U_LTDIR, &regs->light_dir[0][0], 8);
+        gfx->uniform_f(NV2A_U_LTHALF, &regs->light_half[0][0], 8);
+        gfx->uniform_f(NV2A_U_LTPOS, &regs->light_pos[0][0], 8);
+        gfx->uniform_f(NV2A_U_LTATT, &regs->light_att[0][0], 8);
+        gfx->uniform_f(NV2A_U_LTRANGE, regs->light_range, 8);
+        gfx->uniform_f(NV2A_U_LTSPOTDIR, &regs->light_spot_dir[0][0], 8);
+        { float eye[4]; memcpy(eye, regs->eye_position, sizeof eye);
           if (eye[3] == 0.0f) eye[3] = 1.0f;
-          G->uniform_f(NV2A_U_LTEYE, eye, 1); }
+          gfx->uniform_f(NV2A_U_LTEYE, eye, 1); }
         /* The exponent: the title hands the hardware six coefficients of
          * its own approximation (NV097_SET_SPECULAR_PARAMS), which xemu
          * fits back to an exponent. Not reconstructed here yet -- every lit
@@ -980,19 +1047,19 @@ static void draw_ff_uniforms(int slot)
         nv2a_gl_uni1f(NV2A_U_LTSPECPOW, 16.0f);
     }
     if (nv2a_gl_uses(slot, NV2A_U_FFMAT)) {
-        G->uniform_f(NV2A_U_FFMAT, &S.u.ff_mat[0][0], 4);
+        gfx->uniform_f(NV2A_U_FFMAT, &regs->u.ff_mat[0][0], 4);
         if (nv2a_gl_uses(slot, NV2A_U_FFREVZ)) {
             float rr[4];
             ff_revz_row(rr);
-            G->uniform_f(NV2A_U_FFREVZ, rr, 1);
+            gfx->uniform_f(NV2A_U_FFREVZ, rr, 1);
         }
         if (nv2a_gl_uses(slot, NV2A_U_FFVPOFF)) {
             float off[4];
-            nv2a_vsh_ff_vpoff(S.vp_off_reg, off);
-            G->uniform_f(NV2A_U_FFVPOFF, off, 1);
+            nv2a_vsh_ff_vpoff(regs->vp_off_reg, off);
+            gfx->uniform_f(NV2A_U_FFVPOFF, off, 1);
         }
         if (nv2a_gl_uses(slot, NV2A_U_FFTEXMAT))
-            G->uniform_f(NV2A_U_FFTEXMAT, &S.u.ff_texmat[0][0], 16);
+            gfx->uniform_f(NV2A_U_FFTEXMAT, &regs->u.ff_texmat[0][0], 16);
     }
 }
 
@@ -1000,59 +1067,51 @@ static void draw_ff_uniforms(int slot)
  * whole, else what changed since the program last had it. */
 static void draw_consts(int slot)
 {
-    if (!G->uniform_f_part) {
-        if (S.consts_dirty) {
+    GlProfile *profile = nv2a_profile();
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    if (!gfx->uniform_f_part) {
+        if (regs->consts_dirty) {
             PROF_T0();
-            G->uniform_f(NV2A_U_C, &S.u.c[0][0], NV2A_VSH_NUM_CONSTS);
-            S.consts_dirty = 0;
+            gfx->uniform_f(NV2A_U_C, &regs->u.c[0][0], NV2A_VSH_NUM_CONSTS);
+            regs->consts_dirty = 0;
             PROF_ADD(unif);
-            nv2a_prof.n_const_upload++;
-            nv2a_prof.unif_vec4 += NV2A_VSH_NUM_CONSTS;
+            profile->n_const_upload++;
+            profile->unif_vec4 += NV2A_VSH_NUM_CONSTS;
         }
     } else if (nv2a_gl_uses(slot, NV2A_U_C)) {
         /* What changed since this program last had the constants (see
-         * nv2a_gl_cstamp), in runs; a gap of a few unchanged ones inside a
+         * program_const_changed), in runs; a gap of a few unchanged ones inside a
          * run is sent along rather than split around. */
-        uint32_t from = nv2a_gl_pcache[slot].csync;
+        const struct Nv2aConstStamps *stamps = program_const_stamps();
+        uint32_t from = program_slots()[slot].csync;
         PROF_T0();
-        if (from && nv2a_gl_clast >= from) {
+        if (from && stamps->last >= from) {
             int i = 0, ok = 1;
             while (ok && i < NV2A_VSH_NUM_CONSTS) {
                 int j, g;
-                if (nv2a_gl_cstamp[i] < from) { i++; continue; }
+                if (stamps->stamp[i] < from) { i++; continue; }
                 j = i + 1;
                 for (;;) {
-                    while (j < NV2A_VSH_NUM_CONSTS && nv2a_gl_cstamp[j] >= from) j++;
-                    for (g = j; g < NV2A_VSH_NUM_CONSTS && g < j + 4 && nv2a_gl_cstamp[g] < from; g++) ;
+                    while (j < NV2A_VSH_NUM_CONSTS && stamps->stamp[j] >= from) j++;
+                    for (g = j; g < NV2A_VSH_NUM_CONSTS && g < j + 4 && stamps->stamp[g] < from; g++) ;
                     if (g < NV2A_VSH_NUM_CONSTS && g < j + 4) { j = g; continue; }
                     break;
                 }
-                ok = G->uniform_f_part(NV2A_U_C, i, &S.u.c[i][0], j - i);
-                nv2a_prof.n_const_upload++;
-                nv2a_prof.unif_vec4 += (unsigned long)(j - i);
+                ok = gfx->uniform_f_part(NV2A_U_C, i, &regs->u.c[i][0], j - i);
+                profile->n_const_upload++;
+                profile->unif_vec4 += (unsigned long)(j - i);
                 i = j;
             }
             if (!ok) from = 0;
         }
         if (!from) {
-            G->uniform_f(NV2A_U_C, &S.u.c[0][0], NV2A_VSH_NUM_CONSTS);
-            nv2a_prof.n_const_upload++;
-            nv2a_prof.unif_vec4 += NV2A_VSH_NUM_CONSTS;
+            gfx->uniform_f(NV2A_U_C, &regs->u.c[0][0], NV2A_VSH_NUM_CONSTS);
+            profile->n_const_upload++;
+            profile->unif_vec4 += NV2A_VSH_NUM_CONSTS;
         }
-        /* Up to date now. A change since the clock last ticked moves it on,
-         * so that the next change is told apart from what was just sent. */
-        if (nv2a_gl_clast == nv2a_gl_cclock) {
-            if (++nv2a_gl_cclock == 0xFFFFFFF0u) {
-                /* Four billion uploads in: start the clock again, and every
-                 * program from nothing. */
-                int k;
-                memset(nv2a_gl_cstamp, 0, sizeof nv2a_gl_cstamp);
-                for (k = 0; k < PROG_CACHE; k++) nv2a_gl_pcache[k].csync = 0;
-                nv2a_gl_cclock = 1; nv2a_gl_clast = 0;
-            }
-        }
-        nv2a_gl_pcache[slot].csync = nv2a_gl_cclock;
-        S.consts_dirty = 0;
+        program_consts_sent(slot);
+        regs->consts_dirty = 0;
         PROF_ADD(unif);
     }
 }
@@ -1061,19 +1120,24 @@ static void draw_consts(int slot)
  * when one of them or the surface changed. */
 static void draw_viewport_uniforms(void)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
+    struct Nv2aLastSet *last_set = program_last();
     /* Widescreen's 2D squeeze (see nv2a_widescreen): ndc.x is
      * (x - vpOff.x) / vpScale.x, so 1/s more scale is s the width (at 16:9,
      * 4/3 more scale and 3/4 the width). */
     float vp_scale_eff[4];
-    memcpy(vp_scale_eff, S.u.vp_scale, sizeof vp_scale_eff);
-    if (g_wide_squeeze) vp_scale_eff[0] *= 1.0f / g_wide_s;
-    if (memcmp(nv2a_gl_last.vp_scale, vp_scale_eff, sizeof vp_scale_eff)
-     || memcmp(nv2a_gl_last.vp_off, S.u.vp_off, sizeof S.u.vp_off)
-     || nv2a_gl_last.wide_shift != g_wide_shift
-     || nv2a_gl_last.wide_across != g_wide_across
-     || nv2a_gl_last.wide_off != g_wide_off
-     || memcmp(nv2a_gl_last.hud_size, g_hud_size, sizeof g_hud_size)
-     || nv2a_gl_last.fbo_w != g_fbo_w || nv2a_gl_last.fbo_h != g_fbo_h) {
+    memcpy(vp_scale_eff, regs->u.vp_scale, sizeof vp_scale_eff);
+    if (wide->squeeze) vp_scale_eff[0] *= 1.0f / wide_scale();
+    if (memcmp(last_set->vp_scale, vp_scale_eff, sizeof vp_scale_eff)
+     || memcmp(last_set->vp_off, regs->u.vp_off, sizeof regs->u.vp_off)
+     || last_set->wide_shift != wide->shift
+     || last_set->wide_across != wide->across
+     || last_set->wide_off != wide->off
+     || memcmp(last_set->hud_size, wide->hud_size, sizeof wide->hud_size)
+     || last_set->fbo_w != targets->fbo_w || last_set->fbo_h != targets->fbo_h) {
         /* The viewport, whenever it or the surface it is on changes: vpSurface
          * and vpRect hold the surface's size, and a title can draw to a
          * surface of another size without writing the viewport again.
@@ -1089,32 +1153,32 @@ static void draw_viewport_uniforms(void)
             shown++;
             recomp_log("  [GL] viewport scale (%.1f %.1f %.1f %.1f) "
                     "offset (%.1f %.1f %.1f %.1f)  xf_mode=%u\n",
-                    S.u.vp_scale[0], S.u.vp_scale[1], S.u.vp_scale[2], S.u.vp_scale[3],
-                    S.u.vp_off[0], S.u.vp_off[1], S.u.vp_off[2], S.u.vp_off[3],
-                    S.xf_mode);
+                    regs->u.vp_scale[0], regs->u.vp_scale[1], regs->u.vp_scale[2], regs->u.vp_scale[3],
+                    regs->u.vp_off[0], regs->u.vp_off[1], regs->u.vp_off[2], regs->u.vp_off[3],
+                    regs->xf_mode);
         }
-        G->uniform_f(NV2A_U_VPSCALE, vp_scale_eff, 1);
-        G->uniform_f(NV2A_U_VPOFF, S.u.vp_off, 1);
-        nv2a_gl_uni2f(NV2A_U_VPSURFACE, (float)g_fbo_w, (float)g_fbo_h);
+        gfx->uniform_f(NV2A_U_VPSCALE, vp_scale_eff, 1);
+        gfx->uniform_f(NV2A_U_VPOFF, regs->u.vp_off, 1);
+        nv2a_gl_uni2f(NV2A_U_VPSURFACE, (float)targets->fbo_w, (float)targets->fbo_h);
         {   /* Where the viewport is on the surface, for a vertex program's
              * screen-space oPos (nv2a_vsh_vprect). Unscaled by the widescreen
              * squeeze, which acts inside the viewport through vpScale. */
             float r[4];
-            nv2a_vsh_vprect(S.u.vp_off, S.u.vp_scale,
-                            (float)g_fbo_w, (float)g_fbo_h, r);
-            G->uniform_f(NV2A_U_VPRECT, r, 1);
+            nv2a_vsh_vprect(regs->u.vp_off, regs->u.vp_scale,
+                            (float)targets->fbo_w, (float)targets->fbo_h, r);
+            gfx->uniform_f(NV2A_U_VPRECT, r, 1);
         }
-        nv2a_gl_uni1f(NV2A_U_WIDESHIFT, g_wide_shift);
-        nv2a_gl_uni1f(NV2A_U_WIDEACROSS, g_wide_across);
-        nv2a_gl_uni1f(NV2A_U_WIDEOFF, g_wide_off);
-        G->uniform_f(NV2A_U_HUDSIZE, g_hud_size, 1);
-        memcpy(nv2a_gl_last.vp_scale, vp_scale_eff, sizeof vp_scale_eff);
-        memcpy(nv2a_gl_last.vp_off, S.u.vp_off, sizeof S.u.vp_off);
-        nv2a_gl_last.wide_shift = g_wide_shift;
-        nv2a_gl_last.wide_across = g_wide_across;
-        nv2a_gl_last.wide_off = g_wide_off;
-        memcpy(nv2a_gl_last.hud_size, g_hud_size, sizeof g_hud_size);
-        nv2a_gl_last.fbo_w = g_fbo_w; nv2a_gl_last.fbo_h = g_fbo_h;
+        nv2a_gl_uni1f(NV2A_U_WIDESHIFT, wide->shift);
+        nv2a_gl_uni1f(NV2A_U_WIDEACROSS, wide->across);
+        nv2a_gl_uni1f(NV2A_U_WIDEOFF, wide->off);
+        gfx->uniform_f(NV2A_U_HUDSIZE, wide->hud_size, 1);
+        memcpy(last_set->vp_scale, vp_scale_eff, sizeof vp_scale_eff);
+        memcpy(last_set->vp_off, regs->u.vp_off, sizeof regs->u.vp_off);
+        last_set->wide_shift = wide->shift;
+        last_set->wide_across = wide->across;
+        last_set->wide_off = wide->off;
+        memcpy(last_set->hud_size, wide->hud_size, sizeof wide->hud_size);
+        last_set->fbo_w = targets->fbo_w; last_set->fbo_h = targets->fbo_h;
     }
 }
 
@@ -1127,6 +1191,12 @@ static void draw_viewport_uniforms(void)
  * framebuffer is the answer rather than the bytes at that address. */
 static void draw_textures(const Nv2aDraw *d)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
+    const struct Nv2aProgSlot *pcache = program_slots();
+    struct Nv2aLastSet *last_set = program_last();
+    const struct Nv2aTexEntry *entries = texture_entries();
     const int slot = d->slot, over = d->over;
     {
         int st, srcslot[4] = { -1, -1, -1, -1 };
@@ -1139,42 +1209,43 @@ static void draw_textures(const Nv2aDraw *d)
 
             int sslot = -1;
 
-            if (S.psh.tex_bound[st]) {
-                tex = surface_texture_for(&S.tex[st], &sx, &sy, &sslot);
+            if (regs->psh.tex_bound[st]) {
+                tex = surface_texture_for(&regs->tex[st], &sx, &sy, &sslot);
                 if (tex && sslot >= 0 && up_log() > 0)
-                    up_seen(nv2a_gl_surf[sslot].offset, nv2a_gl_surf[sslot].w, nv2a_gl_surf[sslot].h, 1, 0);
+                    up_seen(targets->slots[sslot].offset, targets->slots[sslot].w, targets->slots[sslot].h, 1, 0);
                 if (!tex) {
                     sx = sy = 1.0f;
-                    g_upload_bias_bg = (S.psh.tex_signed[st] & 0x10) != 0;
-                    tex = upload_texture(&S.tex[st]);
-                    g_upload_bias_bg = 0;
+                    tex_set_upload_bias((regs->psh.tex_signed[st] & 0x10) != 0);
+                    tex = upload_texture(&regs->tex[st]);
+                    tex_set_upload_bias(0);
                     if (tex) {
-                        up_note(g_tex_slot, draw_screen_space(slot), over,
-                                S.psh.tex_mode[st], S.psh.tex_alpha_only[st],
-                                (nv2a_gl_pcache[slot].tex_made >> st) & 1);
+                        int tex_slot = texture_slot();
+                        up_note(tex_slot, draw_screen_space(slot), over,
+                                regs->psh.tex_mode[st], regs->psh.tex_alpha_only[st],
+                                (pcache[slot].tex_made >> st) & 1);
                         /* A graffiti copy made for this draw (upg_capture). */
-                        if (g_tex_slot >= 0 && nv2a_gl_tcache[g_tex_slot].tex)
-                            tex = nv2a_gl_tcache[g_tex_slot].tex;
+                        if (tex_slot >= 0 && entries[tex_slot].tex)
+                            tex = entries[tex_slot].tex;
                         /* Sampled as the draw asks, over a copy's levels
                          * where the entry holds one. */
-                        bsmp = g_tex_smp;
-                        bsmp.above = g_tex_slot >= 0 ? nv2a_gl_tcache[g_tex_slot].above : 0;
+                        bsmp = texture_sampler();
+                        bsmp.above = tex_slot >= 0 ? entries[tex_slot].above : 0;
                         bound = &bsmp;
-                        up_other_way(g_tex_slot);
-                        if (g_tex_slot >= 0 && up_log() > 0
-                         && (nv2a_gl_tcache[g_tex_slot].w > NV2A_UP_SIDE_MAX
-                          || nv2a_gl_tcache[g_tex_slot].h > NV2A_UP_SIDE_MAX))
-                            up_seen(nv2a_gl_tcache[g_tex_slot].offset, nv2a_gl_tcache[g_tex_slot].w,
-                                    nv2a_gl_tcache[g_tex_slot].h, 0, nv2a_gl_tcache[g_tex_slot].upg);
+                        up_other_way(tex_slot);
+                        if (tex_slot >= 0 && up_log() > 0
+                         && (entries[tex_slot].w > NV2A_UP_SIDE_MAX
+                          || entries[tex_slot].h > NV2A_UP_SIDE_MAX))
+                            up_seen(entries[tex_slot].offset, entries[tex_slot].w,
+                                    entries[tex_slot].h, 0, entries[tex_slot].upg);
                     }
-                    if (tex && !fmt_is_swz(S.tex[st].color)
-                            && !fmt_is_dxt(S.tex[st].color)) {
-                        sx = 1.0f / (float)S.tex[st].width;
-                        sy = 1.0f / (float)S.tex[st].height;
+                    if (tex && !fmt_is_swz(regs->tex[st].color)
+                            && !fmt_is_dxt(regs->tex[st].color)) {
+                        sx = 1.0f / (float)regs->tex[st].width;
+                        sy = 1.0f / (float)regs->tex[st].height;
                     }
                 }
             }
-            G->texture(st, tex, bound);
+            gfx->texture(st, tex, bound);
             /* A surface sampled as a format with no alpha bits reads alpha 1
              * on the console, as decode_texel gives it from memory. Our
              * targets are RGBA8 and keep the alpha every draw wrote, which
@@ -1182,8 +1253,8 @@ static void draw_textures(const Nv2aDraw *d)
              * samples its 512x512 copy as R5G6B5 and lays it over the frame
              * by that alpha, so the stray alpha let the frame under it show
              * through in hard-edged patches. */
-            if (sslot >= 0 && tex && G->texture_opaque)
-                G->texture_opaque(st, fmt_opaque(S.tex[st].color));
+            if (sslot >= 0 && tex && gfx->texture_opaque)
+                gfx->texture_opaque(st, fmt_opaque(regs->tex[st].color));
             /* A surface this backend rendered holds its picture the GL way
              * up: the vertex stage sends screen y = 0 to NDC +1, so the top
              * row of the picture is the LAST row of the framebuffer. A
@@ -1200,21 +1271,21 @@ static void draw_textures(const Nv2aDraw *d)
              * copied into the frame -- so during a boost the world was drawn
              * upside down under a HUD that was the right way up. */
             if (nv2a_gl_uses(slot, (NV2A_U_TEX0 + st)))
-                G->uniform_i((NV2A_U_TEX0 + st), st);
-            flip = (sslot >= 0 && G->rt_bottom_up);
+                gfx->uniform_i((NV2A_U_TEX0 + st), st);
+            flip = (sslot >= 0 && gfx->rt_bottom_up);
             if (nv2a_gl_uses(slot, (NV2A_U_TEXSCALE0 + st)))
                 nv2a_gl_uni2f((NV2A_U_TEXSCALE0 + st), sx, flip ? -sy : sy);
             if (nv2a_gl_uses(slot, (NV2A_U_TEXOFF0 + st)))
                 nv2a_gl_uni2f((NV2A_U_TEXOFF0 + st), 0.0f, flip ? 1.0f : 0.0f);
             if (nv2a_gl_uses(slot, (NV2A_U_BUMPMAT0 + st)))
-                G->uniform_f((NV2A_U_BUMPMAT0 + st), S.tex[st].bump_mat, 1);
+                gfx->uniform_f((NV2A_U_BUMPMAT0 + st), regs->tex[st].bump_mat, 1);
             if (nv2a_gl_uses(slot, (NV2A_U_BUMPSCALE0 + st)))
-                nv2a_gl_uni1f((NV2A_U_BUMPSCALE0 + st), S.tex[st].bump_scale);
+                nv2a_gl_uni1f((NV2A_U_BUMPSCALE0 + st), regs->tex[st].bump_scale);
             if (nv2a_gl_uses(slot, (NV2A_U_BUMPOFF0 + st)))
-                nv2a_gl_uni1f((NV2A_U_BUMPOFF0 + st), S.tex[st].bump_off);
+                nv2a_gl_uni1f((NV2A_U_BUMPOFF0 + st), regs->tex[st].bump_off);
             srcslot[st] = sslot;
         }
-        nv2a_gl_last.tex0 = 0;    /* unit 0 is no longer what the cache remembers */
+        last_set->tex0 = 0;    /* unit 0 is no longer what the cache remembers */
         PROF_STEP(STEP_TEX);
 
         draw_probes_textures(srcslot);
@@ -1225,12 +1296,15 @@ static void draw_textures(const Nv2aDraw *d)
  * offset and the alpha test, to the program. */
 static void draw_pixel_uniforms(int slot)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    struct Nv2aLastSet *last_set = program_last();
     if (nv2a_gl_uses(slot, NV2A_U_FOGCOLOR))
         nv2a_gl_uni4f(NV2A_U_FOGCOLOR,
-                    (S.fog_color & 0xFF) / 255.0f,          /* R: low byte */
-                    ((S.fog_color >> 8) & 0xFF) / 255.0f,
-                    ((S.fog_color >> 16) & 0xFF) / 255.0f,  /* B */
-                    ((S.fog_color >> 24) & 0xFF) / 255.0f);
+                    (regs->fog_color & 0xFF) / 255.0f,          /* R: low byte */
+                    ((regs->fog_color >> 8) & 0xFF) / 255.0f,
+                    ((regs->fog_color >> 16) & 0xFF) / 255.0f,  /* B */
+                    ((regs->fog_color >> 24) & 0xFF) / 255.0f);
     psh_consts_send(slot);
     /* The W-buffer variant writes its own depth, which GL's polygon offset
      * never reaches, so that shader adds the offset itself (nv2a_psh.c): the
@@ -1253,11 +1327,11 @@ static void draw_pixel_uniforms(int slot)
          * on it stayed exactly where it is -- which is the picture. */
         const int noalpha = sw_given(SW_RECOMP_GL_NOALPHATEST);
         int af;
-        af = (S.alpha_test && !noalpha) ? (S.alpha_func - 0x0200 + 1) : 0;
-        if (af != nv2a_gl_last.alpha_func || S.alpha_ref != nv2a_gl_last.alpha_ref) {
-            G->uniform_i(NV2A_U_ALPHAFUNC, af);
-            nv2a_gl_uni1f(NV2A_U_ALPHAREF, S.alpha_ref);
-            nv2a_gl_last.alpha_func = af; nv2a_gl_last.alpha_ref = S.alpha_ref;
+        af = (regs->alpha_test && !noalpha) ? (regs->alpha_func - 0x0200 + 1) : 0;
+        if (af != last_set->alpha_func || regs->alpha_ref != last_set->alpha_ref) {
+            gfx->uniform_i(NV2A_U_ALPHAFUNC, af);
+            nv2a_gl_uni1f(NV2A_U_ALPHAREF, regs->alpha_ref);
+            last_set->alpha_func = af; last_set->alpha_ref = regs->alpha_ref;
         }
     }
 }
@@ -1267,59 +1341,62 @@ static void draw_pixel_uniforms(int slot)
      * test is here and not in a backend. */
 static void draw_clip(Nv2aRenderState *rs)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
     { /* In the title's pixels, the far edges exclusive. */
-      uint32_t cx0 = 0, cy0 = 0, cx1 = g_fbo_w, cy1 = g_fbo_h;
+      uint32_t cx0 = 0, cy0 = 0, cx1 = targets->fbo_w, cy1 = targets->fbo_h;
       int clip = 0;
-      if (S.wclip_valid && S.wclip_type == 0) {
-          uint32_t x0 =  S.wclip_h[0]        & 0xFFFu;
-          uint32_t x1 = (S.wclip_h[0] >> 16) & 0xFFFu;
-          uint32_t y0 =  S.wclip_v[0]        & 0xFFFu;
-          uint32_t y1 = (S.wclip_v[0] >> 16) & 0xFFFu;
+      if (regs->wclip_valid && regs->wclip_type == 0) {
+          uint32_t x0 =  regs->wclip_h[0]        & 0xFFFu;
+          uint32_t x1 = (regs->wclip_h[0] >> 16) & 0xFFFu;
+          uint32_t y0 =  regs->wclip_v[0]        & 0xFFFu;
+          uint32_t y1 = (regs->wclip_v[0] >> 16) & 0xFFFu;
           if (x1 > x0 && y1 > y0
-           && (x0 > 0 || y0 > 0 || x1 + 1 < g_fbo_w || y1 + 1 < g_fbo_h)) {
+           && (x0 > 0 || y0 > 0 || x1 + 1 < targets->fbo_w || y1 + 1 < targets->fbo_h)) {
               /* Inclusive corners: the far edges one further. */
               cx0 = x0; cy0 = y0; cx1 = x1 + 1; cy1 = y1 + 1;
               clip = 1;
-              S.wclip_applied++;
+              regs->wclip_applied++;
           }
       }
       /* Widescreen: what moved toward the centre takes its rectangle
        * with it, and an overlay stays inside the 4:3 screen it was
        * drawn for -- the title parks some just past its edges, out of
        * sight on the console and in plain view once squeezed. */
-      if (g_wide_hud != NV2A_WIDE_HUD_NONE) {
+      if (wide->hud != NV2A_WIDE_HUD_NONE) {
           /* A HUD piece's: squeezed, then moved with it to its edge,
            * where the screen's edge does what the 4:3 edge did. Its
            * first draw is logged, once a piece. */
           static unsigned char told[256];
           uint32_t was0 = cx0, was1 = cx1;
-          nv2a_wide_hud_clip_x(g_fbo_w, g_wide_s, g_wide_hud, &cx0, &cx1);
+          nv2a_wide_hud_clip_x(targets->fbo_w, wide_scale(), wide->hud, &cx0, &cx1);
           clip = 1;
-          if (!told[g_hud_piece & 0xFFu]) {
-              told[g_hud_piece & 0xFFu] = 1;
+          if (!told[wide->hud_piece & 0xFFu]) {
+              told[wide->hud_piece & 0xFFu] = 1;
               recomp_log("[WIDE] HUD piece %u: drawn at the %s edge, %s, moved %.1f "
-                      "title pixels; clip x %u..%u -> %u..%u\n", g_hud_piece,
-                      g_wide_hud < 0 ? "left" : "right",
-                      !g_wide_squeeze ? "3D" : (g_hud_flags & NV2A_WIDE_HUD_OWN_VIEW)
+                      "title pixels; clip x %u..%u -> %u..%u\n", wide->hud_piece,
+                      wide->hud < 0 ? "left" : "right",
+                      !wide->squeeze ? "3D" : (wide->hud_flags & NV2A_WIDE_HUD_OWN_VIEW)
                           ? "2D squeezed in its own viewport" : "2D squeezed",
-                      (double)fabsf(g_wide_shift), was0, was1, cx0, cx1);
+                      (double)fabsf(wide->shift), was0, was1, cx0, cx1);
           }
-      } else if ((g_wide_squeeze || g_wide_shift != 0.0f) && !g_wide_whole
-                 && g_wide_half == NV2A_WIDE_HUD_NONE) {
-          nv2a_wide_clip_x(g_fbo_w, g_wide_s, &cx0, &cx1);
+      } else if ((wide->squeeze || wide->shift != 0.0f) && !wide->whole
+                 && wide->half == NV2A_WIDE_HUD_NONE) {
+          nv2a_wide_clip_x(targets->fbo_w, wide_scale(), &cx0, &cx1);
           clip = 1;
       }
       /* A HUD piece at HUD scale's size (do_draw, hudSize): its clip
        * sized with it, about the same point, so a strip that cuts off
        * what moves past its edges still does. */
-      if (g_hud_size[0] != 0.0f) {
-          nv2a_hud_clip(g_fbo_w, g_fbo_h, 1.0f + g_hud_size[0], g_hud_size[1],
-                        g_hud_size[2], &cx0, &cy0, &cx1, &cy1);
+      if (wide->hud_size[0] != 0.0f) {
+          nv2a_hud_clip(targets->fbo_w, targets->fbo_h, 1.0f + wide->hud_size[0], wide->hud_size[1],
+                        wide->hud_size[2], &cx0, &cy0, &cx1, &cy1);
           clip = 1;
       }
       /* A menu's 3D map, its yellow lines with it: from the grey bar's
        * top down, in the light grid, not over the dark grid above it. */
-      if (g_wide_map) {
+      if (wide->map) {
           if (cy0 < NV2A_WIDE_LINES_TOP) cy0 = NV2A_WIDE_LINES_TOP;
           if (cy1 < cy0) cy1 = cy0;
           clip = 1;
@@ -1327,14 +1404,14 @@ static void draw_clip(Nv2aRenderState *rs)
       /* A copy of a menu's backdrop, moved out: its half of the screen,
        * to the screen's edge. A part's grid is drawn as both copies, the
        * right one after (wide_slab_right), with the right half's clip. */
-      if (g_wide_half != NV2A_WIDE_HUD_NONE) {
-          if (g_wide_slab) {
+      if (wide->half != NV2A_WIDE_HUD_NONE) {
+          if (wide->slab) {
               uint32_t rx0 = cx0, rx1 = cx1;
-              nv2a_wide_half_clip_x(g_fbo_w, g_wide_s, NV2A_WIDE_HUD_RIGHT_HALF, &rx0, &rx1);
-              g_wide_slab_clip[0] = nv2a_gl_raster_x(rx0); g_wide_slab_clip[1] = nv2a_gl_raster_y(cy0);
-              g_wide_slab_clip[2] = nv2a_gl_raster_x(rx1); g_wide_slab_clip[3] = nv2a_gl_raster_y(cy1);
+              nv2a_wide_half_clip_x(targets->fbo_w, wide_scale(), NV2A_WIDE_HUD_RIGHT_HALF, &rx0, &rx1);
+              wide->slab_clip[0] = nv2a_gl_raster_x(rx0); wide->slab_clip[1] = nv2a_gl_raster_y(cy0);
+              wide->slab_clip[2] = nv2a_gl_raster_x(rx1); wide->slab_clip[3] = nv2a_gl_raster_y(cy1);
           }
-          nv2a_wide_half_clip_x(g_fbo_w, g_wide_s, g_wide_half, &cx0, &cx1);
+          nv2a_wide_half_clip_x(targets->fbo_w, wide_scale(), wide->half, &cx0, &cx1);
           clip = 1;
       }
       if (clip) {
@@ -1346,24 +1423,24 @@ static void draw_clip(Nv2aRenderState *rs)
       /* The side fill drawn draw by draw: the draw itself in the middle,
        * from source column to source column, inside its own clip, which
        * its copies on the sides keep (wide_fill_copies). */
-      if (g_wide_copy) {
+      if (wide->copy) {
           uint32_t mx0, mx1, src;
           float k, off;
-          if (clip) memcpy(g_wide_copy_clip, rs->scissor, sizeof g_wide_copy_clip);
+          if (clip) memcpy(wide->copy_clip, rs->scissor, sizeof wide->copy_clip);
           else {
-              g_wide_copy_clip[0] = 0; g_wide_copy_clip[1] = 0;
-              g_wide_copy_clip[2] = g_fbo_pw; g_wide_copy_clip[3] = g_fbo_ph;
+              wide->copy_clip[0] = 0; wide->copy_clip[1] = 0;
+              wide->copy_clip[2] = targets->fbo_pw; wide->copy_clip[3] = targets->fbo_ph;
           }
-          if (nv2a_wide_fill_copy(g_fbo_pw, nv2a_wide_squeeze_of(nv2a_gl_surf[g_cur_surf].shape),
+          if (nv2a_wide_fill_copy(targets->fbo_pw, nv2a_wide_squeeze_of(targets->slots[targets->current].shape),
                                   NV2A_WIDE_HUD_NONE, &mx0, &mx1, &src, &k, &off)) {
-              if (mx0 < g_wide_copy_clip[0]) mx0 = g_wide_copy_clip[0];
-              if (mx1 > g_wide_copy_clip[2]) mx1 = g_wide_copy_clip[2];
+              if (mx0 < wide->copy_clip[0]) mx0 = wide->copy_clip[0];
+              if (mx1 > wide->copy_clip[2]) mx1 = wide->copy_clip[2];
               if (mx1 < mx0) mx1 = mx0;
               rs->scissor_enable = 1;
-              rs->scissor[0] = mx0; rs->scissor[1] = g_wide_copy_clip[1];
-              rs->scissor[2] = mx1; rs->scissor[3] = g_wide_copy_clip[3];
+              rs->scissor[0] = mx0; rs->scissor[1] = wide->copy_clip[1];
+              rs->scissor[2] = mx1; rs->scissor[3] = wide->copy_clip[3];
           } else {
-              g_wide_copy = 0;
+              wide->copy = 0;
           }
       } }
 }
@@ -1373,63 +1450,73 @@ static void draw_clip(Nv2aRenderState *rs)
  * nv2a_gfx_gl.c. */
 static void draw_state(const Nv2aDraw *d)
 {
+    const struct Nv2aRegs *regs = nv2a_regs();
+    const Nv2aGfx *gfx = nv2a_gl_device();
     const int slot = d->slot;
     const uint32_t out_n = d->out_n;
     {
         Nv2aRenderState rs;
         memset(&rs, 0, sizeof rs);
-        rs.depth_test  = S.depth_test;
-        rs.depth_write = S.depth_mask;
-        rs.depth_func  = S.depth_func;
+        rs.depth_test  = regs->depth_test;
+        rs.depth_write = regs->depth_mask;
+        rs.depth_func  = regs->depth_func;
 
         if (g_draw_probes_on) draw_depth_views(&rs, slot, out_n);
-        rs.blend_enable = S.blend_enable;
-        rs.blend_src    = S.blend_src;
-        rs.blend_dst    = S.blend_dst;
-        rs.alpha_test   = S.alpha_test;
-        rs.cull_enable  = S.cull_enable;
-        rs.color_mask   = S.color_mask;
-        rs.zclamp       = S.zminmax;
-        rs.w_buffer     = S.psh.w_buffer;
-        rs.cull_face    = S.cull_face;
-        rs.front_face   = S.front_face;
+        rs.blend_enable = regs->blend_enable;
+        rs.blend_src    = regs->blend_src;
+        rs.blend_dst    = regs->blend_dst;
+        rs.alpha_test   = regs->alpha_test;
+        rs.cull_enable  = regs->cull_enable;
+        rs.color_mask   = regs->color_mask;
+        rs.zclamp       = regs->zminmax;
+        rs.w_buffer     = regs->psh.w_buffer;
+        rs.cull_face    = regs->cull_face;
+        rs.front_face   = regs->front_face;
         /* Stencil. */
-        rs.stencil_test  = S.stencil_en ? 1 : 0;
-        rs.stencil_func  = S.stencil_func;
-        rs.stencil_ref   = S.stencil_ref;
-        rs.stencil_rmask = S.stencil_fmask;
-        rs.stencil_wmask = S.stencil_wmask;
-        rs.stencil_op[0] = S.stencil_op[0];
-        rs.stencil_op[1] = S.stencil_op[1];
-        rs.stencil_op[2] = S.stencil_op[2];
-        rs.poly_offset = S.poly_fill_en ? 1 : 0;
+        rs.stencil_test  = regs->stencil_en ? 1 : 0;
+        rs.stencil_func  = regs->stencil_func;
+        rs.stencil_ref   = regs->stencil_ref;
+        rs.stencil_rmask = regs->stencil_fmask;
+        rs.stencil_wmask = regs->stencil_wmask;
+        rs.stencil_op[0] = regs->stencil_op[0];
+        rs.stencil_op[1] = regs->stencil_op[1];
+        rs.stencil_op[2] = regs->stencil_op[2];
+        rs.poly_offset = regs->poly_fill_en ? 1 : 0;
         poly_offset_gl(&rs.poly_factor, &rs.poly_units);
         draw_clip(&rs);
         g_draw_rs = rs;
-        G->state(&rs);
+        gfx->state(&rs);
     }
 }
 
 /* The draw counted, by kind, and on its surface. */
 static void draw_counts(int inl)
 {
-    if (inl) S.draws_inline++; else S.draws_array++;
-    S.draws_xf[S.xf_mode & 3]++;
-    if (S.ff_skin_mode && S.xf_mode == NV2A_XF_MODE_FIXED)
-        S.draws_skinned++;
-    if (S.depth_test) S.draws_depth_on++;
-    if (g_cur_surf >= 0) {
-        if (S.depth_test || S.stencil_en) nv2a_gl_surf[g_cur_surf].dtest++;
-        else nv2a_gl_surf[g_cur_surf].dother++;
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    struct Nv2aSurfaces *targets = nv2a_surfaces();
+    if (inl) regs->draws_inline++; else regs->draws_array++;
+    regs->draws_xf[regs->xf_mode & 3]++;
+    if (regs->ff_skin_mode && regs->xf_mode == NV2A_XF_MODE_FIXED)
+        regs->draws_skinned++;
+    if (regs->depth_test) regs->draws_depth_on++;
+    if (targets->current >= 0) {
+        if (regs->depth_test || regs->stencil_en) targets->slots[targets->current].dtest++;
+        else targets->slots[targets->current].dother++;
     }
 }
 
 /* The draw, drawn: through the see-through fix, and widescreen's copies. */
 static void draw_issue(const Nv2aDraw *d)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    const struct Nv2aSurfaces *targets = nv2a_surfaces();
+    struct Nv2aWideFrame *wide = nv2a_wide_frame();
+    const struct Nv2aProgSlot *pcache = program_slots();
+    struct Nv2aLastSet *last_set = program_last();
     const uint32_t out_n = d->out_n, vc_vb = d->vc_vb;
     const int mode = d->mode, slot = d->slot, inl = d->inl, vc_i32 = d->vc_i32, vc_seq = d->vc_seq;
-    if (!g_surf_lost) {
+    if (!targets->lost) {
         /* The see-through fix (nv2a_seethru.h): a see-through draw that
          * writes depth is split by its pixels' alpha (nv2a_psh.h), with the
          * alpha test the title asked for kept: its opaque pixels first, in
@@ -1445,54 +1532,54 @@ static void draw_issue(const Nv2aDraw *d)
         Nv2aRenderState keep = g_draw_rs;
         Nv2aSeeDraw see;
         int how, held = 0;
-        see.surf = S.color_offset;
-        see.frame = S.frames;
-        see.draw = S.draws;
-        see.pos = inl ? 0 : S.attr[0].offset;
+        see.surf = regs->color_offset;
+        see.frame = regs->frames;
+        see.draw = regs->draws;
+        see.pos = inl ? 0 : regs->attr[0].offset;
         see.verts = out_n;
         see.slot = slot;
-        see.textured = (uint8_t)(S.tex[0].enabled != 0);
-        see.skinned = (uint8_t)(slot >= 0 && nv2a_gl_pcache[slot].uses_a0 && S.xf_mode != NV2A_XF_MODE_FIXED);
+        see.textured = (uint8_t)(regs->tex[0].enabled != 0);
+        see.skinned = (uint8_t)(slot >= 0 && pcache[slot].uses_a0 && regs->xf_mode != NV2A_XF_MODE_FIXED);
         see.alpha_uniforms = (uint8_t)nv2a_gl_uses(slot, NV2A_U_ALPHAFUNC);
         how = nv2a_seethru_draw(&g_draw_rs, &see);
         PROF_T0();
-        if (how == NV2A_SEE_SPLIT || how == NV2A_SEE_TWICE) S.see_second++;
+        if (how == NV2A_SEE_SPLIT || how == NV2A_SEE_TWICE) regs->see_second++;
         if (how == NV2A_SEE_SPLIT) {
-            G->uniform_i(NV2A_U_ALPHAFUNC, nv2a_gl_last.alpha_func | NV2A_PSH_ALPHA_OPAQUE);
-            if (vc_vb && !vc_seq) G->draw_indexed(mode, out_n, vc_i32);
-            else                  G->draw(mode, out_n);
-            if (g_wide_copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
-            if (g_wide_slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
+            gfx->uniform_i(NV2A_U_ALPHAFUNC, last_set->alpha_func | NV2A_PSH_ALPHA_OPAQUE);
+            if (vc_vb && !vc_seq) gfx->draw_indexed(mode, out_n, vc_i32);
+            else                  gfx->draw(mode, out_n);
+            if (wide->copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
+            if (wide->slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
             g_draw_rs.depth_write = 0;
-            G->state(&g_draw_rs);
-            G->uniform_i(NV2A_U_ALPHAFUNC, nv2a_gl_last.alpha_func | NV2A_PSH_ALPHA_SEE);
+            gfx->state(&g_draw_rs);
+            gfx->uniform_i(NV2A_U_ALPHAFUNC, last_set->alpha_func | NV2A_PSH_ALPHA_SEE);
         }
         if (how == NV2A_SEE_MASK) {
             nv2a_seethru_mask(&g_draw_rs);
-            G->state(&g_draw_rs);
+            gfx->state(&g_draw_rs);
         }
         if (how == NV2A_SEE_TWICE) {
             nv2a_seethru_twice(&g_draw_rs, 0);
-            G->state(&g_draw_rs);
-            if (vc_vb && !vc_seq) G->draw_indexed(mode, out_n, vc_i32);
-            else                  G->draw(mode, out_n);
-            if (g_wide_copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
-            if (g_wide_slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
+            gfx->state(&g_draw_rs);
+            if (vc_vb && !vc_seq) gfx->draw_indexed(mode, out_n, vc_i32);
+            else                  gfx->draw(mode, out_n);
+            if (wide->copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
+            if (wide->slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
             g_draw_rs = keep;
             nv2a_seethru_twice(&g_draw_rs, 1);
-            G->state(&g_draw_rs);
+            gfx->state(&g_draw_rs);
         }
         if (how == NV2A_SEE_SPLIT || how == NV2A_SEE_HOLD) held = nv2a_seethru_hold_begin();
-        if (vc_vb && !vc_seq) G->draw_indexed(mode, out_n, vc_i32);
-        else                  G->draw(mode, out_n);
-        if (g_wide_copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
-        if (g_wide_slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
+        if (vc_vb && !vc_seq) gfx->draw_indexed(mode, out_n, vc_i32);
+        else                  gfx->draw(mode, out_n);
+        if (wide->copy) wide_fill_copies(mode, out_n, vc_vb && !vc_seq, vc_i32);
+        if (wide->slab) wide_slab_right(mode, out_n, vc_vb && !vc_seq, vc_i32);
         if (held) nv2a_seethru_hold_end();
         if (how == NV2A_SEE_MASK) nv2a_seethru_mask_end();
         if (how == NV2A_SEE_SPLIT || how == NV2A_SEE_MASK || how == NV2A_SEE_TWICE) {
-            if (how == NV2A_SEE_SPLIT) G->uniform_i(NV2A_U_ALPHAFUNC, nv2a_gl_last.alpha_func);
+            if (how == NV2A_SEE_SPLIT) gfx->uniform_i(NV2A_U_ALPHAFUNC, last_set->alpha_func);
             g_draw_rs = keep;
-            G->state(&g_draw_rs);
+            gfx->state(&g_draw_rs);
         }
         PROF_ADD(draw);
     }
@@ -1500,15 +1587,16 @@ static void draw_issue(const Nv2aDraw *d)
 
 static void do_draw_body(void)
 {
+    struct Nv2aRegs *regs = nv2a_regs_mut();
     Nv2aDraw d = { 0 };
     float framed;
 
-    d.inl = (S.inline_count != 0);
+    d.inl = (regs->inline_count != 0);
     d.stride_floats = NUM_ATTRS * 4;
-    if (!nv2a_gl_ready || !S.prim) return;
+    if (!nv2a_gl_is_ready() || !regs->prim) return;
     surface_sync();
 
-    d.mode = nv2a_prim(S.prim, &d.fan_expand);
+    d.mode = nv2a_prim(regs->prim, &d.fan_expand);
     if (d.mode == NV2A_PRIM_POINTS) points_note(d.inl);
     /* Points included: this tested a GLenum against zero, and GL_POINTS is
      * zero, so point lists have never been drawn. Kept that way here so the
@@ -1520,7 +1608,7 @@ static void do_draw_body(void)
     if (g_draw_probes_on) draw_probes_fetched(&d);
     if (draw_hud_hidden()) return;
 
-    if (!S.attr[0].size) { S.skipped_no_pos++; return; }
+    if (!regs->attr[0].size) { regs->skipped_no_pos++; return; }
     if (g_draw_probes_on && draw_left_out(d.n)) return;
 
     d.slot = program_for_current();
@@ -1532,10 +1620,10 @@ static void do_draw_body(void)
     draw_layout(&d);
     if (g_draw_probes_on) draw_probes_layout(&d);
 
-    /* An open line of text's letters (g_prompt_line): their depth, for its
+    /* An open line of text's letters (prompts_line_open): their depth, for its
      * pictures. Its draws are its pieces' alone, the font's, by a vertex
      * program (the screen-space pass-through: draw_screen_space). */
-    if (g_prompt_line.open && d.n && S.xf_mode != NV2A_XF_MODE_FIXED)
+    if (prompts_line_open() && d.n && regs->xf_mode != NV2A_XF_MODE_FIXED)
         prompts_line_depth(d.live, d.nlive, d.attr_at, d.slot);
 
     PROF_STEP(STEP_SETUP);
@@ -1574,21 +1662,21 @@ static void do_draw_body(void)
     }
     PROF_STEP(STEP_DRAW);
     if (g_draw_probes_on) draw_probes_drawn(&d);
-    nv2a_prof.n_draws++;
-    S.since_present++;
+    nv2a_profile()->n_draws++;
+    regs->since_present++;
     /* The draw's GL errors: once a frame, in nv2a_present (see
      * gl_error_check). */
     if (gl_errors_per_draw()) gl_error_check(1, d.out_n);
     draw_probes_counted(&d);
-    S.draws++;
+    regs->draws++;
     if (g_draw_probes_on) draw_probes_numbered(&d);
     /* The title alternates viewports within a frame: a half-pixel offset for
      * its screen-space passes, a centred one for the scene. Counting the
      * centred ones is the cheapest "are we in 3D yet" signal there is, and it
      * is what the frame dumper triggers on -- guessing a flip number for a
      * phase that arrives minutes in wastes a whole run per guess. */
-    if (S.u.vp_off[0] > 100.0f) S.draws_3d++;
-    S.tris += d.out_n / 3;
+    if (regs->u.vp_off[0] > 100.0f) regs->draws_3d++;
+    regs->tris += d.out_n / 3;
     if (g_draw_probes_on) draw_probes_last(&d);
     /* Which pipeline is drawing the picture.
      *
@@ -1597,7 +1685,10 @@ static void do_draw_body(void)
      * more of the scene than the traffic and the interface. Counting settles
      * it: "the characters are programmable and the scenery is fixed-function"
      * is an assumption, and this is the first line that checks it. */
-    if (S.xf_mode == NV2A_XF_MODE_FIXED) { S.tris_ff += d.out_n / 3;
-                                           if (S.ff_lighting) S.tris_ff_lit += d.out_n / 3; }
-    else                                 S.tris_pm += d.out_n / 3;
+    if (regs->xf_mode == NV2A_XF_MODE_FIXED) { regs->tris_ff += d.out_n / 3;
+                                           if (regs->ff_lighting) regs->tris_ff_lit += d.out_n / 3; }
+    else                                 regs->tris_pm += d.out_n / 3;
 }
+
+const Nv2aRenderState *draw_render_state(void) { return &g_draw_rs; }
+const float *draw_extent(void) { return g_wide_ext; }

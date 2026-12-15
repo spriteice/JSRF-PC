@@ -610,6 +610,14 @@ between builds).
 | Windows build and package | The Windows package, made by `launcher/windows/build.sh` as the release is, and the package check; the build's warnings. |
 | Windows tests | The engine tests that run on Windows, on GitHub's Windows Server 2022, built with llvm-mingw. Before a commit where Windows could differ, on my Windows PC too (Before a commit, below). |
 
+- The **headless renderer tests** `big_batch`, `index_runs`,
+  `psh_consts` and `draw_steps` share `tests/renderer_sources.txt`.
+  Keep the list in sync with the production units split from `nv2a_gl.c`.
+  Each runner omits the files its test includes directly. `draw_steps`
+  also links the widescreen maths, see-through fix and uniform table.
+  These tests leave the rest of the engine unresolved, so omitting a
+  unit can hide a missing call until a case reaches it. `index_runs`
+  checks both the shipped limits from `nv2a_regs.h` and the old limits.
 - **Known bugs:** a test that fails today in a known way is listed in
   `tests/known-failures.txt`, a race the thread sanitizer finds today in
   `tests/tsan.supp`, and what the address and undefined-behaviour
