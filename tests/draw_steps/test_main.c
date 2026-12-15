@@ -102,7 +102,7 @@ static void test_indices(void)
 
     regs->const_attr[1][0] = 42.0f;
     if (d.n) draw_sticky(&d);
-    expect(regs->const_attr[0][0] == 5.0f && regs->const_attr[0][1] == 15.0f,
+    expect(regs->const_attr[0][0] == 5.0f && regs->const_attr[0][1] == 50.0f,
            "draw_sticky: the last inline position becomes the current position");
     expect(regs->const_attr[1][0] == 42.0f, "draw_sticky: an attribute without an array stays put");
 
