@@ -41,9 +41,9 @@ static int      g_cur_slot = -1;
  * unless a switch asks (draw_probes_arm). They are in another unit,
  * nv2a_draw_probes.c, so each is a call the compiler can't put inline; with
  * the gate shut the draw pays one predictable branch for each instead, as it
- * did when they were inline in it. The probe points that hold the lines every
- * run prints (draw_probes_viewport, _before, _counted and _textures) are
- * called either way. */
+ * did when they were inline in it. First-sight reports, frame counters,
+ * the order ring and pass tracing still run with the gate shut
+ * (draw_probes_viewport, _before, _counted and _textures). */
 static int g_draw_probes_on;
 
 /* Opens the gate when any of the renderer's switches is given (a name that

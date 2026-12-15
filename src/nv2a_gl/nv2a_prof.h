@@ -52,8 +52,6 @@ void card_mark(void);
 GlProfile *nv2a_profile(void);
 int prof_on(void);
 void prof_enable(int on);
-void prof_set_probe_time(double now);
-double prof_probe_time(void);
 
 #define PROF_ON() prof_on()
 #define PROF_T0() double _t0 = PROF_ON() ? prof_now() : 0.0

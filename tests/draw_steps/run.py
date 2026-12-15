@@ -9,7 +9,8 @@ handed. Each step must do with the state the title's methods leave what the
 draw did before it was cut into steps: the indices, the vertex count after
 quads, the layout of what the program reads, the order the vertices are
 gathered in, the window clip, widescreen's decisions, the draw call and
-constant uploads across program switches.
+constant uploads across program switches. Check the DMA census with no guest
+memory, the frame dump counters and the x-ray draw on the stand-in device.
 
 And, from the text, the probes' gate: each function the draw calls only when
 draw_probes_arm opened it, and each function of the renderer's those reach,
@@ -136,3 +137,16 @@ with tempfile.TemporaryDirectory(prefix="draw-steps-") as directory:
     print(run.stdout.strip())
     if run.returncode != 0:
         raise SystemExit(f"draw_steps: exit {run.returncode}\n{run.stderr}")
+    for tag in ("[DEPTH] #", "[GL] viewport #"):
+        if run.stderr.count(tag) != 1:
+            raise SystemExit(f"draw_steps: expected one {tag} report\n{run.stderr}")
+    for tag in ("[SURFACE]", "[PIPE]", "[SINTAB]", "[MOVERPOS]"):
+        if tag in run.stderr:
+            raise SystemExit(f"draw_steps: unexpected {tag} report\n{run.stderr}")
+    routes = [" ".join(line.split()) for line in run.stderr.splitlines()
+              if line.strip().startswith("[DMA]") and " draws " in line]
+    expected = [f"[DMA] {name} : 1 draws {tris} tris" for tris, name in enumerate(
+        ("window VA (bit31)", "contiguous offset", "HEAP VA BELOW MARK",
+         "heap VA above mark", "low VA above mark"), 1)]
+    if routes != expected:
+        raise SystemExit(f"draw_steps: unexpected DMA counts\n{run.stderr}")

@@ -17,11 +17,6 @@ double prof_now(void)
     return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
 }
 
-/* The time at the last present, for the always-on probes in do_draw_body.
- * They report every few seconds, so a clock read once a pass does what one
- * read in every draw did, and the draws are spared it. */
-static double g_probe_now;
-
 GlProfile *nv2a_profile(void) { return &nv2a_prof; }
 void prof_enable(int on) { g_prof_on = on; }
 int prof_on(void)
@@ -29,9 +24,6 @@ int prof_on(void)
     if (g_prof_on < 0) prof_enable(sw_given(SW_RECOMP_GL_PROFILE));
     return g_prof_on;
 }
-
-void prof_set_probe_time(double now) { g_probe_now = now; }
-double prof_probe_time(void) { return g_probe_now; }
 
 /* Time spent walking the pushbuffer, measured by the walker and reported here
  * so that it lands beside the GL numbers. See nv2a_pb_scan. */

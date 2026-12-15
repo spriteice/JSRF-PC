@@ -25,6 +25,9 @@
  * - draw_consts: two programs see the same changes to the constant file.
  * - draw_probes_arm: the probes' gate shut with none of the renderer's
  *   switches given, and with RECOMP_GL_PROFILE alone; open with a probe's.
+ * - draw_probes_layout: count DMA routes without looking up guest memory.
+ * - draw_probes_viewport and draw_probes_before: first-sight reports,
+ *   frame counters and the optional x-ray draw.
  */
 #include "nv2a_gl.h"
 #include "nv2a_draw.c"
@@ -397,6 +400,101 @@ static void test_probes_gate(void)
     expect(!g_draw_probes_on, "draw_probes_arm: shut again once it is gone");
 }
 
+/* Both candidate mappings are inaccessible in this test. The census only
+ * needs the arena mark. Any attempt to translate a guest address fails. */
+static uint32_t s_mark;
+uint32_t xbox_ContiguousAllocatedBytes(void) { return s_mark; }
+ptrdiff_t xbox_GetMemoryOffset(void)
+{
+    fprintf(stderr, "draw_steps: unexpected guest memory access\n");
+    exit(1);
+}
+
+static void test_dma_census(void)
+{
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    Nv2aDraw d = { 0 };
+    switches_put(SW_RECOMP_GL_DMACENSUS, "1");
+    draw_probes_arm();
+    expect(g_draw_probes_on, "DMA census opens the gate");
+    regs->draws = 1;
+    s_mark = 0x1000;
+    regs->attr[0].offset = s_mark;
+    d.out_n = 15;
+    draw_probes_layout(&d);  /* low VA at the mark */
+    s_mark = 0x02000000;
+    regs->attr[0].offset = XBOX_CONTIG_BASE;
+    d.out_n = 3;
+    draw_probes_layout(&d);
+    regs->attr[0].offset = GL_HEAP_BASE - 1;
+    d.out_n = 6;
+    draw_probes_layout(&d);
+    regs->attr[0].offset = GL_HEAP_BASE;  /* first ambiguous address */
+    d.out_n = 9;
+    d.inl = 1;
+    draw_probes_layout(&d);  /* no array to count */
+    d.inl = 0;
+    draw_probes_layout(&d);
+    regs->attr[0].offset = s_mark;
+    d.out_n = 12;
+    regs->draws = 200000;  /* trigger the report checked by run.py */
+    draw_probes_layout(&d);
+    switches_put(SW_RECOMP_GL_DMACENSUS, NULL);
+    draw_probes_arm();
+}
+
+static void dev_invalidate(void) { say("invalidate"); }
+static void dev_xray_state(const Nv2aRenderState *rs)
+{
+    expect(!rs->blend_enable && !rs->cull_enable && rs->depth_func == 0x207,
+           "x-ray bypasses blending, culling and the depth comparison");
+    say("xray");
+}
+
+static void test_before_draw(void)
+{
+    struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
+    struct Nv2aRegs *regs = nv2a_regs_mut();
+    Nv2aDraw d = { .slot = 5, .n = 150, .out_n = 150, .mode = NV2A_PRIM_TRIANGLES };
+    char want[128];
+    regs->xf_mode = 2;
+    program_slots()[d.slot].uses_a0 = 1;
+    draw_probes_viewport();
+    draw_probes_viewport();  /* same state, no second report */
+    s_dev.state = dev_xray_state;
+    s_dev.state_invalidate = dev_invalidate;
+    s_reads_alpha = 1;
+    program_last()->alpha_func = 3;
+    g_draw_rs.blend_enable = g_draw_rs.cull_enable = 1;
+    g_draw_rs.depth_func = 0x203;
+    s_log[0] = 0;
+    expect(!draw_probes_before(&d), "ordinary palette draw proceeds");
+    expect(diag->slot_draws[d.slot] == 1 && diag->frame_chars == 1,
+           "frame dump counters run with the gate shut");
+
+    switches_put(SW_RECOMP_GL_XRAY, "1");
+    draw_probes_arm();
+    program_slots()[d.slot].uses_a0 = 0;
+    expect(!draw_probes_before(&d), "x-ray skips ordinary geometry");
+    program_slots()[d.slot].uses_a0 = 1;
+    regs->xf_mode = NV2A_XF_MODE_FIXED;
+    expect(!draw_probes_before(&d), "x-ray skips fixed-function draws");
+    regs->xf_mode = 2;
+    nv2a_surfaces()->lost = 1;
+    expect(!draw_probes_before(&d), "x-ray skips a lost surface");
+    nv2a_surfaces()->lost = 0;
+    expect(!s_log[0], "no device calls until an eligible x-ray draw");
+    expect(draw_probes_before(&d), "x-ray replaces the ordinary draw");
+    snprintf(want, sizeof want, "xray;uniform_i %d 0;draw %d 150;invalidate",
+             NV2A_U_ALPHAFUNC, NV2A_PRIM_TRIANGLES);
+    expect(!strcmp(s_log, want), "x-ray draws once and invalidates device state");
+    expect(program_last()->alpha_func == -1 && g_draw_rs.depth_func == 0x203
+           && g_draw_rs.blend_enable && g_draw_rs.cull_enable,
+           "x-ray invalidates the alpha uniform and preserves the draw state");
+    switches_put(SW_RECOMP_GL_XRAY, NULL);
+    draw_probes_arm();
+}
+
 int main(void)
 {
     switches_put(SW_RECOMP_GL, "1");   /* the renderer on, as RECOMP_GL=1 */
@@ -428,11 +526,13 @@ int main(void)
     test_issue();
     test_constants();
     test_probes_gate();
+    test_dma_census();
+    test_before_draw();
     if (s_fails) {
         printf("draw_steps: %d failed\n", s_fails);
         return 1;
     }
     printf("draw_steps: the indices, the vertex count, the layout, the gather's order, the clip, "
-           "widescreen's decisions, the draw call, constant uploads and the probes' gate as do_draw_body takes them\n");
+           "widescreen's decisions, the draw call, constant uploads, the probes' gate, DMA routes and x-ray\n");
     return 0;
 }

@@ -618,6 +618,18 @@ between builds).
   These tests leave the rest of the engine unresolved, so omitting a
   unit can hide a missing call until a case reaches it. `index_runs`
   checks both the shipped limits from `nv2a_regs.h` and the old limits.
+- **Draw diagnostics** — `draw_steps` checks the first-sight depth and
+  viewport reports, frame dump counters and the replacement draw for
+  `RECOMP_GL_XRAY=1`. The periodic `[SURFACE]`, `[PIPE]`, `[MOVERPOS]`
+  and `[SINTAB]` reports have retired. For placement, use
+  `RECOMP_GL_MOVERS` with a draw count or `RECOMP_GL_DUMP_WORLD=1`
+  alongside framebuffer dumps. `vc_debug` checks that old probe settings
+  leave the vertex cache alone.
+- **DMA routing** — `RECOMP_GL_DMACENSUS=1` counts position arrays and
+  texture uploads by address range. A heap address below the arena mark
+  is ambiguous. The counts alone cannot identify the correct mapping.
+  The census must never read either candidate to compare their contents.
+  `draw_steps` checks all five position routes with guest memory unavailable.
 - **Known bugs:** a test that fails today in a known way is listed in
   `tests/known-failures.txt`, a race the thread sanitizer finds today in
   `tests/tsan.supp`, and what the address and undefined-behaviour

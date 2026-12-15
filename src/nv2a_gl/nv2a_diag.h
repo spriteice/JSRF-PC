@@ -38,9 +38,6 @@ struct Nv2aDrawDiagnostics {
     /* nv2a_gl_trace_frames(): per-pass log for the next few frames. */
     uint32_t pass_trace_until;
     uint32_t slot_draws[SLOTCENSUS_MAX];
-    /* Which frame the per-draw hunt should examine. Set either from the env at
-     * the hunt itself, or by the end-of-frame brightness watcher below. */
-    int darkhunt_at;
     uint32_t frame_chars;       /* big skinned batches this frame */
     int world_dump_pending;   /* set by nv2a_present() when a frame dump is taken */
     struct Nv2aDrawRing ring[DRAW_RING];

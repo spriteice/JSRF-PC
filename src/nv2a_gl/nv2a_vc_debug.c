@@ -18,7 +18,11 @@ extern char **environ;
 const char *nv2a_vc_debug_switch(void)
 {
     static const char *const fine[] = {
-        "SCALE", "READBACK", "CURTAIN", "PRESENTER", "PROFILE", "VCACHE",
+        "SCALE", "READBACK", "PRESENTER", "PROFILE", "VCACHE",
+        /* This scan sees the raw environment, including retired probes.
+         * Old settings for them must leave the vertex cache alone. */
+        "CHARDIAG", "CURTAIN", "DARKHUNT", "DARKHUNT_AFTER",
+        "DARKHUNT_DROP", "DARKHUNT_TRIS", "HUGE",
         "VCACHE_MB", "VCACHE_VERIFY", "ANISO", "MIPMAP", "DEPTHCLAMP",
         "TEXHASH_FULL", "HEAP_FIRST",
         /* a method count, textures */

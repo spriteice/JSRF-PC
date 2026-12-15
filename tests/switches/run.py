@@ -57,8 +57,9 @@ for number, line in enumerate((root / "src/platform/switch_list.h").read_text(en
 if names != sorted(names, key=lambda n: n.encode()):
     first = next(a for a, b in zip(names, sorted(names, key=lambda n: n.encode())) if a != b)
     failures.append(f"switch_list.h: not in the names' order, from {first}")
-if len(table) < 300:
-    failures.append(f"switch_list.h: {len(table)} switches, fewer than the engine reads")
+# The two set differences below check actual coverage as switches retire.
+if not table:
+    failures.append("switch_list.h: no switch declarations found")
 
 
 def code(path):

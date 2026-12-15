@@ -778,7 +778,6 @@ void nv2a_present(int is_frame)
         wide->strip = 0;
     }
     if (!nv2a_gl_is_ready() || !targets->fbo_w || !targets->fbo_h || !regs->color_offset) return;
-    prof_set_probe_time(mono_now());
     if (is_frame) { regs->frames++; nv2a_prof_report(); tcache_sweep(); tcache_verify(); aniso_take(); prompts_take(); up_take();
                     /* the census counts one frame, not everything since the
                      * last dump -- otherwise it measures the gap, not the
@@ -922,51 +921,6 @@ void nv2a_present(int is_frame)
           regs->frame_tris = (uint32_t)(regs->tris - prev_tris);
           prev_tris = regs->tris;
           if (tris && *tris) dump_after_tris = (uint32_t)strtoul(tris, 0, 0); }
-
-        /* RECOMP_GL_DARKHUNT_DROP=1: hunt the frame where the picture
-         * actually goes dark, instead of one named in advance.
-         *
-         * Aiming the per-draw hunt by hand needs a frame number, and the only
-         * way to get one is a previous run's screenshots -- which are numbered
-         * by presents, on a timeline that moves the moment anything changes.
-         * Two attempts at this landed on bright frames. The frame worth
-         * hunting identifies itself perfectly well: it is the one after the
-         * mean brightness falls off a cliff. One 64x48 readback per frame is
-         * cheap enough to leave on for a whole run, and the fade lasts long
-         * enough that the following frame is still dark, so the per-draw hunt
-         * gets a frame in which the darkening is still happening. */
-        { const int drop = sw_given(SW_RECOMP_GL_DARKHUNT_DROP); static double prev_mean = -1.0; static int armed;
-          const char *dt = sw_text(SW_RECOMP_GL_DARKHUNT_TRIS);
-          const int drop_tris = dt ? atoi(dt) : 5000;
-          /* Only frames with a scene in them.
-           *
-           * The first attempt at this armed at present 1095, on a frame with
-           * THREE triangles: the boot sequence flashes white and then black,
-           * which is a fall from 255 to 0 and tells us nothing. A level frame
-           * is tens of thousands of triangles, so requiring a real scene on
-           * both sides of the fall removes every logo, flash and fade between
-           * menus without needing to know where any of them are. */
-          if (drop && !armed && regs->frame_tris >= (uint32_t)drop_tris) {
-              static uint8_t strip[64 * 48 * 4];
-              double m = 0.0; int q;
-              gfx->target_read(targets->rt, 0, (targets->fbo_ph ? targets->fbo_ph : targets->fbo_h) / 2,
-                             64, 48, 0, strip);
-              for (q = 0; q < 64 * 48; q++)
-                  m += strip[q*4] + strip[q*4+1] + strip[q*4+2];
-              m /= (64.0 * 48.0 * 3.0);
-              if (prev_mean >= 0.0)
-                  recomp_log("  [DARK] present %u frame %u mean %.1f"
-                                  " (was %.1f) tris %u\n",
-                          regs->flips, regs->frames, m, prev_mean, regs->frame_tris);
-              if (prev_mean > 25.0 && m < prev_mean * 0.45) {
-                  armed = 1;
-                  recomp_log("  [DARK] the picture fell from %.1f to %.1f"
-                                  " at present %u -- hunting the next frame\n",
-                          prev_mean, m, regs->flips);
-                  { diag->darkhunt_at = (int)regs->frames + 1; }
-              }
-              prev_mean = m;
-          } }
 
         draw_log_latch();
         /* RECOMP_GL_DUMP_CHARS=<n>: only frames with at least n big skinned

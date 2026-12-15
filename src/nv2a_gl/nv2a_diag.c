@@ -9,7 +9,7 @@
 #include "nv2a_regs.h"
 #include "nv2a_surface.h"
 
-static struct Nv2aDrawDiagnostics s_draw_diagnostics = { .dump_burst_every = 1, .darkhunt_at = -1 };
+static struct Nv2aDrawDiagnostics s_draw_diagnostics = { .dump_burst_every = 1 };
 
 void ring_dump(void)
 {
