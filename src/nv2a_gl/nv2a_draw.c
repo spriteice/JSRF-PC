@@ -254,7 +254,7 @@ static int draw_indices(Nv2aDraw *d)
  * array, which this leaves alone. */
 static void draw_sticky(const Nv2aDraw *d)
 {
-    const struct Nv2aRegs *regs = nv2a_regs();
+    struct Nv2aRegs *regs = nv2a_regs_mut();
     const uint32_t n = d->n;
     const int inl = d->inl;
     uint32_t i;

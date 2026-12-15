@@ -8,6 +8,7 @@
  * - draw_indices: an inline batch's indices, 0 to n-1 from its words and its
  *   attributes' sizes, each attribute's offset and stride set; an array
  *   batch's as the methods left them; none, and nothing to draw.
+ * - draw_sticky: array attributes keep the last vertex, constants stay put.
  * - draw_out_count: a quad list's and a quad strip's vertices as triangles.
  * - draw_layout: the arrays the program reads, in order, and an attribute
  *   it reads with no array as a constant.
@@ -98,6 +99,12 @@ static void test_indices(void)
     expect(ok, "draw_indices: an inline batch's indices run 0 to n-1");
     expect(regs->attr[0].offset == 0 && regs->attr[3].offset == 12, "draw_indices: each attribute's offset in the vertex");
     expect(regs->attr[0].stride == 16 && regs->attr[3].stride == 16, "draw_indices: each attribute's stride, the vertex's size");
+
+    regs->const_attr[1][0] = 42.0f;
+    if (d.n) draw_sticky(&d);
+    expect(regs->const_attr[0][0] == 5.0f && regs->const_attr[0][1] == 15.0f,
+           "draw_sticky: the last inline position becomes the current position");
+    expect(regs->const_attr[1][0] == 42.0f, "draw_sticky: an attribute without an array stays put");
 
     memset(regs->attr, 0, sizeof regs->attr);
     regs->inline_count = 24;
