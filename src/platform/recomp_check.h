@@ -54,13 +54,13 @@ static inline void recomp_check_failed(const char *file, int line, const char *f
 
     for (p = file; *p; p++)
         if (*p == '/' || *p == '\\') base = p + 1;
-    n = snprintf(text, sizeof text, "[CHECK] %s:%d in %s: %s failed: ", base, line, func, cond);
+    n = snprintf(text, sizeof text, "[" RL_TAG_CHECK "] %s:%d in %s: %s failed: ", base, line, func, cond);
     if (n > 0 && (size_t)n < sizeof text) {
         va_start(ap, fmt);
         vsnprintf(text + n, sizeof text - (size_t)n, fmt, ap);
         va_end(ap);
     }
-    recomp_log("%s\n", text);
+    recomp_log_text(RL_ERROR, CHECK, "%s\n", text);
 }
 
 #endif /* RECOMP_CHECK_H */

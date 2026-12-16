@@ -50,7 +50,7 @@ OVERRIDE(001910E0)
     if (force && from == MAKESPACE_CALL && g_eax < MAKESPACE_ROOM) {
         static unsigned long n;
         if (n++ < 3)
-            recomp_log("  [TEST] make-space: sleeping branch forced (#%lu)\n", n);
+            recomp_log_i(RL_INFO, TEST, " make-space: sleeping branch forced (#%lu)\n", n);
         g_eax = MAKESPACE_ROOM;
     }
 }

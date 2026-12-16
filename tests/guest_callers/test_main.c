@@ -130,11 +130,11 @@ int main(void)
     /* 3. The log: three from esp (esp - 4 is not read), then one at word 40
      * of a second 32, and with most 2 only two. run.py checks the lines. */
     word(STACK + 160, after[9]);
-    recomp_log("guest_callers: the log, all\n");
+    recomp_log_text(RL_INFO, TEST, "guest_callers: the log, all\n");
     xbox_log_guest_callers(STACK, 64, 10);
-    recomp_log("guest_callers: the log, most 2\n");
+    recomp_log_text(RL_INFO, TEST, "guest_callers: the log, most 2\n");
     xbox_log_guest_callers(STACK, 64, 2);
-    recomp_log("guest_callers: the log, end\n");
+    recomp_log_text(RL_INFO, TEST, "guest_callers: the log, end\n");
 
     printf("guest_callers: after call rel32 %08X, call [abs32] %08X, call [eax+8] %08X, "
            "call [eax*4+abs32] %08X\n", after[0], after[6], after[3], after[9]);

@@ -77,7 +77,7 @@ static int kernel_run_dpc_locked(uint32_t dpc_va, uint32_t arg1, uint32_t arg2)
     fn = recomp_lookup(routine);
     if (!fn) fn = recomp_lookup_manual(routine);
     if (!fn) {
-        recomp_log("  [KERNEL] DPC routine 0x%08X not in dispatch\n",
+        recomp_log_i(RL_INFO, KERNEL, " DPC routine 0x%08X not in dispatch\n",
                 routine);
         return 0;
     }
@@ -124,7 +124,7 @@ void bridge_KeSynchronizeExecution(void)
     fn = routine ? recomp_lookup(routine) : NULL;
     if (!fn && routine) fn = recomp_lookup_manual(routine);
     if (!fn) {
-        recomp_log("  [KERNEL] KeSynchronizeExecution: routine 0x%08X "
+        recomp_log_i(RL_INFO, KERNEL, " KeSynchronizeExecution: routine 0x%08X "
                         "not in dispatch\n", routine);
         g_eax = 0;
         return;
@@ -203,7 +203,7 @@ void bridge_KeInsertQueueDpc(void)
     tail = g_dpc_tail;
     next = (tail + 1) % XBOX_MAX_PENDING_DPC;
     if (next == __atomic_load_n(&g_dpc_head, __ATOMIC_ACQUIRE)) {
-        recomp_log("  [KERNEL] DPC queue full, dropping 0x%08X\n", dpc);
+        recomp_log_i(RL_WARN, KERNEL, " DPC queue full, dropping 0x%08X\n", dpc);
         g_eax = 0;
         return;
     }
@@ -289,7 +289,7 @@ int kernel_raise_interrupt_locked(uint32_t vector)
     { static uint32_t said[8];
       if (vector < 8 && said[vector] != routine) {
           said[vector] = routine;
-          recomp_log("  [KERNEL] vector %u is serviced by guest 0x%08X\n",
+          recomp_log_i(RL_INFO, KERNEL, " vector %u is serviced by guest 0x%08X\n",
                   vector, routine);
       } }
 
@@ -432,7 +432,7 @@ void bridge_KeConnectInterrupt(void)
         uint32_t vector = BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, BusInterruptLevel);
         if (vector < XBOX_MAX_VECTORS) {
             g_connected_isr[vector] = interrupt_va;
-            recomp_log("  [KERNEL] KeConnectInterrupt: vector %u -> "
+            recomp_log_i(RL_INFO, KERNEL, " KeConnectInterrupt: vector %u -> "
                             "routine 0x%08X context 0x%08X\n",
                     vector, BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, ServiceRoutine),
                     BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, ServiceContext));

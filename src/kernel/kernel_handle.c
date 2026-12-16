@@ -49,7 +49,7 @@ int bridge_out_ok(uint32_t va, uint32_t bytes, const char *who)
       for (i = 0; i < n; i++) if (said[i] == va) return 0;
       if (n < 32) {
           said[n++] = va;
-          recomp_log("  [KERNEL] %s: out pointer 0x%08X is not a writable "
+          recomp_log_i(RL_ERROR, KERNEL, " %s: out pointer 0x%08X is not a writable "
                           "guest address -- refusing the store, returning "
                           "failure%s\n", who, va,
                   va == 0xC0000001u ? " (that value is STATUS_UNSUCCESSFUL:"
@@ -105,11 +105,11 @@ static uint32_t bridge_handle_token(HANDLE h)
         s_handle_table[i] = h;
         { static int hw;
           if (used > hw + 1024) { hw = used;
-              recomp_log("  [BRIDGE] handle table now holding %d live "
+              recomp_log_i(RL_INFO, BRIDGE, " handle table now holding %d live "
                               "handles\n", used); } }
         return BRIDGE_HANDLE_TAG | (uint32_t)i;
     }
-    recomp_log("  [BRIDGE] handle table full\n");
+    recomp_log_i(RL_ERROR, BRIDGE, " handle table full\n");
     return 0;
 }
 
@@ -139,7 +139,7 @@ uint32_t bridge_truncate_ptr(void *p, const char *what)
         int i;
         for (i = 0; i < n; i++) if (seen[i] == what) return (uint32_t)v;
         if (n < 8) seen[n++] = what;
-        recomp_log("  [BRIDGE] WARNING: %s returned host pointer %p, "
+        recomp_log_i(RL_WARN, BRIDGE, " WARNING: %s returned host pointer %p, "
                 "truncated to 0x%08X for the guest -- it will fault if it "
                 "dereferences that\n", what, p, (uint32_t)v);
     }

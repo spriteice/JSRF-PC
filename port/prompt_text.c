@@ -351,7 +351,7 @@ int prompt_text_match(const PromptTextLine *table, int n, const uint8_t *mem, ui
         if (!names_there(l, mem, top)) {
             if (i < (int)sizeof told && !told[i]) {
                 told[i] = 1;
-                recomp_log("[INPUT] button prompts: the game's line at %08X hasn't the names the "
+                recomp_log(RL_INFO, INPUT, " button prompts: the game's line at %08X hasn't the names the "
                         "table has: left as it is\n", (unsigned)l->va);
             }
             continue;
@@ -448,7 +448,7 @@ int prompt_text_find(const PromptTextName *names, int n, const uint8_t *mem, uin
     }
     if (over && !told_over) {
         told_over = 1;
-        recomp_log("[INPUT] button prompts: a text at %08X names more than %d controls: the first %d "
+        recomp_log(RL_INFO, INPUT, " button prompts: a text at %08X names more than %d controls: the first %d "
                 "shown as pictures, the rest left as words\n", (unsigned)text, PROMPT_TEXT_NAMES, PROMPT_TEXT_NAMES);
     }
     if (!k) return 0;

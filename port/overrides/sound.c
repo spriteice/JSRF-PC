@@ -18,16 +18,16 @@ extern void sub_00143240_gen(void);
 OVERRIDE(00143240)
 {
     const char *fmt = (const char *)((uint8_t *)g_xbox_mem_offset + GARG(1));
-    recomp_log("[ADXERR] fmt=\"%s\"\n", fmt);
+    recomp_log(RL_ERROR, ADXERR, " fmt=\"%s\"\n", fmt);
     sub_00143240_gen();
-    recomp_log("[ADXERR] msg=\"%s\"\n", (const char *)((uint8_t *)g_xbox_mem_offset + ADXERR_MESSAGE));
+    recomp_log(RL_ERROR, ADXERR, " msg=\"%s\"\n", (const char *)((uint8_t *)g_xbox_mem_offset + ADXERR_MESSAGE));
 }
 
 /* ---- sub_0006F730: raise the "disc error" screen; eax = ADXT error code */
 extern void sub_0006F730_gen(void);
 OVERRIDE(0006F730)
 {
-    recomp_log("[ADXTRAP] sub_0006F730: ADXT error code %d (eax=%08X), raised from %08X (255AD: save writer, 664C3: sub_000257B0 state, 116EA8: ADX handle status)\n",
+    recomp_log(RL_ERROR, ADXTRAP, " sub_0006F730: ADXT error code %d (eax=%08X), raised from %08X (255AD: save writer, 664C3: sub_000257B0 state, 116EA8: ADX handle status)\n",
             (int)(int16_t)g_eax, g_eax, MEM32(g_esp));
     if (adx_err_on()) adx_err_raised(jsrf_now(), (int)(int16_t)g_eax);
     sub_0006F730_gen();
@@ -359,7 +359,7 @@ OVERRIDE(001A200D)
     if (owner < XBOX_GUEST_LOW) {
         unsigned n = ++drops;
         if (n <= 8 || (n & (n - 1)) == 0) {
-            recomp_log("[DSOUND] voice-done notification for hardware voice %u,"
+            recomp_log(RL_INFO, DSOUND, " voice-done notification for hardware voice %u,"
                     " which no DirectSound voice owns (entry %08X) -- dropped (%u so far)\n",
                     hw, owner, n);
         }

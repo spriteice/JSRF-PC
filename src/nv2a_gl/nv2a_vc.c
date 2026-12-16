@@ -195,13 +195,13 @@ int vc_on(void)
         g_vc_free = 0;
     }
     if (g_vc_on)
-        recomp_log("  [GL] vertex cache: on, up to %u MB\n",
+        recomp_log_i(RL_INFO, GL, " vertex cache: on, up to %u MB\n",
                 (unsigned)(g_vc_budget >> 20));
     else if (why)
-        recomp_log("  [GL] vertex cache: off while %s is set (it reads "
+        recomp_log_i(RL_INFO, GL, " vertex cache: off while %s is set (it reads "
                 "converted vertices back)\n", why);
     else
-        recomp_log("  [GL] vertex cache: off\n");
+        recomp_log_i(RL_INFO, GL, " vertex cache: off\n");
     return g_vc_on;
 }
 
@@ -268,14 +268,14 @@ static void vc_verify(const VtxLive *live, int nlive, uint32_t stride_floats,
         vtx_convert(live, nlive, src_i, want);
         if (memcmp(want, verts + (size_t)at * stride_floats, (size_t)nlive * 16)) {
             if (bad++ < 20)
-                recomp_log("[VCVERIFY] %s: draw %u, vertex %u of %u (index %u) "
+                recomp_log(RL_ERROR, VCVERIFY, " %s: draw %u, vertex %u of %u (index %u) "
                         "is not what the title's memory holds now\n",
                         what, regs->draws, k, out_n, src_i);
             break;
         }
     }
     if (checked % 50000 == 0)
-        recomp_log("[VCVERIFY] %lu draws checked, %lu differed\n", checked, bad);
+        recomp_log(bad ? RL_ERROR : RL_INFO, VCVERIFY, " %lu draws checked, %lu differed\n", checked, bad);
 }
 
 /* GL keeps a deleted buffer's storage until the draws already queued from it
@@ -498,7 +498,7 @@ uint32_t vc_prepare(const VtxLive *live, int nlive, uint32_t stride_floats,
 void vc_report(const char *when)
 {
     if (!nv2a_vc) return;
-    recomp_log("  [GL] vertex cache%s: %d kept (%llu KB); draws %lu found, "
+    recomp_log_i(RL_INFO, GL, " vertex cache%s: %d kept (%llu KB); draws %lu found, "
             "%lu found rewritten, %lu newly kept, %lu one-off, %lu the old way; "
             "%lu let go; %llu K vertices converted, %llu KB hashed, %llu KB sent\n",
             when, g_vc_n, (unsigned long long)(g_vc_held >> 10),

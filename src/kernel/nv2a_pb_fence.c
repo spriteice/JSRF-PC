@@ -222,7 +222,7 @@ void nv2a_pb_fence_method(uint32_t subch, uint32_t method, uint32_t param)
         if (method == NV097_SET_SEMAPHORE_OFFSET) s_sem_offset = param;
         if (method == NV097_SET_CONTEXT_DMA_SEMAPHORE) { s_sem_handle = param; s_sem_base_known = 0; }
         if (lg && shown < 60) { shown++;
-            recomp_log("  [SEM] %s = 0x%08X\n",
+            recomp_log_i(RL_INFO, SEM, " %s = 0x%08X\n",
                     method == NV097_SET_SEMAPHORE_OFFSET ? "SET_SEMAPHORE_OFFSET"
                   : method == NV097_BACK_END_WRITE_SEMAPHORE_RELEASE ? "BACK_END_WRITE_SEMAPHORE_RELEASE"
                   : "SET_CONTEXT_DMA_SEMAPHORE", param); }
@@ -234,7 +234,7 @@ void nv2a_pb_fence_method(uint32_t subch, uint32_t method, uint32_t param)
                 uint32_t va;
                 if (!s_sem_base_known) { int ok; uint32_t b = dma_object_base(s_sem_handle, &ok);
                     s_sem_base = ok ? b : 0; s_sem_base_known = 1;
-                    recomp_log("  [SEM] semaphore DMA handle 0x%08X -> physical base 0x%08X%s\n",
+                    recomp_log_i(RL_INFO, SEM, " semaphore DMA handle 0x%08X -> physical base 0x%08X%s\n",
                             s_sem_handle, s_sem_base, ok ? "" : " (RAMHT lookup failed, assuming 0)"); }
                 va = nv2a_dma_resolve(s_sem_base + s_sem_offset);
                 if (va >= 0x1000u && va + 4 <= 0xFFFFFFFCu) {
@@ -249,29 +249,33 @@ void nv2a_pb_fence_method(uint32_t subch, uint32_t method, uint32_t param)
 /* The short waits for a fence since the last report (nv2a_pb_wait_fence). */
 void nv2a_pb_fence_wait_report(void)
 {
-    unsigned long slept = __atomic_exchange_n(&s_fw.slept, 0, __ATOMIC_RELAXED);
-    unsigned long spun = __atomic_exchange_n(&s_fw.spun, 0, __ATOMIC_RELAXED);
-    unsigned long long us = __atomic_exchange_n(&s_fw.us, 0, __ATOMIC_RELAXED);
-    unsigned long long most = __atomic_exchange_n(&s_fw.longest_us, 0, __ATOMIC_RELAXED);
+    unsigned long slept = RC_TAKE(s_fw.slept);
+    unsigned long spun = RC_TAKE(s_fw.spun);
+    unsigned long long us = RC_TAKE(s_fw.us);
+    unsigned long long most = RC_TAKE(s_fw.longest_us);
     if (slept || spun)
-        recomp_log("  [NV2A] waits for a fence: %lu asleep, %.0f ms in all, the longest "
+        recomp_report_i(RC_FIELDS(fence, RC(asleep, slept), RC(spun, spun), RC(us, us),
+                                  RC(max_us, most)), NV2A, " waits for a fence: %lu asleep, %.0f ms in all, the longest "
                 "%.1f ms; %lu spun\n", slept, us / 1000.0, most / 1000.0, spun);
 }
 
 /* D3D's long waits, beside the short ones (nv2a_pb_long_wait). */
 void nv2a_pb_long_wait_report(void)
 {
-    unsigned long n = __atomic_exchange_n(&s_lw.n, 0, __ATOMIC_RELAXED);
-    unsigned long early = __atomic_exchange_n(&s_lw.early, 0, __ATOMIC_RELAXED);
-    unsigned long unseen = __atomic_exchange_n(&s_lw.unseen, 0, __ATOMIC_RELAXED);
-    unsigned long long us = __atomic_exchange_n(&s_lw.us, 0, __ATOMIC_RELAXED);
-    unsigned long long most = __atomic_exchange_n(&s_lw.longest_us, 0, __ATOMIC_RELAXED);
-    unsigned long long ahead = __atomic_exchange_n(&s_lw.ahead, 0, __ATOMIC_RELAXED);
-    unsigned long long bytes = __atomic_exchange_n(&s_lw.bytes, 0, __ATOMIC_RELAXED);
-    unsigned long long before = __atomic_exchange_n(&s_lw.early_us, 0, __ATOMIC_RELAXED);
-    unsigned long long before_most = __atomic_exchange_n(&s_lw.early_most_us, 0, __ATOMIC_RELAXED);
+    unsigned long n = RC_TAKE(s_lw.n);
+    unsigned long early = RC_TAKE(s_lw.early);
+    unsigned long unseen = RC_TAKE(s_lw.unseen);
+    unsigned long long us = RC_TAKE(s_lw.us);
+    unsigned long long most = RC_TAKE(s_lw.longest_us);
+    unsigned long long ahead = RC_TAKE(s_lw.ahead);
+    unsigned long long bytes = RC_TAKE(s_lw.bytes);
+    unsigned long long before = RC_TAKE(s_lw.early_us);
+    unsigned long long before_most = RC_TAKE(s_lw.early_most_us);
     if (n)
-        recomp_log("  [NV2A] D3D's long waits, to NOP(5): %lu, %.0f ms in all, the longest "
+        recomp_report_i(RC_FIELDS(long_wait, RC(count, n), RC(us, us), RC(max_us, most),
+                                  RC(ahead, ahead), RC(bytes, bytes), RC(early_us, before),
+                                  RC(max_early_us, before_most), RC(early, early), RC(unseen, unseen)),
+                        NV2A, " D3D's long waits, to NOP(5): %lu, %.0f ms in all, the longest "
                 "%.1f ms; each for a number %.1f ahead of the walk's and %.0f KB of the push "
                 "buffer, on average; that number written %.1f ms before the wait ended, on "
                 "average (the most %.1f ms, %lu of them over 1 ms), %lu not seen\n",

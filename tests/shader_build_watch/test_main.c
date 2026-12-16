@@ -28,8 +28,8 @@ static double mono_now(void) { return (double)g_ms / 1000.0; }
 long long test_clock_ms(void);
 long long test_clock_ms(void) { return g_ms; }
 void test_watch(void);
-void mcpx_apu_debug_print(FILE *f, const char *prefix);
-void mcpx_apu_debug_print(FILE *f, const char *prefix) { (void)f; (void)prefix; }
+void mcpx_apu_debug_print(const char *group, const char *prefix);
+void mcpx_apu_debug_print(const char *group, const char *prefix) { (void)group; (void)prefix; }
 
 /* Time passes, with the watch run on its 20 ms. */
 static void pass(long long ms)

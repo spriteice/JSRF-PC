@@ -31,7 +31,7 @@ static void probe_sticky_unset(uint32_t n)
       if (sw_given(SW_RECOMP_GL_STICKYLOG) && nl < 120 && regs->xf_mode == NV2A_XF_MODE_FIXED) {
           if (regs->ff_lighting && !regs->attr[2].size) {
               nl++;
-              recomp_log("[STICKY] draw %u flip %u lit, no normal array: "
+              recomp_log(RL_INFO, STICKY, " draw %u flip %u lit, no normal array: "
                       "normal (%.3f %.3f %.3f %.3f) n=%u\n", regs->draws, regs->flips,
                       regs->const_attr[2][0], regs->const_attr[2][1],
                       regs->const_attr[2][2], regs->const_attr[2][3], n);
@@ -39,7 +39,7 @@ static void probe_sticky_unset(uint32_t n)
           if (!regs->attr[3].size && (regs->const_attr[3][0] != 1.0f || regs->const_attr[3][1] != 1.0f
                                   || regs->const_attr[3][2] != 1.0f || regs->const_attr[3][3] != 1.0f)) {
               nl++;
-              recomp_log("[STICKY] draw %u flip %u %s, no diffuse array: "
+              recomp_log(RL_INFO, STICKY, " draw %u flip %u %s, no diffuse array: "
                       "diffuse (%.3f %.3f %.3f %.3f)\n", regs->draws, regs->flips,
                       regs->ff_lighting ? "lit" : "unlit",
                       regs->const_attr[3][0], regs->const_attr[3][1],
@@ -150,7 +150,7 @@ static void probe_sticky_inherited(uint32_t n, int slot, uint32_t const_mask)
                 for (q = 0; q < nseen; q++) if (seen_key[q] == key) { found = 1; break; }
                 if (!found && nseen < 64 && nl < 80) {
                     seen_key[nseen++] = key; nl++;
-                    recomp_log("[STICKY] draw %u flip %u %s slot %d start %u n %u attr %u inherited "
+                    recomp_log(RL_INFO, STICKY, " draw %u flip %u %s slot %d start %u n %u attr %u inherited "
                             "(%.3f %.3f %.3f %.3f), set (%.3f %.3f %.3f %.3f); arrays",
                             regs->draws, regs->flips,
                             regs->xf_mode == NV2A_XF_MODE_FIXED ? "ff" : "prog", slot,
@@ -161,22 +161,22 @@ static void probe_sticky_inherited(uint32_t n, int slot, uint32_t const_mask)
                             regs->const_set[i][2], regs->const_set[i][3]);
                     for (q = 0; q < NUM_ATTRS; q++)
                         if (regs->attr[q].size)
-                            recomp_log(" v%d(t%u s%u)", q, regs->attr[q].type, regs->attr[q].size);
-                    recomp_log(" inputs %04X\n", pcache[slot].inputs);
+                            recomp_log_more(" v%d(t%u s%u)", q, regs->attr[q].type, regs->attr[q].size);
+                    recomp_log_more(" inputs %04X\n", pcache[slot].inputs);
                     found = 0;
                     for (q = 0; q < nslots; q++) if (seen_slot[q] == slot) { found = 1; break; }
                     if (!found && nslots < 64) {
                         seen_slot[nslots++] = slot;
-                        if (pcache[slot].dis) recomp_log("%s", pcache[slot].dis);
+                        if (pcache[slot].dis) recomp_log_text(RL_INFO, GL, "%s", pcache[slot].dis);
                     }
                 } }
           }
       }
       if (sl && any && regs->flips - since >= 120u) {
-          recomp_log("[STICKY] flips %u..%u, draws reading an inherited value:", since, regs->flips);
+          recomp_log(RL_INFO, STICKY, " flips %u..%u, draws reading an inherited value:", since, regs->flips);
           for (i = 0; i < NUM_ATTRS; i++)
-              if (cnt[i]) recomp_log(" attr%u=%u", i, cnt[i]);
-          recomp_log("\n");
+              if (cnt[i]) recomp_log_more(" attr%u=%u", i, cnt[i]);
+          recomp_log_more("\n");
           memset(cnt, 0, sizeof cnt); any = 0; since = regs->flips;
       } }
 }
@@ -210,13 +210,13 @@ static void probe_dma_census(uint32_t out_n, int inl)
       }
       if (dc && regs->draws - dlast >= 200000u) {
           dlast = regs->draws;
-          recomp_log("  [DMA] position arrays by route (arena mark %u bytes = 0x%08X, heap from 0x%08X):\n",
+          recomp_log_i(RL_INFO, DMA, " position arrays by route (arena mark %u bytes = 0x%08X, heap from 0x%08X):\n",
                   mark, mark, GL_HEAP_BASE);
-          recomp_log("  [DMA]   window VA (bit31)      : %8llu draws %10llu tris\n"
-                          "  [DMA]   contiguous offset      : %8llu draws %10llu tris\n"
-                          "  [DMA]   HEAP VA BELOW MARK     : %8llu draws %10llu tris\n"
-                          "  [DMA]   heap VA above mark     : %8llu draws %10llu tris\n"
-                          "  [DMA]   low VA above mark      : %8llu draws %10llu tris\n",
+          recomp_log_i(RL_INFO, DMA, "   window VA (bit31)      : %8llu draws %10llu tris\n"
+                          "  [" RL_TAG_DMA "]   contiguous offset      : %8llu draws %10llu tris\n"
+                          "  [" RL_TAG_DMA "]   HEAP VA BELOW MARK     : %8llu draws %10llu tris\n"
+                          "  [" RL_TAG_DMA "]   heap VA above mark     : %8llu draws %10llu tris\n"
+                          "  [" RL_TAG_DMA "]   low VA above mark      : %8llu draws %10llu tris\n",
                   (unsigned long long)nd[0], (unsigned long long)tri[0],
                   (unsigned long long)nd[1], (unsigned long long)tri[1],
                   (unsigned long long)nd[2], (unsigned long long)tri[2],
@@ -244,7 +244,7 @@ static void probe_program_dump(const float *vbuf, uint32_t out_n, int slot)
         const long want_n = v ? atol(v) : 1, want_xf = x ? atol(x) : -1;
         if (done < want_n && (want_xf < 0 || (long)regs->xf_mode == want_xf)) {
             done++;
-            recomp_log("===== slot %d, inputs %04X, prog_start %u, "
+            recomp_log_text(RL_INFO, GL, "===== slot %d, inputs %04X, prog_start %u, "
                     "xf_mode %u, %u verts =====\n",
                     slot, pcache[slot].inputs, regs->prog_start,
                     regs->xf_mode, out_n);
@@ -256,18 +256,18 @@ static void probe_program_dump(const float *vbuf, uint32_t out_n, int slot)
              * matrix waiting for it or nothing at all. */
             { int k;
               for (k = 0; k < 4; k++)
-                  recomp_log("  CMAT row %d  c[%d] = %12.4f %12.4f %12.4f %12.4f\n",
+                  recomp_log_text(RL_INFO, GL, "  CMAT row %d  c[%d] = %12.4f %12.4f %12.4f %12.4f\n",
                           k, k, regs->u.c[k][0], regs->u.c[k][1],
                           regs->u.c[k][2], regs->u.c[k][3]);
-              recomp_log("  VPSCL  c[58] = %12.4f %12.4f %12.4f %12.4f\n"
+              recomp_log_text(RL_INFO, GL, "  VPSCL  c[58] = %12.4f %12.4f %12.4f %12.4f\n"
                               "  VPOFF  c[59] = %12.4f %12.4f %12.4f %12.4f\n"
                               "  T0MAT  c[68] = %12.4f %12.4f %12.4f %12.4f\n",
                       regs->u.c[58][0], regs->u.c[58][1], regs->u.c[58][2], regs->u.c[58][3],
                       regs->u.c[59][0], regs->u.c[59][1], regs->u.c[59][2], regs->u.c[59][3],
                       regs->u.c[68][0], regs->u.c[68][1], regs->u.c[68][2], regs->u.c[68][3]); }
-            if (pcache[slot].dis) recomp_log("%s", pcache[slot].dis);
-            else recomp_log("  (no disassembly kept)\n");
-            recomp_log("----- constants this program names -----\n");
+            if (pcache[slot].dis) recomp_log_text(RL_INFO, GL, "%s", pcache[slot].dis);
+            else recomp_log_text(RL_INFO, GL, "  (no disassembly kept)\n");
+            recomp_log_text(RL_INFO, GL, "----- constants this program names -----\n");
             if (pcache[slot].dis) {
                 const char *q = pcache[slot].dis;
                 int seen[NV2A_VSH_NUM_CONSTS];
@@ -277,7 +277,7 @@ static void probe_program_dump(const float *vbuf, uint32_t out_n, int slot)
                     q += 2;
                     if (n >= 0 && n < NV2A_VSH_NUM_CONSTS && !seen[n]) {
                         seen[n] = 1;
-                        recomp_log("  c[%3d] = %12.5f %12.5f %12.5f %12.5f\n",
+                        recomp_log_text(RL_INFO, GL, "  c[%3d] = %12.5f %12.5f %12.5f %12.5f\n",
                                 n, regs->u.c[n][0], regs->u.c[n][1],
                                 regs->u.c[n][2], regs->u.c[n][3]);
                     }
@@ -287,16 +287,16 @@ static void probe_program_dump(const float *vbuf, uint32_t out_n, int slot)
              * constants no "c[" in its text names: print the user range. */
             if (pcache[slot].uses_a0) {
                 int n;
-                recomp_log("----- c[96..135] (the program indexes through A0) -----\n");
+                recomp_log_text(RL_INFO, GL, "----- c[96..135] (the program indexes through A0) -----\n");
                 for (n = 96; n < 136 && n < NV2A_VSH_NUM_CONSTS; n++)
-                    recomp_log("  c[%3d] = %12.5f %12.5f %12.5f %12.5f\n",
+                    recomp_log_text(RL_INFO, GL, "  c[%3d] = %12.5f %12.5f %12.5f %12.5f\n",
                             n, regs->u.c[n][0], regs->u.c[n][1], regs->u.c[n][2], regs->u.c[n][3]);
             }
-            recomp_log("----- vertex 0 as fetched -----\n");
+            recomp_log_text(RL_INFO, GL, "----- vertex 0 as fetched -----\n");
             { uint32_t j;
               for (j = 0; j < NUM_ATTRS; j++)
                   if (pcache[slot].inputs & (1u << j))
-                      recomp_log("  v%-2u = %10.4f %10.4f %10.4f %10.4f"
+                      recomp_log_text(RL_INFO, GL, "  v%-2u = %10.4f %10.4f %10.4f %10.4f"
                               "   (off=%08X type=%u size=%u stride=%u)\n", j,
                               vbuf[j * 4 + 0], vbuf[j * 4 + 1],
                               vbuf[j * 4 + 2], vbuf[j * 4 + 3],
@@ -327,28 +327,28 @@ static void probe_first_draws(const float *vbuf, uint32_t out_n, int slot, int i
                 glGetIntegerv(GL_VIEWPORT, vp4);
                 glGetIntegerv(GL_CURRENT_PROGRAM, &cp);
                 glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &va);
-                recomp_log("  [GL] context: fbo=%d (ours %u) viewport=%d,%d %dx%d "
+                recomp_log_i(RL_INFO, GL, " context: fbo=%d (ours %u) viewport=%d,%d %dx%d "
                         "program=%d vao=%d depth=%d blend=%d cull=%d scissor=%d\n",
                         fb, nv2a_gfx_gl_fbo(targets->rt), vp4[0], vp4[1], vp4[2], vp4[3], cp, va,
                         glIsEnabled(GL_DEPTH_TEST), glIsEnabled(GL_BLEND),
                         glIsEnabled(GL_CULL_FACE), glIsEnabled(GL_SCISSOR_TEST));
             }
-            recomp_log("  [GL] draw prim=%u verts=%u inputs=%04X inline=%d\n",
+            recomp_log_i(RL_INFO, GL, " draw prim=%u verts=%u inputs=%04X inline=%d\n",
                     regs->prim, out_n, pcache[slot].inputs, inl);
             for (j = 0; j < NUM_ATTRS; j++)
                 if (regs->attr[j].size)
-                    recomp_log("        v%u: off=%08X type=%u size=%u stride=%u\n",
+                    recomp_log_text(RL_INFO, GL, "        v%u: off=%08X type=%u size=%u stride=%u\n",
                             j, regs->attr[j].offset, regs->attr[j].type,
                             regs->attr[j].size, regs->attr[j].stride);
             for (j = 0; j < 3 && j < out_n; j++)
-                recomp_log("        vert%u v0=(%.3f %.3f %.3f %.3f)\n", j,
+                recomp_log_text(RL_INFO, GL, "        vert%u v0=(%.3f %.3f %.3f %.3f)\n", j,
                         vbuf[j * stride_floats + 0], vbuf[j * stride_floats + 1],
                         vbuf[j * stride_floats + 2], vbuf[j * stride_floats + 3]);
-            recomp_log("        c[0]=(%.3f %.3f %.3f %.3f) c[1]=(%.3f %.3f %.3f %.3f)\n",
+            recomp_log_text(RL_INFO, GL, "        c[0]=(%.3f %.3f %.3f %.3f) c[1]=(%.3f %.3f %.3f %.3f)\n",
                     regs->u.ff_mat[0][0], regs->u.ff_mat[0][1], regs->u.ff_mat[0][2], regs->u.ff_mat[0][3],
                     regs->u.c[1][0], regs->u.c[1][1], regs->u.c[1][2], regs->u.c[1][3]);
-            recomp_log("        prog_start=%u\n", regs->prog_start);
-            recomp_log("        c[96..99] rows: "
+            recomp_log_text(RL_INFO, GL, "        prog_start=%u\n", regs->prog_start);
+            recomp_log_text(RL_INFO, GL, "        c[96..99] rows: "
                     "(%.3f %.3f %.3f %.3f) (%.3f %.3f %.3f %.3f)\n",
                     regs->u.c[96][0], regs->u.c[96][1], regs->u.c[96][2], regs->u.c[96][3],
                     regs->u.c[97][0], regs->u.c[97][1], regs->u.c[97][2], regs->u.c[97][3]);
@@ -358,7 +358,7 @@ static void probe_first_draws(const float *vbuf, uint32_t out_n, int slot, int i
                       if (first < 0) first = k;
                       nz++;
                   }
-              recomp_log("        %d non-zero constants, first at c[%d]; "
+              recomp_log_text(RL_INFO, GL, "        %d non-zero constants, first at c[%d]; "
                       "const_load now %u, prog_load %u\n",
                       nz, first, regs->const_load, regs->prog_load); }
         }
@@ -400,7 +400,7 @@ static void probe_depth_ranges(void)
       for (iz = 0; iz < nseenz; iz++) if (seenz[iz] == kz) { freshz = 0; break; }
       if (freshz && nseenz < 24) {
           seenz[nseenz++] = kz;
-          recomp_log("  [DEPTH] #%d: clip %.1f..%.1f, viewport z scale "
+          recomp_log_i(RL_INFO, DEPTH, " #%d: clip %.1f..%.1f, viewport z scale "
                   "%.1f offset %.1f -> %s  (test %d func 0x%X write %d)\n",
                   nseenz, regs->u.z_clip[0], regs->u.z_clip[1],
                   regs->u.vp_scale[2], regs->u.vp_off[2],
@@ -440,8 +440,8 @@ static void probe_viewports(void)
       for (i = 0; i < nseen; i++) if (seen[i] == k) { fresh = 0; break; }
       if (fresh && nseen < 16) {
           seen[nseen++] = k;
-          recomp_log(
-              "  [GL] viewport #%d: scale (%.1f %.1f %.1f) offset (%.1f %.1f %.1f)"
+          recomp_log_i(RL_INFO, GL,
+              " viewport #%d: scale (%.1f %.1f %.1f) offset (%.1f %.1f %.1f)"
               "  %s  surface 0x%08X %ux%u  %s\n",
               nseen, regs->u.vp_scale[0], regs->u.vp_scale[1], regs->u.vp_scale[2],
               regs->u.vp_off[0], regs->u.vp_off[1], regs->u.vp_off[2],
@@ -604,7 +604,7 @@ void draw_probes_textures(const int srcslot[4])
           char line[1400]; int len = 0;
           if (bump) bump_said++;
           len += snprintf(line + len, sizeof line - len,
-                  "[PASS] f%u d%u surf %08X %ux%u prim %u n %u modes %05X blend %d %X/%X ztest %d cm %08X comb %08X |",
+                  "[" RL_TAG_PASS "] f%u d%u surf %08X %ux%u prim %u n %u modes %05X blend %d %X/%X ztest %d cm %08X comb %08X |",
                   regs->frames, regs->draws, regs->color_offset, regs->clip_w, regs->clip_h, regs->prim,
                   regs->inline_count ? regs->inline_count : regs->idx_count,
                   regs->shader_stage_prog, regs->blend_enable, regs->blend_src, regs->blend_dst,
@@ -623,7 +623,7 @@ void draw_probes_textures(const int srcslot[4])
                           t->bump_mat[2], t->bump_mat[3], t->bump_scale, t->bump_off);
               if (len >= (int)sizeof line - 1) break;
           }
-          recomp_log("%s\n", line);
+          recomp_log_text(RL_INFO, PASS, "%s\n", line);
       } }
 }
 
@@ -693,10 +693,10 @@ void draw_depth_views(Nv2aRenderState *rs, int slot, uint32_t out_n)
           if (i < ndc) { dc[i].draws++; dc[i].tris += out_n / 3; }
           if (regs->draws - last >= 150000u) {
               last = regs->draws;
-              recomp_log("  [DCENSUS] depth state by draw class and "
+              recomp_log_i(RL_INFO, DCENSUS, " depth state by draw class and "
                       "surface:\n");
               for (i = 0; i < ndc; i++)
-                  recomp_log("  [DCENSUS]   surface %08X  %-3s %s test=%d "
+                  recomp_log_i(RL_INFO, DCENSUS, "   surface %08X  %-3s %s test=%d "
                           "func=0x%03X zwrite=%2d colour=%08X   %8llu draws %10llu tris\n",
                           dc[i].surf, dc[i].a0 ? "A0" : "  ",
                           dc[i].wb ? "W-BUF" : "z    ",
@@ -739,7 +739,7 @@ static void probe_array_batch(const float *vbuf, uint32_t out_n, int inl, uint32
                     if (v < lo[k]) lo[k] = v;
                     if (v > hi[k]) hi[k] = v;
                 }
-            recomp_log("  [GL] array batch: %u verts v0 x[%.1f..%.1f] "
+            recomp_log_i(RL_INFO, GL, " array batch: %u verts v0 x[%.1f..%.1f] "
                     "y[%.1f..%.1f] z[%.1f..%.1f] attr0(off=%08X type=%u size=%u "
                     "stride=%u) depth=%d func=%04X zclear=%08X\n",
                     out_n, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
@@ -799,7 +799,7 @@ static void probe_dump_z(const float *vbuf, uint32_t out_n, uint32_t stride_floa
                 if (aw > whi) whi = aw;
             }
             if (on)
-                recomp_log("  [Z] batch of %u: %d on screen, "
+                recomp_log_i(RL_INFO, Z, " batch of %u: %d on screen, "
                         "z/w %.0f..%.0f  -> depth %.6f..%.6f  "
                         "(%.4f%% of the range); w %.3f..%.3f (w-buffer %s)\n",
                         out_n, on, (double)zlo, (double)zhi,
@@ -808,17 +808,17 @@ static void probe_dump_z(const float *vbuf, uint32_t out_n, uint32_t stride_floa
                         (double)wlo, (double)whi, regs->psh.w_buffer ? "on" : "off");
           }
           if (!shown)
-              recomp_log("  [Z] composite matrix rows:\n"
-                  "  [Z]   (%.4f %.4f %.4f %.4f)\n"
-                  "  [Z]   (%.4f %.4f %.4f %.4f)\n"
-                  "  [Z]   (%.4f %.4f %.4f %.4f)\n"
-                  "  [Z]   (%.4f %.4f %.4f %.4f)\n",
+              recomp_log_i(RL_INFO, Z, " composite matrix rows:\n"
+                  "  [" RL_TAG_Z "]   (%.4f %.4f %.4f %.4f)\n"
+                  "  [" RL_TAG_Z "]   (%.4f %.4f %.4f %.4f)\n"
+                  "  [" RL_TAG_Z "]   (%.4f %.4f %.4f %.4f)\n"
+                  "  [" RL_TAG_Z "]   (%.4f %.4f %.4f %.4f)\n",
                   regs->u.ff_mat[0][0],regs->u.ff_mat[0][1],regs->u.ff_mat[0][2],regs->u.ff_mat[0][3],
                   regs->u.ff_mat[1][0],regs->u.ff_mat[1][1],regs->u.ff_mat[1][2],regs->u.ff_mat[1][3],
                   regs->u.ff_mat[2][0],regs->u.ff_mat[2][1],regs->u.ff_mat[2][2],regs->u.ff_mat[2][3],
                   regs->u.ff_mat[3][0],regs->u.ff_mat[3][1],regs->u.ff_mat[3][2],regs->u.ff_mat[3][3]);
           shown++;
-          recomp_log("  [Z] xf=%u v0=(%.2f %.2f %.2f %.2f) -> "
+          recomp_log_i(RL_INFO, Z, " xf=%u v0=(%.2f %.2f %.2f %.2f) -> "
                   "p=(%.2f %.2f %.4f %.4f)  p/w=(%.1f %.1f %.6f)  "
                   "ndc.z=%.6f\n", regs->xf_mode, v[0], v[1], v[2], v[3],
                   px, py, pz, pw,
@@ -928,15 +928,15 @@ static void probe_object_matrices(uint32_t out_n, int slot)
               if (npos == 4) {
                   int base = pos_c[0], k, ok = 1;
                   for (k = 1; k < 4; k++) if (pos_c[k] != base + k) ok = 0;
-                  recomp_log(
-                      "  [OBJMAT] program slot %d writes oPos from c[%d..%d]%s"
+                  recomp_log_i(RL_INFO, OBJMAT,
+                      " program slot %d writes oPos from c[%d..%d]%s"
                       "%s\n", slot, pos_c[0], pos_c[3],
                       rel ? " (indexed by A0)" : "",
                       ok ? "" : "  <-- not four consecutive constants");
                   if (ok && base >= 0 && base + 3 < NV2A_VSH_NUM_CONSTS) {
                       const float *r3 = regs->u.c[base + 3];
                       for (k = 0; k < 4; k++)
-                          recomp_log("           c[%3d] = %10.3f %10.3f "
+                          recomp_log_text(RL_INFO, GL, "           c[%3d] = %10.3f %10.3f "
                                   "%10.3f %10.3f\n", base + k,
                                   regs->u.c[base + k][0], regs->u.c[base + k][1],
                                   regs->u.c[base + k][2], regs->u.c[base + k][3]);
@@ -945,14 +945,14 @@ static void probe_object_matrices(uint32_t out_n, int slot)
                        * this title's programs multiply by a combined
                        * world-view-projection, so say what was found rather
                        * than pronouncing it wrong. */
-                      recomp_log("           last row %s\n",
+                      recomp_log_text(RL_INFO, GL, "           last row %s\n",
                           (fabsf(r3[0]) < 1e-4f && fabsf(r3[1]) < 1e-4f
                            && fabsf(r3[2]) < 1e-4f && fabsf(r3[3] - 1.0f) < 1e-3f)
                               ? "is (0,0,0,1): an affine transform"
                               : "is not (0,0,0,1): a projection, or not a matrix");
                   }
               } else {
-                  recomp_log("  [OBJMAT] program slot %d: oPos not built "
+                  recomp_log_i(RL_INFO, OBJMAT, " program slot %d: oPos not built "
                           "from four constant DP4s (%d found)\n", slot, npos);
               }
           }
@@ -1039,30 +1039,30 @@ static void probe_movers_placed(const float *vbuf, uint32_t out_n, int slot,
                 na2 = nv2a_vsh_interp_a0(&vp, vin2, regs->u.c, a0s2, 8);
                 if (na2 > 0) {
                     int idx = rel_base + a0s2[0];
-                    recomp_log("  [MOVER]   A0=%d base=%d -> c[%d..%d]\n",
+                    recomp_log_i(RL_INFO, MOVER, "   A0=%d base=%d -> c[%d..%d]\n",
                             a0s2[0], rel_base, idx, idx + 3);
                     if (idx >= 0 && idx + 3 < NV2A_VSH_NUM_CONSTS) {
                         int r;
                         for (r = 0; r < 4; r++)
-                            recomp_log("  [MOVER]     c[%3d] = %9.3f %9.3f "
+                            recomp_log_i(RL_INFO, MOVER, "     c[%3d] = %9.3f %9.3f "
                                     "%9.3f %9.3f\n", idx + r,
                                     regs->u.c[idx+r][0], regs->u.c[idx+r][1],
                                     regs->u.c[idx+r][2], regs->u.c[idx+r][3]);
                     } else {
-                        recomp_log("  [MOVER]     index out of the "
+                        recomp_log_i(RL_INFO, MOVER, "     index out of the "
                                         "constant file\n");
                     }
                 } else {
-                    recomp_log("  [MOVER]   no ARL executed for this "
+                    recomp_log_i(RL_INFO, MOVER, "   no ARL executed for this "
                                     "draw (A0 stays 0, base=%d)\n", rel_base);
                 }
             } else {
-                recomp_log("  [MOVER]   no relative read found\n");
+                recomp_log_i(RL_INFO, MOVER, "   no relative read found\n");
             } }
           { float dif[4] = {0,0,0,0};
             if (attr_at[3] >= 0) memcpy(dif, &vbuf[(size_t)attr_at[3]], 16);
             else memcpy(dif, regs->const_attr[3], 16);
-            recomp_log("  [MOVER] draw %u slot %d verts %u: v0 ndc "
+            recomp_log_i(RL_INFO, MOVER, " draw %u slot %d verts %u: v0 ndc "
                   "(%.2f %.2f) w %.1f | diffuse (%.3f %.3f %.3f a=%.3f)%s | "
                   "blend=%d(%04X/%04X) alphatest=%d func=%04X ref=%.3f "
                   "depth=%d/%04X write=%d tex0=%d(fmt 0x%08X)\n",
@@ -1139,12 +1139,12 @@ static void probe_world_heights(const float *vbuf, uint32_t out_n, int slot,
       }
       if (wy && regs->draws - wlast >= 200000u) {
           int b; wlast = regs->draws;
-          recomp_log("  [WORLDY] object world height, all dynamic objects:\n");
-          recomp_log("  [WORLDY]   <-100 <-20 <-5 <0 <5 <20 <50 <100 <200 "
+          recomp_log_i(RL_INFO, WORLDY, " object world height, all dynamic objects:\n");
+          recomp_log_i(RL_INFO, WORLDY, "   <-100 <-20 <-5 <0 <5 <20 <50 <100 <200 "
                           "<500 <1000 1000+\n  [WORLDY]  ");
-          for (b = 0; b < 12; b++) recomp_log(" %8llu",
+          for (b = 0; b < 12; b++) recomp_log_more(" %8llu",
                                            (unsigned long long)hist[b]);
-          recomp_log("\n");
+          recomp_log_more("\n");
       } }
 }
 
@@ -1281,13 +1281,13 @@ static void probe_char_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
               uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
               int have_vp = nv2a_vsh_decode(regs->prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) > 0;
               seen[nseen++] = key;
-              recomp_log("[CHAR] #%d draw %u flip %u: prog start %u psh %08X n %u prim %u | blend %d %04X/%04X | alpha test %d func %X ref %.3f"
+              recomp_log(RL_INFO, CHAR, " #%d draw %u flip %u: prog start %u psh %08X n %u prim %u | blend %d %04X/%04X | alpha test %d func %X ref %.3f"
                               " | depth %d func %X mask %d | cull %d face %X | stages 0x%05X\n",
                       nseen - 1, regs->draws, regs->flips, regs->prog_start, ph, out_n, regs->prim, regs->blend_enable, regs->blend_src, regs->blend_dst,
                       regs->alpha_test, regs->alpha_func, regs->alpha_ref, regs->depth_test, regs->depth_func, regs->depth_mask,
                       regs->cull_enable, regs->cull_face, regs->shader_stage_prog);
               for (i = 0; i < 4; i++) {
-                  recomp_log("[CHAR]   tex%u off %08X fmt %08X (colour %02X) %ux%u levels %u addr %08X ctl0 %08X filt %08X en %d bound %d mode %u\n",
+                  recomp_log(RL_INFO, CHAR, "   tex%u off %08X fmt %08X (colour %02X) %ux%u levels %u addr %08X ctl0 %08X filt %08X en %d bound %d mode %u\n",
                           i, regs->tex[i].offset, regs->tex[i].format, regs->tex[i].color, regs->tex[i].width, regs->tex[i].height, regs->tex[i].levels,
                           regs->tex[i].addr, regs->tex[i].control0, regs->tex[i].filter, regs->tex[i].enabled, regs->psh.tex_bound[i],
                           (unsigned)regs->psh.tex_mode[i]);
@@ -1312,10 +1312,10 @@ static void probe_char_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
                       free(rgba);
                   }
               }
-              recomp_log("[CHAR]   combiners control %08X final %08X %08X c0 %08X c1 %08X\n", regs->psh.control,
+              recomp_log(RL_INFO, CHAR, "   combiners control %08X final %08X %08X c0 %08X c1 %08X\n", regs->psh.control,
                       regs->psh.final_abcd, regs->psh.final_efg, regs->psh.final_c0, regs->psh.final_c1);
               for (k = 0; k < (int)(regs->psh.control & 0xF) && k < NV2A_PSH_STAGES; k++)
-                  recomp_log("[CHAR]   stage %d rgb icw %08X ocw %08X | alpha icw %08X ocw %08X | c0 %08X c1 %08X\n",
+                  recomp_log(RL_INFO, CHAR, "   stage %d rgb icw %08X ocw %08X | alpha icw %08X ocw %08X | c0 %08X c1 %08X\n",
                           k, regs->psh.rgb_icw[k], regs->psh.rgb_ocw[k], regs->psh.alpha_icw[k], regs->psh.alpha_ocw[k], regs->psh.c0[k], regs->psh.c1[k]);
               if (have_vp) {
                   uint32_t v;
@@ -1327,7 +1327,7 @@ static void probe_char_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
                           else memcpy(vin[a], regs->const_attr[a], 16);
                       }
                       if (nv2a_vsh_interp(&vp, vin, regs->u.c, op))
-                          recomp_log("[CHAR]   vertex %u: oD0 %.3f %.3f %.3f %.3f oD1 %.3f %.3f %.3f %.3f | oT0 %.4f %.4f %.4f %.4f"
+                          recomp_log(RL_INFO, CHAR, "   vertex %u: oD0 %.3f %.3f %.3f %.3f oD1 %.3f %.3f %.3f %.3f | oT0 %.4f %.4f %.4f %.4f"
                                           " | oT1 %.4f %.4f %.4f %.4f | oT2 %.4f %.4f %.4f %.4f | oT3 %.4f %.4f %.4f %.4f\n", v,
                                   g_interp_out[3][0], g_interp_out[3][1], g_interp_out[3][2], g_interp_out[3][3],
                                   g_interp_out[4][0], g_interp_out[4][1], g_interp_out[4][2], g_interp_out[4][3],
@@ -1341,14 +1341,14 @@ static void probe_char_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
               if (q == nprog && nprog < 64 && have_vp) {
                   static char dis[16384];
                   seen_prog[nprog++] = regs->prog_start;
-                  if (nv2a_vsh_disasm(&vp, dis, sizeof dis)) recomp_log("[CHAR] ----- program at %u -----\n%s", regs->prog_start, dis);
+                  if (nv2a_vsh_disasm(&vp, dis, sizeof dis)) recomp_log(RL_INFO, CHAR, " ----- program at %u -----\n%s", regs->prog_start, dis);
               }
               for (q = 0; q < npsh; q++) if (seen_psh[q] == ph) break;
               if (q == npsh && npsh < 64) {
                   char *fs = (char *)malloc(96 * 1024);
                   seen_psh[npsh++] = ph;
                   if (fs && nv2a_psh_emit_glsl(&regs->psh, fs, 96 * 1024))
-                      recomp_log("[CHAR] ----- combiners %08X -----\n%s\n", ph, fs);
+                      recomp_log(RL_INFO, CHAR, " ----- combiners %08X -----\n%s\n", ph, fs);
                   free(fs);
               }
           }
@@ -1382,30 +1382,30 @@ static void probe_spy_tex(const float *vbuf, uint32_t out_n, int slot, uint32_t 
             if (fabsf(op[0] - 320.0f) < 900.0f && fabsf(op[1] - 240.0f) < 700.0f) goto spy_done; }
           fs = (char *)malloc(96 * 1024);
           shown++;
-          recomp_log("  [SPY] draw %u flip %u surf %08X xf %u slot %d prim %u n %u | blend %d %04X/%04X | alpha test %d func %X ref %.3f"
+          recomp_log_i(RL_INFO, SPY, " draw %u flip %u surf %08X xf %u slot %d prim %u n %u | blend %d %04X/%04X | alpha test %d func %X ref %.3f"
                           " | depth %d func %X mask %d | cull %d face %X | colour mask %08X | stages prog 0x%05X | fog en %u mode %u col %08X\n",
                   regs->draws, regs->flips, regs->color_offset, regs->xf_mode, slot, regs->prim, out_n, regs->blend_enable, regs->blend_src, regs->blend_dst,
                   regs->alpha_test, regs->alpha_func, regs->alpha_ref, regs->depth_test, regs->depth_func, regs->depth_mask,
                   regs->cull_enable, regs->cull_face, regs->color_mask, regs->shader_stage_prog, regs->fog_enable, regs->fog_mode, regs->fog_color);
           for (i = 0; i < 4; i++)
-              recomp_log("  [SPY]   tex%d off %08X fmt %08X addr %08X ctl0 %08X ctl1 %08X filt %08X rect %08X en %d %ux%u bound %d\n",
+              recomp_log_i(RL_INFO, SPY, "   tex%d off %08X fmt %08X addr %08X ctl0 %08X ctl1 %08X filt %08X rect %08X en %d %ux%u bound %d\n",
                       i, regs->tex[i].offset, regs->tex[i].format, regs->tex[i].addr, regs->tex[i].control0, regs->tex[i].control1,
                       regs->tex[i].filter, regs->tex[i].image_rect, regs->tex[i].enabled, regs->tex[i].width, regs->tex[i].height, regs->psh.tex_bound[i]);
-          recomp_log("  [SPY]   combiner control %08X final %08X %08X\n", regs->psh.control, regs->psh.final_abcd, regs->psh.final_efg);
+          recomp_log_i(RL_INFO, SPY, "   combiner control %08X final %08X %08X\n", regs->psh.control, regs->psh.final_abcd, regs->psh.final_efg);
           for (i = 0; i < (int)(regs->psh.control & 0xF) && i < NV2A_PSH_STAGES; i++)
-              recomp_log("  [SPY]   stage %d rgb icw %08X ocw %08X | alpha icw %08X ocw %08X | c0 %08X c1 %08X\n",
+              recomp_log_i(RL_INFO, SPY, "   stage %d rgb icw %08X ocw %08X | alpha icw %08X ocw %08X | c0 %08X c1 %08X\n",
                       i, regs->psh.rgb_icw[i], regs->psh.rgb_ocw[i], regs->psh.alpha_icw[i], regs->psh.alpha_ocw[i], regs->psh.c0[i], regs->psh.c1[i]);
           if (regs->xf_mode != NV2A_XF_MODE_FIXED) {
               Nv2aVshProgram vp; static char dis[16384];
               uint32_t pstart = regs->prog_start < NV2A_VSH_MAX_INSNS ? regs->prog_start : 0;
               if (nv2a_vsh_decode(regs->prog + pstart * 4, (int)(NV2A_VSH_MAX_INSNS - pstart), &vp) > 0
                && nv2a_vsh_disasm(&vp, dis, sizeof dis))
-                  recomp_log("%s", dis);
-              recomp_log("  [SPY]   c97 %.3g %.3g %.3g %.3g  c96 %.3g %.3g %.3g %.3g\n",
+                  recomp_log_text(RL_INFO, GL, "%s", dis);
+              recomp_log_i(RL_INFO, SPY, "   c97 %.3g %.3g %.3g %.3g  c96 %.3g %.3g %.3g %.3g\n",
                       regs->u.c[97][0], regs->u.c[97][1], regs->u.c[97][2], regs->u.c[97][3], regs->u.c[96][0], regs->u.c[96][1], regs->u.c[96][2], regs->u.c[96][3]);
               { int r; for (r = 103; r <= 110; r++)
-                    recomp_log("  [SPY]   c%d %.6g %.6g %.6g %.6g\n", r, regs->u.c[r][0], regs->u.c[r][1], regs->u.c[r][2], regs->u.c[r][3]); }
-              recomp_log("  [SPY]   zclip %.1f..%.1f  zminmax ctl %08X  vpscale %.1f %.1f %.1f  vpoff %.2f %.2f %.2f\n",
+                    recomp_log_i(RL_INFO, SPY, "   c%d %.6g %.6g %.6g %.6g\n", r, regs->u.c[r][0], regs->u.c[r][1], regs->u.c[r][2], regs->u.c[r][3]); }
+              recomp_log_i(RL_INFO, SPY, "   zclip %.1f..%.1f  zminmax ctl %08X  vpscale %.1f %.1f %.1f  vpoff %.2f %.2f %.2f\n",
                       regs->u.z_clip[0], regs->u.z_clip[1], regs->zminmax, regs->u.vp_scale[0], regs->u.vp_scale[1], regs->u.vp_scale[2],
                       regs->u.vp_off[0], regs->u.vp_off[1], regs->u.vp_off[2]);
               { uint32_t v; for (v = 0; v < out_n && v < 6; v++) {
@@ -1416,20 +1416,20 @@ static void probe_spy_tex(const float *vbuf, uint32_t out_n, int slot, uint32_t 
                         else memcpy(vin[k], regs->const_attr[k], 16);
                     }
                     if (nv2a_vsh_interp(&vp, vin, regs->u.c, op))
-                        recomp_log("  [SPY]   oPos[%u] = %.4g %.4g %.6g %.4g  (z/2^24 = %.4g)\n", v, op[0], op[1], op[2], op[3], op[2] / 16777215.0f);
+                        recomp_log_i(RL_INFO, SPY, "   oPos[%u] = %.4g %.4g %.6g %.4g  (z/2^24 = %.4g)\n", v, op[0], op[1], op[2], op[3], op[2] / 16777215.0f);
               } }
           }
-          if (fs && nv2a_psh_emit_glsl(&regs->psh, fs, 96 * 1024)) recomp_log("----- fragment shader -----\n%s\n", fs);
+          if (fs && nv2a_psh_emit_glsl(&regs->psh, fs, 96 * 1024)) recomp_log_text(RL_INFO, GL, "----- fragment shader -----\n%s\n", fs);
           free(fs);
           { uint32_t v; int k;
             for (v = 0; v < out_n && v < 6; v++) {
-                recomp_log("  [SPY]   vertex %u:", v);
+                recomp_log_i(RL_INFO, SPY, "   vertex %u:", v);
                 for (k = 0; k < NUM_ATTRS; k++)
                     if (attr_at[k] >= 0) {
                         const float *a = &vbuf[(size_t)v * stride_floats + attr_at[k]];
-                        recomp_log("  v%d(%.4g %.4g %.4g %.4g)", k, a[0], a[1], a[2], a[3]);
+                        recomp_log_more("  v%d(%.4g %.4g %.4g %.4g)", k, a[0], a[1], a[2], a[3]);
                     }
-                recomp_log("\n");
+                recomp_log_more("\n");
             } }
           spy_done: ;
       } }
@@ -1506,7 +1506,7 @@ static void probe_distances(const float *vbuf, uint32_t out_n, int slot, uint32_
                     }
                     if (regs->draws - dlast >= 200000u - 4u) {
                         int j, shown = 0; char done[PS]; memset(done, 0, PS);
-                        recomp_log("  [DIST] by program, biggest first "
+                        recomp_log_i(RL_INFO, DIST, " by program, biggest first "
                                 "(tris <50/<100/<200/<400/<800/<1600/<3200/3200+"
                                 " | largest draw | farthest w):\n");
                         for (j = 0; j < nps && shown < 14; j++) {
@@ -1515,11 +1515,11 @@ static void probe_distances(const float *vbuf, uint32_t out_n, int slot, uint32_
                                 if (!done[i] && (best < 0 || ps[i].total > ps[best].total)) best = i;
                             if (best < 0) break;
                             done[best] = 1; shown++;
-                            recomp_log("  [DIST]   slot %4d %s:", ps[best].slot,
+                            recomp_log_i(RL_INFO, DIST, "   slot %4d %s:", ps[best].slot,
                                     pcache[ps[best].slot].uses_a0 ? "A0" : "  ");
                             for (i = 0; i < 8; i++)
-                                recomp_log(" %7llu", (unsigned long long)ps[best].tri[i]);
-                            recomp_log(" | %5u verts | w %.0f\n",
+                                recomp_log_more(" %7llu", (unsigned long long)ps[best].tri[i]);
+                            recomp_log_more(" | %5u verts | w %.0f\n",
                                     ps[best].maxn, ps[best].maxw);
                         }
                     } }
@@ -1529,17 +1529,17 @@ static void probe_distances(const float *vbuf, uint32_t out_n, int slot, uint32_
       if (dcen && regs->draws - dlast >= 200000u) {
           int c, b;
           dlast = regs->draws;
-          recomp_log("  [DIST] triangles by distance (w), sampled 1 in 4:\n");
-          recomp_log("  [DIST]   %-7s  <50      <100     <200     <400     "
+          recomp_log_i(RL_INFO, DIST, " triangles by distance (w), sampled 1 in 4:\n");
+          recomp_log_i(RL_INFO, DIST, "   %-7s  <50      <100     <200     <400     "
                           "<800     <1600    <3200    3200+\n", "");
           for (c = 0; c < 2; c++) {
-              recomp_log("  [DIST]   %-7s", c ? "entity" : "world");
+              recomp_log_i(RL_INFO, DIST, "   %-7s", c ? "entity" : "world");
               for (b = 0; b < 8; b++)
-                  recomp_log(" %8llu", (unsigned long long)dw[c][b]);
-              recomp_log("   (draws:");
+                  recomp_log_more(" %8llu", (unsigned long long)dw[c][b]);
+              recomp_log_more("   (draws:");
               for (b = 0; b < 8; b++)
-                  recomp_log(" %llu", (unsigned long long)dn[c][b]);
-              recomp_log(")\n");
+                  recomp_log_more(" %llu", (unsigned long long)dn[c][b]);
+              recomp_log_more(")\n");
           }
       } }
 }
@@ -1621,7 +1621,7 @@ static void probe_pos_range(const float *vbuf, uint32_t out_n, int slot, uint32_
               }
               if (any) {
                   shown_pr++;
-                  recomp_log("  [POS] slot %d, %u verts: x %.2f..%.2f  "
+                  recomp_log_i(RL_INFO, POS, " slot %d, %u verts: x %.2f..%.2f  "
                           "y %.2f..%.2f  z %.4f..%.4f  w %.3f..%.3f"
                           "   (z/w %.5f..%.5f)\n", slot, out_n,
                           lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
@@ -1674,7 +1674,7 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
       if (on && regs->draws - last_report >= 200000u) {
           int hb;
           last_report = regs->draws;
-          recomp_log("  [SKIN] of %llu draws that index the constant "
+          recomp_log_i(RL_INFO, SKIN, " of %llu draws that index the constant "
                   "file, %llu picked a matrix that is not one (%.3f%%)\n",
                   (unsigned long long)a0_draws, (unsigned long long)a0_bad,
                   a0_draws ? 100.0 * (double)a0_bad / (double)a0_draws : 0.0);
@@ -1691,14 +1691,14 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
            * of the matrix stride. A spread across hundreds means the value
            * feeding ARL is being scaled wrongly, and a spread that is dense
            * everywhere means it is not an index at all. */
-          recomp_log("  [SKIN] address register values seen, by range:");
+          recomp_log_i(RL_INFO, SKIN, " address register values seen, by range:");
           for (hb = 0; hb < 8; hb++)
               if (g_a0_hist[hb])
-                  recomp_log("  %d-%d x%llu", hb * 32,
+                  recomp_log_more("  %d-%d x%llu", hb * 32,
                           hb * 32 + 31, (unsigned long long)g_a0_hist[hb]);
           if (g_a0_hist[8])
-              recomp_log("  256+ x%llu", (unsigned long long)g_a0_hist[8]);
-          recomp_log("\n");
+              recomp_log_more("  256+ x%llu", (unsigned long long)g_a0_hist[8]);
+          recomp_log_more("\n");
       }
       if (on && slot >= 0 && pcache[slot].uses_a0 && out_n >= 8
              && regs->xf_mode != NV2A_XF_MODE_FIXED) {
@@ -1762,7 +1762,7 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                    * already failed. */
                   if (shown < 12) {
                       uint32_t vq; int nin = 0, nout = 0, first_bad = -1;
-                      recomp_log("         addresses across the batch:");
+                      recomp_log_text(RL_INFO, GL, "         addresses across the batch:");
                       for (vq = 0; vq < out_n && vq < 24; vq++) {
                           float vin2[16][4]; int a2[8], na2, kq;
                           memset(vin2, 0, sizeof vin2);
@@ -1777,12 +1777,12 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                           if (na2 > 0) {
                               int ok2 = (rel_base + a2[0] >= 0)
                                      && (rel_base + a2[0] + 3 < NV2A_VSH_NUM_CONSTS);
-                              recomp_log(" %d%s", a2[0], ok2 ? "" : "!");
+                              recomp_log_more(" %d%s", a2[0], ok2 ? "" : "!");
                               if (ok2) nin++; else { nout++;
                                   if (first_bad < 0) first_bad = (int)vq; }
                           }
                       }
-                      recomp_log("\n         %d in range, %d out%s\n",
+                      recomp_log_more("\n         %d in range, %d out%s\n",
                               nin, nout,
                               nout && nin ? " -- a few bad vertices among good ones,"
                                             " so the DATA is wrong at those elements"
@@ -1792,19 +1792,19 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                   }
                   if (shown >= 12) goto skin_done;
                   shown++;
-                  recomp_log("  [SKIN] draw %u, %u verts, slot %d, "
+                  recomp_log_i(RL_INFO, SKIN, " draw %u, %u verts, slot %d, "
                           "program reads c[A0%+d]; vertex %u set A0=%d, which "
                           "is c[%d] -- %s\n", regs->draws, out_n, slot, rel_base,
                           vi - 1, bad_a0, bad_at,
                           (bad_at < 0 || bad_at + 3 > NV2A_VSH_NUM_CONSTS - 1)
                               ? "outside the constant file"
                               : "not a matrix");
-                  recomp_log("         attributes:");
+                  recomp_log_text(RL_INFO, GL, "         attributes:");
                   for (c = 0; c < nlive; c++)
-                      recomp_log(" v%u=type%u/size%u/stride%u",
+                      recomp_log_more(" v%u=type%u/size%u/stride%u",
                               live[c].idx, live[c].type, live[c].size,
                               live[c].stride);
-                  recomp_log("\n");
+                  recomp_log_more("\n");
                   /* The vertex that went wrong and its neighbours, as this
                    * decoder produced them.
                    *
@@ -1836,14 +1836,14 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                          * empty where it points, or it points at element
                          * zero. If the empty vertices all say zero here, the
                          * index list is what is wrong, not the data. */
-                        recomp_log("         vertex %-4d <- src %-5u", d, si);
+                        recomp_log_text(RL_INFO, GL, "         vertex %-4d <- src %-5u", d, si);
                         for (k2 = 0; k2 < nlive; k2++) {
                             const float *vv = &vbuf[(size_t)d * stride_floats
                                                     + (size_t)k2 * 4];
-                            recomp_log("  v%u(%.4f %.4f %.4f %.4f)",
+                            recomp_log_more("  v%u(%.4f %.4f %.4f %.4f)",
                                     live[k2].idx, vv[0], vv[1], vv[2], vv[3]);
                         }
-                        recomp_log("\n");
+                        recomp_log_more("\n");
                     } }
                   /* Where those bytes came from, and what is at the same
                    * offset read the other way.
@@ -1877,7 +1877,7 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                       bad_si = (dd >= 0 && ii < regs->idx_count) ? regs->idx[ii] : 0u; }
                     for (q2 = 0; q2 < regs->idx_count; q2++)
                         if (regs->idx[q2] > max_si) max_si = regs->idx[q2];
-                    recomp_log("         batch uses source indices up to "
+                    recomp_log_text(RL_INFO, GL, "         batch uses source indices up to "
                             "%u across %u of them; the failing one is %u\n",
                             max_si, regs->idx_count, bad_si);
                     /* The same element read at neighbouring strides.
@@ -1901,7 +1901,7 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                       for (k4 = 0; k4 < nlive; k4++) {
                           int dstride;
                           if (live[k4].type != 4) continue;   /* ubyte4 index */
-                          recomp_log("         v%u (the index) at "
+                          recomp_log_text(RL_INFO, GL, "         v%u (the index) at "
                                   "neighbouring strides:", live[k4].idx);
                           for (dstride = -8; dstride <= 8; dstride += 4) {
                               uint32_t st = (uint32_t)((int)live[k4].stride + dstride);
@@ -1909,11 +1909,11 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                               if ((int)live[k4].stride + dstride <= 0) continue;
                               q = nv2a_gl_guest(nv2a_gl_resolve(regs->attr[live[k4].idx].offset))
                                 + (size_t)bad_si * st;
-                              recomp_log("  %u:(%u %u %u %u)%s",
+                              recomp_log_more("  %u:(%u %u %u %u)%s",
                                       st, q[0], q[1], q[2], q[3],
                                       dstride == 0 ? "<-declared" : "");
                           }
-                          recomp_log("\n");
+                          recomp_log_more("\n");
                       } }
                     for (k3 = 0; k3 < nlive; k3++) {
                         uint32_t off = regs->attr[live[k3].idx].offset;
@@ -1928,7 +1928,7 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                          * disagrees -- and zeros are what that looks like.
                          * If the two agree and both are junk, the index is
                          * simply past the end of the data. */
-                        recomp_log("         v%u array %08X -> %08X, "
+                        recomp_log_text(RL_INFO, GL, "         v%u array %08X -> %08X, "
                                 "element %u at +%zu;"
                                 " window: %02X %02X %02X %02X %02X %02X %02X %02X"
                                 " | ram: %02X %02X %02X %02X %02X %02X %02X %02X%s\n",
@@ -1939,7 +1939,7 @@ static void probe_skin(const float *vbuf, uint32_t out_n, uint32_t fan_expand, i
                     } }
                   for (c = rel_base; c < rel_base + 8 && c < 192; c++)
                       if (c >= 0)
-                          recomp_log("         c[%d] = (%9.3f %9.3f "
+                          recomp_log_text(RL_INFO, GL, "         c[%d] = (%9.3f %9.3f "
                                   "%9.3f %9.3f)\n", c, regs->u.c[c][0],
                                   regs->u.c[c][1], regs->u.c[c][2], regs->u.c[c][3]);
               }
@@ -2015,8 +2015,8 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
               at = (long)regs->draws; }
         if (at >= 0 && (long)regs->draws >= at && shown < 6) {
             shown++;
-            recomp_log(
-                "  [GL] draw#%u prim=%u verts=%u prog=%d tex(off=%08X %ux%u "
+            recomp_log_i(RL_INFO, GL,
+                " draw#%u prim=%u verts=%u prog=%d tex(off=%08X %ux%u "
                 "fmt=%02X en=%d ctl0=%08X) alpha(t=%d f=%04X ref=%.2f) "
                 "blend(%d %04X %04X) depth(t=%d f=%04X m=%d) surf=%08X "
                 "clear=%08X z=%08X\n",
@@ -2029,7 +2029,7 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
             { uint32_t st;
               for (st = 0; st < 4; st++)
                   if (regs->tex[st].enabled || regs->tex[st].offset)
-                      recomp_log("        tex%u off=%08X %ux%u fmt=%02X "
+                      recomp_log_text(RL_INFO, GL, "        tex%u off=%08X %ux%u fmt=%02X "
                               "en=%d pitch=%u ctl0=%08X ctl1=%08X filt=%08X "
                               "src=%s\n",
                               st, regs->tex[st].offset, regs->tex[st].width,
@@ -2049,35 +2049,35 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
              * by the time the phase under investigation arrives there is no
              * compile left to hook. */
             { uint32_t k;
-              recomp_log("        combiners: %u stage(s) ctl %08X "
+              recomp_log_text(RL_INFO, GL, "        combiners: %u stage(s) ctl %08X "
                       "final %08X/%08X\n",
                       (unsigned)(regs->psh.control & 0xF), regs->psh.control,
                       regs->psh.final_abcd, regs->psh.final_efg);
               for (k = 0; k < (regs->psh.control & 0xF) && k < NV2A_PSH_STAGES; k++)
-                  recomp_log("          stage %u: rgb %08X -> %08X | "
+                  recomp_log_text(RL_INFO, GL, "          stage %u: rgb %08X -> %08X | "
                           "a %08X -> %08X | c0 %08X c1 %08X\n",
                           k, regs->psh.rgb_icw[k], regs->psh.rgb_ocw[k],
                           regs->psh.alpha_icw[k], regs->psh.alpha_ocw[k],
                           regs->psh.c0[k], regs->psh.c1[k]); }
-            recomp_log("        viewport scale=(%.2f %.2f %.2f %.2f) "
+            recomp_log_text(RL_INFO, GL, "        viewport scale=(%.2f %.2f %.2f %.2f) "
                     "offset=(%.2f %.2f %.2f %.2f)\n",
                     regs->u.vp_scale[0], regs->u.vp_scale[1], regs->u.vp_scale[2], regs->u.vp_scale[3],
                     regs->u.vp_off[0], regs->u.vp_off[1], regs->u.vp_off[2], regs->u.vp_off[3]);
             {
                 uint32_t j;
-                recomp_log("        program inputs=%04X, arrays:",
+                recomp_log_text(RL_INFO, GL, "        program inputs=%04X, arrays:",
                         pcache[slot].inputs);
                 for (j = 0; j < NUM_ATTRS; j++)
                     if (regs->attr[j].size)
-                        recomp_log(" v%u(t%u s%u st%u)", j, regs->attr[j].type,
+                        recomp_log_more(" v%u(t%u s%u st%u)", j, regs->attr[j].type,
                                 regs->attr[j].size, regs->attr[j].stride);
-                recomp_log("\n");
+                recomp_log_more("\n");
                 /* Every attribute the program reads, as the title described
                  * it -- including the ones it described as absent. "Never
                  * mentioned" and "mentioned, size zero" are different bugs. */
                 for (j = 0; j < NUM_ATTRS; j++)
                     if (pcache[slot].inputs & (1u << j))
-                        recomp_log("        v%-2u fmt=%08X %s off=%08X\n",
+                        recomp_log_text(RL_INFO, GL, "        v%-2u fmt=%08X %s off=%08X\n",
                                 j, regs->attr[j].raw,
                                 regs->attr[j].seen ? "set" : "NEVER SET",
                                 regs->attr[j].offset);
@@ -2094,16 +2094,16 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
                     if (!regs->attr[j].size || !regs->attr[j].stride) continue;
                     { const uint8_t *base = nv2a_gl_guest(nv2a_gl_resolve(regs->attr[j].offset));
                       uint32_t v, k;
-                      if (!base) { recomp_log("        v%-2u -> unmapped\n", j);
+                      if (!base) { recomp_log_text(RL_INFO, GL, "        v%-2u -> unmapped\n", j);
                                    continue; }
-                      recomp_log("        v%-2u bytes:", j);
+                      recomp_log_text(RL_INFO, GL, "        v%-2u bytes:", j);
                       for (v = 0; v < 2; v++) {
                           const uint8_t *q = base + (size_t)v * regs->attr[j].stride;
                           for (k = 0; k < 8 && k < regs->attr[j].size * 4u; k++)
-                              recomp_log(" %02X", q[k]);
-                          recomp_log(" |");
+                              recomp_log_more(" %02X", q[k]);
+                          recomp_log_more(" |");
                       }
-                      recomp_log("\n"); }
+                      recomp_log_more("\n"); }
                 }
                 /* And the whole first vertex, so a coordinate sitting at an
                  * offset we did not expect is visible rather than inferred. */
@@ -2111,17 +2111,17 @@ static void probe_state_at(const float *vbuf, uint32_t out_n, int slot)
                     const uint8_t *base = nv2a_gl_guest(nv2a_gl_resolve(regs->attr[0].offset));
                     if (base) {
                         uint32_t k;
-                        recomp_log("        vertex 0 as floats:");
+                        recomp_log_text(RL_INFO, GL, "        vertex 0 as floats:");
                         for (k = 0; k + 4 <= regs->attr[0].stride && k < 64; k += 4) {
                             float f; memcpy(&f, base + k, 4);
-                            recomp_log(" %+.3f", f);
+                            recomp_log_more(" %+.3f", f);
                         }
-                        recomp_log("\n");
+                        recomp_log_more("\n");
                     }
                 }
                 for (j = 0; j < NUM_ATTRS; j++)
                     if ((pcache[slot].inputs & (1u << j)) || regs->attr[j].size)
-                        recomp_log("        v%-2u = (%.3f %.3f %.3f %.3f)\n",
+                        recomp_log_text(RL_INFO, GL, "        v%-2u = (%.3f %.3f %.3f %.3f)\n",
                                 j, vbuf[j*4+0], vbuf[j*4+1],
                                 vbuf[j*4+2], vbuf[j*4+3]);
             }
@@ -2177,7 +2177,7 @@ static void probe_capture(const float *vbuf, uint32_t out_n, int slot, uint32_t 
                 fwrite(regs->u.c, sizeof regs->u.c, 1, f);
                 fwrite(vbuf, sizeof(float) * out_n * stride_floats, 1, f);
                 fclose(f);
-                recomp_log("  [GL] captured %s (%u verts, prim %u)\n",
+                recomp_log_i(RL_INFO, GL, " captured %s (%u verts, prim %u)\n",
                         nm, out_n, regs->prim);
             }
         }
@@ -2252,7 +2252,7 @@ static void probe_draw_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
                 }
             for (c = 0; c < 3; c++) p0[c] = vbuf[(size_t)attr_at[0] + (size_t)c];
         }
-        recomp_log("[DRAW] f%ld %4u verts %5u prim %u prog %2d "
+        recomp_log(RL_INFO, DRAW, " f%ld %4u verts %5u prim %u prog %2d "
                 "vp %s tex0 %08X %ux%u f%02X en%d tex1 en%d "
                 "blend %d %04X/%04X depth %d/%d ctl %08X final %08X/%08X "
                 "| xf%u a9 off=%08X t%u s%u st%u u[%.3f..%.3f] v[%.3f..%.3f] "
@@ -2286,12 +2286,12 @@ static void probe_draw_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
                 : wide->whole ? " | WHOLE" : wide->half == NV2A_WIDE_HUD_LEFT_HALF ? " | HALF-LEFT"
                 : wide->half == NV2A_WIDE_HUD_RIGHT_HALF ? " | HALF-RIGHT" : "");
         if (nv2a_wide_scene() && pcache[slot].inputs == NV2A_WIDE_SCREEN_SPACE_INPUTS)
-            recomp_log("[DRAW] f%ld %4u   2D ndc x[%.2f..%.2f] y[%.2f..%.2f]%s\n",
+            recomp_log(RL_INFO, DRAW, " f%ld %4u   2D ndc x[%.2f..%.2f] y[%.2f..%.2f]%s\n",
                     (long)regs->flips, regs->since_present, draw_extent()[0], draw_extent()[1],
                     draw_extent()[2], draw_extent()[3], wide->squeeze ? " squeezed" : "");
         /* And, for a fixed-function batch, how it is lit. */
         if (regs->xf_mode == NV2A_XF_MODE_FIXED)
-            recomp_log("[DRAW] f%ld %4u   lit %d mask %X colmat %02X ctl %X spec %u | sceneAmb %.3f %.3f %.3f matEm %.3f %.3f %.3f"
+            recomp_log(RL_INFO, DRAW, " f%ld %4u   lit %d mask %X colmat %02X ctl %X spec %u | sceneAmb %.3f %.3f %.3f matEm %.3f %.3f %.3f"
                     " | l0 amb %.3f %.3f %.3f dif %.3f %.3f %.3f dir %.3f %.3f %.3f | normal %u(t%u) diffuse %u specular %u"
                     " | const normal %.3f %.3f %.3f %.3f | imv %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f\n",
                     (long)regs->flips, regs->since_present, regs->ff_lighting, regs->light_enable_mask, regs->color_material,
@@ -2315,7 +2315,7 @@ static void probe_draw_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
               && attr_at[0] >= 0) {
               const float (*m)[4] = regs->u.ff_mat;
               uint32_t q;
-              recomp_log("[VOLM] f%ld %u mat %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g | vpoff %g %g clip %g %g\n",
+              recomp_log(RL_INFO, VOLM, " f%ld %u mat %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g | vpoff %g %g clip %g %g\n",
                       (long)regs->flips, regs->since_present,
                       m[0][0], m[0][1], m[0][2], m[0][3], m[1][0], m[1][1], m[1][2], m[1][3],
                       m[2][0], m[2][1], m[2][2], m[2][3], m[3][0], m[3][1], m[3][2], m[3][3],
@@ -2325,7 +2325,7 @@ static void probe_draw_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
                   float c4[4]; int r;
                   for (r = 0; r < 4; r++)
                       c4[r] = vv[0] * m[r][0] + vv[1] * m[r][1] + vv[2] * m[r][2] + vv[3] * m[r][3];
-                  recomp_log("[VOLV] f%ld %u %u %.3f %.3f %.3f %.3f | %.3f %.3f %.1f %.4f | %.2f %.2f %.1f\n",
+                  recomp_log(RL_INFO, VOLV, " f%ld %u %u %.3f %.3f %.3f %.3f | %.3f %.3f %.1f %.4f | %.2f %.2f %.1f\n",
                           (long)regs->flips, regs->since_present, q, vv[0], vv[1], vv[2], vv[3],
                           c4[0], c4[1], c4[2], c4[3],
                           c4[3] != 0.0f ? c4[0] / c4[3] : 0.0f, c4[3] != 0.0f ? c4[1] / c4[3] : 0.0f,
@@ -2397,7 +2397,7 @@ static void probe_lights(uint32_t out_n)
           cur[k++] = (float)regs->attr[2].size; cur[k++] = (float)regs->attr[3].size;
           if (memcmp(cur, last, sizeof cur)) {
               memcpy(last, cur, sizeof cur); n++;
-              recomp_log("[LIT] draw %u flip %u verts %u: mask %08X colmat %08X ctl %08X spec %u norm %u | "
+              recomp_log(RL_INFO, LIT, " draw %u flip %u verts %u: mask %08X colmat %08X ctl %08X spec %u norm %u | "
                       "sceneAmb %.3f %.3f %.3f matEm %.3f %.3f %.3f matA %.3f | normal %s diffuse %s tex0 %d\n",
                       regs->draws, regs->flips, out_n, regs->light_enable_mask, regs->color_material, regs->light_control,
                       regs->specular_enable, regs->normalization,
@@ -2407,7 +2407,7 @@ static void probe_lights(uint32_t out_n)
               for (li = 0; li < 8; li++) {
                   uint32_t mode = (regs->light_enable_mask >> (2 * li)) & 3;
                   if (!mode) continue;
-                  recomp_log("[LIT]   light%d mode %u amb %.3f %.3f %.3f dif %.3f %.3f %.3f spc %.3f %.3f %.3f"
+                  recomp_log(RL_INFO, LIT, "   light%d mode %u amb %.3f %.3f %.3f dif %.3f %.3f %.3f spc %.3f %.3f %.3f"
                           " dir %.3f %.3f %.3f half %.3f %.3f %.3f pos %.1f %.1f %.1f att %.3f %.3f %.3f range %g\n",
                           li, mode, regs->light_amb[li][0], regs->light_amb[li][1], regs->light_amb[li][2],
                           regs->light_dif[li][0], regs->light_dif[li][1], regs->light_dif[li][2],
@@ -2417,7 +2417,7 @@ static void probe_lights(uint32_t out_n)
                           regs->light_pos[li][0], regs->light_pos[li][1], regs->light_pos[li][2],
                           regs->light_att[li][0], regs->light_att[li][1], regs->light_att[li][2], regs->light_range[li]);
               }
-              recomp_log("[LIT]   mv0 %.3f %.3f %.3f %.3f | imv0 %.3f %.3f %.3f %.3f | specpar %.3f %.3f %.3f %.3f %.3f %.3f\n",
+              recomp_log(RL_INFO, LIT, "   mv0 %.3f %.3f %.3f %.3f | imv0 %.3f %.3f %.3f %.3f | specpar %.3f %.3f %.3f %.3f %.3f %.3f\n",
                       regs->ff_mv[0][0], regs->ff_mv[0][1], regs->ff_mv[0][2], regs->ff_mv[0][3],
                       regs->ff_imv[0][0], regs->ff_imv[0][1], regs->ff_imv[0][2], regs->ff_imv[0][3],
                       regs->specular_params[0], regs->specular_params[1], regs->specular_params[2],
@@ -2444,7 +2444,7 @@ static void probe_fog(void)
           for (k = 0; k < n; k++) if (!memcmp(cur, seen[k], sizeof cur)) break;
           if (k == n) {
               memcpy(seen[n++], cur, sizeof cur);
-              recomp_log("[FOG] draw %u flip %u: enable %u mode %04X gen %u colour %08X params %g %g %g"
+              recomp_log(RL_INFO, FOG, " draw %u flip %u: enable %u mode %04X gen %u colour %08X params %g %g %g"
                       " plane %g %g %g %g | %s\n",
                       regs->draws, regs->flips, regs->fog_enable, regs->fog_mode, regs->fog_gen_mode, regs->fog_color,
                       regs->fog_params[0], regs->fog_params[1], regs->fog_params[2],
@@ -2494,16 +2494,16 @@ static void probe_interp(const float *vbuf, uint32_t out_n, const int *attr_at)
                       char dis[4096];
                       int nz = 0, q;
                       if (nv2a_vsh_disasm(&vp, dis, sizeof dis))
-                          recomp_log("  [INTERP] the program:\n%s", dis);
+                          recomp_log_i(RL_INFO, INTERP, " the program:\n%s", dis);
                       for (q = 0; q < NV2A_VSH_NUM_CONSTS; q++)
                           if (regs->u.c[q][0] || regs->u.c[q][1]
                            || regs->u.c[q][2] || regs->u.c[q][3]) nz++;
-                      recomp_log("  [INTERP] %d non-zero constants; "
+                      recomp_log_i(RL_INFO, INTERP, " %d non-zero constants; "
                               "c[0]=(%.3f %.3f %.3f %.3f)\n", nz,
                               regs->u.c[0][0], regs->u.c[0][1],
                               regs->u.c[0][2], regs->u.c[0][3]);
                   }
-                  recomp_log("  [INTERP] %d-instruction program, "
+                  recomp_log_i(RL_INFO, INTERP, " %d-instruction program, "
                           "v0=(%.1f %.1f %.1f %.1f) -> oPos=(%.1f %.1f %.1f "
                           "%.4f)  /w=(%.1f %.1f %.1f)  verts=%u\n",
                           len, vin[0][0], vin[0][1], vin[0][2], vin[0][3],
@@ -2537,11 +2537,11 @@ static void probe_attr_formats(const VtxLive *live, int nlive)
                   "?7" };
               int k, q;
               for (k = 0; k < 2; k++) {
-                  recomp_log("  [ATTR] position format, %s pipeline:",
+                  recomp_log_i(RL_INFO, ATTR, " position format, %s pipeline:",
                           k ? "programmable" : "fixed-function");
                   for (q = 0; q < 8; q++)
-                      if (seen[k][q]) recomp_log("  %s x%u", nm[q], seen[k][q]);
-                  recomp_log("\n");
+                      if (seen[k][q]) recomp_log_more("  %s x%u", nm[q], seen[k][q]);
+                  recomp_log_more("\n");
               }
           }
       } }

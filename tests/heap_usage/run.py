@@ -81,6 +81,12 @@ with tempfile.TemporaryDirectory(prefix="heap_usage-") as directory:
         if got != WANT:
             raise SystemExit(f"heap_usage: {name}: the figures are\n  " + "\n  ".join(got)
                              + "\nnot\n  " + "\n  ".join(WANT))
+        reports = [line for line in run.stderr.splitlines() if line.startswith("@I{heap ")]
+        if len(reports) != 1 or not all(part in reports[0] for part in (
+                "pool_bytes=0 pool_peak_bytes=16384 pool_blocks=0",
+                "system_bytes=0 system_peak_bytes=16384 system_blocks=0",
+                "}   [MEM] t=60.0s: the heap by call:")):
+            raise SystemExit(f"heap_usage: unexpected minute snapshot {reports}")
         traces = [l for l in run.stderr.splitlines() if "[MMTRACE]" in l]
         if not traced:
             if traces:

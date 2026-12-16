@@ -253,7 +253,7 @@ void kernel_vblank_tick(void)
             g_vblank_declined_since_claim++;
         }
         if (n++ < 3) {
-            recomp_log("  [NV2A] vblank -> ISR %s\n",
+            recomp_log_i(RL_INFO, NV2A, " vblank -> ISR %s\n",
                     claimed < 0 ? "not callable" :
                     claimed ? "claimed it" : "declined it");
         }
@@ -389,7 +389,7 @@ void kernel_pgraph_tick(void)
     if (g_swm_raised <= 3 || claimed <= 0) {
         static unsigned said;
         if (said++ < 8)
-            recomp_log("  [NV2A] software method %u (#%lu) -> ISR %s\n",
+            recomp_log_i(RL_INFO, NV2A, " software method %u (#%lu) -> ISR %s\n",
                     g_swm_q[t % SWM_QUEUE].param, g_swm_raised,
                     claimed < 0 ? "not callable" : claimed ? "claimed it" : "declined it");
     }

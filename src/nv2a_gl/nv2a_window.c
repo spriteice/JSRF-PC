@@ -66,7 +66,7 @@ void nv_window_hotkey(const char *name, void (*run)(void))
 {
     SDL_Scancode k = SDL_GetScancodeFromName(name);
     if (k == SDL_SCANCODE_UNKNOWN || g_sdl_hotkeys == NV_WINDOW_HOTKEYS) {
-        recomp_log("  [GL] key %s not bound: %s\n", name,
+        recomp_log_i(RL_INFO, GL, " key %s not bound: %s\n", name,
                 k == SDL_SCANCODE_UNKNOWN ? "SDL has no key by that name" : "no place left");
         return;
     }
@@ -125,7 +125,7 @@ int nv_window_mouse_look(int (*want)(void))
         g_sdl_mouse_want[i] = want;
         return i;
     }
-    recomp_log("[WIN] more than %d ask for the mouse look; one left out\n", SDL_MOUSE_ASKERS);
+    recomp_log(RL_INFO, WIN, " more than %d ask for the mouse look; one left out\n", SDL_MOUSE_ASKERS);
     return -1;
 }
 
@@ -175,14 +175,14 @@ void sdl_mouse_hold(void)
     if (hold == g_sdl_mouse_held) return;
     if (SDL_SetRelativeMouseMode(hold ? SDL_TRUE : SDL_FALSE) != 0 && !told) {
         told = 1;
-        recomp_log("[WIN] the pointer can't be held for the mouse look: %s\n", SDL_GetError());
+        recomp_log(RL_INFO, WIN, " the pointer can't be held for the mouse look: %s\n", SDL_GetError());
     }
     g_sdl_mouse_held = hold;
     for (i = 0; i < SDL_MOUSE_ASKERS; i++) {
         SDL_AtomicSet(&g_sdl_mouse_dx[i], 0);
         SDL_AtomicSet(&g_sdl_mouse_dy[i], 0);
     }
-    recomp_log("[WIN] pointer %s\n", hold ? "held for the mouse look"
+    recomp_log(RL_INFO, WIN, " pointer %s\n", hold ? "held for the mouse look"
             : !want ? "let go: the mouse look is off" : menu ? "let go: the menu is open"
             : "let go: the window lost focus");
 }
@@ -231,7 +231,7 @@ static void sdl_toggle_fullscreen(void)
     int fs = (SDL_GetWindowFlags(nv2a_window()) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
     SDL_SetWindowFullscreen(nv2a_window(), fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
     SDL_ShowCursor(fs ? SDL_ENABLE : SDL_DISABLE);
-    recomp_log("[WIN] full screen %s\n", fs ? "off" : "on");
+    recomp_log(RL_INFO, WIN, " full screen %s\n", fs ? "off" : "on");
 }
 
 /* F11 and the in-game menu's Fullscreen: the player's choice, kept as
@@ -262,7 +262,7 @@ static void sdl_wide_window(void)
         SDL_GetWindowSize(nv2a_window(), &ww, &wh);
         SDL_SetWindowSize(nv2a_window(), (int)((float)wh * a + 0.5f), wh);
     }
-    recomp_log("[WIN] widescreen %s (%s, %.3f:1)\n", on ? "on" : "off",
+    recomp_log(RL_INFO, WIN, " widescreen %s (%s, %.3f:1)\n", on ? "on" : "off",
             on ? nv2a_wide_shape_names[nv2a_wide_shape()] : "4:3", (double)a);
 }
 
@@ -407,7 +407,7 @@ void nv_window_restart(void);
 void nv_window_restart(void)
 {
     if (!recomp_restart_self) return;
-    recomp_log("[WIN] restart chosen; restarting\n");
+    recomp_log(RL_INFO, WIN, " restart chosen; restarting\n");
     sdl_restart(sdl_is_fullscreen());
 }
 
@@ -430,7 +430,7 @@ void nv_window_reset(void);
 void nv_window_reset(void)
 {
     if (!recomp_restart_self) return;
-    recomp_log("[WIN] reset chosen; restarting at the defaults\n");
+    recomp_log(RL_INFO, WIN, " reset chosen; restarting at the defaults\n");
     sdl_reset_env("1");
     sdl_restart(SDL_CFG_FULLSCREEN_DEFAULT);
     sdl_reset_env("");          /* it couldn't: no reset at a later restart */
@@ -464,7 +464,7 @@ static void sdl_hud_scale_set(double v)
     int t = nv2a_hud_parse(v);
     if (t < 0) return;
     video->hud_tenths = t;
-    recomp_log("  [HUD] HUD scale %.1fx (the menu)\n", t / 10.0);
+    recomp_log_i(RL_INFO, HUD, " HUD scale %.1fx (the menu)\n", t / 10.0);
     snprintf(key, sizeof key, "%g", t / 10.0);
     sdl_cfg_put("hudscale", key);
 }
@@ -477,7 +477,7 @@ static void sdl_hud_off_flip(void)
 {
     struct Nv2aDisplayOptions *video = nv2a_display_options();
     video->hud_off = !video->hud_off;
-    recomp_log("  [HUD] HUD %s (the menu)\n", video->hud_off ? "disabled" : "shown");
+    recomp_log_i(RL_INFO, HUD, " HUD %s (the menu)\n", video->hud_off ? "disabled" : "shown");
     sdl_cfg_set("hudoff", video->hud_off);
 }
 
@@ -668,7 +668,7 @@ void sdl_menu_aniso(void)
 static void sdl_seethru_flip(void)
 {
     nv2a_seethru_set(!nv2a_seethru_on());
-    recomp_log("  [SEETHRU] see through fix %s (the menu)\n", nv2a_seethru_on() ? "on" : "off");
+    recomp_log_i(RL_INFO, SEETHRU, " see through fix %s (the menu)\n", nv2a_seethru_on() ? "on" : "off");
     sdl_cfg_set("seethru", nv2a_seethru_on());
 }
 void sdl_menu_seethru(void)
@@ -965,7 +965,7 @@ int sdl_present(GLuint src_fbo, int sw, int sh, float shape)
     { static int said;
       if (said < 3) {
           said++;
-          recomp_log("[WIN] presented #%d: %dx%d frame into %dx%d (%dx%d)\n",
+          recomp_log(RL_INFO, WIN, " presented #%d: %dx%d frame into %dx%d (%dx%d)\n",
                   said, sw, sh, ww, wh, dw, dh);
       } }
     return 1;

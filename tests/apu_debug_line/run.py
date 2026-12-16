@@ -26,8 +26,13 @@ cc = shlex.split(os.environ.get("CC", "gcc"))
 bridge = "".join((root / "src/kernel" / name).read_text(encoding="utf-8")
                  for name in ("kernel_bridge.c", "kernel_sched.c"))
 
-prefixes = re.findall(r'mcpx_apu_debug_print\("([^"\\]*)"\)', bridge)
-if sorted(prefixes) != sorted(["  [APU] ", "  [LOCK] APU: ", "  [FROZEN] APU: "]):
+tags = dict(re.findall(r'^#define RL_TAG_(\w+) "([^"]+)"',
+                       (root / "src/platform/log_tags.h").read_text(encoding="utf-8"), re.M))
+bridge = re.sub(r'" RL_TAG_(\w+) "', lambda m: tags[m[1]], bridge)
+calls = re.findall(r'mcpx_apu_debug_print\("(\w+)", "([^"\\]*)"\)', bridge)
+prefixes = [prefix for _, prefix in calls]
+if sorted(calls) != sorted([("audio", "  [APU] "), ("lock_audio", "  [LOCK] APU: "),
+                            ("frozen_audio", "  [FROZEN] APU: ")]):
     sys.exit(f"apu_debug_line: kernel_bridge.c's and kernel_sched.c's reports print the APU's line after {prefixes}, "
              "not '  [APU] ', '  [LOCK] APU: ' and '  [FROZEN] APU: '")
 

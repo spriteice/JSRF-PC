@@ -59,14 +59,14 @@ uint32_t recomp_mmio_read(uint32_t addr, unsigned size)
     default: v = *(volatile uint32_t *)plain(addr); break;
     }
     if (sw_given(SW_RECOMP_MMIO_TRACE))
-        recomp_log("  [MMIO] rd%u 0x%08X -> 0x%08X\n", size * 8, addr, v);
+        recomp_log_i(RL_INFO, MMIO, " rd%u 0x%08X -> 0x%08X\n", size * 8, addr, v);
     return v;
 }
 
 void recomp_mmio_write(uint32_t addr, uint32_t val, unsigned size)
 {
     if (sw_given(SW_RECOMP_MMIO_TRACE))
-        recomp_log("  [MMIO] wr%u 0x%08X <- 0x%08X\n", size * 8, addr, val);
+        recomp_log_i(RL_INFO, MMIO, " wr%u 0x%08X <- 0x%08X\n", size * 8, addr, val);
     /* The NV2A's interrupt registers are written by their model
      * (nv2a_intr.c): a status register clears the bits written as 1, as the
      * console's do. Every other write keeps the plain-memory image current

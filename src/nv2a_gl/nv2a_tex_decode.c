@@ -130,10 +130,10 @@ void tex_alpha_census(const uint8_t *rgba, uint32_t w, uint32_t h,
 
     if (++uploads - last_report < 48u) return;
     last_report = uploads;
-    recomp_log("  [TEXA] transparent texels by source format, over %u "
+    recomp_log_i(RL_INFO, TEXA, " transparent texels by source format, over %u "
                     "uploads:\n", uploads);
     for (k = 0; k < nf; k++)
-        recomp_log("  [TEXA]   format 0x%02X%s  %llu texture(s), "
+        recomp_log_i(RL_INFO, TEXA, "   format 0x%02X%s  %llu texture(s), "
                         "%.1f%% of texels clear\n",
                 f[k].fmt, f[k].dxt ? " (DXT)" : "        ",
                 (unsigned long long)f[k].n,

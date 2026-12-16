@@ -27,7 +27,7 @@ OVERRIDE(00038460)
         const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
         uint32_t cur = xbox_guest_span(g_ecx, EVM_TALK + 4u)
                      ? *(const uint32_t *)(m + g_ecx + EVM_TALK) : UINT32_MAX;
-        recomp_log("[TALK] t=%.1f flip %u: start talk event %u (was %u) this=%08X"
+        recomp_log(RL_INFO, TALK, " t=%.1f flip %u: start talk event %u (was %u) this=%08X"
                 " from %08X  stack %08X %08X %08X %08X %08X %08X\n",
                 jsrf_now(), nv2a_gl_flips(), GARG(1), cur, g_ecx, GARG(0),
                 GARG(2), GARG(3), GARG(4), GARG(5), GARG(6), GARG(8));
@@ -80,7 +80,7 @@ OVERRIDE(000256A0)
     disp_let_go_held("before the game's command");
     sub_000256A0_gen();
     if (ev_log_on() && ev_changed(from, cmd | EV_COMMAND, arg, g_eax)) {
-        recomp_log("[EVCMD] t=%.2f flip %u cmd %u arg %u (0x%X) -> %u from %08X\n",
+        recomp_log(RL_INFO, EVCMD, " t=%.2f flip %u cmd %u arg %u (0x%X) -> %u from %08X\n",
                 jsrf_now(), nv2a_gl_flips(), cmd, arg, arg, g_eax, from);
     }
 }
@@ -91,7 +91,7 @@ OVERRIDE(000256C0)
     disp_let_go_held("before the game's question");
     sub_000256C0_gen();
     if (ev_log_on() && ev_changed(from, cmd, arg, g_eax)) {
-        recomp_log("[EVQRY] t=%.2f flip %u query %u arg %u (0x%X) -> %u from %08X\n",
+        recomp_log(RL_INFO, EVQRY, " t=%.2f flip %u query %u arg %u (0x%X) -> %u from %08X\n",
                 jsrf_now(), nv2a_gl_flips(), cmd, arg, arg, g_eax, from);
     }
 }
@@ -126,12 +126,12 @@ OVERRIDE(0005B3F0)
             uint32_t ents = *(const uint32_t *)(m + hdr + MS_SETUP);
             uint32_t n = *(const uint32_t *)(m + hdr + MS_SETUP_COUNT), i, k;
             dumped_hdr = hdr;
-            recomp_log("[SCRIPT] t=%.2f runner %08X header %08X: %u entries at %08X\n",
+            recomp_log(RL_INFO, SCRIPT, " t=%.2f runner %08X header %08X: %u entries at %08X\n",
                     jsrf_now(), self, hdr, n, ents);
             for (i = 0; i < n && i < SCRIPT_DUMP_MOST && xbox_guest_span(ents, (i + 1) * TRIGGER_SIZE); i++) {
                 const uint32_t *e = (const uint32_t *)(m + ents + i * TRIGGER_SIZE);
                 char line[512]; int len = 0;
-                len += snprintf(line + len, sizeof line - len, "[SCRIPT]   #%-3u op %3u (0x%02X)", i, e[4], e[4]);
+                len += snprintf(line + len, sizeof line - len, "[" RL_TAG_SCRIPT "]   #%-3u op %3u (0x%02X)", i, e[4], e[4]);
                 for (k = 0; k < TRIGGER_SIZE / 4; k++)
                     len += snprintf(line + len, sizeof line - len, " %08X", e[k]);
                 if (e[1] && e[1] < TRIGGER_TESTS_MOST && xbox_guest_span(e[0], e[1] * 4u)) {
@@ -140,7 +140,7 @@ OVERRIDE(0005B3F0)
                         len += snprintf(line + len, sizeof line - len, " %08X",
                                         *(const uint32_t *)(m + e[0] + k * 4u));
                 }
-                recomp_log("%s\n", line);
+                recomp_log_text(RL_INFO, SCRIPT, "%s\n", line);
             }
         }
     }
@@ -152,7 +152,7 @@ OVERRIDE(0005B3F0)
     if (on) {
         after = *(const uint32_t *)(m + self + FLOW_PC);
         if (after != before) {
-            recomp_log("[SCRIPT] t=%.2f flip %u index %u -> %u, returned %d\n",
+            recomp_log(RL_INFO, SCRIPT, " t=%.2f flip %u index %u -> %u, returned %d\n",
                     jsrf_now(), nv2a_gl_flips(), before, after, (int32_t)g_eax);
         }
     }
@@ -178,7 +178,7 @@ OVERRIDE(00039BE0)
     if (ok) {
         now = (*(const uint32_t *)(m + a) >> b) & 1u;
         if (now != was) {
-            recomp_log("[FLAG] t=%.2f flip %u bank %u flag %u := %u (cond %08X) from %08X\n",
+            recomp_log(RL_INFO, FLAG, " t=%.2f flip %u bank %u flag %u := %u (cond %08X) from %08X\n",
                     jsrf_now(), nv2a_gl_flips(), FLAG_BANK(cond), FLAG_INDEX(cond), now, cond, from);
         }
     }
@@ -228,10 +228,10 @@ OVERRIDE(000585E0)
         if (ok && !seen[h].held) {
             char line[640]; int len = 0;
             len += snprintf(line + len, sizeof line - len,
-                            "[ENTRY] t=%.2f flip %u list %08X #%u op %u (0x%X) args %08X %08X %08X %08X %08X %08X",
+                            "[" RL_TAG_ENTRY "] t=%.2f flip %u list %08X #%u op %u (0x%X) args %08X %08X %08X %08X %08X %08X",
                             jsrf_now(), nv2a_gl_flips(), list, idx, e[4], e[4], e[5], e[6], e[7], e[8], e[9], e[10]);
             trigger_flags_text(line, len, (int)sizeof line, e);
-            recomp_log("%s\n", line);
+            recomp_log_text(RL_INFO, ENTRY, "%s\n", line);
         }
         seen[h].held = (int)ok;
     }
@@ -242,10 +242,10 @@ OVERRIDE(000585E0)
         const uint32_t *e = (const uint32_t *)(m + list + idx * TRIGGER_SIZE);
         char line[640]; int len;
         len = snprintf(line, sizeof line,
-                       "[TRIGGER] t=%.2f flip %u list %08X entry #%u op %u (0x%X) arg %u (0x%X) fired",
+                       "[" RL_TAG_TRIGGER "] t=%.2f flip %u list %08X entry #%u op %u (0x%X) arg %u (0x%X) fired",
                        jsrf_now(), nv2a_gl_flips(), list, idx, e[4], e[4], e[5], e[5]);
         trigger_flags_text(line, len, (int)sizeof line, e);
-        recomp_log("%s\n", line);
+        recomp_log_text(RL_INFO, TRIGGER, "%s\n", line);
     }
 }
 
@@ -283,7 +283,7 @@ OVERRIDE(00080BD0)
         }
         if (slot >= 0 && (seen[slot].f308 != f308 || seen[slot].f2f8 != f2f8
                           || seen[slot].f2dc != f2dc || seen[slot].f2e0 != f2e0)) {
-            recomp_log("[TALKPT] t=%.2f flip %u char %08X at (%.1f %.1f %.1f): +308=%08X +2F8=%08X +2DC=%08X +2E0=%08X\n",
+            recomp_log(RL_INFO, TALKPT, " t=%.2f flip %u char %08X at (%.1f %.1f %.1f): +308=%08X +2F8=%08X +2DC=%08X +2E0=%08X\n",
                     jsrf_now(), nv2a_gl_flips(), self, pos[0], pos[1], pos[2], f308, f2f8, f2dc, f2e0);
             seen[slot].f308 = f308; seen[slot].f2f8 = f2f8;
             seen[slot].f2dc = f2dc; seen[slot].f2e0 = f2e0;
@@ -300,7 +300,7 @@ extern void sub_0006D9A0_gen(void);
 OVERRIDE(0006D9A0)
 {
     if (ev_log_on()) {
-        recomp_log("[TALKOPEN] t=%.2f flip %u display %08X from %08X args %08X %08X %08X talk=%d shot=%d %08X %08X\n",
+        recomp_log(RL_INFO, TALKOPEN, " t=%.2f flip %u display %08X from %08X args %08X %08X %08X talk=%d shot=%d %08X %08X\n",
                 jsrf_now(), nv2a_gl_flips(), g_ecx, GARG(0), GARG(1), GARG(2), GARG(3),
                 (int32_t)GARG(4), (int32_t)GARG(5), GARG(6), GARG(7));
     }
@@ -310,7 +310,7 @@ extern void sub_00052780_gen(void);
 OVERRIDE(00052780)
 {
     if (ev_log_on()) {
-        recomp_log("[TALKOP] t=%.2f flip %u script talk op, this=%08X from %08X\n",
+        recomp_log(RL_INFO, TALKOP, " t=%.2f flip %u script talk op, this=%08X from %08X\n",
                 jsrf_now(), nv2a_gl_flips(), g_ecx, GARG(0));
     }
     sub_00052780_gen();
@@ -330,14 +330,14 @@ static void jsrf_dump_entries(const char *what, uint32_t ents, uint32_t n)
 {
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t i;
-    recomp_log("[LIST] %s: %u entries at %08X\n", what, n, ents);
+    recomp_log(RL_INFO, LIST, " %s: %u entries at %08X\n", what, n, ents);
     for (i = 0; i < n && i < LIST_DUMP_MOST && xbox_guest_span(ents, (i + 1) * TRIGGER_SIZE); i++) {
         const uint32_t *e = (const uint32_t *)(m + ents + i * TRIGGER_SIZE);
         char line[768]; int len;
-        len = snprintf(line, sizeof line, "[LIST]   %s #%-3u op 0x%02X args %08X %08X %08X %08X %08X %08X",
+        len = snprintf(line, sizeof line, "[" RL_TAG_LIST "]   %s #%-3u op 0x%02X args %08X %08X %08X %08X %08X %08X",
                        what, i, e[4], e[5], e[6], e[7], e[8], e[9], e[10]);
         trigger_flags_text(line, len, (int)sizeof line, e);
-        recomp_log("%s\n", line);
+        recomp_log_text(RL_INFO, LIST, "%s\n", line);
     }
 }
 extern void sub_00057DE0_gen(void);
@@ -360,7 +360,7 @@ OVERRIDE(00057DE0)
     if (on && (int32_t)g_eax >= 0) {
         uint32_t ents = *(const uint32_t *)(m + hdr + MS_BLOCKING);
         uint32_t cur = *(const uint32_t *)(m + self + FLOW_BLOCKING_AT);
-        recomp_log("[BLOCK] t=%.2f flip %u returned op 0x%02X, entry #%d\n",
+        recomp_log(RL_INFO, BLOCK, " t=%.2f flip %u returned op 0x%02X, entry #%d\n",
                 jsrf_now(), nv2a_gl_flips(), g_eax,
                 (cur >= ents && ents) ? (int)((cur - ents) / TRIGGER_SIZE) : -1);
     }
@@ -413,7 +413,7 @@ OVERRIDE(0004A6F0)
         char line[640]; int len = 0, i;
         if (g_eax) n_in++; else n_out++;
         len += snprintf(line + len, sizeof line - len,
-                        "[ZONE] t=%.2f %s from %08X point %08X (%.1f %.1f %.1f) zone %08X dots",
+                        "[" RL_TAG_ZONE "] t=%.2f %s from %08X point %08X (%.1f %.1f %.1f) zone %08X dots",
                         jsrf_now(), g_eax ? "INSIDE" : "outside", from, pt, p[0], p[1], p[2], zone);
         for (i = 0; i < ZONE_PLANES; i++) {
             const float *q = z + 3 * i, *nv = z + ZONE_NORMALS / 4 + 3 * i;
@@ -432,7 +432,7 @@ OVERRIDE(0004A6F0)
                             (int32_t)pr[PROBE_INDEX / 4], pr[PROBE_UNKNOWN / 4], pr[PROBE_UNKNOWN / 4 + 1],
                             pr[PROBE_UNKNOWN / 4 + 2], pr[PROBE_UNKNOWN / 4 + 3]);
         }
-        recomp_log("%s\n", line);
+        recomp_log_text(RL_INFO, ZONE, "%s\n", line);
     }
 }
 
@@ -455,14 +455,14 @@ OVERRIDE(0006C680)
         uint32_t reg = *(const uint32_t *)(m + self + REGISTRY_FIRST);
         int k = 0;
         if (!g_eax) n_false++;
-        recomp_log("[INZONE] t=%.2f flip %u (%u, %u) -> %u from %08X; regs:", jsrf_now(),
+        recomp_log(RL_INFO, INZONE, " t=%.2f flip %u (%u, %u) -> %u from %08X; regs:", jsrf_now(),
                 nv2a_gl_flips(), a, b, g_eax, from);
         while (xbox_guest_span(reg, REG_SIZE) && k++ < INZONE_REGS_MOST) {
             const uint32_t *r = (const uint32_t *)(m + reg);
-            recomp_log(" [%08X id=%u task=%u in=%u]", reg, r[REG_ID / 4], r[REG_SCENE / 4], r[REG_IN / 4]);
+            recomp_log_more(" [%08X id=%u task=%u in=%u]", reg, r[REG_ID / 4], r[REG_SCENE / 4], r[REG_IN / 4]);
             reg = r[REG_NEXT / 4];
         }
-        recomp_log("\n");
+        recomp_log_more("\n");
     }
 }
 

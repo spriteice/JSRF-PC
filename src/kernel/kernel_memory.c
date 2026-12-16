@@ -212,11 +212,11 @@ static void contig_trace(const char *what, uint32_t va, uint32_t size)
     char buf[256]; int len = 0, n, k;
     uint32_t caller[5];
     if (!sw_given(SW_RECOMP_CONTIG_LOG)) return;
-    len += snprintf(buf + len, sizeof buf - len, "[CONTIGLOG] %s %08X %u |", what, va, size);
+    len += snprintf(buf + len, sizeof buf - len, "[" RL_TAG_CONTIGLOG "] %s %08X %u |", what, va, size);
     n = xbox_guest_callers(g_esp, -1, 25, caller, NULL, 5);
     for (k = 0; k < n; k++)
         len += snprintf(buf + len, sizeof buf - len, " %08X", caller[k]);
-    recomp_log("%s\n", buf);
+    recomp_log_text(RL_INFO, CONTIGLOG, "%s\n", buf);
 }
 
 /* ── MmAllocateContiguousMemory (ordinal 165) ─────────────
@@ -235,7 +235,7 @@ void bridge_MmAllocateContiguousMemory(void)
     contig_trace("alloc", xbox_va, size);
     if (xbox_mmtrace_on()) xbox_mmtrace("MmAllocateContiguousMemory", size, 4096, xbox_va);
     if (KERNEL_LOG_ON_HALF()) {
-        recomp_log("  [KERNEL] MmAllocateContiguousMemory: size=%u → Xbox VA 0x%08X\n",
+        recomp_log_i(RL_INFO, KERNEL, " MmAllocateContiguousMemory: size=%u → Xbox VA 0x%08X\n",
                 size, xbox_va);
     }
 
@@ -274,7 +274,7 @@ void bridge_MmAllocateSystemMemory(void)
     if (xbox_va)
         memset((void *)((uintptr_t)xbox_va + g_xbox_mem_offset), 0, size);
     else
-        recomp_log("  [KERNEL] MmAllocateSystemMemory: %u bytes REFUSED\n",
+        recomp_log_i(RL_ERROR, KERNEL, " MmAllocateSystemMemory: %u bytes REFUSED\n",
                 size);
     g_eax = xbox_va;
 }
@@ -321,7 +321,7 @@ void bridge_MmAllocateContiguousMemoryEx(void)
             xbox_mmtrace("MmAllocateContiguousMemoryEx (a fixed address)", size, 0, xbox_va);
 
         if (KERNEL_LOG_ON_HALF()) {
-            recomp_log("  [KERNEL] MmAllocateContiguousMemoryEx: size=%u "
+            recomp_log_i(RL_INFO, KERNEL, " MmAllocateContiguousMemoryEx: size=%u "
                     "pinned phys 0x%08X -> Xbox VA 0x%08X (zeroed)\n",
                     size, low, xbox_va);
         }
@@ -335,7 +335,7 @@ void bridge_MmAllocateContiguousMemoryEx(void)
     if (xbox_mmtrace_on()) xbox_mmtrace("MmAllocateContiguousMemoryEx", size, align, xbox_va);
 
     if (KERNEL_LOG_ON_HALF()) {
-        recomp_log("  [KERNEL] MmAllocateContiguousMemoryEx: size=%u align=%u → Xbox VA 0x%08X\n",
+        recomp_log_i(RL_INFO, KERNEL, " MmAllocateContiguousMemoryEx: size=%u align=%u → Xbox VA 0x%08X\n",
                 size, align, xbox_va);
     }
 
@@ -379,7 +379,7 @@ void bridge_NtAllocateVirtualMemory(void)
     uint32_t base_hint = base_ptr ? BRIDGE_MEM32(base_ptr) : 0;
 
     if (KERNEL_LOG_ON()) {
-        recomp_log("  [KERNEL] NtAllocateVirtualMemory: base=0x%08X size=%u type=0x%X prot=0x%X\n",
+        recomp_log_i(RL_INFO, KERNEL, " NtAllocateVirtualMemory: base=0x%08X size=%u type=0x%X prot=0x%X\n",
                 base_hint, size, alloc_type, protect);
     }
 
@@ -417,8 +417,8 @@ void bridge_NtAllocateVirtualMemory(void)
     if (base_hint >= (g_xbox_map_size ? g_xbox_map_size : g_xbox_total_ram)) {
         static unsigned warned;
         if (warned++ < 8)
-            recomp_log(
-                    "  [KERNEL] WARNING: allocation at 0x%08X is above "
+            recomp_log_i(RL_WARN, KERNEL,
+                    " WARNING: allocation at 0x%08X is above "
                     "%u MB mapped; it aliases 0x%08X\n",
                     base_hint,
                     (unsigned)((g_xbox_map_size ? g_xbox_map_size
@@ -434,7 +434,7 @@ void bridge_NtAllocateVirtualMemory(void)
          * The memory is already committed by our bump allocator.
          * Don't change the base address - just return success. */
         if (KERNEL_LOG_ON()) {
-            recomp_log("  [KERNEL] → MEM_COMMIT on existing region 0x%08X, no-op\n", base_hint);
+            recomp_log_i(RL_INFO, KERNEL, " → MEM_COMMIT on existing region 0x%08X, no-op\n", base_hint);
         }
         /* Not quite a no-op: a range the title decommitted earlier
          * (NtFreeVirtualMemory MEM_DECOMMIT is mprotect PROT_NONE here) has
@@ -491,7 +491,7 @@ void bridge_NtAllocateVirtualMemory(void)
          * RAM, so nothing changes for titles that did not. */
         xbox_va = xbox_ReserveAlloc(size, 4096);
         if (xbox_va) {
-            recomp_log("  [KERNEL] NtAllocateVirtualMemory: reserve of %u"
+            recomp_log_i(RL_INFO, KERNEL, " NtAllocateVirtualMemory: reserve of %u"
                             " granted at 0x%08X above RAM\n", size, xbox_va);
         }
     }
@@ -502,7 +502,7 @@ void bridge_NtAllocateVirtualMemory(void)
             xbox_va = xbox_HeapAlloc(want, 4096, XBOX_HEAP_VIRTUAL);
         }
         if (xbox_va) {
-            recomp_log("  [KERNEL] NtAllocateVirtualMemory: reserve of %u "
+            recomp_log_i(RL_INFO, KERNEL, " NtAllocateVirtualMemory: reserve of %u "
                             "clamped to %u (heap cannot back the full range)\n",
                     size, want);
             size = want;
@@ -580,7 +580,7 @@ void bridge_NtQueryVirtualMemory(void)
     }
 
     if (KERNEL_LOG_ON()) {
-        recomp_log("  [KERNEL] NtQueryVirtualMemory: base=0x%08X -> "
+        recomp_log_i(RL_INFO, KERNEL, " NtQueryVirtualMemory: base=0x%08X -> "
                         "state=0x%X size=%u\n", base_va,
                         BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, State),
                         BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, RegionSize));
@@ -636,7 +636,7 @@ void bridge_NtFreeVirtualMemory(void)
          * this one and the first came from. */
         if (xbox_HeapIsFreeSpace(base)) {
             if (KERNEL_LOG_ON())
-                recomp_log("  [KERNEL] NtFreeVirtualMemory: MEM_RELEASE of 0x%08X,"
+                recomp_log_i(RL_INFO, KERNEL, " NtFreeVirtualMemory: MEM_RELEASE of 0x%08X,"
                                 " %s\n", base, xbox_HeapDescribe(base));
             xbox_HeapFree(base, XBOX_HEAP_VIRTUAL);
             g_eax = 0xC00000A0u;   /* STATUS_MEMORY_NOT_ALLOCATED */
@@ -720,7 +720,7 @@ void bridge_ExAllocatePool(void)
     uint32_t xbox_va = xbox_HeapAlloc(size, 16, XBOX_HEAP_POOL);
 
     if (KERNEL_LOG_ON()) {
-        recomp_log("  [KERNEL] ExAllocatePool: size=%u → Xbox VA 0x%08X\n",
+        recomp_log_i(RL_INFO, KERNEL, " ExAllocatePool: size=%u → Xbox VA 0x%08X\n",
                 size, xbox_va);
     }
 
@@ -734,7 +734,7 @@ void bridge_ExAllocatePoolWithTag(void)
     uint32_t xbox_va = xbox_HeapAlloc(size, 16, XBOX_HEAP_POOL);
 
     if (KERNEL_LOG_ON()) {
-        recomp_log("  [KERNEL] ExAllocatePoolWithTag: size=%u tag='%c%c%c%c' → Xbox VA 0x%08X\n",
+        recomp_log_i(RL_INFO, KERNEL, " ExAllocatePoolWithTag: size=%u tag='%c%c%c%c' → Xbox VA 0x%08X\n",
                 size,
                 (char)(tag & 0xFF), (char)((tag >> 8) & 0xFF),
                 (char)((tag >> 16) & 0xFF), (char)((tag >> 24) & 0xFF),
@@ -841,7 +841,7 @@ void bridge_MmMapIoSpace(void)
     uint32_t protect = STACK_ARG(2);
     uint32_t xbox_va = xbox_HeapAlloc(num_bytes, 4096, XBOX_HEAP_IO_SPACE);
 
-    recomp_log("  [KERNEL] MmMapIoSpace: phys=0x%08X size=%u → Xbox VA 0x%08X\n",
+    recomp_log_i(RL_INFO, KERNEL, " MmMapIoSpace: phys=0x%08X size=%u → Xbox VA 0x%08X\n",
             phys_addr, num_bytes, xbox_va);
 
     g_eax = xbox_va;

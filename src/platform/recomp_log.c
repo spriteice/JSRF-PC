@@ -61,7 +61,6 @@
 #define GAP_MS      50                /* the longest it waits for a piece still being put */
 #define END_WAIT_MS 200               /* the longest recomp_log_end waits for the logger */
 #define PUT_WAIT_MS 100               /* and for the threads halfway through a piece, all told */
-#define REPORT_MS   10000             /* the [LOG] line's period */
 #define REPORTERS   4                 /* recomp_log_on_report's functions */
 #define OUT_BYTES   (64u * 1024u)     /* a file's buffer in a drain */
 
@@ -120,7 +119,8 @@ static unsigned long long s_lines, s_bytes, s_direct_longest_ns;
 static unsigned long long s_write_longest_ns, s_dropped_window;
 static uint64_t s_dropped_said[RINGS_MAX][FILES_MAX];
 static int s_wrote_from[RINGS_MAX];
-static long long s_report_at_ms, s_report_from_ms;
+static long long s_tick_ms, s_report_from_ms;
+static struct report_window s_log_window = REPORT_WINDOW(REPORT_NORMAL_MS, REPORT_FIXED);
 static void (*s_reporters[REPORTERS])(void);
 static int s_reporters_n;
 
@@ -420,7 +420,7 @@ static int put(struct ring *r, int file, const char *text, uint32_t len)
     return 1;
 }
 
-static void piece(int file, const char *fmt, va_list ap)
+static void piece(int file, unsigned prefix, const char *fmt, va_list ap)
 {
     unsigned long long t0 = now_ns(), dt;
     int mode = __atomic_load_n(&s_mode, __ATOMIC_ACQUIRE);
@@ -429,6 +429,10 @@ static void piece(int file, const char *fmt, va_list ap)
     va_list again;
     int n;
 
+    if (mode == MODE_NOT_STARTED && prefix) {
+        (void)va_arg(ap, int);  /* skip the severity with the header */
+        fmt += prefix;
+    }
     if ((mode != MODE_RING && mode != MODE_DIRECT) || t_busy || file < 0 || file >= FILES_MAX) {
         if (mode == MODE_ENDED)
             end_wait();
@@ -500,16 +504,81 @@ done:
     t_busy = 0;
 }
 
-void recomp_logv(const char *fmt, va_list ap)
+long long recomp_report_tick(void)
 {
-    piece(0, fmt, ap);
+    return __atomic_load_n(&s_tick_ms, __ATOMIC_RELAXED);
 }
 
-void recomp_log(const char *fmt, ...)
+int recomp_report_due(struct report_window *w, long long tick)
+{
+    if (!w->started) {
+        w->started = 1;
+        w->last = w->start == REPORT_UPTIME ? 0 : tick;
+        w->next = w->last + w->period;
+    }
+    if (tick < w->last) {  /* wrapped caller clock */
+        w->next = tick;
+    }
+    if (tick < w->next)
+        return 0;
+    w->last = tick;
+    w->next = (w->start == REPORT_FIXED ? w->next : tick) + w->period;
+    if (w->next <= tick)
+        w->next = tick + w->period;  /* no burst of catch-up reports */
+    return 1;
+}
+
+int recomp_log_marked(void)
+{
+    return __atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) != MODE_NOT_STARTED;
+}
+
+/* Keep a sample and its readable text in the same piece. The format is
+ * assembled only on report ticks. Only identifiers and unsigned decimal
+ * digits may enter the prefix. Never interpret a value as a conversion. */
+void recomp_report_write(const char *group, const struct report_counter *fields,
+                         const char *tag, const char *fmt, ...)
+{
+    char record[2048];
+    va_list ap;
+    size_t used = 0;
+    if (recomp_log_marked()) {
+        int n = snprintf(record, sizeof record, "@I%s{%s", tag, group);
+        while (n > 0 && (size_t)n < sizeof record - used) {
+            used += (size_t)n;
+            if (!fields->name) {
+                if (!memchr(record, '%', used) && strlen(fmt) + 3 <= sizeof record - used) {
+                    memcpy(record + used, "} ", 2);
+                    memcpy(record + used + 2, fmt, strlen(fmt) + 1);
+                    fmt = record;
+                }
+                break;
+            }
+            n = snprintf(record + used, sizeof record - used, " %s=%llu",
+                         fields->name, fields->value);
+            fields++;
+        }
+    }
+    va_start(ap, fmt);
+    piece(0, 0, fmt, ap);
+    va_end(ap);
+}
+
+/* Command-line tools and callers that never start logging keep plain
+ * stderr. After shutdown (including crash handlers) keep recording levels. */
+void recomp_log_record(unsigned prefix, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    piece(0, fmt, ap);
+    piece(0, prefix, fmt, ap);
+    va_end(ap);
+}
+
+void recomp_log_more(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    piece(0, 0, fmt, ap);
     va_end(ap);
 }
 
@@ -517,7 +586,7 @@ void recomp_log_to(int file, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    piece(file, fmt, ap);
+    piece(file, 0, fmt, ap);
     va_end(ap);
 }
 
@@ -681,7 +750,7 @@ static void drain(struct drain *d, int force, int logger)
                     continue;
                 s_dropped_said[i][f] = total;
                 __atomic_fetch_add(&s_dropped_window, gone, __ATOMIC_RELAXED);
-                recomp_log("[LOG] thread %lu's ring was full: %llu of its pieces dropped for %s\n",
+                recomp_log(RL_WARN, LOG, " thread %lu's ring was full: %llu of its pieces dropped for %s\n",
                            __atomic_load_n(&r->tid, __ATOMIC_RELAXED), gone,
                            __atomic_load_n(&s_fd[f], __ATOMIC_ACQUIRE) >= 0 ? s_name[f] : "unopened file");
             }
@@ -737,9 +806,9 @@ static void report(void)
 
     if (n > RINGS_MAX)
         n = RINGS_MAX;
-    lines = __atomic_exchange_n(&s_lines, 0, __ATOMIC_RELAXED);
-    bytes = __atomic_exchange_n(&s_bytes, 0, __ATOMIC_RELAXED);
-    dropped = __atomic_exchange_n(&s_dropped_window, 0, __ATOMIC_RELAXED);
+    lines = RC_TAKE(s_lines);
+    bytes = RC_TAKE(s_bytes);
+    dropped = RC_TAKE(s_dropped_window);
     s_report_from_ms = now;
     for (i = 0; i < n; i++) {
         struct ring *r = __atomic_load_n(&s_rings[i], __ATOMIC_ACQUIRE);
@@ -752,17 +821,22 @@ static void report(void)
             longest = t;
     }
     if (mode == MODE_DIRECT)
-        longest = __atomic_exchange_n(&s_direct_longest_ns, 0, __ATOMIC_RELAXED);
+        longest = RC_TAKE(s_direct_longest_ns);
     if (!lines && !dropped)
         return;
     fmt_us(took, sizeof took, longest);
-    fmt_us(wrote, sizeof wrote, __atomic_exchange_n(&s_write_longest_ns, 0, __ATOMIC_RELAXED));
+    unsigned long long write_ns = RC_TAKE(s_write_longest_ns);
+    fmt_us(wrote, sizeof wrote, write_ns);
     if (mode == MODE_DIRECT)
-        recomp_log("[LOG] the last %lld s: %llu lines, %llu KB, each written by the thread that logged it "
+        recomp_report(RC_FIELDS(logger, RC(lines, lines), RC(bytes, bytes), RC(dropped, dropped),
+                                RC(piece_ns, longest), RC(write_ns, write_ns), RC(threads, threads)),
+                      LOG, " the last %lld s: %llu lines, %llu KB, each written by the thread that logged it "
                    "(RECOMP_LOG_DIRECT); the longest a thread spent on a piece %s\n",
                    secs, lines, (bytes + 1023) / 1024, took);
     else
-        recomp_log("[LOG] the last %lld s: %llu lines, %llu KB, from %d threads through their rings; "
+        recomp_report(RC_FIELDS(logger, RC(lines, lines), RC(bytes, bytes), RC(dropped, dropped),
+                                RC(piece_ns, longest), RC(write_ns, write_ns), RC(threads, threads)),
+                      LOG, " the last %lld s: %llu lines, %llu KB, from %d threads through their rings; "
                    "the longest a thread spent on a piece %s; %llu dropped; the logger's longest write %s\n",
                    secs, lines, (bytes + 1023) / 1024, threads, took, dropped, wrote);
 }
@@ -817,10 +891,10 @@ static void *logger_main(void *arg)
 #else
         (void)woke;
 #endif
-        if (now_ms() >= s_report_at_ms) {
-            s_report_at_ms += REPORT_MS;
+        long long tick = now_ms();
+        __atomic_store_n(&s_tick_ms, tick, __ATOMIC_RELAXED);
+        if (recomp_report_due(&s_log_window, tick))
             report_all();
-        }
     }
     return 0;
 }
@@ -843,7 +917,8 @@ void recomp_log_start(int direct)
 #endif
 #endif
     s_report_from_ms = now_ms();
-    s_report_at_ms = s_report_from_ms + REPORT_MS;
+    recomp_report_due(&s_log_window, s_report_from_ms);
+    __atomic_store_n(&s_tick_ms, s_report_from_ms, __ATOMIC_RELAXED);
     /* The mode before the thread, so the logger's first drain finds it. */
     __atomic_store_n(&s_mode, want, __ATOMIC_SEQ_CST);
 #if defined(_WIN32)
@@ -864,15 +939,16 @@ void recomp_log_start(int direct)
     }
 #endif
     if (!ok) {
+        __atomic_store_n(&s_tick_ms, 0, __ATOMIC_RELAXED);
         __atomic_store_n(&s_mode, MODE_NOT_STARTED, __ATOMIC_SEQ_CST);
-        recomp_log("[LOG] no thread of its own could start: each line is written at once by its thread\n");
+        recomp_log(RL_WARN, LOG, " no thread of its own could start: each line is written at once by its thread\n");
         return;
     }
     atexit(recomp_log_end);
     if (want == MODE_DIRECT)
-        recomp_log("[LOG] each line written at once by the thread that logs it (RECOMP_LOG_DIRECT)\n");
+        recomp_log(RL_INFO, LOG, " each line written at once by the thread that logs it (RECOMP_LOG_DIRECT)\n");
     else
-        recomp_log("[LOG] each line goes into its thread's ring; the logger drains every %d ms or at half full\n",
+        recomp_log(RL_INFO, LOG, " each line goes into its thread's ring; the logger drains every %d ms or at half full\n",
                    DRAIN_MS);
 }
 
@@ -938,7 +1014,7 @@ int recomp_log_due(long long *next, unsigned *held, int ms)
     }
     h = __atomic_exchange_n(held, 0, __ATOMIC_RELAXED);
     if (h)
-        recomp_log("[LOG] %u more like the next held back, one each %d ms\n", h, ms);
+        recomp_log(RL_INFO, LOG, " %u more like the next held back, one each %d ms\n", h, ms);
     return 1;
 }
 

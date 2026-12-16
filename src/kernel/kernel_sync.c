@@ -418,7 +418,7 @@ void bridge_NtCreateEvent(void)
     }
 
     if (kernel_io_on())
-        recomp_log("  [BRIDGE] NtCreateEvent: handle_ptr=0x%08X type=%u init=%u → status=0x%08X handle=0x%08X\n",
+        recomp_log_i(RL_INFO, BRIDGE, " NtCreateEvent: handle_ptr=0x%08X type=%u init=%u → status=0x%08X handle=0x%08X\n",
                 handle_ptr, event_type, initial_state, (uint32_t)status,
                 (uint32_t)(uintptr_t)local_handle);
 
@@ -617,7 +617,7 @@ void bridge_NtWaitForSingleObjectEx(void)
 
     static int logged = 0;
     if (logged++ < 20) {
-        recomp_log("  [KERNEL] NtWaitForSingleObjectEx: token=0x%08X "
+        recomp_log_i(RL_INFO, KERNEL, " NtWaitForSingleObjectEx: token=0x%08X "
                 "handle=%p timeout=%s\n",
                 STACK_ARG(0), handle, timeout_ptr ? "finite" : "INFINITE");
     }
@@ -688,10 +688,10 @@ void bridge_NtWaitForMultipleObjectsEx(void)
     {
         static int logged;
         if (logged++ < 20) {
-            recomp_log("  [KERNEL] NtWaitForMultipleObjectsEx: count=%u type=%u timeout=%s\n",
+            recomp_log_i(RL_INFO, KERNEL, " NtWaitForMultipleObjectsEx: count=%u type=%u timeout=%s\n",
                     count, wait_type, timeout_ptr ? "finite" : "INFINITE");
             for (i = 0; i < count; i++)
-                recomp_log("      [%u] token=0x%08X host=%p\n", i,
+                recomp_log_text(RL_INFO, KERNEL, "      [%u] token=0x%08X host=%p\n", i,
                         BRIDGE_MEM32(handles_va + i * 4), handles[i]);
         }
     }

@@ -22,6 +22,8 @@ with `#`. A `[DEFAULT]` section's keys go to every check. The keys:
   after it. A line a later build words differently gives each wording, a
   template a line. With measure, the `{name}` it takes; with one `{name}`,
   that one.
+- measure: `counter GROUP.NAME` takes a named counter from each sample
+  in the selected span, including partial windows.
 - measure: `report KEY` in place of line: logsum's value KEY (`late_pct`,
   `held`, `worst_ms`, `draws_per_frame` and the rest, REPORT_KEYS below)
   for each of the run's full 10 s reports, the first and last left out as
@@ -133,9 +135,14 @@ class Check:
                 raise CheckError(f"{where}: it needs {key}")
         self.name = " ".join(keys["name"].split())
         measure = " ".join(keys.get("measure", "").split())
+        self.counter = None
         self.report = None
         self.lines = templates(keys.get("line", ""))
-        if measure.startswith("report "):
+        if measure.startswith("counter "):
+            self.counter = measure[len("counter "):]
+            if self.lines or not re.fullmatch(r"\w+\.\w+", self.counter):
+                raise CheckError(f"{where}: use measure = counter GROUP.NAME without a line")
+        elif measure.startswith("report "):
             self.report = measure[len("report "):]
             if self.report not in REPORT_KEYS:
                 raise CheckError(f"{where}: logsum has no report value {self.report!r}")
@@ -248,7 +255,7 @@ def measure(path, checks):
     run = -1
     with open(path, encoding="utf-8", errors="replace") as f:
         for n, raw in enumerate(f, 1):
-            line = raw.rstrip("\r\n")
+            _, _, line, fields = logsum.record(raw.rstrip("\r\n"))
             if logsum.HEADER.match(line):
                 run += 1
                 for k, c in enumerate(checks):
@@ -267,6 +274,8 @@ def measure(path, checks):
                 elif is_open[k] and c.end and any(t.match(s) for t in c.end):
                     is_open[k] = False
                     spans[k][run][-1][1] = n
+                elif is_open[k] and c.counter in fields:
+                    found[k][run].append((n, fields[c.counter]))
                 elif is_open[k] and c.lines:
                     for t in c.lines:
                         m = t.match(s)

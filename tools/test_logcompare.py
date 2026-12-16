@@ -439,3 +439,16 @@ def test_the_finish_line_on_a_log(tmp_path):
     assert row(out, "1a")[3:] == ["8", "<= 5", "FAIL"]
     assert row(out, "5")[3:] == ["1.67", "< 1", "FAIL"]
     assert row(out, "3")[3:] == ["no line", "<= 50", "NO LINE"]           # no stage loaded
+
+
+def test_counter_and_legacy_template_on_marked_log(tmp_path):
+    log = write(tmp_path, BANNER + "@I{timer late_ms=7}   [LOCK] timer\n@I " + hitch(10, 30.0))
+    checks = HITCHES.replace("{take}", "max") + """
+[u]
+name = Timer
+measure = counter timer.late_ms
+take = max
+limit = <= 7
+"""
+    status, out = run([checks_file(tmp_path, checks), log])
+    assert status == 0 and row(out, "u")[3] == "7" and row(out, "t")[3] == "30"

@@ -58,7 +58,7 @@ OVERRIDE(00153EC0)
         static uint32_t said;
         if (g_ecx != said && xbox_guest_span(g_ecx, 4)) {
             said = g_ecx;
-            recomp_log("[WIDE] t=%.1f camera device %08X, vtable %08X\n", pad_now(), g_ecx,
+            recomp_log(RL_INFO, WIDE, " t=%.1f camera device %08X, vtable %08X\n", pad_now(), g_ecx,
                     *(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_ecx));
         }
     }
@@ -70,7 +70,7 @@ OVERRIDE(00153EC0)
     static float put = WIDE_SQUEEZE_16_9;
     if ((*m00 == 1.0f || *m00 == put) && *m00 != want) {
         if (wide_log())
-            recomp_log("[WIDE] t=%.1f camera projection m00 %.2f -> %.2f\n",
+            recomp_log(RL_INFO, WIDE, " t=%.1f camera projection m00 %.2f -> %.2f\n",
                     pad_now(), *m00, want);
         *m00 = want;
     }
@@ -91,7 +91,7 @@ OVERRIDE(00153A90)
         { static float said;
           if (wide_log() && t != said) {
               said = t;
-              recomp_log("[WIDE] t=%.1f culling: side slope %.4f (camera tan %.4f), radius factor %.4f\n",
+              recomp_log(RL_INFO, WIDE, " t=%.1f culling: side slope %.4f (camera tan %.4f), radius factor %.4f\n",
                       pad_now(), t, t * nv2a_wide_squeeze(), sec);
           } }
     }
@@ -124,7 +124,7 @@ OVERRIDE(00154420)
             if (wide_log()) {
                 static int n;
                 if (n++ < WIDE_SAID_MOST)
-                    recomp_log("[WIDE] t=%.1f SetTransform(PROJECTION) %08X: %s m00 %.3f m11 %.3f "
+                    recomp_log(RL_INFO, WIDE, " t=%.1f SetTransform(PROJECTION) %08X: %s m00 %.3f m11 %.3f "
                             "m22 %.3f m23 %.3f m32 %.3f m33 %.3f\n", pad_now(), mat,
                             mf ? "perspective, widened" : "not perspective, left",
                             mf ? keep[0] : p[0], p[5], p[10], p[11], p[14], p[15]);
@@ -178,7 +178,7 @@ void wide_haze_corners(const char *who)
     }
     have = 1;
     if (moved)
-        recomp_log("[WIDE] t=%.1f flip %u boost haze (%s): corners x %.4f %.4f %.4f %.4f"
+        recomp_log(RL_INFO, WIDE, " t=%.1f flip %u boost haze (%s): corners x %.4f %.4f %.4f %.4f"
                 " -> %.4f %.4f %.4f %.4f (squeeze %.3f)\n", pad_now(), nv2a_gl_flips(), who,
                 was[0], was[1], was[2], was[3], put[0], put[1], put[2], put[3], s);
 }

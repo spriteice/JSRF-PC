@@ -180,11 +180,11 @@ int usb_gamepad_report(uint8_t *out, int max)
      * read and the game does not care -- and they are indistinguishable from
      * outside. These two lines separate all three. */
     { static int said_read, said_press;
-      if (!said_read++) recomp_log("[PAD] the guest is reading the pad\n");
+      if (!said_read++) recomp_log(RL_INFO, PAD, " the guest is reading the pad\n");
       if (!said_press && (g->wButtons || g->bAnalogButtons[0]
                           || g->bAnalogButtons[1])) {
           said_press = 1;
-          recomp_log("[PAD] first button reaching the guest: "
+          recomp_log(RL_INFO, PAD, " first button reaching the guest: "
                   "buttons=%04X A=%u B=%u\n", g->wButtons,
                   g->bAnalogButtons[0], g->bAnalogButtons[1]);
       } }

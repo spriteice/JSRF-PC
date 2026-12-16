@@ -31,7 +31,7 @@ void recomp_fp_report(void) {}
  * and the guest's esp as the dispatch sees it at a call. */
 RECOMP_TLS uint32_t g_esp;
 double host_info_seconds(void) { return 0.0; }
-void xbox_heap_usage(char *out, size_t n) { snprintf(out, n, "nothing yet"); }
+void xbox_heap_report(double seconds) { (void)seconds; }
 void xbox_ContiguousUsage(uint32_t *live, uint32_t *peak, uint32_t *high, uint32_t *blocks)
 {
     *live = 0; *peak = 0; *high = 0; *blocks = 0;

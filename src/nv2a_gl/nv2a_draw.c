@@ -296,7 +296,7 @@ static int draw_hud_hidden(void)
         static unsigned char told[256];
         if (!told[wide->hud_piece & 0xFFu]) {
             told[wide->hud_piece & 0xFFu] = 1;
-            recomp_log("[HUD] piece %u: not drawn (HUD %s)\n", wide->hud_piece,
+            recomp_log(RL_INFO, HUD, " piece %u: not drawn (HUD %s)\n", wide->hud_piece,
                     video->hud_off ? "disabled" : "hidden for photo mode");
         }
         return 1;
@@ -498,7 +498,7 @@ static void draw_wide_squeeze(const Nv2aDraw *d)
               if (lines < 12 && !(told[kind] & (1u << (wide->fill ? 1 : 0)))) {
                   told[kind] |= 1u << (wide->fill ? 1 : 0);
                   lines++;
-                  recomp_log("[WIDE] piece %u: full-screen %s (x %.2f..%.2f, y %.2f..%.2f in "
+                  recomp_log(RL_INFO, WIDE, " piece %u: full-screen %s (x %.2f..%.2f, y %.2f..%.2f in "
                           "NDC, texture %ux%u, stencil %s) %s, %s\n", wide->fill_piece,
                           copy ? "copy of the frame" : textured ? "art" : "layer, untextured",
                           (double)g_wide_ext[0], (double)g_wide_ext[1], (double)g_wide_ext[2],
@@ -578,7 +578,7 @@ static float draw_wide_framed(int slot)
             while (k < n_told && told[k] != centre) k++;
             if (k == n_told && n_told < 8) {
                 told[n_told++] = centre;
-                recomp_log("[WIDE] 2D in a viewport centred at %.1f, %.1f wide: squeezed "
+                recomp_log(RL_INFO, WIDE, " 2D in a viewport centred at %.1f, %.1f wide: squeezed "
                         "about the frame's centre, moved %.1f title pixels\n",
                         (double)centre, 2.0 * (double)regs->u.vp_scale[0], (double)wide->shift);
             }
@@ -661,7 +661,7 @@ static void draw_wide_hud(const Nv2aDraw *d, float framed)
             wide->shift = nv2a_wide_half_shift(NV2A_WIDE_HUD_LEFT_HALF, wide_scale(), 0);
             if (!slab_told[wide->hud_piece & 0xFFu]) {
                 slab_told[wide->hud_piece & 0xFFu] = 1;
-                recomp_log("[WIDE] piece %u: its grid (%u vertices) drawn as the backdrop's "
+                recomp_log(RL_INFO, WIDE, " piece %u: its grid (%u vertices) drawn as the backdrop's "
                         "two copies, each moved %.1f title pixels out, not stretched\n",
                         wide->hud_piece, out_n, (double)nv2a_wide_half_move(wide_scale()));
             }
@@ -672,7 +672,7 @@ static void draw_wide_hud(const Nv2aDraw *d, float framed)
         if (over && wide->fill && !wide->moved) wide->over = 1;
         if (!wide->slab && !told[wide->hud_piece & 0xFFu]) {
             told[wide->hud_piece & 0xFFu] = 1;
-            recomp_log("[WIDE] piece %u: drawn across the width%s, %s, %.3f times as wide\n",
+            recomp_log(RL_INFO, WIDE, " piece %u: drawn across the width%s, %s, %.3f times as wide\n",
                     wide->hud_piece, !over ? "" : wide->fill ? ", over the filled sides"
                                                            : ", over the sides (no fill this frame)",
                     screen ? "2D unsqueezed" : "3D stretched",
@@ -688,7 +688,7 @@ static void draw_wide_hud(const Nv2aDraw *d, float framed)
                 wide->shift = nv2a_wide_half_shift(wide->hud_side, wide_scale(), wide->squeeze);
             if (!told[right][wide->hud_piece & 0xFFu]) {
                 told[right][wide->hud_piece & 0xFFu] = 1;
-                recomp_log("[WIDE] piece %u: a copy moved %.1f title pixels %s, %s, "
+                recomp_log(RL_INFO, WIDE, " piece %u: a copy moved %.1f title pixels %s, %s, "
                         "shown on the screen's %s half\n", wide->hud_piece, (double)fabsf(wide->shift),
                         right ? "right" : "left", !screen ? "3D" : wide->squeeze
                             ? "2D squeezed" : "2D unsqueezed, not moved", right ? "right" : "left");
@@ -705,7 +705,7 @@ static void draw_wide_hud(const Nv2aDraw *d, float framed)
             wide->whole = 1;
             if (!told[wide->hud_piece & 0xFFu]) {
                 told[wide->hud_piece & 0xFFu] = 1;
-                recomp_log("[WIDE] piece %u: text across the whole width, squeezed, "
+                recomp_log(RL_INFO, WIDE, " piece %u: text across the whole width, squeezed, "
                         "not clipped to 4:3\n", wide->hud_piece);
             }
         }
@@ -719,7 +719,7 @@ static void draw_wide_hud(const Nv2aDraw *d, float framed)
             wide->map = 1;
             if (!map_told[wide->hud_piece & 0xFFu]) {
                 map_told[wide->hud_piece & 0xFFu] = 1;
-                recomp_log("[WIDE] piece %u: a menu's map, shown from row %u down, in the "
+                recomp_log(RL_INFO, WIDE, " piece %u: a menu's map, shown from row %u down, in the "
                         "light grid\n", wide->hud_piece, NV2A_WIDE_LINES_TOP);
             }
         }
@@ -744,7 +744,7 @@ static void draw_wide_hud(const Nv2aDraw *d, float framed)
                 }
                 if (lines_told < 2) {
                     lines_told++;
-                    recomp_log("[WIDE] piece %u: the map's yellow lines (%u vertices, %.1f "
+                    recomp_log(RL_INFO, WIDE, " piece %u: the map's yellow lines (%u vertices, %.1f "
                             "long as they come in): %.0f times as long, shown from row %u down\n",
                             wide->hud_piece, out_n, (double)span, (double)NV2A_WIDE_LINES_LONGER,
                             NV2A_WIDE_LINES_TOP);
@@ -775,14 +775,14 @@ static void draw_wide_hud(const Nv2aDraw *d, float framed)
                 /* The first few bars, with their sizes. */
                 if (bars_told < 6) {
                     bars_told++;
-                    recomp_log("[WIDE] piece %u: a bar (%u vertices, %.3f wide, %.3f tall as "
+                    recomp_log(RL_INFO, WIDE, " piece %u: a bar (%u vertices, %.3f wide, %.3f tall as "
                             "they come in), 3D stretched across, %.3f times as wide\n",
                             wide->hud_piece, out_n, (double)bw, (double)bh,
                             (double)nv2a_wide_across_stretch(wide_scale()));
                 }
             } else if (!told[screen][wide->hud_piece & 0xFFu]) {
                 told[screen][wide->hud_piece & 0xFFu] = 1;
-                recomp_log("[WIDE] piece %u: %s, not clipped to the 4:3 screen\n",
+                recomp_log(RL_INFO, WIDE, " piece %u: %s, not clipped to the 4:3 screen\n",
                         wide->hud_piece, screen ? (wide->squeeze ? "2D squeezed" : "2D left full width")
                                             : "3D drawn as it is");
             }
@@ -851,7 +851,7 @@ static void draw_hud_size(const Nv2aDraw *d)
                     snprintf(ext, sizeof ext, ", its 2D at x %.0f..%.0f, y %.0f..%.0f",
                              (double)lo, (double)hi, (double)ylo, (double)yhi);
                 }
-                recomp_log("[HUD] piece %u: drawn at %.1fx about (%.3f, %.3f) in NDC%s%s\n",
+                recomp_log(RL_INFO, HUD, " piece %u: drawn at %.1fx about (%.3f, %.3f) in NDC%s%s\n",
                         wide->hud_piece, (double)k, (double)wide->hud_size[1],
                         (double)wide->hud_size[2], moved ? ", at the wide screen's edge" : "", ext);
             }
@@ -1151,7 +1151,7 @@ static void draw_viewport_uniforms(void)
         static int shown;
         if (shown < 6) {
             shown++;
-            recomp_log("  [GL] viewport scale (%.1f %.1f %.1f %.1f) "
+            recomp_log_i(RL_INFO, GL, " viewport scale (%.1f %.1f %.1f %.1f) "
                     "offset (%.1f %.1f %.1f %.1f)  xf_mode=%u\n",
                     regs->u.vp_scale[0], regs->u.vp_scale[1], regs->u.vp_scale[2], regs->u.vp_scale[3],
                     regs->u.vp_off[0], regs->u.vp_off[1], regs->u.vp_off[2], regs->u.vp_off[3],
@@ -1374,7 +1374,7 @@ static void draw_clip(Nv2aRenderState *rs)
           clip = 1;
           if (!told[wide->hud_piece & 0xFFu]) {
               told[wide->hud_piece & 0xFFu] = 1;
-              recomp_log("[WIDE] HUD piece %u: drawn at the %s edge, %s, moved %.1f "
+              recomp_log(RL_INFO, WIDE, " HUD piece %u: drawn at the %s edge, %s, moved %.1f "
                       "title pixels; clip x %u..%u -> %u..%u\n", wide->hud_piece,
                       wide->hud < 0 ? "left" : "right",
                       !wide->squeeze ? "3D" : (wide->hud_flags & NV2A_WIDE_HUD_OWN_VIEW)

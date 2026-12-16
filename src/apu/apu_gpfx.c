@@ -223,7 +223,7 @@ static void show_copy(void)
 
 static void log_image(const uint32_t blk[GPFX_BLOCK_WORDS])
 {
-    recomp_log("[APU] effects: an image loaded, %u effects in %u words of code and"
+    recomp_log(RL_INFO, APU, " effects: an image loaded, %u effects in %u words of code and"
             " %u of state, %u of them found in the GP's memory; %s\n", s_effects,
             blk[GPFX_CODE], blk[GPFX_LENGTH], s_found,
             s_studied ? "laid out as JSRF's" : "not laid out as JSRF's");
@@ -246,7 +246,7 @@ static void log_change(uint32_t x0, uint32_t n)
         outside -= hi - lo < outside ? hi - lo : outside;
         for (x = lo; x < hi; x++)
             changed += s_x[x] != s_before[x];
-        recomp_log("[APU] effects: effect %u's settings, words %u to %u sent,"
+        recomp_log(RL_INFO, APU, " effects: effect %u's settings, words %u to %u sent,"
                 " %u changed%s\n", e, lo - s_fx[e].x, hi - 1 - s_fx[e].x, changed,
                 changed ? ":" : "");
         for (x = lo; x < hi; x++) {
@@ -255,13 +255,13 @@ static void log_change(uint32_t x0, uint32_t n)
             len += snprintf(line + len, sizeof line - (size_t)len, " %u=%06X",
                             x - s_fx[e].x, s_x[x]);
             if (++shown % GPFX_LOG_PER_LINE == 0 || shown == changed) {
-                recomp_log("[APU] effects:  %s\n", line);
+                recomp_log(RL_INFO, APU, " effects:  %s\n", line);
                 len = 0;
             }
         }
     }
     if (outside)
-        recomp_log("[APU] effects: %u words sent outside every effect's state\n",
+        recomp_log(RL_INFO, APU, " effects: %u words sent outside every effect's state\n",
                 outside);
 }
 
@@ -291,7 +291,7 @@ void apu_gpfx_command(const uint8_t *ram, uint32_t ram_size, uint32_t doorbell)
         load_image(ram, ram_size, scratch, blk);
     if ((cmd & GPFX_LOAD_STATE) && !load_state(ram, ram_size, scratch, blk)) {
         if (logging)
-            recomp_log("[APU] effects: command %u not followed: %u words from"
+            recomp_log(RL_INFO, APU, " effects: command %u not followed: %u words from"
                     " 0x%X in scratch to X:0x%X are not all there\n", cmd,
                     blk[GPFX_LENGTH], blk[GPFX_SOURCE], GPFX_X_STATE + blk[GPFX_DEST]);
     } else if (logging && (cmd & GPFX_LOAD_CODE)) {
@@ -303,7 +303,7 @@ void apu_gpfx_command(const uint8_t *ram, uint32_t ram_size, uint32_t doorbell)
     show_copy();
     if (logging && s_window && !s_window_said) {
         s_window_said = 1;
-        recomp_log("[APU] effects: kept at 0x%08X too, where DirectSound reads"
+        recomp_log(RL_INFO, APU, " effects: kept at 0x%08X too, where DirectSound reads"
                 " the GP's memory back\n", APU_GPFX_X_WINDOW);
     }
 }
@@ -455,7 +455,7 @@ static void life_end(unsigned v)
         char from[64], to[64];
         where(from, sizeof from, l->first_side, l->first_db);
         where(to, sizeof to, l->now_side, l->now_db);
-        recomp_log("[APU] effects: 3D voice %u was placed for %.1f s, and the game moved"
+        recomp_log(RL_INFO, APU, " effects: 3D voice %u was placed for %.1f s, and the game moved"
                 " it %u times while it moved the other 3D voices %u times, and in %u of the"
                 " %u frames it moved most of them at once; it started %s and ended %s\n",
                 v, (double)l->frames / GPFX_FRAMES_PER_S, l->changes,
@@ -519,7 +519,7 @@ void apu_gpfx_voice(unsigned voice, const int *bins, const ApuGpfxPlaced *placed
     s_place.ns += ns;
     if (!s_place_said && bins) {
         s_place_said = 1;
-        recomp_log("[APU] effects: the 3D voices placed from their HRTF settings, the"
+        recomp_log(RL_INFO, APU, " effects: the 3D voices placed from their HRTF settings, the"
                 " far ear turned down and late, the sound itself as it is: the left ear"
                 " into bins %d and %d, the right into %d and %d (RECOMP_APU_GPFX)\n",
                 bins[0], bins[1], bins[2], bins[3]);
@@ -575,16 +575,16 @@ static void log_room(int gliding)
         level(a, sizeof a, refl);
         level(b, sizeof b, late);
         level(c, sizeof c, loops);
-        recomp_log("[APU] effects: the reverb's room: reflections from %.1f ms %s, late"
+        recomp_log(RL_INFO, APU, " effects: the reverb's room: reflections from %.1f ms %s, late"
                 " reverb from %.1f ms %s, and long loops of %.0f ms %s", (double)rv_ms(refl_at),
                 a, (double)rv_ms(late_at), b, (double)rv_ms(rv->tap[APU_RV_T_LOOP].want), c);
     } else {
-        recomp_log("[APU] effects: the reverb's room: dry, with nothing added");
+        recomp_log(RL_INFO, APU, " effects: the reverb's room: dry, with nothing added");
     }
     if (gliding)
-        recomp_log(", gliding there over %.2f s",
+        recomp_log_more(", gliding there over %.2f s",
                 (double)(APU_RV_GLIDE_FRAMES * GPFX_FRAME) / GPFX_RATE);
-    recomp_log("\n");
+    recomp_log_more("\n");
 }
 
 /* Why the reverb doesn't run, said once each time it changes. */
@@ -595,15 +595,15 @@ static void rv_not(int why, uint32_t need)
         return;
     s_rv_why = why;
     if (why == GPFX_RV_OTHER)
-        recomp_log("[APU] effects: the reverb not run: the effects image isn't laid out"
+        recomp_log(RL_INFO, APU, " effects: the reverb not run: the effects image isn't laid out"
                 " as JSRF's\n");
     else if (why == GPFX_RV_TOO_BIG)
-        recomp_log("[APU] effects: the reverb not run: its delay lines would need %u KB,"
+        recomp_log(RL_INFO, APU, " effects: the reverb not run: its delay lines would need %u KB,"
                 " more than the %u KB kept for them\n",
                 (unsigned)((uint64_t)need * sizeof(float) / GPFX_KB),
                 (unsigned)(APU_RV_POOL * sizeof(float) / GPFX_KB));
     else
-        recomp_log("[APU] effects: the reverb not run: a delay line in the image is"
+        recomp_log(RL_INFO, APU, " effects: the reverb not run: a delay line in the image is"
                 " shorter than a block\n");
 }
 
@@ -631,7 +631,7 @@ static void reverb(float *mixbins, unsigned samples)
         }
         s_rv_why = GPFX_RV_RUNS;
         if (log_on()) {
-            recomp_log("[APU] effects: the reverb run on the reverb send (bin %u) into"
+            recomp_log(RL_INFO, APU, " effects: the reverb run on the reverb send (bin %u) into"
                     " the 3D bins (%u to %u), from the room the game sets, at %.0f kHz with %u"
                     " KB of delay lines (RECOMP_APU_GPFX)\n", GPFX_SEND, GPFX_FX_FIRST,
                     GPFX_FX_FIRST + GPFX_FX_BINS - 1, (double)(APU_RV_RATE / APU_RV_MS),
@@ -670,7 +670,7 @@ static void log_second(void)
 {
     if (s_place.played) {
         if (s_place.placed) {
-            recomp_log("[APU] effects: placed %u of the %u 3D voices that played, at"
+            recomp_log(RL_INFO, APU, " effects: placed %u of the %u 3D voices that played, at"
                     " most %u at once, in %.2f ms of the second. The far ear was %.1f dB"
                     " down on average and %.1f at most, and up to %.2f ms late",
                     voices(s_place.placed), voices(s_place.played), s_place.most,
@@ -678,46 +678,46 @@ static void log_second(void)
                     s_place.far_db / s_place.frames, (double)s_place.far_most,
                     (double)s_place.late_most / GPFX_SAMPLES_PER_MS);
             if (s_place.delayed)
-                recomp_log("; the game had the delay on the quieter ear %u%% of the"
+                recomp_log_more("; the game had the delay on the quieter ear %u%% of the"
                         " time", GPFX_PERCENT * (s_place.delayed - s_place.moved)
                         / s_place.delayed);
             if (s_place.clear)
-                recomp_log(", and %u%% where the far ear was at least %.0f dB down",
+                recomp_log_more(", and %u%% where the far ear was at least %.0f dB down",
                         GPFX_PERCENT * (s_place.clear - s_place.clear_moved) / s_place.clear,
                         (double)GPFX_CLEAR_DB);
-            recomp_log("\n");
+            recomp_log_more("\n");
             if (s_place.changes) {
                 unsigned most = 0;
                 for (unsigned v = 0; v < GPFX_3D_VOICES; v++)
                     if (s_place.changes_one[v] > most)
                         most = s_place.changes_one[v];
-                recomp_log("[APU] effects: the game moved the 3D voices %u times in the"
+                recomp_log(RL_INFO, APU, " effects: the game moved the 3D voices %u times in the"
                         " second, one voice up to %u times; an ear's level by up to %.1f dB"
                         " at once, and the delay by up to %.3f ms\n", s_place.changes, most,
                         (double)s_place.change_db,
                         (double)s_place.change_late / GPFX_SAMPLES_PER_MS);
             }
         } else {
-            recomp_log("[APU] effects: %u 3D voices played, none with HRTF settings,"
+            recomp_log(RL_INFO, APU, " effects: %u 3D voices played, none with HRTF settings,"
                     " so none was placed\n", voices(s_place.played));
         }
     }
     memset(&s_place, 0, sizeof s_place);
     if (s_rv_second.frames && (s_rv_second.send > 0.0f || s_rv_second.added > 0.0f))
-        recomp_log("[APU] effects: the reverb took %.2f ms of the second; its send peaked"
+        recomp_log(RL_INFO, APU, " effects: the reverb took %.2f ms of the second; its send peaked"
                 " at %.2f, and it added up to %.2f to the 3D bins\n",
                 (double)s_rv_second.ns / GPFX_NS_PER_MS, (double)s_rv_second.send,
                 (double)s_rv_second.added);
     memset(&s_rv_second, 0, sizeof s_rv_second);
     if (s_second.peak > 0.0f) {
         if (s_second.turned_down)
-            recomp_log("[APU] effects: the 3D bins peaked at %.2f of full scale, and"
+            recomp_log(RL_INFO, APU, " effects: the 3D bins peaked at %.2f of full scale, and"
                     " were turned down for %u%% of the second, by up to %.1f dB\n",
                     (double)s_second.peak,
                     GPFX_PERCENT * s_second.turned_down / s_second.frames,
                     (double)(-GPFX_DB * log10f(s_second.least)));
         else
-            recomp_log("[APU] effects: the 3D bins peaked at %.2f of full scale, and"
+            recomp_log(RL_INFO, APU, " effects: the 3D bins peaked at %.2f of full scale, and"
                     " weren't turned down\n", (double)s_second.peak);
     }
     s_second.frames = s_second.turned_down = 0;
@@ -735,7 +735,7 @@ int apu_gpfx_frame(float *mixbins, unsigned bins, unsigned samples)
         return 0;
     if (!s_said && log_on()) {
         s_said = 1;
-        recomp_log("[APU] effects: the 3D bins (%u to %u) through a limiter of their"
+        recomp_log(RL_INFO, APU, " effects: the 3D bins (%u to %u) through a limiter of their"
                 " own, at full scale, before the fold (RECOMP_APU_GPFX)\n",
                 GPFX_FX_FIRST, GPFX_FX_FIRST + GPFX_FX_BINS - 1);
     }

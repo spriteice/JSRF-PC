@@ -64,8 +64,8 @@ void nv2a_prof_report(void)
         d.whole_draw = nv2a_prof.whole_draw - prev.whole_draw;
         d.present = nv2a_prof.present - prev.present;
         d.pace    = nv2a_prof.pace    - prev.pace;
-        recomp_log(
-            "[GLPROF] %.0f draws/s | tex %4.1f%%  verts %4.1f%%  vbo %4.1f%%  "
+        recomp_log(RL_INFO, GLPROF,
+            " %.0f draws/s | tex %4.1f%%  verts %4.1f%%  vbo %4.1f%%  "
             "uniforms %4.1f%%  glDraw %4.1f%%  state %4.1f%%  (rest %4.1f%%)\n",
             (nv2a_prof.n_draws - prev.n_draws) / dt,
             100 * d.tex / dt, 100 * d.verts / dt, 100 * d.vbo / dt,
@@ -74,8 +74,8 @@ void nv2a_prof_report(void)
         /* Where the rest goes: the draws' own work outside the calls above
          * (finding the program, the uniforms by name, the bookkeeping), and
          * the flip -- showing the frame, and waiting for its moment. */
-        recomp_log(
-            "[GLPROF]   draws in all %4.1f%% (%.1f us each, %.1f us outside the above) | "
+        recomp_log(RL_INFO, GLPROF,
+            "   draws in all %4.1f%% (%.1f us each, %.1f us outside the above) | "
             "present %4.1f%%  pacing %4.1f%%\n",
             100 * d.whole_draw / dt,
             (nv2a_prof.n_draws - prev.n_draws)
@@ -90,15 +90,15 @@ void nv2a_prof_report(void)
             int s;
             for (s = 0; s < DRAW_STEPS; s++)
                 us[s] = 1e6 * (nv2a_prof.step[s] - prev.step[s]) / ns;
-            recomp_log(
-                "[GLPROF]   a draw by step, us (every %dth timed): setup %.2f  "
+            recomp_log(RL_INFO, GLPROF,
+                "   a draw by step, us (every %dth timed): setup %.2f  "
                 "vertices %.2f  uniforms %.2f  textures %.2f  state %.2f  "
                 "probes %.2f  glDraw %.2f  after %.2f\n", DRAW_STEP_EVERY,
                 us[STEP_SETUP], us[STEP_VERTS], us[STEP_UNIF], us[STEP_TEX],
                 us[STEP_STATE], us[STEP_PROBES], us[STEP_DRAW], us[STEP_AFTER]);
         }
-        { static double last_vc;
-          if (now - last_vc >= 10.0) { last_vc = now; vc_report(" (so far)"); } }
+        { static struct report_window vc = REPORT_WINDOW(REPORT_NORMAL_MS, REPORT_UPTIME);
+          if (recomp_report_due(&vc, recomp_report_at((long long)(now * 1000)))) vc_report(" (so far)"); }
         /* Per second, not per frame -- which is what it used to say, and the
          * numbers were read as per-frame for long enough to be worth the
          * correction: six thousand program switches in a frame is an
@@ -112,15 +112,15 @@ void nv2a_prof_report(void)
          * and this title finishes three of those per frame. */
         { static uint32_t prev_frames, prev_flips;
           double fps = (regs->frames - prev_frames) / dt;
-          recomp_log(
-            "[GLPROF]   %.1f fps, %.0f passes/s, %.0f draws and %.0f "
+          recomp_log(RL_INFO, GLPROF,
+            "   %.1f fps, %.0f passes/s, %.0f draws and %.0f "
             "triangles per frame\n",
             fps, (regs->flips - prev_flips) / dt,
             fps > 0 ? (nv2a_prof.n_draws - prev.n_draws) / dt / fps : 0.0,
             fps > 0 ? (double)(regs->tris - prev_tris_p) / dt / fps : 0.0);
           prev_frames = regs->frames; prev_flips = regs->flips; prev_tris_p = regs->tris; }
-        recomp_log(
-            "[GLPROF]   per second: %lu KB of vertices, %lu constant vec4s, "
+        recomp_log(RL_INFO, GLPROF,
+            "   per second: %lu KB of vertices, %lu constant vec4s, "
             "%u constant uploads, %u program switches, %u texture uploads, "
             "%u texture lookups; %u textures held (%llu MB); %llu KB compared, "
             "%u rewritten in place\n",
@@ -135,8 +135,8 @@ void nv2a_prof_report(void)
             nv2a_prof.n_tex_rewritten - prev.n_tex_rewritten);
         {
             static double prev_pb; static unsigned long prev_words;
-            recomp_log(
-                "[GLPROF]   pushbuffer walk (decode + backend state machine): "
+            recomp_log(RL_INFO, GLPROF,
+                "   pushbuffer walk (decode + backend state machine): "
                 "%4.1f%% of wall time, %lu K words/s -- everything not "
                 "accounted for is the recompiled guest itself\n",
                 100 * (g_pb_time - prev_pb) / dt,
@@ -155,16 +155,16 @@ void nv2a_prof_report(void)
               double rest = (g_pb_time - prev_pb) - d.whole_draw - d.present - d.pace
                           - clock;
               int k;
-              recomp_log("[GLPROF]   the walk outside the draws by method, "
+              recomp_log(RL_INFO, GLPROF, "   the walk outside the draws by method, "
                       "%% of wall time (K words/s, ns each):");
               for (k = 0; k < PB_KINDS; k++) {
                   double t = nv2a_prof.pbk_t[k] - prev.pbk_t[k];
                   unsigned long n = nv2a_prof.pbk_words[k] - prev.pbk_words[k];
                   rest -= t;
-                  if (n) recomp_log(" %s %.1f%% (%lu, %.1f)", name[k],
+                  if (n) recomp_log_more(" %s %.1f%% (%lu, %.1f)", name[k],
                                  100 * t / dt, n / 1000, 1e9 * t / n);
               }
-              recomp_log("; the walk itself %.1f%%; timing them %.1f%%\n",
+              recomp_log_more("; the walk itself %.1f%%; timing them %.1f%%\n",
                       100 * rest / dt, 100 * clock / dt); }
             prev_pb = g_pb_time; prev_words = g_pb_words;
         }
@@ -247,13 +247,13 @@ static void card_report(void)
         snprintf(untimed, sizeof untimed, "; %u frames not timed, every query out", g_card_untimed);
     g_card_untimed = 0;
     if (n)
-        recomp_log("[GLPROF]   the card, by its own clock: %d frames finished %.1f ms after "
+        recomp_log(RL_INFO, GLPROF, "   the card, by its own clock: %d frames finished %.1f ms after "
                 "hand-over on average, %.1f at worst; %.1f ms apart on average, %.1f at the "
                 "most; %d still out%s (reading them %.2f ms)\n",
                 n, 1e3 * lag_sum / n, 1e3 * lag_most,
                 gaps ? 1e3 * (g_card_last - (gaps == n ? from : first)) / gaps : 0.0,
                 1e3 * apart_most, waiting, untimed, 1e3 * (prof_now() - t0));
     else
-        recomp_log("[GLPROF]   the card, by its own clock: no frame finished since the "
+        recomp_log(RL_INFO, GLPROF, "   the card, by its own clock: no frame finished since the "
                 "last report; %d still out%s\n", waiting, untimed);
 }

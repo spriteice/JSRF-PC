@@ -251,7 +251,7 @@ void imm_draw(void)
       for (k = 0; k < nk; k++) if (kinds[k].key == key) break;
       if (k == nk && nk < NK) {
           kinds[nk].key = key; kinds[nk].n = 0; nk++;
-          recomp_log("[IMM] kind %d, first at flip %u draw %u: %u vertices (prim %u), per-vertex "
+          recomp_log(RL_INFO, IMM, " kind %d, first at flip %u draw %u: %u vertices (prim %u), per-vertex "
                   "attributes %04X, first (%.1f %.1f %.3f %.3f) diffuse (%.2f %.2f %.2f %.2f) | stencil %u "
                   "func %X ref %X ops %X/%X/%X | blend %d %04X/%04X depth %d/%d func %X | xf %u tex0 %d%s\n",
                   k, regs->flips, regs->since_present, g_imm_n, regs->prim, live,
@@ -266,9 +266,9 @@ void imm_draw(void)
       if (k < nk) kinds[k].n++;
       if (mono_now() >= next) {
           if (next > 0.0) {
-              recomp_log("[IMM] so far:");
-              for (k = 0; k < nk; k++) recomp_log(" kind %d %lu;", k, kinds[k].n);
-              recomp_log("\n");
+              recomp_log(RL_INFO, IMM, " so far:");
+              for (k = 0; k < nk; k++) recomp_log_more(" kind %d %lu;", k, kinds[k].n);
+              recomp_log_more("\n");
           }
           next = mono_now() + 30.0;
       } }

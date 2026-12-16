@@ -123,10 +123,10 @@ int nv2a_pb_surface_write_refused(uint32_t base, uint32_t bytes, const char *wha
         return 0;
     if (!said) {
         said = 1;
-        recomp_log(
-                "  [GPU] REFUSING to %s surface 0x%08X..0x%08X: that overlaps "
+        recomp_log_i(RL_ERROR, GPU,
+                " REFUSING to %s surface 0x%08X..0x%08X: that overlaps "
                 "the loaded image (0x%08X..0x%08X).\n"
-                "  [GPU]   SET_SURFACE_COLOR_OFFSET is a DMA-object offset, not "
+                "  [" RL_TAG_GPU "]   SET_SURFACE_COLOR_OFFSET is a DMA-object offset, not "
                 "a guest VA, and this executor treats it as one. Writing here "
                 "would destroy the title's own code and globals.\n",
                 what, base, base + bytes, g_xbox_image_lo, g_xbox_image_hi);
@@ -205,7 +205,7 @@ static void find_quad_vertices(void)
     const uint32_t *ram = (const uint32_t *)xbox_GetMemoryOffset();
     uint32_t i, hits = 0;
 
-    recomp_log("[GPU] searching guest RAM for 640.0f/480.0f pairs...\n");
+    recomp_log(RL_INFO, GPU, " searching guest RAM for 640.0f/480.0f pairs...\n");
     for (i = 0x1000 / 4; i < (0x04000000u / 4) - 8 && hits < 12; i++) {
         if (ram[i] != W && ram[i] != H)
             continue;
@@ -222,17 +222,17 @@ static void find_quad_vertices(void)
                 continue;
         }
         hits++;
-        recomp_log("  [GPU]   0x%08X:", i * 4);
+        recomp_log_i(RL_INFO, GPU, "   0x%08X:", i * 4);
         {
             uint32_t k;
             for (k = 0; k < 8; k++)
-                recomp_log(" %08X", ram[i + k]);
+                recomp_log_more(" %08X", ram[i + k]);
         }
-        recomp_log("\n");
+        recomp_log_more("\n");
         i += 8;
     }
     if (!hits)
-        recomp_log("  [GPU]   none found -- the quad is not in RAM in"
+        recomp_log_i(RL_INFO, GPU, "   none found -- the quad is not in RAM in"
                         " that form\n");
 }
 
@@ -248,22 +248,22 @@ static void find_nan_matrices(void)
     const uint32_t *ram = (const uint32_t *)xbox_GetMemoryOffset();
     uint32_t i, hits = 0;
 
-    recomp_log("[GPU] searching guest RAM for NaN matrices...\n");
+    recomp_log(RL_INFO, GPU, " searching guest RAM for NaN matrices...\n");
     for (i = 0x1000 / 4; i < (0x04000000u / 4) - 20 && hits < 10; i++) {
         if (ram[i] != NAN_NEG || ram[i + 1] != NAN_NEG || ram[i + 2] != NAN_NEG)
             continue;
         hits++;
-        recomp_log("  [GPU]   0x%08X:", i * 4);
+        recomp_log_i(RL_INFO, GPU, "   0x%08X:", i * 4);
         {
             uint32_t k;
             for (k = 0; k < 16; k++)
-                recomp_log(" %08X", ram[i + k]);
+                recomp_log_more(" %08X", ram[i + k]);
         }
-        recomp_log("\n");
+        recomp_log_more("\n");
         i += 16;
     }
     if (!hits)
-        recomp_log("  [GPU]   none in RAM -- the NaNs are computed into"
+        recomp_log_i(RL_INFO, GPU, "   none in RAM -- the NaNs are computed into"
                         " registers, not stored\n");
 }
 
@@ -292,7 +292,7 @@ static void peek_addresses(void)
             continue;
         v = *(const uint32_t *)(mem + va);
         memcpy(&f, &v, 4);
-        recomp_log("  [PEEK] 0x%08X = %08X  (%g)\n", va, v, f);
+        recomp_log_i(RL_INFO, PEEK, " 0x%08X = %08X  (%g)\n", va, v, f);
     }
 }
 
@@ -320,21 +320,21 @@ static void peek_chain(void)
         uint32_t off = (uint32_t)strtoul(tok, NULL, 0);
         if (step == 0) {
             cur = off;
-            recomp_log("  [CHAIN] start 0x%08X\n", cur);
+            recomp_log_i(RL_INFO, CHAIN, " start 0x%08X\n", cur);
         } else {
             if (cur < 0x1000u || cur + 4 >= 0x04000000u) {
-                recomp_log("  [CHAIN] step %d: 0x%08X is not a guest"
+                recomp_log_i(RL_INFO, CHAIN, " step %d: 0x%08X is not a guest"
                                 " pointer -- chain ends\n", step, cur);
                 return;
             }
             cur = *(const uint32_t *)(mem + cur) + off;
-            recomp_log("  [CHAIN] step %d: deref +0x%X -> 0x%08X\n",
+            recomp_log_i(RL_INFO, CHAIN, " step %d: deref +0x%X -> 0x%08X\n",
                     step, off, cur);
         }
         step++;
     }
     if (cur >= 0x1000u && cur + 4 < 0x04000000u)
-        recomp_log("  [CHAIN] final value at 0x%08X = 0x%08X\n",
+        recomp_log_i(RL_INFO, CHAIN, " final value at 0x%08X = 0x%08X\n",
                 cur, *(const uint32_t *)(mem + cur));
 }
 
@@ -342,12 +342,12 @@ void nv2a_pb_exec_report(void)
 {
     /* The report's head: the seconds since the start, and the power state
      * (src/platform/host_info.h). */
-    host_info_report("  [HOST] ");
+    host_info_report("  [" RL_TAG_HOST "] ");
     nv2a_gl_report();
     {
         int k, any = 0;
         char line[512];
-        int len = snprintf(line, sizeof line, "  [NV2A] software methods (NOP with a parameter):");
+        int len = snprintf(line, sizeof line, "  [" RL_TAG_NV2A "] software methods (NOP with a parameter):");
         for (k = 1; k <= 16; k++)
             if (g_swm_count[k]) {
                 any = 1;
@@ -358,7 +358,8 @@ void nv2a_pb_exec_report(void)
             extern void xbox_nv2a_swm_stats(unsigned long *, unsigned long *);
             unsigned long raised = 0, dropped = 0;
             xbox_nv2a_swm_stats(&raised, &dropped);
-            recomp_log("%s; delivered %lu, dropped %lu\n", line, raised, dropped);
+            recomp_report_text(RC_FIELDS(methods, RC(raised, raised), RC(dropped, dropped)),
+                               NV2A, "%s; delivered %lu, dropped %lu\n", line, raised, dropped);
         }
     }
     nv2a_pb_fence_wait_report();
@@ -366,7 +367,7 @@ void nv2a_pb_exec_report(void)
         extern unsigned long kernel_mmio_cache1_status_reads(void);
         unsigned long reads = kernel_mmio_cache1_status_reads();
         if (reads)
-            recomp_log("  [NV2A] PFIFO's CACHE1_STATUS read %lu times since the last "
+            recomp_report_i(RC_FIELDS(pfifo, RC(status_reads, reads)), NV2A, " PFIFO's CACHE1_STATUS read %lu times since the last "
                     "report (it reads empty here, always)\n", reads);
     }
     nv2a_pb_long_wait_report();

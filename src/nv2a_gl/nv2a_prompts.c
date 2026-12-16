@@ -88,19 +88,19 @@ int nv2a_prompts_find(const Nv2aPromptTexture *table, int n, uint32_t format, ui
         if (said[q][0] == head && said[q][1] == key) return found;
     if (nsaid == SAID_MAX) {
         nsaid++;
-        recomp_log("  [GL] button prompts: more textures of the table's sizes, not said\n");
+        recomp_log_i(RL_INFO, GL, " button prompts: more textures of the table's sizes, not said\n");
         return found;
     }
     said[nsaid][0] = head;
     said[nsaid++][1] = key;
     if (found >= 0)
-        recomp_log("  [GL] button prompts: %ux%u format %02X head %08X key %08X: %s, "
+        recomp_log_i(RL_INFO, GL, " button prompts: %ux%u format %02X head %08X key %08X: %s, "
                         "its icons drawn\n", w, h, format, head, key, table[found].name);
     else if (keyed)
-        recomp_log("  [GL] button prompts: %ux%u format %02X head %08X key %08X: "
+        recomp_log_i(RL_INFO, GL, " button prompts: %ux%u format %02X head %08X key %08X: "
                         "not in the table\n", w, h, format, head, key);
     else
-        recomp_log("  [GL] button prompts: %ux%u format %02X head %08X: not in the table\n",
+        recomp_log_i(RL_INFO, GL, " button prompts: %ux%u format %02X head %08X: not in the table\n",
                 w, h, format, head);
     return found;
 }

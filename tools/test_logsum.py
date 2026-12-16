@@ -48,11 +48,26 @@ def _skip_space(text, i, step):
             return i
 
 
+TAGS = dict(re.findall(r'^#define RL_TAG_(\w+) "([^"]+)"',
+                       (ROOT / "src/platform/log_tags.h").read_text(encoding="utf-8"), re.M))
+
+
+def log_formats(text):
+    """Expand literal tags so source-based fixtures also cover legacy payloads."""
+    def expand(m):
+        spaces = "  " if m[1] else ""
+        return f'recomp_log("{spaces}[{TAGS[m[2]]}]'
+
+    text = re.sub(r'\brecomp_log(_i)?\([^,\n]+,\s*(\w+),\s*"', expand, text)
+    text = re.sub(r'\brecomp_report(_i)?\(RC_FIELDS\([^;"]*?\),\s*(\w+),\s*"', expand, text)
+    return re.sub(r'" RL_TAG_(\w+) "', lambda m: TAGS[m[1]], text)
+
+
 def c_format(path, anchor):
     """The whole format string of the printf in path whose text holds anchor:
     its string literals joined, with any `#define NAME "..."` of the same file
     between them put in. Where several print it, they must print the same."""
-    text = (ROOT / path).read_text(encoding="utf-8")
+    text = log_formats((ROOT / path).read_text(encoding="utf-8"))
     found = {_format_at(text, m.start()) for m in re.finditer(re.escape(anchor), text)}
     assert len(found) == 1, f"{path}: {len(found) or 'no'} different lines print {anchor!r}, not 1"
     return found.pop()
@@ -372,3 +387,28 @@ def test_no_run(tmp_path):
     with contextlib.redirect_stdout(out):
         assert logsum.main(["logsum.py", str(log)]) == 0
     assert "No run in this log" in out.getvalue()
+
+
+def test_named_counters_override_prose_and_keep_window_semantics(tmp_path):
+    log = tmp_path / "last-run.log"
+    log.write_text(
+        "=== JSRF-PC b3 ===\n"
+        "@I{pace frames=100 late=2 under14=0 normal=99 held19=1 held30=0 longer=0}   [PACE] new\n"
+        "@I{renderer draws=500}   [GL] 1 draws, 0 triangles, 0 clears, 0 presents\n"
+        "@I{audio voice_on=20}   [APU] new\n"
+        "@I{lock_audio voice_on=24}   [LOCK] APU: snapshot\n"
+        "@I{frozen_audio voice_on=25}   [FROZEN] APU: snapshot\n"
+        "@I{pace frames=250 late=3 under14=0 normal=247 held19=2 held30=1 longer=0}   [PACE] new\n"
+        "@I{renderer draws=800}   [GL] new\n"
+        "@I{audio voice_on=26}   [APU] new\n"
+        "@I{queue bytes=600000}   [NV2A] new\n"
+        "@I{fence asleep=2 us=1250 max_us=980 spun=3}   [NV2A] new\n"
+        "@I{timer passes=17} detail\n", encoding="utf-8")
+    run, = logsum.parse(log)
+    first, second = run["windows"]
+    assert first["draws"] == 500
+    assert second["frames"] == 150 and second["late"] == 1 and second["held"] == 2
+    assert second["draws"] == 300 and second["voices"] == 6
+    assert logsum.values(second)["kwords_per_frame"] == 1
+    assert run["fence"] == [2, 1.25, .98, 3]
+    assert logsum.run_json(run)["counters"][-1] == {"line": 12, "values": {"timer.passes": 17}}

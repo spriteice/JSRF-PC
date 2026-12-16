@@ -336,7 +336,7 @@ static int suspend_count_up(HANDLE h, DWORD *prev)
     if (i < 0) {
         static int said;
         if (!said++)
-            recomp_log("  [THREAD] %d threads suspended by others at once:"
+            recomp_log_i(RL_INFO, THREAD, " %d threads suspended by others at once:"
                             " this one is stopped where it is\n", SUSPEND_SLOTS);
     }
     return i >= 0;
@@ -402,7 +402,7 @@ void xbox_thread_suspend_checkpoint(void)
     if (i >= 0 && g_suspended[i].count > 0) {
         static int said;
         if (!said++)
-            recomp_log("  [THREAD] thread %lu, suspended by another thread, "
+            recomp_log_i(RL_INFO, THREAD, " thread %lu, suspended by another thread, "
                             "has stopped at a checkpoint (said once)\n",
                     (unsigned long)tid);
         g_suspended[i].parked = 1;
@@ -643,7 +643,7 @@ static DWORD WINAPI bridge_thread_main(LPVOID param)
     if (s->tib)
         g_fs_base = s->tib;
     else
-        recomp_log("  [KERNEL] worker thread has no TIB of its own;"
+        recomp_log_i(RL_WARN, KERNEL, " worker thread has no TIB of its own;"
                    " it shares the main thread's\n");
     free(s);
 
@@ -651,7 +651,7 @@ static DWORD WINAPI bridge_thread_main(LPVOID param)
     bridge_run_thread_inline(fn, ctx1, ctx2);
     xbox_guest_lock_release();
 
-    recomp_log("  [KERNEL] worker thread returned (eax=0x%08X)\n", g_eax);
+    recomp_log_i(RL_INFO, KERNEL, " worker thread returned (eax=0x%08X)\n", g_eax);
     /* The routine returned instead of calling PsTerminateSystemThread; the
      * stack is still ours to give back. */
     xbox_FreeThreadStack(g_thread_stack_top);
@@ -708,7 +708,7 @@ void bridge_PsCreateSystemThreadEx(void)
                         && (g_thread_call_count == 0);
     g_thread_call_count++;
 
-    recomp_log("  [KERNEL] PsCreateSystemThreadEx #%d: routine=0x%08X ctx1=0x%08X ctx2=0x%08X\n",
+    recomp_log_i(RL_INFO, KERNEL, " PsCreateSystemThreadEx #%d: routine=0x%08X ctx1=0x%08X ctx2=0x%08X\n",
             g_thread_call_count, start_routine, start_context1, start_context2);
 
     /* Write a fake handle to the output pointer */
@@ -738,7 +738,7 @@ void bridge_PsCreateSystemThreadEx(void)
                 g_esp -= 4; BRIDGE_MEM32(g_esp) = 0;
                 fn();
                 g_esp += 12;
-                recomp_log("  [KERNEL] PsCreateSystemThreadEx: main thread returned (g_eax=0x%08X)\n", g_eax);
+                recomp_log_i(RL_INFO, KERNEL, " PsCreateSystemThreadEx: main thread returned (g_eax=0x%08X)\n", g_eax);
             } else {
                 /* Worker thread: a real one.
                  *
@@ -764,7 +764,7 @@ void bridge_PsCreateSystemThreadEx(void)
                 uint32_t stack_top;
 
                 if (inline_workers && !strcmp(inline_workers, "inline")) {
-                    recomp_log("  [KERNEL] RECOMP_WORKERS=inline: running "
+                    recomp_log_i(RL_INFO, KERNEL, " RECOMP_WORKERS=inline: running "
                             "worker 0x%08X on this thread\n", start_routine);
                     bridge_run_thread_inline(fn, start_context1, start_context2);
                     return;
@@ -773,7 +773,7 @@ void bridge_PsCreateSystemThreadEx(void)
                 stack_top = xbox_AllocThreadStack();
 
                 if (!stack_top) {
-                    recomp_log("  [KERNEL] PsCreateSystemThreadEx: out of "
+                    recomp_log_i(RL_INFO, KERNEL, " PsCreateSystemThreadEx: out of "
                             "thread stacks, running worker 0x%08X inline\n",
                             start_routine);
                     bridge_run_thread_inline(fn, start_context1, start_context2);
@@ -793,10 +793,10 @@ void bridge_PsCreateSystemThreadEx(void)
                     if (!th) {
                         if (tib) xbox_HeapFree(tib, XBOX_HEAP_RUNTIME);
                         xbox_FreeThreadStack(stack_top);
-                        recomp_log("  [KERNEL] failed to spawn worker 0x%08X\n",
+                        recomp_log_i(RL_ERROR, KERNEL, " failed to spawn worker 0x%08X\n",
                                    start_routine);
                     } else {
-                        recomp_log("  [KERNEL] PsCreateSystemThreadEx: spawned "
+                        recomp_log_i(RL_INFO, KERNEL, " PsCreateSystemThreadEx: spawned "
                                 "worker 0x%08X (ctx=0x%08X, stack top 0x%08X)\n",
                                 start_routine, start_context1, stack_top);
                         if (xbox_handle_ptr)
@@ -805,7 +805,7 @@ void bridge_PsCreateSystemThreadEx(void)
                 }
             }
         } else {
-            recomp_log("  [KERNEL] PsCreateSystemThreadEx: start routine 0x%08X not found in dispatch!\n",
+            recomp_log_i(RL_INFO, KERNEL, " PsCreateSystemThreadEx: start routine 0x%08X not found in dispatch!\n",
                     start_routine);
         }
     }
@@ -841,7 +841,7 @@ void bridge_NtUserIoApcDispatcher(void)
     fn = recomp_lookup(apc_context);
     if (!fn) fn = recomp_lookup_manual(apc_context);
     if (!fn) {
-        recomp_log("  [KERNEL] NtUserIoApcDispatcher: completion routine "
+        recomp_log_i(RL_INFO, KERNEL, " NtUserIoApcDispatcher: completion routine "
                 "0x%08X not in dispatch\n", apc_context);
         g_eax = 0;
         return;
@@ -893,7 +893,7 @@ void bridge_PsTerminateSystemThread(void)
 {
     uint32_t exit_status = STACK_ARG(0);
 
-    recomp_log("  [KERNEL] PsTerminateSystemThread: status=0x%08X%s\n",
+    recomp_log_i(RL_INFO, KERNEL, " PsTerminateSystemThread: status=0x%08X%s\n",
             exit_status, g_is_spawned_thread ? " (worker)" : " (main)");
 
     g_eax = exit_status;
@@ -941,7 +941,7 @@ void bridge_KeSetBasePriorityThread(void)
     LONG inc = (LONG)STACK_ARG(1);
     g_eax = (uint32_t)xbox_KeSetBasePriorityThread(
         (PVOID)bridge_thread_object(tok), inc);
-    if (sw_given(SW_JSRF_DBG)) recomp_log("  [PRIO] KeSetBasePriorityThread(tok=%08X, inc=%d) from %08X\n", tok, (int)inc, g_xbox_kernel_caller);
+    if (sw_given(SW_JSRF_DBG)) recomp_log_i(RL_INFO, PRIO, " KeSetBasePriorityThread(tok=%08X, inc=%d) from %08X\n", tok, (int)inc, g_xbox_kernel_caller);
     /* THREAD_PRIORITY_IDLE (-15 -> KeSetBasePriorityThread(-16)) on the
      * calling thread: it opts out of the guest scheduler lock. */
     if ((tok == 0xFFFFFFFEu) && inc <= -15) {
@@ -1013,7 +1013,7 @@ void bridge_NtSuspendThread(void)
         long long now = (long long)GetTickCount64();
         if (n < 5 || now - said >= 1000) {
             said = now; n++;
-            recomp_log("  [SUSPEND] NtSuspendThread(handle 0x%08X -> %p)"
+            recomp_log_i(RL_ERROR, SUSPEND, " NtSuspendThread(handle 0x%08X -> %p)"
                             " failed: 0x%08X  (call %u from guest 0x%08X)\n",
                     handle, (void *)h, (unsigned)st, n, gcs_caller());
         }

@@ -35,9 +35,9 @@
  *   // Trace wrapper: log entry/exit around the generated function
  *   extern void sub_00012345(void);
  *   static void traced_sub_00012345(void) {
- *       recomp_log("[TRACE] sub_00012345 entered, eax=0x%08X\n", g_eax);
+ *       recomp_log(RL_INFO, TRACE, " sub_00012345 entered, eax=0x%08X\n", g_eax);
  *       sub_00012345();
- *       recomp_log("[TRACE] sub_00012345 returned, eax=0x%08X\n", g_eax);
+ *       recomp_log(RL_INFO, TRACE, " sub_00012345 returned, eax=0x%08X\n", g_eax);
  *   }
  *
  *   // Stub: skip a function entirely (return 0 in eax)
@@ -69,10 +69,10 @@ void recomp_icallv_record(uint32_t va, uint32_t esp0, uint32_t esp1, uint32_t ea
 void recomp_icallv_dump(void)
 {
     unsigned n = g_icallv_n < ICALLV_RING ? g_icallv_n : ICALLV_RING;
-    recomp_log("[ICALLV] last %u indirect calls (oldest first):\n", n);
+    recomp_log(RL_INFO, ICALLV, " last %u indirect calls (oldest first):\n", n);
     for (unsigned k = 0; k < n; k++) {
         unsigned i = (g_icallv_n - n + k) & (ICALLV_RING - 1);
-        recomp_log("   %08X from %08X esp %08X->%08X (%+d) eax=%08X\n",
+        recomp_log_text(RL_INFO, ICALL, "   %08X from %08X esp %08X->%08X (%+d) eax=%08X\n",
                 g_icallv[i].va, g_icallv[i].ra, g_icallv[i].esp0, g_icallv[i].esp1,
                 (int)(g_icallv[i].esp1 - g_icallv[i].esp0), g_icallv[i].eax);
     }
@@ -114,19 +114,19 @@ void recomp_icall_fail_log(uint32_t va)
     if (k < nseen) n = ++hits[k];
     if (n > 4 && n % 1000) return;
 
-    recomp_log("[ICALL] Failed to resolve VA 0x%08X (total calls: %llu)\n",
+    recomp_log(RL_ERROR, ICALL, " Failed to resolve VA 0x%08X (total calls: %llu)\n",
             va, (unsigned long long)g_icall_count);
     if (n > 4) {
-        recomp_log("  (%llu times for this address)\n", (unsigned long long)n);
+        recomp_log_text(RL_INFO, ICALL, "  (%llu times for this address)\n", (unsigned long long)n);
         return;
     }
 
     /* Dump last 16 call targets from the ring buffer */
-    recomp_log("  Recent ICALL targets:\n");
+    recomp_log_text(RL_INFO, ICALL, "  Recent ICALL targets:\n");
     for (int i = 0; i < ICALL_TRACE_SIZE; i++) {
         int idx = (g_icall_trace_idx - ICALL_TRACE_SIZE + i) & (ICALL_TRACE_SIZE - 1);
         if (g_icall_trace[idx])
-            recomp_log("    [%2d] 0x%08X\n", i, g_icall_trace[idx]);
+            recomp_log_text(RL_INFO, ICALL, "    [%2d] 0x%08X\n", i, g_icall_trace[idx]);
     }
 }
 
@@ -169,7 +169,7 @@ void recomp_icall_not_code_log(uint32_t va)
         int k; for (k = 0; k < nsites; k++) if (sites[k] == ra) break;
         if (k == nsites && nsites < SITES) {
             sites[nsites++] = ra;
-            recomp_log("[ICALL] not-code target 0x%08X called from site 0x%08X\n", va, ra);
+            recomp_log(RL_INFO, ICALL, " not-code target 0x%08X called from site 0x%08X\n", va, ra);
         }
     }
     /* Report at 1, 10, 100, 1000 ... rather than once. A single line says a
@@ -183,7 +183,7 @@ void recomp_icall_not_code_log(uint32_t va)
         if (n != 1)
             return;
     }
-    recomp_log("[ICALL] target 0x%08X is not code -- skipped %llu time(s) "
+    recomp_log(RL_INFO, ICALL, " target 0x%08X is not code -- skipped %llu time(s) "
                     "(null or wild function pointer, at call #%llu)\n",
             va, (unsigned long long)hits[i],
             (unsigned long long)g_icall_count);
@@ -204,20 +204,20 @@ void recomp_icall_not_code_log(uint32_t va)
      */
     if (hits[i] == 1) {
         uint32_t obj = g_ecx, vtbl = g_eax;
-        recomp_log("  [ICALL] this=0x%08X vtable=0x%08X "
+        recomp_log_i(RL_INFO, ICALL, " this=0x%08X vtable=0x%08X "
                 "esi=0x%08X edi=0x%08X esp=0x%08X\n",
                 obj, vtbl, g_esi, g_edi, g_esp);
         if (g_xbox_mem_offset && xbox_guest_span(obj, ICALL_OBJECT_WORDS * 4)) {
             const uint32_t *o = (const uint32_t *)
                                 ((uintptr_t)g_xbox_mem_offset + obj);
             int k;
-            recomp_log("  [ICALL] the object it was called on:\n");
+            recomp_log_i(RL_INFO, ICALL, " the object it was called on:\n");
             for (k = 0; k < ICALL_OBJECT_WORDS; k += 4)
-                recomp_log("    +%02X: %08X %08X %08X %08X\n",
+                recomp_log_text(RL_INFO, ICALL, "    +%02X: %08X %08X %08X %08X\n",
                         k * 4, o[k], o[k+1], o[k+2], o[k+3]);
         }
         if (g_xbox_mem_offset && g_esp) {
-            recomp_log("  [ICALL] guest stack (return addresses):\n");
+            recomp_log_i(RL_INFO, ICALL, " guest stack (return addresses):\n");
             xbox_log_guest_callers(g_esp, ICALL_STACK_WORDS, ICALL_CALLERS);
         }
     }
@@ -235,13 +235,13 @@ void recomp_sse_approx_log(void)
 #if defined(_M_IX86) || defined(_M_X64) || defined(__i386__) || defined(__x86_64__)
     unsigned checked, differ = recomp_sse_approx_host_differs(&checked);
     if (differ)
-        recomp_log("[SSE] rcpss and rsqrtss: the Xbox's answers, worked out; this "
+        recomp_log(RL_INFO, SSE, " rcpss and rsqrtss: the Xbox's answers, worked out; this "
                 "processor's own differ at %u of %u inputs checked\n", differ, checked);
     else
-        recomp_log("[SSE] rcpss and rsqrtss: the Xbox's answers, worked out; this "
+        recomp_log(RL_INFO, SSE, " rcpss and rsqrtss: the Xbox's answers, worked out; this "
                 "processor's own give the same at all %u inputs checked\n", checked);
 #else
-    recomp_log("[SSE] rcpss and rsqrtss: the Xbox's answers, worked out\n");
+    recomp_log(RL_INFO, SSE, " rcpss and rsqrtss: the Xbox's answers, worked out\n");
 #endif
 }
 
@@ -261,8 +261,8 @@ void recomp_unimpl(const char *text, uint32_t va)
 
     if (printed < UNIMPL_SAID_MOST || stop) {
         printed++;
-        recomp_log(
-                "[UNIMPL] untranslated instruction REACHED: `%s` at 0x%08X"
+        recomp_log(RL_ERROR, UNIMPL,
+                " untranslated instruction REACHED: `%s` at 0x%08X"
                 " (a no-op; set RECOMP_UNIMPL_TRAP=1 to stop here)\n",
                 text, va);
     }

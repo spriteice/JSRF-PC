@@ -122,7 +122,7 @@ void recomp_restart_self(void)
             CloseHandle(pi.hProcess);
             ExitProcess(0);
         }
-        recomp_log("  [WIN] could not relaunch (error %lu)\n", GetLastError());
+        recomp_log_i(RL_ERROR, WIN, " could not relaunch (error %lu)\n", GetLastError());
         if (n > 0) {
             DeleteProcThreadAttributeList(si.lpAttributeList);
             free(si.lpAttributeList);
@@ -131,6 +131,6 @@ void recomp_restart_self(void)
 #else
     restart_close_on_exec();
     execv(restart_argv[0], restart_argv);  /* only returns on failure */
-    recomp_log("  [WIN] could not relaunch: %s\n", strerror(errno));
+    recomp_log_i(RL_ERROR, WIN, " could not relaunch: %s\n", strerror(errno));
 #endif
 }

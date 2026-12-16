@@ -59,7 +59,7 @@ void surface_bind(uint32_t offset, uint32_t w, uint32_t h)
                 oldest = s_surfaces.slots[i].last_use; slot = i;
             }
         if (slot < 0) slot = 0;
-        recomp_log("  [GL] surface cache full: %08X %ux%u evicted for %08X %ux%u\n",
+        recomp_log_i(RL_INFO, GL, " surface cache full: %08X %ux%u evicted for %08X %ux%u\n",
                 s_surfaces.slots[slot].offset, s_surfaces.slots[slot].w, s_surfaces.slots[slot].h, offset, w, h);
     }
     s_surfaces.slots[slot].last_use = ++g_surf_clock;
@@ -84,7 +84,7 @@ void surface_bind(uint32_t offset, uint32_t w, uint32_t h)
         }
         rt = gfx->target_new(pw, ph);
         if (!rt) {
-            recomp_log("  [GL] no render target at %ux%u\n", w, h);
+            recomp_log_i(RL_INFO, GL, " no render target at %ux%u\n", w, h);
             s_surfaces.lost = 1;
             return;
         }
@@ -96,10 +96,10 @@ void surface_bind(uint32_t offset, uint32_t w, uint32_t h)
         s_surfaces.slots[slot].pw = pw; s_surfaces.slots[slot].ph = ph;
         s_surfaces.slots[slot].dtest = s_surfaces.slots[slot].dother = 0;
         if (shape > 0.0f)
-            recomp_log("  [GL] surface %08X: new %ux%u render target, a %ux%u raster "
+            recomp_log_i(RL_INFO, GL, " surface %08X: new %ux%u render target, a %ux%u raster "
                     "for %.3f:1\n", offset, w, h, pw, ph, (double)shape);
         else
-            recomp_log("  [GL] surface %08X: new %ux%u render target\n",
+            recomp_log_i(RL_INFO, GL, " surface %08X: new %ux%u render target\n",
                     offset, w, h);
     }
 
@@ -179,7 +179,7 @@ void surface_sync(void)
         regs->surf_dirty = 0;
         surface_bind(regs->color_offset, regs->clip_w, regs->clip_h);
         if (diag->pass_trace_until && regs->frames < diag->pass_trace_until)
-            recomp_log("[PASS] f%u d%u bind surface %08X %ux%u pitch %u fmt %02X zeta %08X\n",
+            recomp_log(RL_INFO, PASS, " f%u d%u bind surface %08X %ux%u pitch %u fmt %02X zeta %08X\n",
                     regs->frames, regs->draws, regs->color_offset, regs->clip_w, regs->clip_h,
                     regs->surf_pitch, regs->surf_format & 0xFF, regs->zeta_offset);
     }

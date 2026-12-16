@@ -20,6 +20,7 @@
  * provides the same types natively (see src/platform/xbox_winnt.h).
  */
 #include "platform/xbox_winnt.h"
+#include "platform/log_tags.h"
 #include "kernel_guest.h"
 #include <stdint.h>
 #include <stdbool.h>
@@ -795,18 +796,18 @@ void xbox_log(int level, const char* subsystem, const char* fmt, ...);
 #define XBOX_TRACE(subsystem, fmt, ...) ((void)0)
 #endif
 
-#define XBOX_LOG_FILE    "FILE"
-#define XBOX_LOG_MEM     "MEM"
-#define XBOX_LOG_THREAD  "THREAD"
-#define XBOX_LOG_SYNC    "SYNC"
-#define XBOX_LOG_HAL     "HAL"
-#define XBOX_LOG_RTL     "RTL"
-#define XBOX_LOG_IO      "IO"
-#define XBOX_LOG_OB      "OB"
-#define XBOX_LOG_CRYPTO  "CRYPTO"
-#define XBOX_LOG_XBOX    "XBOX"
-#define XBOX_LOG_THUNK   "THUNK"
-#define XBOX_LOG_PATH    "PATH"
+#define XBOX_LOG_FILE    RL_TAG_FILE
+#define XBOX_LOG_MEM     RL_TAG_MEM
+#define XBOX_LOG_THREAD  RL_TAG_THREAD
+#define XBOX_LOG_SYNC    RL_TAG_SYNC
+#define XBOX_LOG_HAL     RL_TAG_HAL
+#define XBOX_LOG_RTL     RL_TAG_RTL
+#define XBOX_LOG_IO      RL_TAG_IO
+#define XBOX_LOG_OB      RL_TAG_OB
+#define XBOX_LOG_CRYPTO  RL_TAG_CRYPTO
+#define XBOX_LOG_XBOX    RL_TAG_XBOX
+#define XBOX_LOG_THUNK   RL_TAG_THUNK
+#define XBOX_LOG_PATH    RL_TAG_PATH
 
 #ifdef __cplusplus
 }

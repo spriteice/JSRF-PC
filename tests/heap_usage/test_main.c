@@ -4,6 +4,7 @@
  * as it is. See run.py.
  */
 #include "kernel.h"
+#include "platform/recomp_log.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,5 +66,8 @@ int main(void)
     printf("cut: %zu [%s]\n", strlen(small), small);
     xbox_heap_usage(tiny, sizeof tiny);
     printf("cut to none: %zu [%s]\n", strlen(tiny), tiny);
+    recomp_log_start(1);
+    xbox_heap_report(60.0);
+    recomp_log_end();
     return 0;
 }

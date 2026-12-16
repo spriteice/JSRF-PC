@@ -226,7 +226,7 @@ static void bridge_XeSection(int load)
     BRIDGE_MEM32(section + XBE_SECTION_REFCOUNT_OFFSET) = count;
 
     if (KERNEL_LOG_ON())
-        recomp_log("  [XBE] Xe%sSection(0x%08X) refcount=%u\n",
+        recomp_log_i(RL_INFO, XBE, " Xe%sSection(0x%08X) refcount=%u\n",
                 load ? "Load" : "Unload", section, count);
     g_eax = 0;
 }

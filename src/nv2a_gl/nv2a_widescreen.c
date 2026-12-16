@@ -106,7 +106,7 @@ void nv2a_set_wide_aspect(float a)
     if (a == g_wide_aspect) return;
     g_wide_s = nv2a_wide_squeeze_of(a);
     g_wide_aspect = a;
-    recomp_log("[WIN] widescreen shape %.3f:1 (the 4:3 frame squeezes it by %.3f)\n",
+    recomp_log(RL_INFO, WIN, " widescreen shape %.3f:1 (the 4:3 frame squeezes it by %.3f)\n",
             (double)a, (double)g_wide_s);
 }
 float nv2a_wide_aspect(void)  { wide_shape_init(); return g_wide_aspect; }
@@ -120,7 +120,7 @@ void wide_hud_frame_end(void)
     static int told;
     if (s_wide_frame.hud_side == NV2A_WIDE_HUD_NONE) return;
     if (!told++)
-        recomp_log("[WIDE] HUD piece %u's draws hadn't ended by the frame's end: "
+        recomp_log(RL_INFO, WIDE, " HUD piece %u's draws hadn't ended by the frame's end: "
                 "ended there\n", s_wide_frame.hud_piece);
     s_wide_frame.hud_side = NV2A_WIDE_HUD_NONE;
     s_wide_frame.hud_flags = 0;
@@ -156,7 +156,7 @@ void wide_fill_copies(int mode, uint32_t n, int indexed, int i32)
         else         gfx->draw(mode, n);
         if (!told) {
             told = 1;
-            recomp_log("[WIDE] piece %u: the side fill drawn draw by draw, on a raster %u "
+            recomp_log(RL_INFO, WIDE, " piece %u: the side fill drawn draw by draw, on a raster %u "
                     "wide: column %u magnified %.0f times across %u..%u\n", s_wide_frame.fill_piece,
                     targets->fbo_pw, src, (double)k, x0, x1);
         }
@@ -208,7 +208,7 @@ void wide_chain_anchor(void)
         s_wide_frame.anchor_ok = 0;
         if (regs->xf_mode != NV2A_XF_MODE_FIXED) {
             if (!told_vp++)
-                recomp_log("[WIDE] piece %u: a chain's carrier drawn through a vertex "
+                recomp_log(RL_INFO, WIDE, " piece %u: a chain's carrier drawn through a vertex "
                         "program: its origin not read, the chain stretched about the screen's "
                         "centre\n", s_wide_frame.hud_piece);
         } else {
@@ -220,7 +220,7 @@ void wide_chain_anchor(void)
                 for (k = 0; k < n_told && fabsf(told[k] - x) > 1e-3f; k++) {}
                 if (k == n_told && n_told < WIDE_ANCHORS_TOLD) {
                     told[n_told++] = x;
-                    recomp_log("[WIDE] piece %u: a chain of sliding parts stretched about "
+                    recomp_log(RL_INFO, WIDE, " piece %u: a chain of sliding parts stretched about "
                             "its still carrier's origin, at x %.3f in NDC (%.1f title pixels "
                             "into the 4:3 picture), not the screen's centre: moved %.3f in "
                             "NDC\n", s_wide_frame.hud_piece, (double)x,
@@ -234,7 +234,7 @@ void wide_chain_anchor(void)
         if (s_wide_frame.anchor_ok)
             s_wide_frame.off = nv2a_wide_anchor_off(g_wide_anchor, s_wide_frame.across);
         else if (!told_none++)
-            recomp_log("[WIDE] piece %u: a part of a chain with no anchor in the frame: "
+            recomp_log(RL_INFO, WIDE, " piece %u: a part of a chain with no anchor in the frame: "
                     "stretched about the screen's centre\n", s_wide_frame.hud_piece);
     }
 }

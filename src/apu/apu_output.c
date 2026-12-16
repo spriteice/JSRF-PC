@@ -95,10 +95,10 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
     /* The sound back end first (apu_xaudio2.h: SDL2's audio, apu_sdl.c),
      * named in the log as what it is, not as the toolkit's XAudio2 */
     if (xa2_init()) {
-        recomp_log("[APU] Sound back end open (apu_sdl.c)\n");
+        recomp_log(RL_INFO, APU, " Sound back end open (apu_sdl.c)\n");
         return;
     }
-    recomp_log("[APU] Sound back end (apu_sdl.c) didn't open, falling back to waveOut\n");
+    recomp_log(RL_INFO, APU, " Sound back end (apu_sdl.c) didn't open, falling back to waveOut\n");
 
     WAVEFORMATEX wfx = { 0 };
     wfx.wFormatTag      = WAVE_FORMAT_PCM;
@@ -111,7 +111,7 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
     MMRESULT mr = waveOutOpen(&g_waveout.hwo, WAVE_MAPPER, &wfx,
                                0, 0, CALLBACK_NULL);
     if (mr != MMSYSERR_NOERROR) {
-        recomp_log("[APU] waveOutOpen failed (error %u)\n", mr);
+        recomp_log(RL_ERROR, APU, " waveOutOpen failed (error %u)\n", mr);
         g_waveout.initialized = false;
         return;
     }
@@ -128,7 +128,7 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
     g_waveout.initialized = true;
     g_waveout.frames_written = 0;
 
-    recomp_log("[APU] waveOut audio output initialized (48kHz stereo 16-bit, %d buffers)\n",
+    recomp_log(RL_INFO, APU, " waveOut audio output initialized (48kHz stereo 16-bit, %d buffers)\n",
             WAVEOUT_NUM_BUFS);
 }
 
@@ -147,7 +147,7 @@ void mcpx_apu_monitor_finalize(MCPXAPUState *d)
     }
     waveOutClose(g_waveout.hwo);
     g_waveout.initialized = false;
-    recomp_log("[APU] waveOut audio output shut down (%d frames written)\n",
+    recomp_log(RL_INFO, APU, " waveOut audio output shut down (%d frames written)\n",
             g_waveout.frames_written);
 }
 
@@ -226,7 +226,7 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
               }
               if (!last_ms) last_ms = now;
               if (now - last_ms >= 1000) {
-                  recomp_log("[APU] output peak %d/32767 (%s)\n", peak,
+                  recomp_log(RL_INFO, APU, " output peak %d/32767 (%s)\n", peak,
                           peak ? "audible" : "SILENT");
                   last_ms = now; peak = 0;
               }
@@ -309,14 +309,14 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
 void mcpx_apu_play_test_tone(MCPXAPUState *d)
 {
     if (!d) {
-        recomp_log("[APU-TEST] No APU state\n");
+        recomp_log(RL_INFO, APU_TEST, " No APU state\n");
         return;
     }
 
     if (g_test_tone.active) {
         /* Toggle off */
         g_test_tone.active = false;
-        recomp_log("[APU-TEST] Test tone OFF\n");
+        recomp_log(RL_INFO, APU_TEST, " Test tone OFF\n");
         return;
     }
 
@@ -337,6 +337,6 @@ void mcpx_apu_play_test_tone(MCPXAPUState *d)
     mcpx_apu_resume(d);
     qemu_mutex_unlock(&d->lock);
 
-    recomp_log("[APU-TEST] Test tone ON - 440Hz sine, amplitude=%d\n",
+    recomp_log(RL_INFO, APU_TEST, " Test tone ON - 440Hz sine, amplitude=%d\n",
             g_test_tone.amplitude);
 }

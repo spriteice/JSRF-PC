@@ -764,19 +764,19 @@ void bridge_HalReturnToFirmware(void)
                 path[i] = (char)c;
             }
             path[i] = 0;
-            recomp_log("  [KERNEL] launch data page 0x%08X:"
+            recomp_log_i(RL_INFO, KERNEL, " launch data page 0x%08X:"
                             " type=%u titleid=0x%08X path='%s'\n",
                     page, BRIDGE_FIELD32(page, XBOX_LAUNCH_DATA_PAGE, LaunchDataType),
                     BRIDGE_FIELD32(page, XBOX_LAUNCH_DATA_PAGE, TitleId), path);
             /* XapiBootToDash packs its reason and two parameters into the
              * front of the launch data, so this says why the title asked to
              * leave rather than merely that it did. */
-            recomp_log("  [KERNEL]   launch data:");
+            recomp_log_i(RL_INFO, KERNEL, "   launch data:");
             for (i = 0; i < 8; i++)
-                recomp_log(" %08X", BRIDGE_MEM32(page + GUEST_OFFSET(XBOX_LAUNCH_DATA_PAGE, LaunchData) + i * 4));
-            recomp_log("\n");
+                recomp_log_more(" %08X", BRIDGE_MEM32(page + GUEST_OFFSET(XBOX_LAUNCH_DATA_PAGE, LaunchData) + i * 4));
+            recomp_log_more("\n");
         } else {
-            recomp_log("  [KERNEL] no launch data page set\n");
+            recomp_log_i(RL_INFO, KERNEL, " no launch data page set\n");
         }
     }
 
@@ -790,16 +790,16 @@ void bridge_HalReturnToFirmware(void)
         const uint8_t *mem = (const uint8_t *)g_xbox_mem_offset;
         uint32_t i;
 
-        recomp_log("  [KERNEL] exit requested, guest esp=0x%08X:\n", g_esp);
+        recomp_log_i(RL_INFO, KERNEL, " exit requested, guest esp=0x%08X:\n", g_esp);
         for (i = 0; i < 200; i++) {
             uint32_t a = g_esp + i * 4;
             if (a < 0x00010000u || a >= 0x04000000u) break;
-            recomp_log("    GS %08X %08X\n", a,
+            recomp_log_text(RL_INFO, KERNEL, "    GS %08X %08X\n", a,
                     *(const uint32_t *)(mem + a));
         }
     }
 
-    recomp_log("  [KERNEL] HalReturnToFirmware: routine=%u - title is exiting\n",
+    recomp_log_i(RL_INFO, KERNEL, " HalReturnToFirmware: routine=%u - title is exiting\n",
             routine);
 
     /* Write the indirect-branch targets before the process goes away. This
@@ -867,14 +867,14 @@ void bridge_KeQuerySystemTime(void)
  */
 void bridge_KeBugCheck(void)
 {
-    recomp_log("  [KERNEL] *** KeBugCheck: code=0x%08X ***\n",
+    recomp_log_i(RL_ERROR, KERNEL, " *** KeBugCheck: code=0x%08X ***\n",
             STACK_ARG(0));
     g_eax = 0;
 }
 
 void bridge_KeBugCheckEx(void)
 {
-    recomp_log("  [KERNEL] *** KeBugCheckEx: code=0x%08X "
+    recomp_log_i(RL_ERROR, KERNEL, " *** KeBugCheckEx: code=0x%08X "
             "(0x%08X, 0x%08X, 0x%08X, 0x%08X) ***\n",
             STACK_ARG(0), STACK_ARG(1), STACK_ARG(2),
             STACK_ARG(3), STACK_ARG(4));
@@ -895,7 +895,7 @@ void bridge_AvSetDisplayMode(void)
      * in. This is the only place the address is stated: the title never writes
      * PCRTC_START itself, so without this there is nothing that says where the
      * guest believes its picture is. */
-    recomp_log("  [AV] SetDisplayMode mode=0x%08X format=0x%08X"
+    recomp_log_i(RL_INFO, AV, " SetDisplayMode mode=0x%08X format=0x%08X"
                     " pitch=%u fb=0x%08X\n", mode, format, pitch, fb);
 
     {

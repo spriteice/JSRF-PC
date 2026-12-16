@@ -179,7 +179,7 @@ void preview_skip(uint32_t runner)
     if (s_skipped) {
         const uint32_t there = rival_actor(s_skipped_slot);
         if (there != s_skipped || rival_arrived(there)) {
-            recomp_log("[SKIP] t=%.2f the rival in slot %u has arrived, %.2f s after the skip: the "
+            recomp_log(RL_INFO, SKIP, " t=%.2f the rival in slot %u has arrived, %.2f s after the skip: the "
                     "mission plays its arrival\n", now, s_skipped_slot, now - s_skipped_at);
             s_skipped = 0;
         } else if (!RECOMP_CHECK(now - s_skipped_at < ARRIVAL_WAIT, "the rival in slot %u (%08X) hasn't "
@@ -207,14 +207,14 @@ void preview_skip(uint32_t runner)
     }
     if (actor != s_told) {
         s_told = actor;
-        recomp_log("[SKIP] t=%.2f a preview plays: the mission waits on its rival in slot %u (%08X), "
+        recomp_log(RL_INFO, SKIP, " t=%.2f a preview plays: the mission waits on its rival in slot %u (%08X), "
                 "on its run: two presses of A end it\n", now, slot, actor);
     }
     if (!cutscene_skip_frame(actor, (MEM8(PAD_PRESSED) & PAD_PRESSED_A) != 0, now)) return;
     record = MEM32(actor + RIVAL_RECORD);
     last = cutscene_skip_run_last((const uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), record);
     if (!last) {
-        recomp_log("[SKIP] t=%.2f the rival in slot %u has no last record from %08X: its preview "
+        recomp_log(RL_INFO, SKIP, " t=%.2f the rival in slot %u has no last record from %08X: its preview "
                 "plays on\n", now, slot, record);
         return;
     }
@@ -223,7 +223,7 @@ void preview_skip(uint32_t runner)
     s_skipped = actor;
     s_skipped_slot = slot;
     s_skipped_at = now;
-    recomp_log("[SKIP] t=%.2f the preview ends: the run of the rival in slot %u (%08X) jumps from its "
+    recomp_log(RL_INFO, SKIP, " t=%.2f the preview ends: the run of the rival in slot %u (%08X) jumps from its "
             "record at %08X to its last, at %08X, with one frame left, for the rival to end it and the "
             "mission to play the arrival\n", now, slot, actor, record, last);
 }

@@ -180,10 +180,10 @@ static int prompts_copies_take(void)
         g_prompt_copies_gen++;
         SDL_UnlockMutex(g_prompt_copies_mu);
         if (was != f)
-            recomp_log("  [GL] button prompts: pictures at %dx from present %u (was %dx; 0 is off), "
+            recomp_log_i(RL_INFO, GL, " button prompts: pictures at %dx from present %u (was %dx; 0 is off), "
                     "made again\n", f, regs->flips, was);
         else
-            recomp_log("  [GL] button prompts: pictures' copies made again from present %u, for "
+            recomp_log_i(RL_INFO, GL, " button prompts: pictures' copies made again from present %u, for "
                     "Sharpness or Edge strength\n", regs->flips);
         changed = 1;
     }
@@ -215,7 +215,7 @@ static int prompts_copies_take(void)
         SDL_UnlockMutex(g_prompt_copies_mu);
     }
     if ((made || failed) && said++ < 64)
-        recomp_log("  [GL] button prompts: %d pictures' copies made at %dx from present %u%s\n",
+        recomp_log_i(RL_INFO, GL, " button prompts: %d pictures' copies made at %dx from present %u%s\n",
                 made, f, regs->flips, failed ? ", and some couldn't be: drawn as they are" : "");
     return made > 0 || changed;
 }
@@ -298,7 +298,7 @@ void prompts_take(void)
         static unsigned said;
         int art = input_prompts_art_now();
         if (said++ < 64)
-            recomp_log("  [GL] button prompts: %s art from present %u, %u textures made again\n",
+            recomp_log_i(RL_INFO, GL, " button prompts: %s art from present %u, %u textures made again\n",
                     art >= 0 && art < PROMPT_ARTS ? arts[art] : "?", regs->flips, n);
     }
 #endif
@@ -509,11 +509,11 @@ static uint32_t prompts_flat_picture(int art, int what, int px, int box)
     if (!(told[art] & (1ull << (what & 63))) && said++ < 96) {
         told[art] |= 1ull << (what & 63);
         if (what >= NV2A_PROMPT_MARK_GROUP)
-            recomp_log("  [GL] button prompts: the flat picture of a pad's D-pad or left stick (group "
+            recomp_log_i(RL_INFO, GL, " button prompts: the flat picture of a pad's D-pad or left stick (group "
                     "%d) in art %d, %d pixels across, from present %u\n", what - NV2A_PROMPT_MARK_GROUP,
                     art, px, regs->flips);
         else
-            recomp_log("  [GL] button prompts: the flat picture of control %d in art %d, %d pixels "
+            recomp_log_i(RL_INFO, GL, " button prompts: the flat picture of control %d in art %d, %d pixels "
                     "across%s, from present %u\n", what, art, px, box ? ", in the message box" : "",
                     regs->flips);
     }
@@ -534,7 +534,7 @@ static void prompts_flat(void)
     if (!nv2a_prompts_mark_read(g_prompt_mark[0], &what, &box, &art)) {
         static int told;
         if (!told++)
-            recomp_log("  [GL] method 0x%04X came with 0x%08X, not a flat button's mark: left "
+            recomp_log_i(RL_INFO, GL, " method 0x%04X came with 0x%08X, not a flat button's mark: left "
                     "alone\n", NV2A_PROMPT_MARK_METHOD, g_prompt_mark[0]);
         return;
     }
@@ -587,7 +587,7 @@ static void prompts_flat(void)
         static int told;
         const float z = nv2a_prompts_behind(g_prompt_line.z, nv2a_gl_reversed());
         if (!told++)
-            recomp_log("  [GL] button prompts: a line's pictures drawn at its letters' depth (%.9f in "
+            recomp_log_i(RL_INFO, GL, " button prompts: a line's pictures drawn at its letters' depth (%.9f in "
                     "GL's depth%s), from present %u\n", (double)z, nv2a_gl_reversed() ? ", reversed" : "", regs->flips);
         gfx->picture(tex, rect, part, opacity, &z);
         return;
@@ -595,7 +595,7 @@ static void prompts_flat(void)
     if (!box && g_prompt_line.open) {
         static int told;
         if (!told++)
-            recomp_log("  [GL] button prompts: a line's picture with no depth from its letters (no "
+            recomp_log_i(RL_INFO, GL, " button prompts: a line's picture with no depth from its letters (no "
                     "vertex program's draw in the line): drawn over the frame, from present %u\n", regs->flips);
     }
     gfx->picture(tex, rect, part, opacity, NULL);
@@ -624,7 +624,7 @@ void prompts_mark(void)
         g_prompt_window[0] = left;
         g_prompt_window[1] = right;
         if (right > left && !window_said++)
-            recomp_log("  [GL] button prompts: the flat pictures cut to a window from %.1f to %.1f of "
+            recomp_log_i(RL_INFO, GL, " button prompts: the flat pictures cut to a window from %.1f to %.1f of "
                     "the title's pixels across, from present %u, as the game side marks\n", (double)left,
                     (double)right, regs->flips);
         return;
@@ -638,7 +638,7 @@ void prompts_mark(void)
     for (i = 0; i < nsaid; i++) if (said[i] == grow) return;
     if (nsaid >= (int)(sizeof said / sizeof said[0])) return;
     said[nsaid++] = grow;
-    recomp_log("  [GL] button prompts: the menus' upright buttons at %.2f of their faces' size from "
+    recomp_log_i(RL_INFO, GL, " button prompts: the menus' upright buttons at %.2f of their faces' size from "
             "present %u, as the game side marks\n", (double)grow, regs->flips);
 }
 
@@ -657,12 +657,12 @@ void prompts_upright_frame_end(void)
     if (g_prompt_line.open) {
         static int said;
         if (!said++)
-            recomp_log("  [GL] button prompts: a line of text still open at the frame's end: shut\n");
+            recomp_log_i(RL_INFO, GL, " button prompts: a line of text still open at the frame's end: shut\n");
         g_prompt_line.open = g_prompt_line.have = 0;
     }
     if (g_upright_grow == NV2A_PROMPT_UPRIGHT_GROW) return;
     if (!told++)
-        recomp_log("  [GL] button prompts: the upright size %.2f still set at the frame's end: "
+        recomp_log_i(RL_INFO, GL, " button prompts: the upright size %.2f still set at the frame's end: "
                 "back to %.2f\n", (double)g_upright_grow, (double)NV2A_PROMPT_UPRIGHT_GROW);
     g_upright_grow = NV2A_PROMPT_UPRIGHT_GROW;
 }
@@ -696,7 +696,7 @@ void prompts_line_depth(const VtxLive *live, int nlive, const int *attr_at, int 
     g_prompt_line.z = z;
     g_prompt_line.have = 1;
     if (!told++)
-        recomp_log("  [GL] button prompts: a line's letters%s at z %.1f (w %.4f), %.9f in GL's "
+        recomp_log_i(RL_INFO, GL, " button prompts: a line's letters%s at z %.1f (w %.4f), %.9f in GL's "
                 "depth%s, posMode %d, clip range %.1f to %.1f, from present %u\n",
                 draw_screen_space(slot) ? " in screen space" : ", not in screen space", (double)op[2],
                 (double)op[3], (double)z, nv2a_gl_reversed() ? ", reversed" : "", draw_pos_mode(),
@@ -873,7 +873,7 @@ static void upright_say(int prompt, int kind, int how, const Nv2aPromptFace *f, 
     for (i = 0; i < nseen; i++) if (seen[i] == key) return;
     if (nseen >= 64) return;
     seen[nseen++] = key;
-    recomp_log("  [GL] button prompts: %s's icon %d (control %d) on a face of %d triangles drawn %s, "
+    recomp_log_i(RL_INFO, GL, " button prompts: %s's icon %d (control %d) on a face of %d triangles drawn %s, "
             "texels %.1f..%.1f by %.1f..%.1f, its middle at %.1f, %.1f, its across at %.1f degrees and "
             "%.2f pixels a texel, its down at %.1f degrees and %.2f, upright %.2f a texel, from present %u: "
             "%s\n",
@@ -914,7 +914,7 @@ static int upright_draw_say(int prompt, int mode, int kind, uint32_t n, const ch
     for (i = 0; i < nseen; i++) if (seen[i][0] == key && seen[i][1] == n) return 0;
     if (nseen >= 48) return 0;
     seen[nseen][0] = key; seen[nseen][1] = n; nseen++;
-    recomp_log("  [GL] button prompts: a draw of %u vertices (%s, %s) from %s, into %ux%u at 0x%x, "
+    recomp_log_i(RL_INFO, GL, " button prompts: a draw of %u vertices (%s, %s) from %s, into %ux%u at 0x%x, "
             "from present %u: %s\n", n, mode >= 0 && mode < 3 ? modes[mode] : "?", kinds[kind],
             nv2a_prompt_textures[prompt].name, (unsigned)regs->clip_w, (unsigned)regs->clip_h,
             (unsigned)regs->color_offset, regs->flips, what);
@@ -947,7 +947,7 @@ static void upright_draw_detail(const UprightDraw *d, const Nv2aPromptTexture *p
                  texmat[7]);
     else
         snprintf(src, sizeof src, "from input %d as it is", uv_in);
-    recomp_log("  [GL] button prompts:   its texels %s, times %gx%g: %.1f..%.1f by %.1f..%.1f\n",
+    recomp_log_i(RL_INFO, GL, " button prompts:   its texels %s, times %gx%g: %.1f..%.1f by %.1f..%.1f\n",
             src, d->ts, d->tt, u0, u1, v0, v1);
     /* Those that touch an icon's rectangle, then any. */
     for (pass = 0; pass < 2 && npick < UPRIGHT_DETAIL; pass++)
@@ -981,7 +981,7 @@ static void upright_draw_detail(const UprightDraw *d, const Nv2aPromptTexture *p
             }
             q[j][0] = U[vi]; q[j][1] = V[vi]; q[j][2] = X[vi]; q[j][3] = Y[vi];
         }
-        recomp_log("  [GL] button prompts:   triangle %d: texels (%.2f, %.2f) (%.2f, %.2f) (%.2f, %.2f), "
+        recomp_log_i(RL_INFO, GL, " button prompts:   triangle %d: texels (%.2f, %.2f) (%.2f, %.2f) (%.2f, %.2f), "
                 "on the screen (%.1f, %.1f) (%.1f, %.1f) (%.1f, %.1f)\n", t, q[0][0], q[0][1], q[1][0],
                 q[1][1], q[2][0], q[2][1], q[0][2], q[0][3], q[1][2], q[1][3], q[2][2], q[2][3]);
     }
@@ -1192,7 +1192,7 @@ void prompts_upright_draw(float *vbuf, uint32_t out_n, uint32_t stride, const in
         if (nv2a_prompts_twin(g_upright_laid, g_upright_laid_n, pt, f->icon, &cx, &cy, &sc)) {
             static int said;
             if (said++ < 8)
-                recomp_log("  [GL] button prompts: %s's icon %d drawn again at the same place, as the larger "
+                recomp_log_i(RL_INFO, GL, " button prompts: %s's icon %d drawn again at the same place, as the larger "
                         "copy before it, %.2f a texel, from present %u\n", pt->name, f->icon, (double)sc,
                         regs->flips);
         }
@@ -1306,17 +1306,17 @@ void prompts_copies_start(void)
     const struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
     g_prompt_copies_mu = SDL_CreateMutex();
     if (tex_opts->upb_want && !gfx->tex_upscale) {
-        recomp_log("  [GL] button prompts: no upscaled pictures on the %s backend\n", gfx->name);
+        recomp_log_i(RL_INFO, GL, " button prompts: no upscaled pictures on the %s backend\n", gfx->name);
         return;
     }
     if (!g_prompt_copies_mu) {
-        recomp_log("  [GL] button prompts: no upscaled pictures (%s)\n", SDL_GetError());
+        recomp_log_i(RL_INFO, GL, " button prompts: no upscaled pictures (%s)\n", SDL_GetError());
         return;
     }
     g_prompt_copies_f = tex_opts->upb_want;
     g_prompt_copies_w = up_weight();
     g_prompt_copies_e = up_edge();
-    recomp_log("  [GL] button prompts: pictures at %dx from the settings (0 is off)\n", g_prompt_copies_f);
+    recomp_log_i(RL_INFO, GL, " button prompts: pictures at %dx from the settings (0 is off)\n", g_prompt_copies_f);
 }
 #endif
 

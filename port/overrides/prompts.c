@@ -163,7 +163,7 @@ void disp_let_go_held(const char *where)
     a[0] = DISP_GROUP;
     a[1] = 0;
     guest_call_cdecl(sub_00025740_gen, DISP_LET_GO_RA, 2, a);
-    recomp_log("[SKIP] t=%.2f the game's letting go of its display set, held while it loaded, done "
+    recomp_log(RL_INFO, SKIP, " t=%.2f the game's letting go of its display set, held while it loaded, done "
             "now (%s)\n", jsrf_now(), where);
 }
 /* sub_00025740(group, word): the holder lets a group go (table 0x1EC288).
@@ -176,7 +176,7 @@ OVERRIDE(00025740)
 {
     if (GARG(1) == DISP_GROUP && disp_loading(disp_holder())) {
         if (!s_let_go_held)
-            recomp_log("[SKIP] t=%.2f the game lets its display set go while it loads for the prompt's "
+            recomp_log(RL_INFO, SKIP, " t=%.2f the game lets its display set go while it loads for the prompt's "
                     "A (from %08X): held until it's loaded\n", jsrf_now(), GARG(0));
         s_let_go_held = 1;
         return;
@@ -198,14 +198,14 @@ static int prompt_a_find(double now, uint32_t *model, uint32_t *anim)
     *anim = xbox_guest_span(anims, (A_ANIM + 1u) * 4u) ? MEM32(anims + A_ANIM * 4u) : 0;
     if (*model) {
         if (s_a_asked >= 0.0)
-            recomp_log("[SKIP] t=%.2f the game's A: its display set loaded %.2f s after the ask (set "
+            recomp_log(RL_INFO, SKIP, " t=%.2f the game's A: its display set loaded %.2f s after the ask (set "
                     "%08X)\n", now, now - s_a_asked, set);
         s_a_since = s_a_asked = -1.0;
         return A_THERE;
     }
     if (!holder || set) {
         if (!s_no_model++)
-            recomp_log("[SKIP] t=%.2f the game's A not drawn: no model %X in the display set (holder "
+            recomp_log(RL_INFO, SKIP, " t=%.2f the game's A not drawn: no model %X in the display set (holder "
                     "%08X, set %08X): the font's cap instead\n", now, PROMPT_BUTTONS_A, holder, set);
         return A_NONE;
     }
@@ -221,14 +221,14 @@ static int prompt_a_find(double now, uint32_t *model, uint32_t *anim)
         a[1] = 0;
         if (guest_call_cdecl(sub_000256A0, DISP_ASK_RA, 2, a) && s_a_asked < 0.0) {
             s_a_asked = now;
-            recomp_log("[SKIP] t=%.2f the game's A: its display set isn't loaded (holder %08X): asked "
+            recomp_log(RL_INFO, SKIP, " t=%.2f the game's A: its display set isn't loaded (holder %08X): asked "
                     "the game for it, as its flow asks\n", now, holder);
         }
     }
     if (now - s_a_since < A_WAIT) return A_WAITING;
     if (!s_a_gave_up) {
         s_a_gave_up = 1;
-        recomp_log("[SKIP] t=%.2f the game's A not drawn: its display set not loaded %.1f s on (holder "
+        recomp_log(RL_INFO, SKIP, " t=%.2f the game's A not drawn: its display set not loaded %.1f s on (holder "
                 "%08X, %s): the font's cap instead\n", now, now - s_a_since, holder,
                 MEM32(holder + DISP_BUSY) ? "serving a command" : s_a_asked >= 0.0 ? "asked" : "not asked");
     }
@@ -245,7 +245,7 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
     int ok;
     if (!dev) {
         if (!s_a_logged++)
-            recomp_log("[SKIP] t=%.2f the game's A not drawn: no device: the font's cap instead\n", now);
+            recomp_log(RL_INFO, SKIP, " t=%.2f the game's A not drawn: no device: the font's cap instead\n", now);
         return 0;
     }
     /* As the device is now, to put back. */
@@ -292,11 +292,11 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
         }
         guest_call_cdecl(sub_001BAA50, BOX_POP_RA, 0, NULL);
         if (!s_a_logged++)
-            recomp_log("[SKIP] t=%.2f the game's A drawn: model %X at %08X, animation %08X (%d frames), "
+            recomp_log(RL_INFO, SKIP, " t=%.2f the game's A drawn: model %X at %08X, animation %08X (%d frames), "
                     "its middle at %.1f, %.1f, %.0f deep (focal %.1f, height %.3f)\n", now, PROMPT_BUTTONS_A, model,
                     anim, anim ? (int)(int16_t)MEM16(anim + 2u) : 0, cx, cy, depth, focal, tall);
     } else if (!s_a_logged++) {
-        recomp_log("[SKIP] t=%.2f the game's A not drawn: the device's calls aren't the game's code\n", now);
+        recomp_log(RL_INFO, SKIP, " t=%.2f the game's A not drawn: the device's calls aren't the game's code\n", now);
     }
     /* Put back. */
     a[0] = dev;
@@ -349,11 +349,11 @@ static void prompt_draw(void)
     font = prompt_actor(FONT_ACTOR);
     if (!xbox_guest_span(font, FONT_PEN_X + 4u)) {
         if (!s_prompt_no_font++)
-            recomp_log("[SKIP] t=%.2f the prompt not drawn: the game manager has no font\n", now);
+            recomp_log(RL_INFO, SKIP, " t=%.2f the prompt not drawn: the game manager has no font\n", now);
         return;
     }
     if (!s_prompt_logged++)
-        recomp_log("[SKIP] t=%.2f the prompt drawn at the frame's end, with the font at %08X\n",
+        recomp_log(RL_INFO, SKIP, " t=%.2f the prompt drawn at the frame's end, with the font at %08X\n",
                 now, font);
     cutscene_skip_place(size, s_prompt_width, place);
     marked = wide_hud_begin(WIDE_HUD_SKIP);
@@ -667,7 +667,7 @@ OVERRIDE(001284F0)
     if (s_ticker.windowed) editor_ticker_window(0.0f, 0.0f);
     if (s_ticker.copied && s_ticker.copies && !told[s_ticker.turns > 0]) {
         told[s_ticker.turns > 0] = 1;
-        recomp_log("[WIDE] the graffiti editor's ticker: its line, %.1f wide, %s: the game's at %.1f, "
+        recomp_log(RL_INFO, WIDE, " the graffiti editor's ticker: its line, %.1f wide, %s: the game's at %.1f, "
                 "drawn in %d %s from %.1f in the widened window (squeeze %.3f)\n", (double)s_ticker.width,
                 s_ticker.turns > 0 ? "after its scroll started again" : "coming on", (double)s_ticker.x,
                 s_ticker.copies, s_ticker.copies == 1 ? "copy" : "copies", (double)s_ticker.at,
@@ -715,7 +715,7 @@ static void loaded_text_told(uint32_t ra, const PromptTextMatch *s, int marks, i
         len += snprintf(names + len, sizeof names - (size_t)len, "%s%s at byte %u", k ? ", " : "",
                         s->name[k].what < PROMPT_TEXT_WHATS && what[s->name[k].what] ? what[s->name[k].what] : "?",
                         (unsigned)s->name[k].at);
-    recomp_log("[INPUT] button prompts: the game's loaded text, by the font call returning to %08X%s, "
+    recomp_log(RL_INFO, INPUT, " button prompts: the game's loaded text, by the font call returning to %08X%s, "
             "drawn with %d picture%s in art %d (%s; %u bytes), from %.1f, %.1f at scale %.2f: the first at "
             "%.1f, %.1f, %.1f pixels across\n", (unsigned)ra,
             ra == TALK_WINDOW_DRAW_AT || ra == TALK_WINDOW_DRAW_ROW ? " (the talk window)" : "", marks,
@@ -763,7 +763,7 @@ OVERRIDE(0003D610)
         prompt_buttons_line(m, MEM32(D3D_DEVICE), 0, d3d_make_space);
     if (line >= 0 && line < (int)sizeof told && !told[line] && t.marks) {
         told[line] = 1;
-        recomp_log("[INPUT] button prompts: the game's line at %08X drawn with %d picture%s in art %d, "
+        recomp_log(RL_INFO, INPUT, " button prompts: the game's line at %08X drawn with %d picture%s in art %d, "
                 "from %.1f, %.1f at scale %.2f: the first at %.1f, %.1f, %.1f pixels across\n",
                 (unsigned)prompt_text_lines[line].va, t.marks, t.marks == 1 ? "" : "s", t.art, (double)f[0],
                 (double)f[1], (double)f[3], (double)t.first[0], (double)t.first[1],

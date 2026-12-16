@@ -229,7 +229,7 @@ void smaa_take(void)
 {
     if (s_display_options.smaa_want == s_display_options.smaa_now || !s_gfx->target_smaa) return;
     s_display_options.smaa_now = s_display_options.smaa_want;
-    recomp_log("  [GL] SMAA: %s from present %u\n", s_display_options.smaa_now ? "on" : "off", s_regs.flips);
+    recomp_log_i(RL_INFO, GL, " SMAA: %s from present %u\n", s_display_options.smaa_now ? "on" : "off", s_regs.flips);
 }
 
 void msaa_take(void)
@@ -237,7 +237,7 @@ void msaa_take(void)
     int want = s_display_options.msaa_want, was = g_msaa_now;
     if (want == was || !s_gfx->samples || !g_msaa_live) return;
     g_msaa_now = s_gfx->samples(want);
-    recomp_log("  [GL] MSAA: %dx from present %u (was %dx%s)\n",
+    recomp_log_i(RL_INFO, GL, " MSAA: %dx from present %u (was %dx%s)\n",
             g_msaa_now, s_regs.flips, was, g_msaa_now != want ? "; fewer than asked" : "");
     s_display_options.msaa_want = g_msaa_now;
 }
@@ -266,7 +266,7 @@ void nv2a_hud_hold(int on);
 void nv2a_hud_hold(int on)
 {
     s_display_options.hud_held = on != 0;
-    recomp_log("  [HUD] HUD %s for photo mode\n", on ? "hidden" : "back");
+    recomp_log_i(RL_INFO, HUD, " HUD %s for photo mode\n", on ? "hidden" : "back");
 }
 
 /* ---- helpers ------------------------------------------------------------ */
@@ -395,16 +395,16 @@ static void revz_start(void)
         glGetIntegerv(GL_CLIP_DEPTH_MODE, &mode);
     }
     if (mode != GL_ZERO_TO_ONE) {
-        recomp_log("  [GL] reversed depth: not available on OpenGL %d.%d"
+        recomp_log_i(RL_INFO, GL, " reversed depth: not available on OpenGL %d.%d"
                 " (no clip control); depth as usual\n", (int)maj, (int)min);
         return;
     }
     nv2a_gl_revz = 1;
     nv2a_glsl_set_revz(1);
     nv2a_gfx_gl_set_revz(1);
-    recomp_log("  [GL] reversed depth: on, with clip control (0..w)\n");
+    recomp_log_i(RL_INFO, GL, " reversed depth: on, with clip control (0..w)\n");
     nv2a_glsl_set_precz(1);
-    recomp_log("  [GL] precise depth: on, fixed-function depth worked out in double\n");
+    recomp_log_i(RL_INFO, GL, " precise depth: on, fixed-function depth worked out in double\n");
 }
 #endif
 
@@ -432,7 +432,7 @@ static int gl_init(uint32_t w, uint32_t h)
      * is somewhere to show it and, on a machine with a GPU, a driver worth
      * rendering with. */
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
-        recomp_log("  [GL] SDL_Init failed: %s\n", SDL_GetError());
+        recomp_log_i(RL_ERROR, GL, " SDL_Init failed: %s\n", SDL_GetError());
         return 0;
     }
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
@@ -487,13 +487,13 @@ static int gl_init(uint32_t w, uint32_t h)
         if (nv2a_gl_window && minimized) sdl_show_minimized();
     }
     if (!nv2a_gl_window) {
-        recomp_log("  [GL] SDL_CreateWindow failed: %s\n", SDL_GetError());
+        recomp_log_i(RL_ERROR, GL, " SDL_CreateWindow failed: %s\n", SDL_GetError());
         return 0;
     }
     SDL_SetWindowMinimumSize(nv2a_gl_window, 320, 240);
     g_sdl_ctx = SDL_GL_CreateContext(nv2a_gl_window);
     if (!g_sdl_ctx) {
-        recomp_log("  [GL] no 3.3 core context: %s\n", SDL_GetError());
+        recomp_log_i(RL_INFO, GL, " no 3.3 core context: %s\n", SDL_GetError());
         return 0;
     }
     SDL_GL_MakeCurrent(nv2a_gl_window, g_sdl_ctx);
@@ -522,11 +522,11 @@ static int gl_init(uint32_t w, uint32_t h)
                    (double)nv2a_wide_aspect());
       else
           snprintf(shape, sizeof shape, "4:3");
-      recomp_log("  [WIN] SDL window (%s video), %s%s%s\n", SDL_GetCurrentVideoDriver(), shape,
+      recomp_log_i(RL_INFO, WIN, " SDL window (%s video), %s%s%s\n", SDL_GetCurrentVideoDriver(), shape,
               (SDL_GetWindowFlags(nv2a_gl_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) ? ", full screen" : "",
               minimized ? ", minimized (RECOMP_MINIMIZED)" : ""); }
 
-    recomp_log("  [GL] %s | %s | GLSL %s\n",
+    recomp_log_i(RL_INFO, GL, " %s | %s | GLSL %s\n",
             (const char *)glGetString(GL_VERSION),
             (const char *)glGetString(GL_RENDERER),
             (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION));
@@ -572,24 +572,24 @@ static int gl_init(uint32_t w, uint32_t h)
     g_dpy = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA,
                                   EGL_DEFAULT_DISPLAY, NULL);
     if (g_dpy == EGL_NO_DISPLAY || !eglInitialize(g_dpy, &maj, &min)) {
-        recomp_log("  [GL] no EGL display; GL backend disabled\n");
+        recomp_log_i(RL_INFO, GL, " no EGL display; GL backend disabled\n");
         return 0;
     }
     eglBindAPI(EGL_OPENGL_API);
     if (!eglChooseConfig(g_dpy, cfga, &cfg, 1, &n) || n < 1) {
-        recomp_log("  [GL] no usable EGL config\n");
+        recomp_log_i(RL_INFO, GL, " no usable EGL config\n");
         return 0;
     }
     g_egl_surf = eglCreatePbufferSurface(g_dpy, cfg, pba);
     g_ctx  = eglCreateContext(g_dpy, cfg, EGL_NO_CONTEXT, ctxa);
     if (g_ctx == EGL_NO_CONTEXT) {
-        recomp_log("  [GL] cannot create a 3.3 core context (0x%x)\n",
+        recomp_log_i(RL_ERROR, GL, " cannot create a 3.3 core context (0x%x)\n",
                 eglGetError());
         return 0;
     }
     eglMakeCurrent(g_dpy, g_egl_surf, g_egl_surf, g_ctx);
 
-    recomp_log("  [GL] %s | %s | GLSL %s\n",
+    recomp_log_i(RL_INFO, GL, " %s | %s | GLSL %s\n",
             (const char *)glGetString(GL_VERSION),
             (const char *)glGetString(GL_RENDERER),
             (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION));
@@ -620,7 +620,7 @@ static void res_start(void)
 #endif
     s_display_options.res_want = g_res_now = c;
     g_res_lines = res_lines(c);
-    recomp_log("  [GL] resolution: %s (%u lines) from %s\n", nv2a_scale_names[c],
+    recomp_log_i(RL_INFO, GL, " resolution: %s (%u lines) from %s\n", nv2a_scale_names[c],
             (unsigned)g_res_lines, from);
 }
 
@@ -656,7 +656,7 @@ void res_take(void)
         if (!s_gfx->target_resize(targets->slots[i].rt, pw[i], ph[i])) { bad = i; break; }
     }
     if (bad >= 0) {
-        recomp_log("  [GL] resolution: the device refused %s (%u lines) for surface %08X "
+        recomp_log_i(RL_ERROR, GL, " resolution: the device refused %s (%u lines) for surface %08X "
                 "at %ux%u; %s stays\n", nv2a_scale_names[want], (unsigned)lines,
                 targets->slots[bad].offset, (unsigned)pw[bad], (unsigned)ph[bad], nv2a_scale_names[was]);
         for (i = 0; i < bad; i++) {
@@ -687,7 +687,7 @@ void res_take(void)
     refused = -1;
     nv2a_wide_raster(NV2A_SCALE_FRAME_W, NV2A_SCALE_FRAME_H, lines,
                      nv2a_wide_scene() ? nv2a_wide_aspect() : 0.0f, &fw, &fh, &shape);
-    recomp_log("  [GL] resolution: %s (%ux%u) from present %u (was %s, %u lines)%s\n",
+    recomp_log_i(RL_INFO, GL, " resolution: %s (%ux%u) from present %u (was %s, %u lines)%s\n",
             nv2a_scale_names[want], (unsigned)fw, (unsigned)fh, s_regs.flips, nv2a_scale_names[was],
             (unsigned)was_lines, s_gfx->target_resize ? "" : "; targets made again as bound");
 }
@@ -914,13 +914,13 @@ static void methval_note(uint32_t method, uint32_t param)
     cnt[i][j]++;
     if (mono_now() >= next) {
         next = mono_now() + every;
-        recomp_log("[METHVAL] draw %u:", s_regs.draws);
+        recomp_log(RL_INFO, METHVAL, " draw %u:", s_regs.draws);
         for (i = 0; i < nm; i++) {
-            recomp_log(" %04X{", meth[i]);
-            for (j = 0; j < nv[i]; j++) recomp_log("%s%X:%u", j ? "," : "", val[i][j], cnt[i][j]);
-            recomp_log("}");
+            recomp_log_more(" %04X{", meth[i]);
+            for (j = 0; j < nv[i]; j++) recomp_log_more("%s%X:%u", j ? "," : "", val[i][j], cnt[i][j]);
+            recomp_log_more("}");
         }
-        recomp_log("\n");
+        recomp_log_more("\n");
     }
 }
 
@@ -939,7 +939,7 @@ static void methtrace_note(uint32_t method, uint32_t param)
         || method == NV097_ARRAY_ELEMENT16 || method == NV097_ARRAY_ELEMENT32
         || method == NV097_INLINE_ARRAY) return;
     memcpy(&f, &param, 4);
-    recomp_log("[MT] f%u d%u %04X = %08X (%g)\n", s_regs.flips, s_regs.since_present, method, param, f);
+    recomp_log(RL_INFO, MT, " f%u d%u %04X = %08X (%g)\n", s_regs.flips, s_regs.since_present, method, param, f);
 }
 
 /* The sizes of the windows of methods pb_kind takes whole, as the M_ list
@@ -1130,7 +1130,7 @@ static void gl_method(uint32_t method, uint32_t param)
               static int n;
               float fv; memcpy(&fv, &param, 4);
               if (n++ < 40)
-                  recomp_log("  [GL] c[%d].%u <- %08X (%.4f)\n",
+                  recomp_log_i(RL_INFO, GL, " c[%d].%u <- %08X (%.4f)\n",
                           wc, s_regs.const_sub, param, fv);
           } }
         /* RECOMP_GL_CONST_OWNER=1: who writes which constant slot.
@@ -1151,7 +1151,7 @@ static void gl_method(uint32_t method, uint32_t param)
                   int k, lo = -1, hi = -1, n = 0;
                   for (k = 0; k < NV2A_VSH_NUM_CONSTS; k++)
                       if (who[k] & 1) { if (lo < 0) lo = k; hi = k; n++; }
-                  recomp_log("  [CONST] the title writes %d slots, "
+                  recomp_log_i(RL_INFO, CONST, " the title writes %d slots, "
                           "c[%d]..c[%d]; the fixed-function mirror writes "
                           "c[0..3] (composite), c[8/16/24/32] (model-view), "
                           "c[58,59] (viewport), c[68..83] (texture)\n",
@@ -1160,7 +1160,7 @@ static void gl_method(uint32_t method, uint32_t param)
                     for (k = 0; k < 4; k++)  clash |= who[k] & 1;
                     for (k = 8; k <= 32; k += 8) clash |= who[k] & 1;
                     for (k = 68; k < 84; k++) clash |= who[k] & 1;
-                    recomp_log("  [CONST] collision with the mirror: %s\n",
+                    recomp_log_i(RL_INFO, CONST, " collision with the mirror: %s\n",
                             clash ? "YES -- the mirror is destroying the "
                                     "title's own constants"
                                   : "no"); }
@@ -1296,7 +1296,7 @@ static void gl_method(uint32_t method, uint32_t param)
          * and every route to the normal's constant, attribute 2. */
         static int n;
         if (sw_given(SW_RECOMP_GL_INLINELOG) && n < 200) { float fv; memcpy(&fv, &param, 4); n++;
-            recomp_log("[INLINE] m %04X = %08X (%g) at draw %u flip %u\n", method, param, fv, s_regs.draws, s_regs.flips); }
+            recomp_log(RL_INFO, INLINE, " m %04X = %08X (%g) at draw %u flip %u\n", method, param, fv, s_regs.draws, s_regs.flips); }
     }
     /* Every per-vertex attribute method: the attribute's current value, and
      * inside Begin/End the position's last component sends a vertex. */
@@ -1402,7 +1402,7 @@ static void gl_method(uint32_t method, uint32_t param)
         else if (off < 0x68) s_regs.light_pos[li][(off - 0x5C) / 4] = fv;
         else if (off < 0x74) s_regs.light_att[li][(off - 0x68) / 4] = fv;
         if (li == 0 && off == 0x3C) { static int said; if (said++ < 4)
-            recomp_log("  [LIGHT] light0 amb %.2f %.2f %.2f dif %.2f %.2f %.2f spc %.2f %.2f %.2f dir %.3f %.3f %.3f half %.3f %.3f %.3f at draw %u\n",
+            recomp_log_i(RL_INFO, LIGHT, " light0 amb %.2f %.2f %.2f dif %.2f %.2f %.2f spc %.2f %.2f %.2f dir %.3f %.3f %.3f half %.3f %.3f %.3f at draw %u\n",
                     s_regs.light_amb[0][0], s_regs.light_amb[0][1], s_regs.light_amb[0][2], s_regs.light_dif[0][0], s_regs.light_dif[0][1], s_regs.light_dif[0][2],
                     s_regs.light_spc[0][0], s_regs.light_spc[0][1], s_regs.light_spc[0][2], s_regs.light_dir[0][0], s_regs.light_dir[0][1], s_regs.light_dir[0][2],
                     s_regs.light_half[0][0], s_regs.light_half[0][1], s_regs.light_half[0][2], s_regs.draws); }
@@ -1422,14 +1422,14 @@ static void gl_method(uint32_t method, uint32_t param)
         last = method;
         if (vp_trace()) { float fv; memcpy(&fv, &param, 4);
             if (fv != s_regs.u.vp_off[sub])
-                recomp_log("[VP] off m=%04X sub=%u %.5f (draw %u)\n",
+                recomp_log(RL_INFO, VP, " off m=%04X sub=%u %.5f (draw %u)\n",
                         method, sub, fv, s_regs.draws); }
         /* Interleaved with the per-frame draw log, so the order of viewport
          * writes and draws inside one frame is visible. A value that arrives
          * and a value that is live at the draw are different things. */
         if (draw_log_active(s_regs.flips, 6)) {
             float fv; memcpy(&fv, &param, 4);
-            recomp_log("[VPW] f%ld after draw %u  off sub=%u %.5f\n",
+            recomp_log(RL_INFO, VPW, " f%ld after draw %u  off sub=%u %.5f\n",
                     (long)s_regs.flips, s_regs.since_present, sub, fv);
         }
         /* RECOMP_GL_VP_FORCE: ignore an offset that arrives without a scale
@@ -1468,11 +1468,11 @@ static void gl_method(uint32_t method, uint32_t param)
         last = method;
         if (vp_trace()) { float fv; memcpy(&fv, &param, 4);
             if (fv != s_regs.u.vp_scale[sub])
-                recomp_log("[VP] scl m=%04X sub=%u %.5f (draw %u)\n",
+                recomp_log(RL_INFO, VP, " scl m=%04X sub=%u %.5f (draw %u)\n",
                         method, sub, fv, s_regs.draws); }
         if (draw_log_active(s_regs.flips, 6)) {
             float fv; memcpy(&fv, &param, 4);
-            recomp_log("[VPW] f%ld after draw %u  scl sub=%u %.5f\n",
+            recomp_log(RL_INFO, VPW, " f%ld after draw %u  scl sub=%u %.5f\n",
                     (long)s_regs.flips, s_regs.since_present, sub, fv);
         }
         memcpy(&s_regs.u.vp_scale[sub], &param, 4);
@@ -1517,7 +1517,7 @@ static void gl_method(uint32_t method, uint32_t param)
                 seen[nseen].off = param; seen[nseen].w = s_regs.clip_w;
                 seen[nseen].h = s_regs.clip_h; nseen++;
                 if (nv2a_gl_verbose())
-                    recomp_log("  [GL] surface %d: offset %08X  %ux%u\n",
+                    recomp_log_i(RL_INFO, GL, " surface %d: offset %08X  %ux%u\n",
                             i, param, s_regs.clip_w, s_regs.clip_h);
             }
             if (i < 16) seen[i].n++;
@@ -1547,7 +1547,7 @@ static void gl_method(uint32_t method, uint32_t param)
             static uint32_t seen[16]; static int nseen; int i, fresh = 1;
             for (i = 0; i < nseen; i++) if (seen[i] == param) { fresh = 0; break; }
             if (fresh && nseen < 16) { seen[nseen++] = param;
-                recomp_log("  [GL] shader stage program #%d: 0x%05X = stages %u/%u/%u/%u"
+                recomp_log_i(RL_INFO, GL, " shader stage program #%d: 0x%05X = stages %u/%u/%u/%u"
                                 " (0 none 1 2D 4 passthru 5 clipplane 6 bumpenv) at draw %u\n",
                         nseen, param, param & 31, (param >> 5) & 31, (param >> 10) & 31,
                         (param >> 15) & 31, s_regs.draws); }
@@ -1557,7 +1557,7 @@ static void gl_method(uint32_t method, uint32_t param)
         s_regs.shadow_depth_func = param; break;
     case NV097_SET_SHADER_CLIP_PLANE_MODE:
         if (param != s_regs.shader_clip_mode) {
-            static int said; if (said++ < 8) recomp_log("  [GL] shader clip plane mode 0x%08X at draw %u\n", param, s_regs.draws); }
+            static int said; if (said++ < 8) recomp_log_i(RL_INFO, GL, " shader clip plane mode 0x%08X at draw %u\n", param, s_regs.draws); }
         s_regs.shader_clip_mode = param; break;
     case NV097_SET_SHADER_OTHER_STAGE_INPUT: s_regs.shader_other_input = param; break;
     case NV097_SET_FOG_MODE:             s_regs.fog_mode = param; break;
@@ -1570,7 +1570,7 @@ static void gl_method(uint32_t method, uint32_t param)
         s_regs.control0 = param;
         if (param != said) {
             said = param;
-            recomp_log("  [GL] CONTROL0 = %08X at draw %u, flip %u: z_format=%s  "
+            recomp_log_i(RL_INFO, GL, " CONTROL0 = %08X at draw %u, flip %u: z_format=%s  "
                     "w-buffering(Z_PERSPECTIVE)=%s  stencil_write=%s\n", param,
                     s_regs.draws, s_regs.flips,
                     (param & (1u << 12)) ? "float" : "fixed",
@@ -1583,7 +1583,7 @@ static void gl_method(uint32_t method, uint32_t param)
         s_regs.zminmax = param;
         if (param != said) {
             said = param;
-            recomp_log("  [GL] ZMIN_MAX_CONTROL = %08X at draw %u: past the near/far "
+            recomp_log_i(RL_INFO, GL, " ZMIN_MAX_CONTROL = %08X at draw %u: past the near/far "
                     "plane a fragment is %s\n", param, s_regs.draws,
                     (param & 0xF0u) ? "CLAMPED to it (GL_DEPTH_CLAMP)"
                                     : "culled");
@@ -1629,7 +1629,7 @@ static void gl_method(uint32_t method, uint32_t param)
           if (param) n_on++; else n_off++;
           if (param != was && said < 6) {
               said++; was = param;
-              recomp_log("  [GL] transform context writes %s "
+              recomp_log_i(RL_INFO, GL, " transform context writes %s "
                       "(enabled %u times, disabled %u so far)\n",
                       param ? "ENABLED" : "DISABLED", n_on, n_off);
           } }
@@ -1640,23 +1640,23 @@ static void gl_method(uint32_t method, uint32_t param)
         { static int said; static float lo = -1, hi = -1;
           if (said < 6 && (s_regs.u.z_clip[0] != lo || s_regs.u.z_clip[1] != hi)) {
               said++; lo = s_regs.u.z_clip[0]; hi = s_regs.u.z_clip[1];
-              recomp_log("  [GL] depth clip range %.1f .. %.1f "
+              recomp_log_i(RL_INFO, GL, " depth clip range %.1f .. %.1f "
                       "(the backend assumed 0 .. 16777215)\n",
                       (double)s_regs.u.z_clip[0], (double)s_regs.u.z_clip[1]);
           } }
         break;
     case NV097_SET_LIGHT_ENABLE_MASK:
         if (param != s_regs.light_enable_mask) { static int said;
-            if (said++ < 6) recomp_log("  [LIGHT] enable mask %08X (light0 %u light1 %u light2 %u light3 %u) at draw %u\n",
+            if (said++ < 6) recomp_log_i(RL_INFO, LIGHT, " enable mask %08X (light0 %u light1 %u light2 %u light3 %u) at draw %u\n",
                                     param, param & 3, (param >> 2) & 3, (param >> 4) & 3, (param >> 6) & 3, s_regs.draws); }
         s_regs.light_enable_mask = param; break;
     case NV097_SET_COLOR_MATERIAL:
         if (param != s_regs.color_material) { static int said;
-            if (said++ < 6) recomp_log("  [LIGHT] color material %08X at draw %u\n", param, s_regs.draws); }
+            if (said++ < 6) recomp_log_i(RL_INFO, LIGHT, " color material %08X at draw %u\n", param, s_regs.draws); }
         s_regs.color_material = param; break;
     case NV097_SET_LIGHT_CONTROL:
         if (param != s_regs.light_control) { static int said;
-            if (said++ < 6) recomp_log("  [LIGHT] light control %08X at draw %u\n", param, s_regs.draws); }
+            if (said++ < 6) recomp_log_i(RL_INFO, LIGHT, " light control %08X at draw %u\n", param, s_regs.draws); }
         s_regs.light_control = param; break;
     case NV097_SET_NORMALIZATION_ENABLE: s_regs.normalization = param; break;
     case NV097_SET_SPECULAR_ENABLE: s_regs.specular_enable = param; break;
@@ -1666,14 +1666,14 @@ static void gl_method(uint32_t method, uint32_t param)
     case NV097_SET_SCENE_AMBIENT_COLOR + 8:
         memcpy(&s_regs.scene_ambient[(method - NV097_SET_SCENE_AMBIENT_COLOR) / 4], &param, 4);
         if (method == NV097_SET_SCENE_AMBIENT_COLOR + 8) { static int said; if (said++ < 4)
-            recomp_log("  [LIGHT] scene ambient %.3f %.3f %.3f at draw %u\n", s_regs.scene_ambient[0], s_regs.scene_ambient[1], s_regs.scene_ambient[2], s_regs.draws); }
+            recomp_log_i(RL_INFO, LIGHT, " scene ambient %.3f %.3f %.3f at draw %u\n", s_regs.scene_ambient[0], s_regs.scene_ambient[1], s_regs.scene_ambient[2], s_regs.draws); }
         break;
     case NV097_SET_MATERIAL_EMISSION:
     case NV097_SET_MATERIAL_EMISSION + 4:
     case NV097_SET_MATERIAL_EMISSION + 8:
         memcpy(&s_regs.material_emission[(method - NV097_SET_MATERIAL_EMISSION) / 4], &param, 4);
         if (method == NV097_SET_MATERIAL_EMISSION + 8) { static int said; if (said++ < 4)
-            recomp_log("  [LIGHT] material emission %.3f %.3f %.3f at draw %u\n", s_regs.material_emission[0], s_regs.material_emission[1], s_regs.material_emission[2], s_regs.draws); }
+            recomp_log_i(RL_INFO, LIGHT, " material emission %.3f %.3f %.3f at draw %u\n", s_regs.material_emission[0], s_regs.material_emission[1], s_regs.material_emission[2], s_regs.draws); }
         break;
     case NV097_SET_LIGHTING_ENABLE:
         /* Whether the hardware T&L unit is lighting these vertices.
@@ -1686,7 +1686,7 @@ static void gl_method(uint32_t method, uint32_t param)
         { static int said, was = -1;
           if (s_regs.ff_lighting != (int)param || was < 0) {
               if (said++ < 4)
-                  recomp_log("  [GL] fixed-function lighting %s\n",
+                  recomp_log_i(RL_INFO, GL, " fixed-function lighting %s\n",
                           param ? "ENABLED by the title" : "off");
               was = (int)param;
           } }
@@ -1709,10 +1709,10 @@ static void gl_method(uint32_t method, uint32_t param)
               { static uint64_t n;
                 if (++n % 20000 == 0) {
                     int k;
-                    recomp_log("  [GL] constant loads seen:\n");
+                    recomp_log_i(RL_INFO, GL, " constant loads seen:\n");
                     for (k = 0; k < 192; k++)
                         if (hist[k])
-                            recomp_log("        load %3d: %u times, %u at a time\n",
+                            recomp_log_text(RL_INFO, GL, "        load %3d: %u times, %u at a time\n",
                                     k, hist[k], counts[k]);
                 } }
           } }
@@ -1793,14 +1793,14 @@ static void gl_method(uint32_t method, uint32_t param)
     case NV097_SET_COLOR_MASK:        s_regs.color_mask = param; break;
     case NV097_SET_STENCIL_TEST_ENABLE: s_regs.stencil_en = param;
         if (draw_log_active(s_regs.flips, 6))
-            recomp_log("[STW] f%ld after draw %u: stencil test %u (func %X ref %X ops %X/%X/%X)\n",
+            recomp_log(RL_INFO, STW, " f%ld after draw %u: stencil test %u (func %X ref %X ops %X/%X/%X)\n",
                     (long)s_regs.flips, s_regs.since_present, param, s_regs.stencil_func, s_regs.stencil_ref,
                     s_regs.stencil_op[0], s_regs.stencil_op[1], s_regs.stencil_op[2]);
         break;
     case NV097_SET_STENCIL_MASK: s_regs.stencil_wmask = param; break;    /* SET_STENCIL_MASK (writes) */
     case NV097_SET_STENCIL_FUNC: s_regs.stencil_func = param;
         if (draw_log_active(s_regs.flips, 6))
-            recomp_log("[STW] f%ld after draw %u: stencil func %X (test %u)\n",
+            recomp_log(RL_INFO, STW, " f%ld after draw %u: stencil func %X (test %u)\n",
                     (long)s_regs.flips, s_regs.since_present, param, s_regs.stencil_en);
         break;
     case NV097_SET_STENCIL_FUNC_REF: s_regs.stencil_ref = param; break;
@@ -1860,7 +1860,7 @@ static void gl_method(uint32_t method, uint32_t param)
           } else {
               static int told;
               if (!told++)
-                  recomp_log("[WIDE] method 0x%04X came with 0x%08X, not a HUD mark: "
+                  recomp_log(RL_INFO, WIDE, " method 0x%04X came with 0x%08X, not a HUD mark: "
                           "left alone\n", method, param);
           } }
         break;
@@ -1927,7 +1927,7 @@ static void gl_method(uint32_t method, uint32_t param)
               seen[k] = 1; count[k]++;
               if (++reported % 400000 == 0) {
                   int q, shown;
-                  recomp_log("  [UNHANDLED] methods this backend "
+                  recomp_log_i(RL_INFO, UNHANDLED, " methods this backend "
                                   "ignores, most frequent first:\n");
                   for (shown = 0; shown < 14; shown++) {
                       int best = -1;
@@ -1935,7 +1935,7 @@ static void gl_method(uint32_t method, uint32_t param)
                           if (seen[q] == 1
                            && (best < 0 || count[q] > count[best])) best = q;
                       if (best < 0 || !count[best]) break;
-                      recomp_log("  [UNHANDLED]   0x%04X  x%u\n",
+                      recomp_log_i(RL_INFO, UNHANDLED, "   0x%04X  x%u\n",
                               (unsigned)(best << 2), count[best]);
                       seen[best] = 2;
                   }
@@ -1985,7 +1985,10 @@ void nv2a_gl_report(void)
     if (pacing->frames) {
         uint64_t n = pacing->iv[0] + pacing->iv[1] + pacing->iv[2]
                    + pacing->iv[3] + pacing->iv[4];
-        recomp_log("  [PACE] %llu frames paced at the flip: %llu reached it late "
+        recomp_report_i(RC_FIELDS(pace, RC(frames, pacing->frames), RC(late, pacing->late),
+                                  RC(under14, pacing->iv[0]), RC(normal, pacing->iv[1]),
+                                  RC(held19, pacing->iv[2]), RC(held30, pacing->iv[3]),
+                                  RC(longer, pacing->iv[4])), PACE, " %llu frames paced at the flip: %llu reached it late "
                 "(worst %.1f ms), %llu let go late by the wait (worst %.1f ms), %llu restarts; "
                 "flip to flip: under 14 ms %llu, "
                 "a 60th of a second %llu, 19-30 ms %llu, 30-45 ms %llu, longer %llu (%llu)",
@@ -1997,12 +2000,12 @@ void nv2a_gl_report(void)
                 (unsigned long long)pacing->iv[4], (unsigned long long)n);
 #if defined(PACE_ABSOLUTE)
         if (pace_spin_margin() >= 0.0)
-            recomp_log("; spinning the last %.2f ms (at most %.2f, widened %llu times; "
+            recomp_log_more("; spinning the last %.2f ms (at most %.2f, widened %llu times; "
                     "a sleep ran up to %.2f ms past the spin's start)",
                     1000.0 * pace_spin_margin(), 1000.0 * pacing->margin_max,
                     (unsigned long long)pacing->widened, 1000.0 * pacing->ran_over_max);
 #endif
-        recomp_log("%c", '\n');
+        recomp_log_more("%c", '\n');
     }
     /* The vblanks the game has been given (nv2a_intr.c), in all and a second
      * since the last report: the rate as the game sees it, on both systems,
@@ -2014,10 +2017,10 @@ void nv2a_gl_report(void)
         unsigned long v = g_vblank_count;
         double now = mono_now();
         if (tprev > 0.0 && now > tprev)
-            recomp_log("  [PACE] %lu vblanks, %.2f a second in the last %.1f s\n",
+            recomp_report_i(RC_FIELDS(vblank, RC(total, v)), PACE, " %lu vblanks, %.2f a second in the last %.1f s\n",
                     v, (double)(v - vprev) / (now - tprev), now - tprev);
         else
-            recomp_log("  [PACE] %lu vblanks\n", v);
+            recomp_report_i(RC_FIELDS(vblank, RC(total, v)), PACE, " %lu vblanks\n", v);
         vprev = v;
         tprev = now;
     }
@@ -2025,25 +2028,27 @@ void nv2a_gl_report(void)
     if (pacing->frames) nv2a_dclock_report();
 #endif
     if (totals->compiles)
-        recomp_log("  [HITCH] %llu frames half again the period or longer; %llu programs "
+        recomp_log_i(RL_INFO, HITCH, " %llu frames half again the period or longer; %llu programs "
                 "built in %.0f ms in all (%.1f ms each, worst %.1f)\n",
                 totals->hitches, totals->compiles, 1000.0 * totals->compile_s,
                 1000.0 * totals->compile_s / (double)totals->compiles, 1000.0 * totals->compile_worst);
-    recomp_log(
-        "  [GL] %u draws, %llu triangles, %u clears, %u presents, "
+    recomp_report_i(RC_FIELDS(renderer, RC(draws, s_regs.draws), RC(triangles, s_regs.tris),
+                              RC(clears, s_regs.clears), RC(presents, s_regs.flips),
+                              RC(shader_failures, s_regs.shader_fails)), GL,
+        " %u draws, %llu triangles, %u clears, %u presents, "
         "%u programs compiled\n"
-        "  [GL] %u batches split mid-block (%u of them because the vertex "
+        "  [" RL_TAG_GL "] %u batches split mid-block (%u of them because the vertex "
         "arrays moved, the rest the constants)\n"
-        "  [GL] skipped: %u without a vertex program, %u without positions, "
+        "  [" RL_TAG_GL "] skipped: %u without a vertex program, %u without positions, "
         "%u shader failures\n"
-        "  [GL] %u inline batches, %u array batches, %u with depth testing\n"
-        "  [GL] %u surface switches, %u scene draws\n"
-        "  [GL] transform mode: %u fixed-function, %u program (%u/%u other)\n"
-        "  [GL] triangles by pipeline: %llu fixed-function (%llu of them lit), %llu program\n"
-        "  [GL] %u draws confined by a window clip rectangle\n"
-        "  [GL] %u fixed-function draws asked for vertex blending\n"
-        "  [GL] surfaces:%s%s%s%s%s%s%s%s\n"
-        "  [GL] stage 0 not textured: %u disabled, %u no offset, %u no size; "
+        "  [" RL_TAG_GL "] %u inline batches, %u array batches, %u with depth testing\n"
+        "  [" RL_TAG_GL "] %u surface switches, %u scene draws\n"
+        "  [" RL_TAG_GL "] transform mode: %u fixed-function, %u program (%u/%u other)\n"
+        "  [" RL_TAG_GL "] triangles by pipeline: %llu fixed-function (%llu of them lit), %llu program\n"
+        "  [" RL_TAG_GL "] %u draws confined by a window clip rectangle\n"
+        "  [" RL_TAG_GL "] %u fixed-function draws asked for vertex blending\n"
+        "  [" RL_TAG_GL "] surfaces:%s%s%s%s%s%s%s%s\n"
+        "  [" RL_TAG_GL "] stage 0 not textured: %u disabled, %u no offset, %u no size; "
         "stage 1: %u/%u/%u\n",
         s_regs.draws, (unsigned long long)s_regs.tris, s_regs.clears, s_regs.flips, s_regs.prog_switches,
         s_regs.midbatch_splits, s_regs.midbatch_array_splits,
@@ -2059,7 +2064,7 @@ void nv2a_gl_report(void)
         program_dead_count(0, 0), program_dead_count(0, 1), program_dead_count(0, 2),
         program_dead_count(1, 0), program_dead_count(1, 1), program_dead_count(1, 2));
     if (tex_stats->n)
-        recomp_log("  [GL] %u textures made in %.0f ms: %.0f ms decoding, %.0f ms handing "
+        recomp_log_i(RL_INFO, GL, " %u textures made in %.0f ms: %.0f ms decoding, %.0f ms handing "
                 "them to the device; %.2f ms each, the longest %.1f ms; DXT: %u as they are "
                 "(%.0f ms), %u decoded (%.0f ms)\n",
                 tex_stats->n, 1000.0 * (tex_stats->decode_s + tex_stats->upload_s),
@@ -2117,10 +2122,10 @@ static void shader_cache_toggle(void)
 {
     shader_cache_keep(!shader_cache_on());
     if (recomp_restart_self) {
-        recomp_log("  [SHADERS] shader cache %s; restarting\n", g_shaders ? "on" : "off");
+        recomp_log_i(RL_INFO, SHADERS, " shader cache %s; restarting\n", g_shaders ? "on" : "off");
         sdl_restart(sdl_is_fullscreen());
     }
-    recomp_log("  [SHADERS] shader cache %s, from the next start\n", g_shaders ? "on" : "off");
+    recomp_log_i(RL_INFO, SHADERS, " shader cache %s, from the next start\n", g_shaders ? "on" : "off");
 }
 
 /* Developer > Purge shaders (Restart), once its box has had OK: asked for as
@@ -2132,10 +2137,10 @@ static void shader_cache_purge_ask(void)
 {
     sdl_cfg_set("purge_shaders", 1);
     if (recomp_restart_self) {
-        recomp_log("  [SHADERS] purge asked for; restarting\n");
+        recomp_log_i(RL_INFO, SHADERS, " purge asked for; restarting\n");
         sdl_restart(sdl_is_fullscreen());
     }
-    recomp_log("  [SHADERS] purge asked for: the shader cache and states.dat go at the next start\n");
+    recomp_log_i(RL_INFO, SHADERS, " purge asked for: the shader cache and states.dat go at the next start\n");
 }
 
 /* Graphics > Shader cache (Restart), and Developer > Purge shaders (Restart):
@@ -2202,7 +2207,7 @@ static void sdl_shader_cache(void)
     if (held && xbox_guest_lock_retake) xbox_guest_lock_retake(held);
     s_gfx->target_free(rt);
     s_gfx->state_invalidate();
-    recomp_log("  [SHADERS] rebuilt %d programs from the cache before the first frame, in %.0f ms\n",
+    recomp_log_i(RL_INFO, SHADERS, " rebuilt %d programs from the cache before the first frame, in %.0f ms\n",
             total, 1000.0 * (mono_now() - t0));
 }
 #endif
@@ -2237,7 +2242,7 @@ static void shader_cache_states(void)
         added = nv2a_sc_count() - added;
         gone = nv2a_sc_keep(keys, made);
         dropped = nv2a_sc_state_keep(SC_LAYOUT);
-        recomp_log("  [SHADERS] %d NV2A states of %d made into programs (%d added to the cache), "
+        recomp_log_i(RL_INFO, SHADERS, " %d NV2A states of %d made into programs (%d added to the cache), "
                 "%d programs without a state forgotten, %d states of another layout dropped, in %.1f ms\n",
                 made, n, added, gone, dropped, 1000.0 * (mono_now() - t0));
     }
@@ -2254,7 +2259,7 @@ static void shader_cache_purge(const char *dir)
 {
     if (!sdl_cfg_get("purge_shaders", 0)) return;
     sdl_cfg_set("purge_shaders", 0);
-    recomp_log("  [SHADERS] purged %d files of the shader cache, as asked\n", nv2a_sc_purge(dir));
+    recomp_log_i(RL_INFO, SHADERS, " purged %d files of the shader cache, as asked\n", nv2a_sc_purge(dir));
 }
 #endif
 
@@ -2304,11 +2309,11 @@ static void aa_start(void)
     s_display_options.msaa_max = s_gfx->samples_max ? s_gfx->samples_max() : 1;
     g_msaa_live = g_is_gl && s_gfx->samples != NULL;
     if (s_gfx->samples) g_msaa_now = s_gfx->samples(msaa > 1 ? msaa : 1);
-    else if (msaa > 1) recomp_log("  [GL] MSAA: not on the %s backend\n", s_gfx->name);
+    else if (msaa > 1) recomp_log_i(RL_INFO, GL, " MSAA: not on the %s backend\n", s_gfx->name);
     s_display_options.msaa_want = g_msaa_now;
     if (s_gfx->target_smaa) s_display_options.smaa_now = s_display_options.smaa_want = smaa;
-    else if (smaa) recomp_log("  [GL] SMAA: not on the %s backend\n", s_gfx->name);
-    recomp_log("  [GL] anti-aliasing: SMAA %s, MSAA %dx (from %s; up to %dx here%s)\n",
+    else if (smaa) recomp_log_i(RL_INFO, GL, " SMAA: not on the %s backend\n", s_gfx->name);
+    recomp_log_i(RL_INFO, GL, " anti-aliasing: SMAA %s, MSAA %dx (from %s; up to %dx here%s)\n",
             s_display_options.smaa_now ? "on" : "off", g_msaa_now,
             (vs && *vs) || (vm && *vm) ? "the environment" : "the settings", s_display_options.msaa_max,
             g_msaa_live ? ", changed while running" : ", changed at the next start");
@@ -2329,7 +2334,7 @@ static void aniso_start(void)
     if (s_gfx->aniso_max) max = s_gfx->aniso_max();
     while (a * 2 <= n && a * 2 <= max) a *= 2;
     tex_opts->aniso_now = tex_opts->aniso_want = a;
-    recomp_log("  [GL] anisotropic filtering: %dx from %s (1x is none; up to %dx here)\n",
+    recomp_log_i(RL_INFO, GL, " anisotropic filtering: %dx from %s (1x is none; up to %dx here)\n",
             a, (v && *v) ? "RECOMP_GL_ANISO" : "the settings", max);
 #if defined(XBOXRECOMP_MENU)
     if (s_gfx->aniso_max) sdl_menu_aniso();
@@ -2345,7 +2350,7 @@ static void seethru_start(void)
     on = sdl_cfg_get("seethru", NV2A_SEE_DEFAULT) != 0;
 #endif
     nv2a_seethru_set(on);
-    recomp_log("  [SEETHRU] see through fix %s (settings)\n", on ? "on" : "off");
+    recomp_log_i(RL_INFO, SEETHRU, " see through fix %s (settings)\n", on ? "on" : "off");
 #if defined(XBOXRECOMP_MENU)
     sdl_menu_seethru();
 #endif
@@ -2365,13 +2370,13 @@ static void hud_start(void)
     int t = got > 0 ? nv2a_hud_parse(v) : -1;
     if (t >= 0) tenths = t;
     else if (got)
-        recomp_log("  [HUD] hudscale= isn't from 0.5 to 1.5: 1.0x\n");
+        recomp_log_i(RL_INFO, HUD, " hudscale= isn't from 0.5 to 1.5: 1.0x\n");
     v = 0.0;
     off = nv_window_pref_num("hudoff", &v) > 0 && v != 0.0;
 #endif
     s_display_options.hud_tenths = tenths;
     s_display_options.hud_off = off;
-    recomp_log("  [HUD] HUD scale %.1fx, the HUD %s (settings)\n", tenths / 10.0,
+    recomp_log_i(RL_INFO, HUD, " HUD scale %.1fx, the HUD %s (settings)\n", tenths / 10.0,
             off ? "disabled" : "shown");
 }
 
@@ -2388,9 +2393,9 @@ static void up_start(void)
     tex_opts->up_now = tex_opts->up_want = nv2a_up_factor(n);
     tex_opts->up_above = up_res_above();
     if (tex_opts->up_now && !s_gfx->tex_upscale)
-        recomp_log("  [GL] 2D upscaling: not on the %s backend\n", s_gfx->name);
+        recomp_log_i(RL_INFO, GL, " 2D upscaling: not on the %s backend\n", s_gfx->name);
     else
-        recomp_log("  [GL] 2D upscaling: %dx from the settings (0 is off)%s\n", tex_opts->up_now,
+        recomp_log_i(RL_INFO, GL, " 2D upscaling: %dx from the settings (0 is off)%s\n", tex_opts->up_now,
                 tex_opts->up_now && !tex_opts->up_above ? ", nothing made at Default's resolution" : "");
 }
 
@@ -2406,9 +2411,9 @@ static void up3_start(void)
 #endif
     tex_opts->up3_now = tex_opts->up3_want = nv2a_up_factor(n);
     if (tex_opts->up3_now && !s_gfx->tex_upscale)
-        recomp_log("  [GL] 3D upscaling: not on the %s backend\n", s_gfx->name);
+        recomp_log_i(RL_INFO, GL, " 3D upscaling: not on the %s backend\n", s_gfx->name);
     else
-        recomp_log("  [GL] 3D upscaling: %dx from the settings (0 is off)\n", tex_opts->up3_now);
+        recomp_log_i(RL_INFO, GL, " 3D upscaling: %dx from the settings (0 is off)\n", tex_opts->up3_now);
 }
 
 /* Graffiti upscaling from the start: the window's setting, else off
@@ -2423,9 +2428,9 @@ static void upg_start(void)
 #endif
     tex_opts->upg_now = tex_opts->upg_want = nv2a_up_factor(n);
     if (tex_opts->upg_now && !s_gfx->tex_upscale)
-        recomp_log("  [GL] graffiti upscaling: not on the %s backend\n", s_gfx->name);
+        recomp_log_i(RL_INFO, GL, " graffiti upscaling: not on the %s backend\n", s_gfx->name);
     else
-        recomp_log("  [GL] graffiti upscaling: %dx from the settings (0 is off)\n", tex_opts->upg_now);
+        recomp_log_i(RL_INFO, GL, " graffiti upscaling: %dx from the settings (0 is off)\n", tex_opts->upg_now);
 }
 
 /* Buttons upscaling from the start: the window's setting, else Off
@@ -2453,7 +2458,7 @@ static void up_sharp_start(void)
     n = sdl_cfg_get("upscale_sharpness", NV2A_UP_SHARP_DEFAULT);
 #endif
     tex_opts->up_sharp_now = tex_opts->up_sharp_want = nv2a_up_sharp(n);
-    recomp_log("  [GL] upscale sharpness: %s from the settings (weight %.1f)\n",
+    recomp_log_i(RL_INFO, GL, " upscale sharpness: %s from the settings (weight %.1f)\n",
             nv2a_up_sharp_names[tex_opts->up_sharp_now], (double)up_weight());
 }
 
@@ -2467,7 +2472,7 @@ static void up_edge_start(void)
     n = sdl_cfg_get("upscale_edge_strength", NV2A_UP_EDGE_DEFAULT);
 #endif
     tex_opts->up_edge_now = tex_opts->up_edge_want = nv2a_up_edge(n);
-    recomp_log("  [GL] upscale edge strength: %s from the settings (strength %.1f)\n",
+    recomp_log_i(RL_INFO, GL, " upscale edge strength: %s from the settings (strength %.1f)\n",
             nv2a_up_edge_names[tex_opts->up_edge_now], (double)up_edge());
 }
 
@@ -2483,13 +2488,13 @@ static void up_clean_start(void)
                       sdl_cfg_get("upscale_dedither", (NV2A_UP_CLEAN_DEFAULT & NV2A_UP_DEDITHER) != 0));
 #endif
     tex_opts->up_clean_now = tex_opts->up_clean_want = c;
-    recomp_log("  [GL] upscale cleanup: %s from the settings\n", nv2a_up_clean_said(c));
+    recomp_log_i(RL_INFO, GL, " upscale cleanup: %s from the settings\n", nv2a_up_clean_said(c));
 }
 
 static int gfx_init(uint32_t w, uint32_t h)
 {
     if (!gl_init(w, h)) return 0;     /* the context, then the device */
-    recomp_log("  [GL] backend: %s\n", s_gfx->name);
+    recomp_log_i(RL_INFO, GL, " backend: %s\n", s_gfx->name);
     draw_probes_arm();
     aa_start();
     shader_cache_start();
@@ -2533,14 +2538,14 @@ void nv2a_gl_dump_burst(int shots, int every)
     struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
     diag->dump_burst_every = every > 0 ? every : 1;
     diag->dump_burst_left = shots;
-    recomp_log("  [GL] dump burst: %d shots every %d frames from frame %u\n",
+    recomp_log_i(RL_INFO, GL, " dump burst: %d shots every %d frames from frame %u\n",
             shots, diag->dump_burst_every, s_regs.frames);
 }
 void nv2a_gl_trace_frames(int n)
 {
     struct Nv2aDrawDiagnostics *diag = nv2a_draw_diagnostics();
     diag->pass_trace_until = s_regs.frames + (uint32_t)n;
-    recomp_log("  [GL] pass trace for frames %u..%u\n", s_regs.frames, diag->pass_trace_until);
+    recomp_log_i(RL_INFO, GL, " pass trace for frames %u..%u\n", s_regs.frames, diag->pass_trace_until);
 }
 
 const struct Nv2aRegs *nv2a_regs(void) { return &s_regs; }

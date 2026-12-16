@@ -99,13 +99,13 @@ int cam_pad_steered(const uint8_t *m, uint32_t cam, int say)
     if (i == 4) { i = next_slot; next_slot = (next_slot + 1) % 4; }
     said[i].cam = cam; said[i].ok = ok; said[i].ctl = ctl; said[i].pad = pad;
     if (ok)
-        recomp_log("[FREECAM] t=%.2f camera %08X: its skater is moved by the pad (port %d, control %u); the free camera's\n",
+        recomp_log(RL_INFO, FREECAM, " t=%.2f camera %08X: its skater is moved by the pad (port %d, control %u); the free camera's\n",
                 pad_now(), cam, (int)pad, ctl);
     else if (!drv)
-        recomp_log("[FREECAM] t=%.2f camera %08X: it follows %08X, which no player manager moves; the game's camera\n",
+        recomp_log(RL_INFO, FREECAM, " t=%.2f camera %08X: it follows %08X, which no player manager moves; the game's camera\n",
                 pad_now(), cam, who);
     else
-        recomp_log("[FREECAM] t=%.2f camera %08X: its skater is moved by %s, not a pad (control %u, pad %d); the game's camera\n",
+        recomp_log(RL_INFO, FREECAM, " t=%.2f camera %08X: its skater is moved by %s, not a pad (control %u, pad %d); the game's camera\n",
                 pad_now(), cam, pad == DRV_NO_PAD && (ctl == DRV_PAD_PLAYS || ctl == DRV_PAD_RECORDED)
                 ? "nothing" : ctl == DRV_PLAYBACK ? "a recording" : "a script", ctl, (int)pad);
     return ok;
@@ -142,13 +142,13 @@ static void camscene_log(uint32_t cam, unsigned shots, unsigned hidden, int exit
     }
     started = shots & ~said[i].shots;
     if (exit_shot && !said[i].exit_shot)
-        recomp_log("[CAMSCENE] t=%.2f camera %08X: the level exit's shot, as the game has it (no tick's)\n",
+        recomp_log(RL_INFO, CAMSCENE, " t=%.2f camera %08X: the level exit's shot, as the game has it (no tick's)\n",
                 pad_now(), cam);
     for (int k = 0; k < CAMSCENES; k++)
         if (started & CAMSCENE_BIT(k)) {
             char how[24] = "";
             if (k == CAMSCENE_FIXED) snprintf(how, sizeof how, ", kind %u", kind);
-            recomp_log("[CAMSCENE] t=%.2f camera %08X: %s%s, %s\n", pad_now(), cam, what[k], how,
+            recomp_log(RL_INFO, CAMSCENE, " t=%.2f camera %08X: %s%s, %s\n", pad_now(), cam, what[k], how,
                     hidden & CAMSCENE_BIT(k) ? "not played: its tick is off, so the camera follows"
                                              : "played as the game frames it");
         }
@@ -245,7 +245,7 @@ OVERRIDE(000A5070)
     }
     { static int looked;
       if (look && !looked)
-          recomp_log("[FREECAM] t=%.2f talking: no look-at camera while freecam is on\n", pad_now());
+          recomp_log(RL_INFO, FREECAM, " t=%.2f talking: no look-at camera while freecam is on\n", pad_now());
       looked = look != NULL; }
     sub_000A5070_gen();
     if (gcam) *gcam = sprayed;
@@ -334,7 +334,7 @@ OVERRIDE(000A5070)
         for (i = 0; i < 10; i++) if (now[i] != last[i]) changed = 1;
         if (changed || jsrf_now() >= next) {
             next = jsrf_now() + 1.0;
-            recomp_log("[CAM] t=%.2f flip %u cam %08X mode=%u +1E0=%u +40=%08X +98=%u +1DC=%u | char %08X E58=%u F18=%u EC8=%u E38=%u E3C=%u | eye (%.1f %.1f %.1f) tgt (%.1f %.1f %.1f)%s\n",
+            recomp_log(RL_INFO, CAM, " t=%.2f flip %u cam %08X mode=%u +1E0=%u +40=%08X +98=%u +1DC=%u | char %08X E58=%u F18=%u EC8=%u E38=%u E3C=%u | eye (%.1f %.1f %.1f) tgt (%.1f %.1f %.1f)%s\n",
                     jsrf_now(), nv2a_gl_flips(), cam, now[0], now[1], now[2], now[3], now[4],
                     tgt, now[5], now[6], now[7], now[8], now[9],
                     cf[CAM_VIEW_EYE / 4], cf[CAM_VIEW_EYE / 4 + 1], cf[CAM_VIEW_EYE / 4 + 2],
@@ -464,7 +464,7 @@ static double camwall_game_line(uint32_t cam, uint32_t scr, const double a[3], c
     res = *(uint32_t *)(m + scr);
     if (!xbox_guest_span(res, CAM_WALL_POINT_2 + 3 * sizeof(float))) {
         static int once;
-        if (res && !once++) recomp_log("[CAMWALL] wall test gave %08X; no wall test\n", res);
+        if (res && !once++) recomp_log(RL_INFO, CAMWALL, " wall test gave %08X; no wall test\n", res);
         return 1.0;
     }
     {
@@ -564,7 +564,7 @@ static void camera_walls(uint32_t cam, struct camwall *w, int freecam)
     { static double said_w = -1, said_h = -1;
       if (hw != said_w || hh != said_h) {
           said_w = hw; said_h = hh;
-          recomp_log("[CAMWALL] t=%.2f view: %.0f degrees across (4:3), starting %.2f ahead of the eye, %.2f by %.2f either side\n",
+          recomp_log(RL_INFO, CAMWALL, " t=%.2f view: %.0f degrees across (4:3), starting %.2f ahead of the eye, %.2f by %.2f either side\n",
                   pad_now(), 2 * atan(half) * 180 / M_PI, ahead, hw, hh);
       } }
     if (!(hw >= 0 && hw < HUGE_VAL && hh >= 0 && hh < HUGE_VAL)) hw = hh = 0;
@@ -605,11 +605,11 @@ static void camera_walls(uint32_t cam, struct camwall *w, int freecam)
         if (pad_now() >= next[freecam]) {
             next[freecam] = pad_now() + 1.0;
             if (freecam)
-                recomp_log("[FREECAM] t=%.2f wall: ", pad_now());
+                recomp_log(RL_INFO, FREECAM, " t=%.2f wall: ", pad_now());
             else
-                recomp_log("[CAMWALL] t=%.2f camera %08X mode %u: ", pad_now(), cam,
+                recomp_log(RL_INFO, CAMWALL, " t=%.2f camera %08X mode %u: ", pad_now(), cam,
                         ((const uint32_t *)cf)[CAM_MODE / 4]);
-            recomp_log("eye pulled in to %.0f%% of %.1f and %.1f across, %s, at (%.1f %.1f %.1f)\n",
+            recomp_log_more("eye pulled in to %.0f%% of %.1f and %.1f across, %s, at (%.1f %.1f %.1f)\n",
                     eased * 100, d,
                     sqrt(push[0] * push[0] + push[1] * push[1] + push[2] * push[2]),
                     (eased < open || push[0] != need[0] || push[1] != need[1] || push[2] != need[2])
@@ -654,7 +654,7 @@ OVERRIDE(000A6100)
                              cf[CAM_TARGET / 4 + 1]);
         if (jump != said) {
             said = jump;
-            recomp_log("[CAMSCENE] t=%.2f camera %08X: %s\n", pad_now(), cam,
+            recomp_log(RL_INFO, CAMSCENE, " t=%.2f camera %08X: %s\n", pad_now(), cam,
                     jump ? "the half pipe's jump, Half pipe cam off: the camera rises and falls with the skater"
                          : "the half pipe's jump over: letting go of the rise");
         }
@@ -706,7 +706,7 @@ OVERRIDE(000A6100)
         static double next;
         if (pad_now() >= next) {
             next = pad_now() + 1.0;
-            recomp_log("[CAMWALL] t=%.2f camera %08X mode %u: the graffiti shot, as the game frames it (no wall test)\n",
+            recomp_log(RL_INFO, CAMWALL, " t=%.2f camera %08X mode %u: the graffiti shot, as the game frames it (no wall test)\n",
                     pad_now(), cam, mode);
         }
         return;
@@ -888,12 +888,12 @@ static void cam_hold_log(const uint8_t *m, uint32_t cam)
     holds = *(const uint32_t *)(m + cam + CAM_HOLDS) != 0;
     if (cam == said_cam && holds == said) return;
     if (holds)
-        recomp_log("[FREECAM] t=%.2f camera %08X: the skater keeps its way (the game's hold, heading %.0f;"
+        recomp_log(RL_INFO, FREECAM, " t=%.2f camera %08X: the skater keeps its way (the game's hold, heading %.0f;"
                 " the controls' heading %.0f)\n", pad_now(), cam,
                 (int16_t)*(const uint32_t *)(m + cam + CAM_HELD_HEADING) * (360.0 / GAME_TURN),
                 (int16_t)*(const uint32_t *)(m + cam + CAM_HEADING) * (360.0 / GAME_TURN));
     else if (cam == said_cam)
-        recomp_log("[FREECAM] t=%.2f camera %08X: the game's hold let go; the controls follow heading %.0f\n",
+        recomp_log(RL_INFO, FREECAM, " t=%.2f camera %08X: the game's hold let go; the controls follow heading %.0f\n",
                 pad_now(), cam, (int16_t)*(const uint32_t *)(m + cam + CAM_HEADING) * (360.0 / GAME_TURN));
     said_cam = cam;
     said = holds;
@@ -980,11 +980,11 @@ void jsrf_cam_counts(void)
     int i; char line[1024]; int len = 0;
     if (!on || jsrf_now() < next) return;
     next = jsrf_now() + CAMCNT_EVERY;
-    len += snprintf(line + len, sizeof line - len, "[CAMCNT] t=%.1f", jsrf_now());
+    len += snprintf(line + len, sizeof line - len, "[" RL_TAG_CAMCNT "] t=%.1f", jsrf_now());
     for (i = 0; i < (int)(sizeof jsrf_camcnt / sizeof jsrf_camcnt[0]); i++)
         if (jsrf_camcnt[i])
             len += snprintf(line + len, sizeof line - len, " %05X:%lu", jsrf_camva[i], jsrf_camcnt[i]);
-    recomp_log("%s\n", line);
+    recomp_log_text(RL_INFO, CAMCNT, "%s\n", line);
 }
 
 
@@ -1118,7 +1118,7 @@ static uint32_t dd_vcall(uint32_t self, uint32_t slot, uint32_t ra, int nargs, c
     if (!fn) fn = recomp_lookup(va);
     if (!fn) {
         static int said;
-        if (!said++) recomp_log("[DRAW] %08X's slot +%X is %08X, not the game's code\n", self, slot, va);
+        if (!said++) recomp_log(RL_INFO, DRAW, " %08X's slot +%X is %08X, not the game's code\n", self, slot, va);
         return 0;
     }
     g_ecx = self;
@@ -1459,11 +1459,11 @@ static void area_set_from_game_eye(uint32_t set[DRAW_SET_WORDS], uint32_t ra)
         next = pad_now() + 1.0;
         for (i = 0; i < DRAW_AREAS_MAX; i++) n += (set[i >> 5] >> (i & 31)) & 1;
         if (whole)
-            recomp_log("[FREECAM] t=%.2f camera %08X's eye is in no area, and the game's camera's too, at "
+            recomp_log(RL_INFO, FREECAM, " t=%.2f camera %08X's eye is in no area, and the game's camera's too, at "
                             "(%.1f %.1f %.1f): the whole map's %d areas are drawn\n",
                     pad_now(), cam, game_eye[0], game_eye[1], game_eye[2], n);
         else
-            recomp_log("[FREECAM] t=%.2f camera %08X's eye is in no area: the areas drawn are the game's "
+            recomp_log(RL_INFO, FREECAM, " t=%.2f camera %08X's eye is in no area: the areas drawn are the game's "
                             "camera's, from (%.1f %.1f %.1f): %d areas\n",
                     pad_now(), cam, game_eye[0], game_eye[1], game_eye[2], n);
     }
@@ -1647,7 +1647,7 @@ static int photo_portals(PHOTO_PORTAL out[PHOTO_PORTALS_MOST])
         if (n == PHOTO_PORTALS_MOST) {
             if (!said) {
                 said = 1;
-                recomp_log("[PHOTO] the map has more than %d portals; photo mode's camera goes "
+                recomp_log(RL_INFO, PHOTO, " the map has more than %d portals; photo mode's camera goes "
                                 "through the first %d\n", PHOTO_PORTALS_MOST, PHOTO_PORTALS_MOST);
             }
             break;
@@ -1769,10 +1769,10 @@ static void skater_drawn_log(uint32_t skater, uint32_t cam, int32_t area, uint32
         if (pad_now() >= next_area) {
             next_area = pad_now() + 1.0;
             if (area < 0)
-                recomp_log("[SKATER] t=%.2f your skater %08X isn't drawn: it is in no area (it was last in %d)\n",
+                recomp_log(RL_INFO, SKATER, " t=%.2f your skater %08X isn't drawn: it is in no area (it was last in %d)\n",
                         pad_now(), skater, (int32_t)dd_u32(skater + CHR_LAST_AREA));
             else
-                recomp_log("[SKATER] t=%.2f your skater %08X isn't drawn: its area, %d, isn't in the set drawn from the eye (%s)\n",
+                recomp_log(RL_INFO, SKATER, " t=%.2f your skater %08X isn't drawn: its area, %d, isn't in the set drawn from the eye (%s)\n",
                         pad_now(), skater, area,
                         s_set_widened ? "widened by Far buildings" : "the game's own");
         }
@@ -1789,7 +1789,7 @@ static void skater_drawn_log(uint32_t skater, uint32_t cam, int32_t area, uint32
     alpha = d < hidden ? 0 : (d - hidden) * *dd_float(CAM_SKATER_FADE);
     most = *dd_float(skater + CHR_ALPHA_MOST);
     if (alpha > most) alpha = most;
-    recomp_log("[SKATER] t=%.2f your skater %08X %s %.0f%%: its camera %08X's eye is %.1f from it (not drawn under %.0f, whole from %.0f), placed by %s\n",
+    recomp_log(RL_INFO, SKATER, " t=%.2f your skater %08X %s %.0f%%: its camera %08X's eye is %.1f from it (not drawn under %.0f, whole from %.0f), placed by %s\n",
             pad_now(), skater, alpha > 0 ? "drawn at" : "isn't drawn, at", alpha * 100, cam, d,
             hidden, whole, cam_eye_by(cam));
 }
@@ -1817,7 +1817,7 @@ OVERRIDE(0006AC10)
         g_eax = 1;
         if (pad_now() >= next) {
             next = pad_now() + 1.0;
-            recomp_log("[SKATER] t=%.2f your skater %08X is in no area: drawn, as the free camera places its camera's eye\n",
+            recomp_log(RL_INFO, SKATER, " t=%.2f your skater %08X is in no area: drawn, as the free camera places its camera's eye\n",
                     pad_now(), skater);
         }
     }
@@ -1855,7 +1855,7 @@ static void dd_zwrite(uint32_t on, uint32_t ra)
     if (!fn) fn = recomp_lookup(va);
     if (!fn) {
         static int said;
-        if (!said++) recomp_log("[DRAW] the device's depth writes are %08X, not the game's code\n", va);
+        if (!said++) recomp_log(RL_INFO, DRAW, " the device's depth writes are %08X, not the game's code\n", va);
         return;
     }
     a[0] = dev;

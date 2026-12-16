@@ -163,7 +163,7 @@ static uint64_t ohci_read(void *dev, uint32_t off, int size)
     if (s_trace) {
         static unsigned n;
         if (n++ < 600)
-            recomp_log("  [OHCI%d] read  +0x%02X = %08X\n",
+            recomp_log_text(RL_INFO, OHCI, "  [OHCI%d] read  +0x%02X = %08X\n",
                     hc->index, off, (uint32_t)v);
     }
     return v;
@@ -183,7 +183,7 @@ static void ohci_write(void *dev, uint32_t off, uint64_t val, int size)
     if (s_trace) {
         static unsigned n;
         if (n++ < 600)
-            recomp_log("  [OHCI%d] write +0x%02X = %08X\n",
+            recomp_log_text(RL_INFO, OHCI, "  [OHCI%d] write +0x%02X = %08X\n",
                     hc->index, off, v);
     }
 
@@ -401,7 +401,7 @@ static uint32_t ohci_do_td(OhciController *hc, uint32_t ed0, uint32_t td)
             g_setup_pending = 1;
             g_setup_sent = 0;
             if (s_trace) {
-                recomp_log("  [OHCI%d] SETUP %02X %02X value %04X "
+                recomp_log_text(RL_INFO, OHCI, "  [OHCI%d] SETUP %02X %02X value %04X "
                                 "index %04X len %u\n",
                         hc->index, g_setup.bmRequestType, g_setup.bRequest,
                         g_setup.wValue, g_setup.wIndex, g_setup.wLength);
@@ -445,7 +445,7 @@ static uint32_t ohci_do_td(OhciController *hc, uint32_t ed0, uint32_t td)
             g_setup_sent += (uint32_t)part;
             moved = part;
             if (s_trace) {
-                recomp_log("  [OHCI%d] IN ep0 %d bytes (%u of %d)\n",
+                recomp_log_text(RL_INFO, OHCI, "  [OHCI%d] IN ep0 %d bytes (%u of %d)\n",
                         hc->index, part, g_setup_sent, n);
             }
         } else {
@@ -615,7 +615,7 @@ static int ohci_call_isr(OhciController *hc)
      * is not starved by a controller that interrupts. */
     slot = xbox_worker_stack_alloc();
     if (slot < 0) {
-        recomp_log("  [OHCI%d] no worker stack for the ISR\n", hc->index);
+        recomp_log_text(RL_WARN, OHCI, "  [OHCI%d] no worker stack for the ISR\n", hc->index);
         return -1;
     }
 
@@ -648,7 +648,7 @@ static void ohci_raise(OhciController *hc, uint32_t source)
     if (s_trace || claimed >= 0) {
         static unsigned n;
         if (n++ < 20) {
-            recomp_log("  [OHCI%d] raised %08X -> ISR %s\n",
+            recomp_log_text(RL_INFO, OHCI, "  [OHCI%d] raised %08X -> ISR %s\n",
                     hc->index, source,
                     claimed < 0 ? "not callable" :
                     claimed ? "claimed it" : "declined it");
@@ -754,7 +754,7 @@ static DWORD WINAPI ohci_thread(LPVOID param)
             hc->reg[HcRhPortStatus1 / 4] |= PORT_CCS | PORT_CSC;
             hc->reg[HcInterruptStatus / 4] |= INTR_RHSC;
             plugged = 1;
-            recomp_log("  [OHCI0] operational after %u ms; device "
+            recomp_log_i(RL_INFO, OHCI0, " operational after %u ms; device "
                             "arriving on port 1\n", waited * 20);
         }
 
@@ -778,13 +778,13 @@ static DWORD WINAPI ohci_thread(LPVOID param)
                 for (k = 0; k < 32; k++)
                     if ((it = rd32(hcca + (uint32_t)k * 4) & ED_PTR_MASK) != 0)
                         live++;
-                recomp_log("  [OHCI%d] control=%08X headED=%08X (%s) "
+                recomp_log_text(RL_INFO, OHCI, "  [OHCI%d] control=%08X headED=%08X (%s) "
                         "hcca=%08X %d/32 interrupt entries\n",
                         hc->index, control, ch,
                         guest_ok(ch, 16) ? "reachable" : "unreachable",
                         hcca, live);
                 if (guest_ok(ch, 16))
-                    recomp_log("  [OHCI%d]   ED: %08X %08X %08X %08X\n",
+                    recomp_log_text(RL_INFO, OHCI, "  [OHCI%d]   ED: %08X %08X %08X %08X\n",
                             hc->index, rd32(ch), rd32(ch + 4), rd32(ch + 8),
                             rd32(ch + 12));
             }
@@ -839,7 +839,7 @@ static DWORD WINAPI ohci_thread(LPVOID param)
          * would trip on a device that is simply busy. */
         if (status == last_status) {
             if (++repeats > 200) {
-                recomp_log("  [OHCI0] status %08X delivered 200 times "
+                recomp_log_i(RL_INFO, OHCI0, " status %08X delivered 200 times "
                                 "without being cleared; stopping\n", status);
                 break;
             }
@@ -870,7 +870,7 @@ void xbox_OhciInit(void)
     ohci_reset(&s_hc[0], XBOX_OHCI0_BASE, 0);
     ohci_reset(&s_hc[1], XBOX_OHCI1_BASE, 1);
 
-    recomp_log("  OHCI: two controllers at 0x%08X and 0x%08X, "
+    recomp_log_text(RL_INFO, OHCI, "  OHCI: two controllers at 0x%08X and 0x%08X, "
                     "%d ports each, one device on HC0 port 1\n",
             XBOX_OHCI0_BASE, XBOX_OHCI1_BASE, OHCI_PORTS);
 
@@ -885,7 +885,7 @@ void xbox_OhciInit(void)
         uint32_t tib = xbox_AllocThreadTib();
         HANDLE th;
         if (!tib) {
-            recomp_log("  [OHCI0] no TIB for the controller thread; "
+            recomp_log_i(RL_WARN, OHCI0, " no TIB for the controller thread; "
                             "not delivering interrupts\n");
             return;
         }
@@ -894,7 +894,7 @@ void xbox_OhciInit(void)
             CloseHandle(th);
         else {
             xbox_HeapFree(tib, XBOX_HEAP_RUNTIME);
-            recomp_log("  [OHCI0] failed to start the controller thread\n");
+            recomp_log_i(RL_ERROR, OHCI0, " failed to start the controller thread\n");
         }
     }
 }
@@ -953,7 +953,7 @@ void xbox_OhciReport(void)
     if (!s_enabled)
         return;
     for (i = 0; i < 2; i++)
-        recomp_log("  [OHCI%d] %u reads, %u writes, %u undecoded; "
+        recomp_log_text(RL_INFO, OHCI, "  [OHCI%d] %u reads, %u writes, %u undecoded; "
                         "HcControl=%08X HcIntStatus=%08X port1=%08X\n",
                 i, s_hc[i].reads, s_hc[i].writes, s_hc[i].decode_fail,
                 s_hc[i].reg[HcControl / 4],

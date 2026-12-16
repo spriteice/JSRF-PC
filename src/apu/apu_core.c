@@ -164,8 +164,8 @@ static int music_watchdog_peak(int *peak)
     return ran;
 }
 
-void mcpx_apu_debug_print(const char *prefix);
-void mcpx_apu_debug_print(const char *prefix)
+void mcpx_apu_debug_print(const char *group, const char *prefix);
+void mcpx_apu_debug_print(const char *group, const char *prefix)
 {
     extern MCPXAPUState *g_apu_state;
     extern unsigned long g_apu_notifies, g_apu_voice_offs;
@@ -176,7 +176,7 @@ void mcpx_apu_debug_print(const char *prefix)
     char watchdog[48];
     int peak = 0, xcnt;
     uint32_t fectl, mode;
-    if (!d) { recomp_log("%sno APU\n", prefix); return; }
+    if (!d) { recomp_log_text(RL_INFO, APU, "%sno APU\n", prefix); return; }
     /* The front end's mode is a field, not flags: TRAPPED (0xE0) holds
      * HALTED's bit (0x80). And a trapped front end leaves the pipeline
      * running, as the frame loop below runs it. */
@@ -185,7 +185,15 @@ void mcpx_apu_debug_print(const char *prefix)
     mode = fectl & NV_PAPU_FECTL_FEMETHMODE;
     if (music_watchdog_peak(&peak)) snprintf(watchdog, sizeof watchdog, "at most %d", peak);
     else snprintf(watchdog, sizeof watchdog, "not run");
-    recomp_log(
+    unsigned voice_on = g_apu_fe_on, voice_off = g_apu_fe_off, methods = g_apu_fe_total;
+    unsigned long notifications = g_apu_notifies, stopped = g_apu_voice_offs;
+    unsigned long segments = g_apu_seg_done, ssl = g_apu_notify_ssl, persist = g_apu_notify_persist;
+    unsigned long voices = g_apu_voices_seen, streaming = g_apu_stream_voices, paused = g_apu_voices_paused;
+    recomp_report_write(group, RC_VALUES(RC(voice_on, voice_on), RC(voice_off, voice_off),
+                                  RC(methods, methods), RC(notifications, notifications),
+                                  RC(stopped, stopped), RC(segments, segments), RC(ssl, ssl),
+                                  RC(persist, persist), RC(voices, voices), RC(streaming, streaming),
+                                  RC(paused, paused)), "",
             "%sSECTL=0x%08X(xcnt=%u) FECTL=0x%08X%s%s -> pipeline %s; "
             "IEN=0x%08X ISTS=0x%08X -- %lu notifications raised, %lu voices "
             "turned off; the music's watchdog %s in the last 10 s; "
@@ -205,10 +213,8 @@ void mcpx_apu_debug_print(const char *prefix)
                  || mode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED)) ? "RUNNING" : "STOPPED",
             (unsigned)qatomic_read(&d->regs[NV_PAPU_IEN]),
             (unsigned)qatomic_read(&d->regs[NV_PAPU_ISTS]),
-            g_apu_notifies, g_apu_voice_offs, watchdog,
-            g_apu_fe_total, g_apu_fe_on, g_apu_fe_off,
-            g_apu_seg_done, g_apu_notify_ssl, g_apu_notify_persist,
-            g_apu_voices_seen, g_apu_stream_voices, g_apu_voices_paused);
+            notifications, stopped, watchdog, methods, voice_on, voice_off,
+            segments, ssl, persist, voices, streaming, paused);
 }
 
 /* The kernel does not know the APU's types: a plain query on the global. */
@@ -244,7 +250,7 @@ uint64_t mcpx_apu_read(void *opaque, hwaddr addr, unsigned int size)
     }
 
     /* Uncomment for register tracing:
-     * recomp_log("[APU] read  [0x%05llX] size=%u -> 0x%08llX\n",
+     * recomp_log(RL_INFO, APU, " read  [0x%05llX] size=%u -> 0x%08llX\n",
      *         (unsigned long long)addr, size, (unsigned long long)r);
      */
     (void)size;
@@ -257,7 +263,7 @@ void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
     MCPXAPUState *d = (MCPXAPUState *)opaque;
 
     /* Uncomment for register tracing:
-     * recomp_log("[APU] write [0x%05llX] size=%u <- 0x%08llX\n",
+     * recomp_log(RL_INFO, APU, " write [0x%05llX] size=%u <- 0x%08llX\n",
      *         (unsigned long long)addr, size, (unsigned long long)val);
      */
     (void)size;
@@ -293,7 +299,7 @@ void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
                     != NV_PAPU_FECTL_FEMETHMODE_HALTED);
             if (running && d->pause_requested) {
                 d->pause_requested = false;
-                recomp_log("[APU] started by the title"
+                recomp_log(RL_INFO, APU, " started by the title"
                                 " (SECTL=%08X FECTL=%08X)\n", sectl, fectl);
             }
         }
@@ -320,7 +326,7 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
 {
     MCPXAPUState *d = (MCPXAPUState *)calloc(1, sizeof(MCPXAPUState));
     if (!d) {
-        recomp_log("[APU] Failed to allocate MCPXAPUState\n");
+        recomp_log(RL_ERROR, APU, " Failed to allocate MCPXAPUState\n");
         return NULL;
     }
 
@@ -374,10 +380,10 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
         mcpx_apu_resume(d);
     qemu_mutex_unlock(&d->lock);
 
-    recomp_log("[APU] MCPX APU initialized (standalone)\n");
-    recomp_log("[APU]   RAM pointer: %p\n", (void *)ram_ptr);
-    recomp_log("[APU]   MMIO base: 0xFE800000 (512KB)\n");
-    recomp_log("[APU]   VP: %d max voices, %d samples/frame\n",
+    recomp_log(RL_INFO, APU, " MCPX APU initialized (standalone)\n");
+    recomp_log(RL_INFO, APU, "   RAM pointer: %p\n", (void *)ram_ptr);
+    recomp_log(RL_INFO, APU, "   MMIO base: 0xFE800000 (512KB)\n");
+    recomp_log(RL_INFO, APU, "   VP: %d max voices, %d samples/frame\n",
             MCPX_HW_MAX_VOICES, NUM_SAMPLES_PER_FRAME);
     return d;
 }
@@ -386,7 +392,7 @@ void mcpx_apu_shutdown(MCPXAPUState *d)
 {
     if (!d) return;
 
-    recomp_log("[APU] Shutting down MCPX APU...\n");
+    recomp_log(RL_INFO, APU, " Shutting down MCPX APU...\n");
 
     qemu_mutex_lock(&d->lock);
     mcpx_apu_wait_for_idle(d);
@@ -400,7 +406,7 @@ void mcpx_apu_shutdown(MCPXAPUState *d)
 
     free(d);
     g_state = NULL;
-    recomp_log("[APU] Shutdown complete\n");
+    recomp_log(RL_INFO, APU, " Shutdown complete\n");
 }
 
 /* The frame thread woken, if the APU is running, under its lock: the

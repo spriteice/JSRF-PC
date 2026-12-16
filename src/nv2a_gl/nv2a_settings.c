@@ -245,7 +245,7 @@ void nv_window_settings_reset(void)
         sdl_cfg_beside(path, sizeof path, k_cfg_side[i]);
         if (path[0]) remove(path);
     }
-    recomp_log("[WIN] settings reset to their defaults: the settings file but its "
+    recomp_log(RL_INFO, WIN, " settings reset to their defaults: the settings file but its "
             SDL_CFG_KEEP "=, %s and %s\n", k_cfg_side[0], k_cfg_side[1]);
 }
 

@@ -102,7 +102,7 @@ static uint32_t soul_vcall(uint32_t slot, uint32_t ra, int nargs, const uint32_t
     if (!fn) {
         static int said;
         if (!said++)
-            recomp_log("[SOUL] %08X's slot +%X is %08X, not the game's code: no badge\n",
+            recomp_log(RL_INFO, SOUL, " %08X's slot +%X is %08X, not the game's code: no badge\n",
                     args[0], slot, va);
         *ok = 0;
         return 0;
@@ -123,7 +123,7 @@ static int soul_batches(uint32_t *batch, uint32_t scratch, int *ok)
         hr = (int32_t)soul_vcall(HUD_FACTORY_MAKE, SOUL_MAKE_RET, 4, a, ok);
         batch[k] = *ok && hr >= 0 ? adx_word(scratch) : 0;
         if (*ok && !batch[k]) {
-            recomp_log("[SOUL] the factory at %08X gave no batch (%08X): no badge\n", a[0],
+            recomp_log(RL_INFO, SOUL, " the factory at %08X gave no batch (%08X): no badge\n", a[0],
                     (uint32_t)hr);
             *ok = 0;
         }
@@ -241,7 +241,7 @@ void soul_draw(uint32_t pass)
     g_ecx = sv_ecx;
     if (tex == HUD_TEXTURE_NONE || !dev) {
         if (!said_texture++)
-            recomp_log("[SOUL] not drawn: the badge's texture %08X is %08X, the device "
+            recomp_log(RL_INFO, SOUL, " not drawn: the badge's texture %08X is %08X, the device "
                     "%08X\n", SOUL_BADGE, tex, dev);
         return;
     }
@@ -311,7 +311,7 @@ void mark_draw(void)
         hr = (int32_t)soul_vcall(HUD_FACTORY_MAKE, SOUL_MAKE_RET, 4, a, &ok);
         batch = ok && hr >= 0 ? adx_word(scratch) : 0;
         if (!batch) {
-            recomp_log("[PLAYBACK] the mark: the factory at %08X gave no batch (%08X): no mark\n", a[0],
+            recomp_log(RL_INFO, PLAYBACK, " the mark: the factory at %08X gave no batch (%08X): no mark\n", a[0],
                     (uint32_t)hr);
             given_up = 1;
             guest_stack_restore(stack);

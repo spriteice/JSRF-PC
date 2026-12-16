@@ -73,10 +73,10 @@ void nv2a_fit_blit(Nv2aFit *f, unsigned int src_fbo, int sw, int sh,
      * halved to another size, a few times: not at every frame. */
     if ((cw != f->said_w || ch != f->said_h) && f->said < FIT_SAY_MAX) {
         if (cw != sw || ch != sh)
-            recomp_log("[WIN] a %dx%d frame shown at %dx%d: halved to %dx%d first\n",
+            recomp_log(RL_INFO, WIN, " a %dx%d frame shown at %dx%d: halved to %dx%d first\n",
                     sw, sh, dw, dh, cw, ch);
         else if (f->said_w)
-            recomp_log("[WIN] a %dx%d frame shown at %dx%d: not halved\n", sw, sh, dw, dh);
+            recomp_log(RL_INFO, WIN, " a %dx%d frame shown at %dx%d: not halved\n", sw, sh, dw, dh);
         f->said_w = cw; f->said_h = ch;
         f->said++;
     }

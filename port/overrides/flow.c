@@ -87,16 +87,16 @@ void mission_hook(const char *what)
         uint32_t caller[MSSN_STACK_WORDS];
         int k, shown = 0, n = xbox_guest_callers(g_esp, 0, MSSN_STACK_WORDS, caller, NULL, MSSN_STACK_WORDS);
         said[nsaid++] = id ^ (what[0] << 24);
-        recomp_log("[MISSION] t=%.1f %s request mssn%02u%02u (id %08X) mgr %08X from",
+        recomp_log(RL_INFO, MISSION, " t=%.1f %s request mssn%02u%02u (id %08X) mgr %08X from",
                 pad_now(), what, id >> 16, id & 0xFFFF, id, g_ecx);
         for (k = 0; k < n && shown < MSSN_CALLERS; k++)
-            if (caller[k] < CRI_LIBRARY) { recomp_log(" %08X", caller[k]); shown++; }
-        recomp_log("\n");
+            if (caller[k] < CRI_LIBRARY) { recomp_log_more(" %08X", caller[k]); shown++; }
+        recomp_log_more("\n");
     }
     if (what[0] == '.' && what[1] == 'b') s_mission_mgr = g_ecx;
     for (i = 0; i < npairs; i++)
         if (id == from[i] && pad_now() >= after) {
-            recomp_log("[MISSION] t=%.1f %s: redirecting mssn%02u%02u -> mssn%02u%02u\n",
+            recomp_log(RL_INFO, MISSION, " t=%.1f %s: redirecting mssn%02u%02u -> mssn%02u%02u\n",
                     pad_now(), what, from[i] >> 16, from[i] & 0xFFFF, to[i] >> 16, to[i] & 0xFFFF);
             *arg = to[i];
             break;
@@ -121,7 +121,7 @@ OVERRIDE(00046FD0)
     if (slot == SAVE_SLOT_HDD && rec) {
         static int n;
         if (n++ < SAVE_SAID_MOST)
-            recomp_log("[SAVE] t=%.1f hard disk record %08X: present %u, %u, room %u, save %d, %04X\n",
+            recomp_log(RL_INFO, SAVE, " t=%.1f hard disk record %08X: present %u, %u, room %u, save %d, %04X\n",
                     pad_now(), rec, *(uint32_t *)(m + rec + REC_PRESENT), *(uint32_t *)(m + rec + REC_UNKNOWN),
                     *(uint32_t *)(m + rec + REC_ROOM), (int)*(uint32_t *)(m + rec + REC_SAVE),
                     *(uint16_t *)(m + rec + REC_UNKNOWN_HALF));
@@ -150,12 +150,12 @@ void mission_at_step(void)
     }
     if (state != 1 || pad_now() < t || !s_mission_mgr) return;
     state = 2;
-    recomp_log("[MISSION] t=%.1f asking mgr %08X for mission %08X\n", pad_now(), s_mission_mgr, id);
+    recomp_log(RL_INFO, MISSION, " t=%.1f asking mgr %08X for mission %08X\n", pad_now(), s_mission_mgr, id);
     { uint32_t sv_ecx = g_ecx; uint32_t a[1]; a[0] = id;
       g_ecx = s_mission_mgr;
       { uint32_t r = guest_call_cdecl(sub_00030490, MISSION_ASK_RA, 1, a);
         g_ecx = sv_ecx;
-        recomp_log("[MISSION] request returned %u\n", r); } }
+        recomp_log(RL_INFO, MISSION, " request returned %u\n", r); } }
 }
 /* JSRF_OPEN_SAVE="t[:mode]" (test only): open the save menu at t seconds;
  * mode 1 opens it to LOAD, which is how a test gets a player's saved
@@ -187,7 +187,7 @@ void wide_reapply_step(void)
           extern void nv2a_set_widescreen(int on);
           st = 2;
           nv2a_set_widescreen(!nv2a_widescreen());
-          recomp_log("[WIDE] t=%.1f JSRF_WIDE_AT: widescreen %s\n", pad_now(),
+          recomp_log(RL_INFO, WIDE, " t=%.1f JSRF_WIDE_AT: widescreen %s\n", pad_now(),
                   nv2a_widescreen() ? "on" : "off");
       } }
     if (!s_cam_dev || s_wide_applied < 0) return;
@@ -206,10 +206,10 @@ void wide_reapply_step(void)
     sub_00153EC0();
     g_eax = sv_eax; g_ecx = sv_ecx; g_edx = sv_edx;
     if (nv2a_wide_scene())
-        recomp_log("[WIDE] t=%.1f camera re-set for widescreen (squeeze %.3f)\n",
+        recomp_log(RL_INFO, WIDE, " t=%.1f camera re-set for widescreen (squeeze %.3f)\n",
                 pad_now(), (double)nv2a_wide_squeeze());
     else
-        recomp_log("[WIDE] t=%.1f camera re-set for 4:3\n", pad_now());
+        recomp_log(RL_INFO, WIDE, " t=%.1f camera re-set for 4:3\n", pad_now());
 }
 
 void save_menu_open_step(void)
@@ -223,7 +223,7 @@ void save_menu_open_step(void)
     if (state != 1 || pad_now() < t) return;
     state = 2;
     { uint32_t a[2]; a[0] = (uint32_t)mode; a[1] = 0;
-      recomp_log("[SAVEMENU] t=%.1f opening the save menu (mode %d)\n", pad_now(), mode);
+      recomp_log(RL_INFO, SAVEMENU, " t=%.1f opening the save menu (mode %d)\n", pad_now(), mode);
       guest_call_cdecl(sub_000681C0, SAVEMENU_OPEN_RA, 2, a); }
 }
 #define SMENU_STATE      0x98u   /* the save menu (sub_00067E90's this): its state, */
@@ -265,7 +265,7 @@ OVERRIDE(00067E90)
         v[14] = *(uint32_t *)(m + o + SMENU_READY);
         if (memcmp(v, last, sizeof v)) {
             memcpy(last, v, sizeof v); n++;
-            recomp_log("[SAVEMENU] t=%.1f obj %08X state %u mode %u col %u sel %d/%d/%d hdd-item-on %u "
+            recomp_log(RL_INFO, SAVEMENU, " t=%.1f obj %08X state %u mode %u col %u sel %d/%d/%d hdd-item-on %u "
                     "room %u save %d buf %08X new %u | pressed %08X port %u portflag %08X ready %u\n",
                     pad_now(), o, v[0], v[1], v[2], (int)v[3], (int)v[4], (int)v[5], v[6], v[7], (int)v[8],
                     v[9], v[10], v[11], v[12], v[13], v[14]);
@@ -317,23 +317,23 @@ static void mscript_list(const char *what, uint32_t base, uint32_t n)
     for (i = 0; i < n; i++) {
         const uint32_t *c = (const uint32_t *)(m + base + i * TRIGGER_SIZE);
         int all = 1;
-        recomp_log("[MSCRIPT] %s #%u op %3u |", what, i, c[4]);
-        for (k = 5; k < TRIGGER_SIZE / 4; k++) recomp_log(" %X", c[k]);
-        recomp_log(" | if");
+        recomp_log(RL_INFO, MSCRIPT, " %s #%u op %3u |", what, i, c[4]);
+        for (k = 5; k < TRIGGER_SIZE / 4; k++) recomp_log_more(" %X", c[k]);
+        recomp_log_more(" | if");
         if (c[1] <= TRIGGER_TESTS_MOST && xbox_guest_span(c[0], 4 * c[1]))
             for (k = 0; k < c[1]; k++) {
                 uint32_t cv = *(uint32_t *)(m + c[0] + 4 * k);
                 int r = flag_holds(cv);
                 if (r != 1) all = 0;
-                recomp_log(" %u:%03X=%u(%s)", FLAG_BANK(cv), FLAG_INDEX(cv), FLAG_VALUE(cv), r == 1 ? "y" : r == 0 ? "n" : "?");
+                recomp_log_more(" %u:%03X=%u(%s)", FLAG_BANK(cv), FLAG_INDEX(cv), FLAG_VALUE(cv), r == 1 ? "y" : r == 0 ? "n" : "?");
             }
-        recomp_log(" -> %s | set", all ? "TRUE" : "false");
+        recomp_log_more(" -> %s | set", all ? "TRUE" : "false");
         if (c[3] <= TRIGGER_TESTS_MOST && xbox_guest_span(c[2], 4 * c[3]))
             for (k = 0; k < c[3]; k++) {
                 uint32_t cv = *(uint32_t *)(m + c[2] + 4 * k);
-                recomp_log(" %u:%03X=%u", FLAG_BANK(cv), FLAG_INDEX(cv), FLAG_VALUE(cv));
+                recomp_log_more(" %u:%03X=%u", FLAG_BANK(cv), FLAG_INDEX(cv), FLAG_VALUE(cv));
             }
-        recomp_log("\n");
+        recomp_log_more("\n");
     }
 }
 static void mscript_dump(uint32_t flow, uint32_t state)
@@ -341,7 +341,7 @@ static void mscript_dump(uint32_t flow, uint32_t state)
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t ms = *(uint32_t *)(m + flow + FLOW_SCRIPT), b;
     if (!xbox_guest_span(ms, MS_READ)) return;
-    recomp_log("[MSCRIPT] ---- t=%.1f mission %08X state %u: %u setup commands (pc %u), %u triggers ----\n",
+    recomp_log(RL_INFO, MSCRIPT, " ---- t=%.1f mission %08X state %u: %u setup commands (pc %u), %u triggers ----\n",
             pad_now(), *(uint32_t *)(m + flow + FLOW_MISSION), state, *(uint32_t *)(m + ms + MS_SETUP_COUNT),
             *(uint32_t *)(m + flow + FLOW_PC), *(uint32_t *)(m + ms + MS_TRIGGER_COUNT));
     for (b = 0; b < FLAG_BANKS; b++) {
@@ -349,9 +349,9 @@ static void mscript_dump(uint32_t flow, uint32_t state)
         const uint32_t *w = (const uint32_t *)(m + at);
         int k;
         if (!xbox_guest_span(at, FLAG_BANK_BITS / 8)) continue;
-        recomp_log("[MSCRIPT] flags bank %u:", b);
-        for (k = 0; k < (int)(FLAG_BANK_BITS / 32); k++) recomp_log(" %08X", w[k]);
-        recomp_log("\n");
+        recomp_log(RL_INFO, MSCRIPT, " flags bank %u:", b);
+        for (k = 0; k < (int)(FLAG_BANK_BITS / 32); k++) recomp_log_more(" %08X", w[k]);
+        recomp_log_more("\n");
     }
     mscript_list("setup", *(uint32_t *)(m + ms + MS_SETUP), *(uint32_t *)(m + ms + MS_SETUP_COUNT));
     mscript_list("trig", *(uint32_t *)(m + ms + MS_TRIGGERS), *(uint32_t *)(m + ms + MS_TRIGGER_COUNT));
@@ -417,7 +417,7 @@ OVERRIDE(00051FC0)
                   if (*end != '=') break;
                   val = (uint32_t)strtoul(end + 1, &end, 0);
                   if (idx < GM_VAR_COUNT) {
-                      recomp_log("[GMVAR] t=%.1f var %03X: %08X -> %08X\n", pad_now(), idx,
+                      recomp_log(RL_INFO, GMVAR, " t=%.1f var %03X: %08X -> %08X\n", pad_now(), idx,
                               *(uint32_t *)(m + gm + GM_VARS + 4u * idx), val);
                       *(uint32_t *)(m + gm + GM_VARS + 4u * idx) = val;
                   }
@@ -429,7 +429,7 @@ OVERRIDE(00051FC0)
              * FLOW_NEXT creates the next flow (task 0xA, 0x4E9B0) and hands
              * over to it once it has loaded. */
             init = 2;
-            recomp_log("[FLOW] t=%.1f flow %08X: state %u mission %08X -> next %u/%u via state 93\n",
+            recomp_log(RL_INFO, FLOW, " t=%.1f flow %08X: state %u mission %08X -> next %u/%u via state 93\n",
                     pad_now(), flow, *(uint32_t *)(m + flow + FLOW_STATE), *(uint32_t *)(m + flow + FLOW_MISSION),
                     id >> 16, id & 0xFFFF);
             *(uint32_t *)(m + flow + FLOW_NEXT_CHAPTER) = id >> 16;
@@ -471,13 +471,13 @@ OVERRIDE(00051FC0)
                   s_wide_scene_said = want;
                   nv2a_set_wide_scene(want);
                   if (wide_log_on())
-                      recomp_log("[WIDE] t=%.1f mission %08X: %s\n", pad_now(), mi,
+                      recomp_log(RL_INFO, WIDE, " t=%.1f mission %08X: %s\n", pad_now(), mi,
                               want ? "widened" : "kept 4:3 (pillarboxed)");
               }
           } }
         if (log_on && *(uint32_t *)(m + flow + FLOW_STATE) != last_state) {
             last_state = *(uint32_t *)(m + flow + FLOW_STATE);
-            recomp_log("[FLOW] t=%.1f state %u mission %08X\n", pad_now(), last_state,
+            recomp_log(RL_INFO, FLOW, " t=%.1f state %u mission %08X\n", pad_now(), last_state,
                     *(uint32_t *)(m + flow + FLOW_MISSION));
         }
         /* Gameplay > Graffiti souls > Visual indicator: the mission's soul
@@ -525,16 +525,16 @@ OVERRIDE(0007E360)
         const uint32_t black = INTRO_FADE_BLACK;
         t[INTRO_STATE / 4] = INTRO_DONE;
         guest_call_cdecl(sub_00024600, INTRO_FADE_SET_RA, 1, &black);
-        recomp_log("[INTRO] t=%.2f frame %u: skipped (%s)\n", pad_now(), s_game_frames,
+        recomp_log(RL_INFO, INTRO, " t=%.2f frame %u: skipped (%s)\n", pad_now(), s_game_frames,
                 missions_starting() ? "a start at a mission" : "Gameplay > Skips > Skip intro");
     }
     sub_0007E360_gen();
     now = t[INTRO_STATE / 4];
     if (now != said && now <= INTRO_DONE) {
         if (now == INTRO_DONE)
-            recomp_log("[INTRO] t=%.2f frame %u: done\n", pad_now(), s_game_frames);
+            recomp_log(RL_INFO, INTRO, " t=%.2f frame %u: done\n", pad_now(), s_game_frames);
         else
-            recomp_log("[INTRO] t=%.2f frame %u: card %u of %u %s\n", pad_now(), s_game_frames,
+            recomp_log(RL_INFO, INTRO, " t=%.2f frame %u: card %u of %u %s\n", pad_now(), s_game_frames,
                     now / INTRO_PER_CARD + 1, INTRO_DONE / INTRO_PER_CARD, step[now % INTRO_PER_CARD]);
     }
     said = now;
@@ -622,10 +622,10 @@ OVERRIDE(000127C0)
         if (idx >= GMV_SPAWN && idx < GMV_SPAWN + PLAYER_SLOTS_LOGGED) {
             uint32_t caller[PLAYER_STACK_WORDS];
             int i, shown = 0, n = xbox_guest_callers(g_esp, 3, PLAYER_STACK_WORDS, caller, NULL, PLAYER_STACK_WORDS);
-            recomp_log("[PLAYER] t=%.2f set var %03X = %08X from %08X; stack:", pad_now(), idx, GARG(2), GARG(0));
+            recomp_log(RL_INFO, PLAYER, " t=%.2f set var %03X = %08X from %08X; stack:", pad_now(), idx, GARG(2), GARG(0));
             for (i = 0; i < n && shown < PLAYER_CALLERS_SHOWN; i++)
-                if (caller[i] < JSRF_TEXT_END) { recomp_log(" %08X", caller[i]); shown++; }
-            recomp_log("\n");
+                if (caller[i] < JSRF_TEXT_END) { recomp_log_more(" %08X", caller[i]); shown++; }
+            recomp_log_more("\n");
         }
     }
     sub_000127C0_gen();
@@ -646,7 +646,7 @@ OVERRIDE(000A8370)
                     now[k] = *(uint32_t *)(m + gm + GM_VARS + 4u * (var[k] + (k < PLAYER_SLOT_VARS ? i : 0)));
                 now[6] = *(uint32_t *)(m + gm + GM_ACTORS + 4u * (GM_ACTOR_PLAYER + i));
                 if (memcmp(now, last[i], sizeof now)) {
-                    recomp_log("[PLAYER] t=%.2f slot %u: req(6D) %08X 2D %08X char(0D) %08X AD %08X 14D %08X | obj(0C) %08X | var0B %08X\n",
+                    recomp_log(RL_INFO, PLAYER, " t=%.2f slot %u: req(6D) %08X 2D %08X char(0D) %08X AD %08X 14D %08X | obj(0C) %08X | var0B %08X\n",
                             pad_now(), i, now[0], now[1], now[2], now[3], now[4], now[6], now[5]);
                     memcpy(last[i], now, sizeof now);
                 }
@@ -658,7 +658,7 @@ extern void sub_000A6980_gen(void);
 OVERRIDE(000A6980)
 {
     if (player_log_on())
-        recomp_log("[PLAYER] t=%.2f create manager %08X (args %08X %08X %08X %08X) from %08X\n",
+        recomp_log(RL_INFO, PLAYER, " t=%.2f create manager %08X (args %08X %08X %08X %08X) from %08X\n",
                 pad_now(), g_ecx, GARG(1), GARG(2), GARG(3), GARG(4), GARG(0));
     sub_000A6980_gen();
 }
@@ -666,7 +666,7 @@ extern void sub_000A6110_gen(void);
 OVERRIDE(000A6110)
 {
     if (player_log_on())
-        recomp_log("[PLAYER] t=%.2f destroy manager %08X from %08X\n", pad_now(), g_ecx, GARG(0));
+        recomp_log(RL_INFO, PLAYER, " t=%.2f destroy manager %08X from %08X\n", pad_now(), g_ecx, GARG(0));
     sub_000A6110_gen();
 }
 

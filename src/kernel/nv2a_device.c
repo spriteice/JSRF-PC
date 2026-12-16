@@ -242,8 +242,9 @@ static int nv2a_queue_on(void)
 }
 
 /* What the queue did, for the report every ten seconds. */
+static unsigned long s_queue_flushes;  /* guest writes, GPU takes */
 static struct {
-    unsigned long flushes, walks, wraps;
+    unsigned long walks, wraps;
     uint64_t bytes;
     uint32_t most;
 } s_queue;
@@ -262,7 +263,7 @@ void xbox_Nv2aRegisterWritten(uint32_t addr, unsigned size)
              * full barrier, on the title's thread (see nv2a_pb_scan.c). */
             __atomic_thread_fence(__ATOMIC_SEQ_CST);
             *wbc &= ~NV2A_PFB_WBC_FLUSH;
-            s_queue.flushes++;
+            __atomic_fetch_add(&s_queue_flushes, 1, __ATOMIC_RELAXED);
         }
     }
 }
@@ -277,15 +278,18 @@ uint32_t xbox_Nv2aDmaPut(void)
 static void nv2a_queue_report(void)
 {
     static int said_stale;
-    recomp_log("  [NV2A] queue: %lu flushes complete at the write; %lu walks, "
+    unsigned long flushes = RC_TAKE(s_queue_flushes);
+    recomp_report_i(RC_FIELDS(queue, RC(flushes, flushes), RC(walks, s_queue.walks),
+                              RC(bytes, s_queue.bytes), RC(max_bytes, s_queue.most),
+                              RC(wraps, s_queue.wraps)), NV2A, " queue: %lu flushes complete at the write; %lu walks, "
             "%.0f KB on average, the most %.0f KB at once; %lu across the ring's end\n",
-            s_queue.flushes, s_queue.walks,
+            flushes, s_queue.walks,
             s_queue.walks ? (double)s_queue.bytes / s_queue.walks / 1024.0 : 0.0,
             s_queue.most / 1024.0, s_queue.wraps);
     /* With the queue on, every flush must reach the MMIO write handler. */
-    if (!s_queue.flushes && s_queue.walks && !said_stale) {
+    if (!flushes && s_queue.walks && !said_stale) {
         said_stale = 1;
-        recomp_log("  [NV2A] queue: no flush reached the register model; the "
+        recomp_log_i(RL_INFO, NV2A, " queue: no flush reached the register model; the "
                 "generated recomp_types.h predates the NV2A in the device window "
                 "(delete it and generate it again)\n");
     }
@@ -336,7 +340,7 @@ int xbox_Nv2aMirrorFence(uint32_t device_ptr_va,
     g_fence_mirrors[g_fence_mirror_count].put_off = put_off;
     g_fence_mirrors[g_fence_mirror_count].get_ptr_off = get_ptr_off;
     g_fence_mirror_count++;
-    recomp_log("  NV2A fence mirror: device at 0x%08X,"
+    recomp_log_text(RL_INFO, NV2A, "  NV2A fence mirror: device at 0x%08X,"
             " PUT +0x%X -> *(GET +0x%X)\n",
             device_ptr_va, put_off, get_ptr_off);
     return 0;
@@ -407,7 +411,7 @@ int xbox_Nv2aMirrorCounter(uint32_t device_ptr_va,
     g_counter_mirrors[g_counter_mirror_count].src_off = src_off;
     g_counter_mirrors[g_counter_mirror_count].dst_off = dst_off;
     g_counter_mirror_count++;
-    recomp_log("  NV2A counter mirror: device at 0x%08X,"
+    recomp_log_text(RL_INFO, NV2A, "  NV2A counter mirror: device at 0x%08X,"
             " +0x%X -> +0x%X\n", device_ptr_va, src_off, dst_off);
     return 0;
 }
@@ -468,7 +472,7 @@ int xbox_Nv2aFrameCounter(uint32_t device_ptr_va, uint32_t counter_off)
     g_frame_counters[g_frame_counter_count].device_ptr_va = device_ptr_va;
     g_frame_counters[g_frame_counter_count].counter_off   = counter_off;
     g_frame_counter_count++;
-    recomp_log("  Frame counter: device at 0x%08X, count +0x%X @ %d Hz\n",
+    recomp_log_text(RL_INFO, NV2A, "  Frame counter: device at 0x%08X, count +0x%X @ %d Hz\n",
             device_ptr_va, counter_off, 1000 / XBOX_FRAME_PERIOD_MS);
     return 0;
 }
@@ -537,9 +541,9 @@ static void fence_mirrors_tick(void)
              * against it. Once a second. */
             { static DWORD last;
               if (sw_given(SW_RECOMP_PB_SEMLOG) && GetTickCount() - last > 1000) { int k; last = GetTickCount();
-                  recomp_log("  [SEM] fence block at VA 0x%08X (dev 0x%08X put 0x%08X):", get_ptr, dev, put);
-                  for (k = 0; k < 24; k++) recomp_log(" %08X", fence[k]);
-                  recomp_log("\n"); } }
+                  recomp_log_i(RL_INFO, SEM, " fence block at VA 0x%08X (dev 0x%08X put 0x%08X):", get_ptr, dev, put);
+                  for (k = 0; k < 24; k++) recomp_log_more(" %08X", fence[k]);
+                  recomp_log_more("\n"); } }
             if (*fence != put)
                 *fence = put;
         }
@@ -604,7 +608,7 @@ static void framebuffer_probe_tick(void)
         sum = sum * 33u + p[i];
         if (p[i]) nonzero++;
     }
-    recomp_log("  [FB] 0x%08X sum=%08X nonzero=%u/%u %s\n",
+    recomp_log_i(RL_INFO, FB, " 0x%08X sum=%08X nonzero=%u/%u %s\n",
             s_fb_va, sum, nonzero, n,
             sum != last_sum ? "CHANGED" : "same");
     last_sum = sum;
@@ -676,7 +680,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                 {
                     extern uint32_t nv2a_pb_scan(uint32_t, uint32_t);
                     extern void nv2a_pb_scan_report(void);
-                    static DWORD last_report;
+                    static struct report_window gpu = REPORT_WINDOW(REPORT_NORMAL_MS, REPORT_UPTIME);
 
                     /* DMA_PUT holds a PHYSICAL address -- Xbox D3D writes
                      * `VA & 0x0FFFFFFF` and reads the GPU's position back as
@@ -725,8 +729,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                     /* Periodic, because what the title submits at init is not
                      * what it submits once it is drawing a menu, and the
                      * question the survey answers is about the latter. */
-                    if (now_ms - last_report > 10000) {
-                        last_report = now_ms;
+                    if (recomp_report_due(&gpu, recomp_report_at(now_ms))) {
                         nv2a_pb_scan_report();
                         if (queued) nv2a_queue_report();
                         reported = 1;
@@ -756,7 +759,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                     uint32_t g = *(volatile uint32_t *)
                                  ((char *)regs + NV2A_USER_DMA_GET);
                     if (sw_given(SW_RECOMP_NV2A_TRACE) || idle || reported) {
-                        recomp_log("  [NV2A] DMA_PUT = 0x%08X  DMA_GET = "
+                        recomp_log_i(RL_INFO, NV2A, " DMA_PUT = 0x%08X  DMA_GET = "
                                 "0x%08X%s\n", put, g,
                                 g == put ? "" : "  (GPU behind)");
                     }
@@ -768,7 +771,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
             uint32_t start = *(volatile uint32_t *)((char *)regs + 0x600800);
             if (start != last_start) {
                 last_start = start;
-                recomp_log("  [NV2A] PCRTC_START = 0x%08X\n", start);
+                recomp_log_i(RL_INFO, NV2A, " PCRTC_START = 0x%08X\n", start);
             }
         }
 
@@ -804,7 +807,7 @@ int xbox_Nv2aAckStart(void)
     g_nv2a_ack_thread = CreateThread(NULL, 0, nv2a_ack_thread,
                                      xbox_GetNv2aMemory(), 0, NULL);
     if (g_nv2a_ack_thread) {
-        recomp_log("  NV2A busy-bit ack: %zu register(s) acknowledged\n",
+        recomp_log_text(RL_INFO, NV2A, "  NV2A busy-bit ack: %zu register(s) acknowledged\n",
                 sizeof(NV2A_ACK) / sizeof(NV2A_ACK[0]));
     }
     return g_nv2a_ack_thread != NULL;

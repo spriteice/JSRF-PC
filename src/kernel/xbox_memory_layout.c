@@ -216,7 +216,7 @@ static DWORD WINAPI xbox_watchdog_thread(LPVOID unused)
 
     mem = (const uint8_t *)g_memory_offset;
     esp = s_watchdog_esp ? *s_watchdog_esp : 0;
-    recomp_log("[WATCHDOG] no exit after %us; guest esp=0x%08X\n"
+    recomp_log(RL_ERROR, WATCHDOG, " no exit after %us; guest esp=0x%08X\n"
             "  regs: eax=%08X ecx=%08X edx=%08X ebx=%08X esi=%08X edi=%08X\n",
             s_watchdog_secs, esp,
             s_watchdog_regs[0] ? *s_watchdog_regs[0] : 0,
@@ -233,13 +233,13 @@ static DWORD WINAPI xbox_watchdog_thread(LPVOID unused)
         /* The running indirect-call total separates a hang from mere
          * slowness. Kernel calls cannot: a pure CPU loop makes none, so
          * "same count at 20s and 60s" proves nothing about it. */
-        recomp_log("  icalls so far: %llu\n",
+        recomp_log_text(RL_INFO, MEMORY, "  icalls so far: %llu\n",
                 (unsigned long long)g_icall_count);
-        recomp_log("  recent ICALL targets:");
+        recomp_log_text(RL_INFO, MEMORY, "  recent ICALL targets:");
         for (k = 0; k < 16; k++)
-            recomp_log(" %08X",
+            recomp_log_more(" %08X",
                     g_icall_trace[(g_icall_trace_idx + k) & 15]);
-        recomp_log("\n");
+        recomp_log_more("\n");
     }
     /* Guest globals worth seeing at the moment of the hang.
      *
@@ -254,24 +254,24 @@ static DWORD WINAPI xbox_watchdog_thread(LPVOID unused)
         if (spec && *spec) {
             strncpy(buf, spec, sizeof buf - 1);
             buf[sizeof buf - 1] = 0;
-            recomp_log("  peek:");
+            recomp_log_text(RL_INFO, MEMORY, "  peek:");
             for (q = buf; *q; ) {
                 unsigned long va = strtoul(q, &end, 0);
                 if (end == q)
                     break;
                 if (va >= XBOX_BASE_ADDRESS && va < XBOX_TOTAL_RAM)
-                    recomp_log(" [%08lX]=%08X", va,
+                    recomp_log_more(" [%08lX]=%08X", va,
                             *(const uint32_t *)(mem + va));
                 q = (*end == ',') ? end + 1 : end;
             }
-            recomp_log("\n");
+            recomp_log_more("\n");
         }
     }
 
     for (i = 0; i < 400 && esp; i++) {
         uint32_t a = esp + i * 4;
         if (a < XBOX_STACK_BASE || a >= XBOX_STACK_TOP) break;
-        recomp_log("    GS %08X %08X\n", a,
+        recomp_log_text(RL_INFO, MEMORY, "    GS %08X %08X\n", a,
                 *(const uint32_t *)(mem + a));
     }
     recomp_log_end();
@@ -349,7 +349,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
     const uint8_t *xbe = (const uint8_t *)xbe_data;
 
     if (g_memory_base) {
-        recomp_log("xbox_MemoryLayoutInit: already initialized\n");
+        recomp_log_text(RL_INFO, MEMORY, "xbox_MemoryLayoutInit: already initialized\n");
         return FALSE;
     }
 
@@ -386,7 +386,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
         NULL                    /* unnamed mapping */
     );
     if (!g_mapping_handle) {
-        recomp_log("xbox_MemoryLayoutInit: CreateFileMapping failed (error %lu)\n",
+        recomp_log_text(RL_ERROR, MEMORY, "xbox_MemoryLayoutInit: CreateFileMapping failed (error %lu)\n",
                 (unsigned long)GetLastError());
         return FALSE;
     }
@@ -438,7 +438,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                                                 FILE_MAP_ALL_ACCESS, 0, 0,
                                                 g_memory_size, span);
                 if (g_memory_base)
-                    recomp_log("  Guest address space: 4096 MB reserved"
+                    recomp_log_text(RL_INFO, MEMORY, "  Guest address space: 4096 MB reserved"
                                     " at %p\n", span);
             }
         }
@@ -467,7 +467,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
     }
 
     if (!g_memory_base) {
-        recomp_log("xbox_MemoryLayoutInit: failed to map base view (%zu KB)\n",
+        recomp_log_text(RL_ERROR, MEMORY, "xbox_MemoryLayoutInit: failed to map base view (%zu KB)\n",
                 g_memory_size / 1024);
         CloseHandle(g_mapping_handle);
         g_mapping_handle = NULL;
@@ -509,7 +509,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                 *p = saved;
             }
             if (g_ram_probe_failed) {
-                recomp_log("  WARNING: guest RAM is not writable from"
+                recomp_log_text(RL_ERROR, MEMORY, "  WARNING: guest RAM is not writable from"
                                 " 0x%08X on (%zu of %zu MB usable) -- the"
                                 " backing object is short\n",
                         (unsigned)(XBOX_MAP_START + off),
@@ -520,7 +520,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
         sigaction(SIGBUS, &old_bus, NULL);
         sigaction(SIGSEGV, &old_segv, NULL);
         if (!g_ram_probe_failed)
-            recomp_log("  Guest RAM: %zu MB writable end to end\n",
+            recomp_log_text(RL_INFO, MEMORY, "  Guest RAM: %zu MB writable end to end\n",
                     g_memory_size / (1024 * 1024));
     }
 #endif
@@ -579,15 +579,15 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
     if (XBOX_MAP_START == 0 && sw_given(SW_RECOMP_TRAP_NULL)) {
         DWORD old_protect;
         if (VirtualProtect(g_memory_base, 0x1000, PAGE_NOACCESS, &old_protect))
-            recomp_log("  guest page 0 is PAGE_NOACCESS"
+            recomp_log_text(RL_INFO, MEMORY, "  guest page 0 is PAGE_NOACCESS"
                             " (null dereferences fault)\n");
     }
 
     if (g_memory_offset == 0) {
-        recomp_log("xbox_MemoryLayoutInit: mapped %zu KB at 0x%08X (original Xbox address)\n",
+        recomp_log_text(RL_INFO, MEMORY, "xbox_MemoryLayoutInit: mapped %zu KB at 0x%08X (original Xbox address)\n",
                 g_memory_size / 1024, XBOX_MAP_START);
     } else {
-        recomp_log("xbox_MemoryLayoutInit: mapped %zu KB at 0x%p (offset %+td from Xbox base)\n",
+        recomp_log_text(RL_INFO, MEMORY, "xbox_MemoryLayoutInit: mapped %zu KB at 0x%p (offset %+td from Xbox base)\n",
                 g_memory_size / 1024, g_memory_base, g_memory_offset);
     }
 
@@ -614,7 +614,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
         if (header_size > xbe_size)
             header_size = (DWORD)xbe_size;
         memcpy(XBOX_VA(XBOX_BASE_ADDRESS), xbe, header_size);
-        recomp_log("  XBE header: %u bytes at %p (Xbox VA 0x%08X)\n",
+        recomp_log_text(RL_INFO, MEMORY, "  XBE header: %u bytes at %p (Xbox VA 0x%08X)\n",
                 header_size, XBOX_VA(XBOX_BASE_ADDRESS), XBOX_BASE_ADDRESS);
     }
 
@@ -642,7 +642,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
 
         if (num_sections > 64) num_sections = 64;  /* sanity cap */
 
-        recomp_log("  XBE sections: %u (headers at file offset 0x%08X)\n",
+        recomp_log_text(RL_INFO, MEMORY, "  XBE sections: %u (headers at file offset 0x%08X)\n",
                 num_sections, sect_headers_off);
 
         for (DWORD si = 0; si < num_sections; si++) {
@@ -698,12 +698,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
             sections_loaded++;
             total_bytes += copy_size;
 
-            recomp_log("  [%2u] %-12s VA=0x%08X vsize=%-8u raw=0x%08X rsize=%-8u%s\n",
+            recomp_log_text(RL_INFO, MEMORY, "  [%2u] %-12s VA=0x%08X vsize=%-8u raw=0x%08X rsize=%-8u%s\n",
                     si, sec_name, sec_va, sec_vsize, sec_raw_off, sec_raw_size,
                     (sec_raw_size < sec_vsize) ? " (BSS)" : "");
         }
 
-        recomp_log("  Loaded %d/%u sections (%zu bytes total)\n",
+        recomp_log_text(RL_INFO, MEMORY, "  Loaded %d/%u sections (%zu bytes total)\n",
                 sections_loaded, num_sections, total_bytes);
     }
 
@@ -745,10 +745,10 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                 thunk_count++;
             }
             xbox_kernel_set_thunk_address(thunk_va, thunk_count);
-            recomp_log("  Kernel thunks: %u entries at Xbox VA 0x%08X\n",
+            recomp_log_text(RL_INFO, MEMORY, "  Kernel thunks: %u entries at Xbox VA 0x%08X\n",
                     thunk_count, thunk_va);
         } else {
-            recomp_log("  WARNING: kernel thunk VA 0x%08X out of range (raw=0x%08X)\n",
+            recomp_log_text(RL_ERROR, MEMORY, "  WARNING: kernel thunk VA 0x%08X out of range (raw=0x%08X)\n",
                     thunk_va, thunk_raw);
         }
     }
@@ -774,7 +774,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
      * g_esp is the global stack pointer shared by all translated functions.
      */
     g_esp = XBOX_STACK_TOP;
-    recomp_log("  Stack: %u KB at Xbox VA 0x%08X (ESP = 0x%08X)\n",
+    recomp_log_text(RL_INFO, MEMORY, "  Stack: %u KB at Xbox VA 0x%08X (ESP = 0x%08X)\n",
             XBOX_STACK_SIZE / 1024, XBOX_STACK_BASE, g_esp);
 
     /* fs is based at the thread's KPCR. Its NT_TIB starts at offset zero. */
@@ -854,7 +854,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                 g_tls_template_va = FAKE_TLS_BLOCK_VA;
                 g_tls_total       = total;
 
-                recomp_log("  TLS: %u-byte block at 0x%08X,"
+                recomp_log_text(RL_INFO, MEMORY, "  TLS: %u-byte block at 0x%08X,"
                         " fs:[4] = 0x%08X (index will be %d)\n",
                         total, FAKE_TLS_BLOCK_VA, FAKE_TLS_BLOCK_VA + total,
                         -(int)(total / 4));
@@ -863,7 +863,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
         #undef FAKE_TLS_BLOCK_VA
         #undef FAKE_TLS_THREAD_VA
 
-        recomp_log("  TIB: KPCR at VA 0x%X, KTHREAD at 0x%08X, TlsData at 0x%08X\n",
+        recomp_log_text(RL_INFO, MEMORY, "  TIB: KPCR at VA 0x%X, KTHREAD at 0x%08X, TlsData at 0x%08X\n",
                 XBOX_FS_BASE, MAIN_KTHREAD_VA, MAIN_TLS_DATA_VA);
 
         #undef MAIN_KTHREAD_VA
@@ -899,10 +899,10 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
             PAGE_READWRITE
         );
         if (g_contig_memory) {
-            recomp_log("  Contiguous window: %u MB at Xbox VA 0x%08X\n",
+            recomp_log_text(RL_INFO, MEMORY, "  Contiguous window: %u MB at Xbox VA 0x%08X\n",
                     XBOX_CONTIG_SIZE / (1024 * 1024), XBOX_CONTIG_BASE);
         } else {
-            recomp_log("  WARNING: contiguous window at 0x%08X failed "
+            recomp_log_text(RL_ERROR, MEMORY, "  WARNING: contiguous window at 0x%08X failed "
                     "(error %lu); pinned physical allocations will fault\n",
                     XBOX_CONTIG_BASE, (unsigned long)GetLastError());
         }
@@ -941,11 +941,11 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                               || sw_given(SW_RECOMP_PB_SCAN)
                               || sw_int(SW_RECOMP_PB_EXEC) != 0);   /* on unless =0 */
         if (g_nv2a_memory) {
-            recomp_log("  NV2A register aperture: %u MB at Xbox VA "
+            recomp_log_text(RL_INFO, MEMORY, "  NV2A register aperture: %u MB at Xbox VA "
                     "0x%08X (zeroed, no register semantics)\n",
                     XBOX_NV2A_SIZE / (1024 * 1024), XBOX_NV2A_BASE);
         } else {
-            recomp_log("  WARNING: NV2A aperture at 0x%08X failed "
+            recomp_log_text(RL_ERROR, MEMORY, "  WARNING: NV2A aperture at 0x%08X failed "
                     "(error %lu); D3D register access will fault\n",
                     XBOX_NV2A_BASE, (unsigned long)GetLastError());
         }
@@ -1017,12 +1017,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
             *(volatile uint32_t *)((char *)g_mcpx_memory
                                    + MCPX_AC97_CODEC_STATUS)
                 |= MCPX_AC97_CODEC_READY;
-            recomp_log("  AC97: codec reported ready (no MMIO trap)\n");
-            recomp_log("  MCPX device aperture: %u MB at Xbox VA "
+            recomp_log_text(RL_INFO, MEMORY, "  AC97: codec reported ready (no MMIO trap)\n");
+            recomp_log_text(RL_INFO, MEMORY, "  MCPX device aperture: %u MB at Xbox VA "
                     "0x%08X (APU/AC97/USB/NIC, zeroed)\n",
                     XBOX_MCPX_SIZE / (1024 * 1024), XBOX_MCPX_BASE);
         } else {
-            recomp_log("  WARNING: MCPX aperture at 0x%08X failed "
+            recomp_log_text(RL_ERROR, MEMORY, "  WARNING: MCPX aperture at 0x%08X failed "
                     "(error %lu); USB/audio register access will fault\n",
                     XBOX_MCPX_BASE, (unsigned long)GetLastError());
         }
@@ -1039,11 +1039,11 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
             PAGE_READWRITE
         );
         if (g_flash_memory) {
-            recomp_log("  Flash ROM aperture: %u MB at Xbox VA "
+            recomp_log_text(RL_INFO, MEMORY, "  Flash ROM aperture: %u MB at Xbox VA "
                     "0x%08X (zeroed, not a real BIOS image)\n",
                     XBOX_FLASH_SIZE / (1024 * 1024), XBOX_FLASH_BASE);
         } else {
-            recomp_log("  WARNING: flash aperture at 0x%08X failed "
+            recomp_log_text(RL_ERROR, MEMORY, "  WARNING: flash aperture at 0x%08X failed "
                     "(error %lu); a title reading flash will fault\n",
                     XBOX_FLASH_BASE, (unsigned long)GetLastError());
         }
@@ -1079,10 +1079,10 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
              * section search finds nothing, which is the safe path. */
             memset(g_kernel_memory, 0, KERNEL_PAGE_SIZE);
             *(uint32_t *)((uint8_t *)g_kernel_memory + 0x3C) = 0x80;  /* e_lfanew */
-            recomp_log("  Kernel: fake PE header at Xbox VA 0x%08X (native %p)\n",
+            recomp_log_text(RL_INFO, MEMORY, "  Kernel: fake PE header at Xbox VA 0x%08X (native %p)\n",
                     XBOX_KERNEL_BASE, g_kernel_memory);
         } else {
-            recomp_log("  WARNING: could not map Xbox kernel VA 0x%08X\n",
+            recomp_log_text(RL_ERROR, MEMORY, "  WARNING: could not map Xbox kernel VA 0x%08X\n",
                     XBOX_KERNEL_BASE);
         }
         #undef XBOX_KERNEL_BASE
@@ -1091,7 +1091,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
 
     /* Initialize the dynamic heap. */
     xbox_HeapInit();
-    recomp_log("  Heap: %u MB at Xbox VA 0x%08X-0x%08X\n",
+    recomp_log_text(RL_INFO, MEMORY, "  Heap: %u MB at Xbox VA 0x%08X-0x%08X\n",
             (unsigned)((XBOX_HEAP_TOP - XBOX_HEAP_BASE) / (1024 * 1024)),
             XBOX_HEAP_BASE, XBOX_HEAP_TOP);
 
@@ -1132,7 +1132,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
             uint64_t guest_hi = guest_lo + g_memory_size;
 
             if (guest_lo < tiled_hi && tiled_lo < guest_hi) {
-                recomp_log("  Mirror %d: skipped, overlaps the tiled"
+                recomp_log_text(RL_INFO, MEMORY, "  Mirror %d: skipped, overlaps the tiled"
                                 " aperture at 0x%08X\n",
                         m + 1, (unsigned)XBOX_TILED_BASE);
                 continue;
@@ -1147,11 +1147,11 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
             if (g_mirror_views[m]) {
                 mirrors_ok++;
             } else {
-                recomp_log("  Mirror %d: FAILED at %p (error %lu)\n",
+                recomp_log_text(RL_ERROR, MEMORY, "  Mirror %d: FAILED at %p (error %lu)\n",
                         m + 1, (void *)mirror_base, (unsigned long)GetLastError());
             }
         }
-        recomp_log("  RAM mirror: %d/%d views mapped (covers %d MB)\n",
+        recomp_log_text(RL_INFO, MEMORY, "  RAM mirror: %d/%d views mapped (covers %d MB)\n",
                 mirrors_ok, XBOX_NUM_MIRRORS,
                 (int)((mirrors_ok + 1) * g_memory_size / (1024 * 1024)));
     }
@@ -1196,25 +1196,25 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
 
                 *via_tiled = 0xA5C30F17u;
                 if (*via_ram != 0xA5C30F17u)
-                    recomp_log("  WARNING: tiled aperture does NOT alias"
+                    recomp_log_text(RL_ERROR, MEMORY, "  WARNING: tiled aperture does NOT alias"
                             " RAM (wrote A5C30F17, read %08X) -- rendering"
                             " will read empty buffers\n", *via_ram);
                 else
-                    recomp_log("  Tiled aperture alias verified\n");
+                    recomp_log_text(RL_INFO, MEMORY, "  Tiled aperture alias verified\n");
                 *via_ram = saved;
             }
-            recomp_log("  Tiled aperture: %u MB at Xbox VA 0x%08X"
+            recomp_log_text(RL_INFO, MEMORY, "  Tiled aperture: %u MB at Xbox VA 0x%08X"
                     " (aliases RAM)\n",
                     (unsigned)(g_memory_size / (1024 * 1024)),
                     XBOX_TILED_BASE);
         } else {
-            recomp_log("  WARNING: tiled aperture at 0x%08X failed"
+            recomp_log_text(RL_ERROR, MEMORY, "  WARNING: tiled aperture at 0x%08X failed"
                     " (error %lu); rendering writes will fault\n",
                     XBOX_TILED_BASE, (unsigned long)GetLastError());
         }
     }
 
-    recomp_log("xbox_MemoryLayoutInit: complete\n");
+    recomp_log_text(RL_INFO, MEMORY, "xbox_MemoryLayoutInit: complete\n");
     return TRUE;
 }
 
@@ -1243,7 +1243,7 @@ void xbox_ProtectMirrorsForDebug(void)
             n++;
         }
     }
-    recomp_log("  Mirrors: %d/%d made read-only (debug)\n",
+    recomp_log_text(RL_INFO, MEMORY, "  Mirrors: %d/%d made read-only (debug)\n",
             n, XBOX_NUM_MIRRORS);
 }
 
@@ -1276,7 +1276,7 @@ void xbox_MemoryLayoutShutdown(void)
         CloseHandle(g_mapping_handle);
         g_mapping_handle = NULL;
     }
-    recomp_log("xbox_MemoryLayoutShutdown: released\n");
+    recomp_log_text(RL_INFO, MEMORY, "xbox_MemoryLayoutShutdown: released\n");
 }
 
 BOOL xbox_IsXboxAddress(uintptr_t address)

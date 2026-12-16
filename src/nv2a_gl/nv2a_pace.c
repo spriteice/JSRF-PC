@@ -48,7 +48,7 @@ void nv2a_pace_fliplog(const char *why)
       if ((long)regs->flips < after) { prev_draws = regs->draws; return; } }
     if (budget <= 0) { prev_draws = regs->draws; return; }
     budget--;
-    recomp_log("  [FLIP] %-14s flip=%u surface=%08X %ux%u  draws=%u  fbo=%u\n",
+    recomp_log_i(RL_INFO, FLIP, " %-14s flip=%u surface=%08X %ux%u  draws=%u  fbo=%u\n",
             why, regs->flips, regs->color_offset, regs->clip_w, regs->clip_h, regs->draws - prev_draws, (unsigned)targets->rt);
     prev_draws = regs->draws;
 }
@@ -272,7 +272,7 @@ void frame_pace(void)
                               snprintf(pl + strlen(pl), sizeof pl - strlen(pl), ", %.1f ms building ahead",
                                        1000.0 * s_frame.idle_s);
                           s_totals.logged++;
-                          recomp_log("[HITCH] frame %u: %.1f ms flip to flip, %u draws | "
+                          recomp_log(RL_INFO, HITCH, " frame %u: %.1f ms flip to flip, %u draws | "
                                   "%u programs built in %.1f ms (worst %.1f)%s | %u textures new, "
                                   "%.1f ms in textures | %.1f ms the rest | %u of the new textures "
                                   "DXT, as they are\n",

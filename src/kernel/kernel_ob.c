@@ -97,7 +97,7 @@ void bridge_NtClose(void)
     uint32_t raw_handle = STACK_ARG(0);
 
     if (KERNEL_LOG_ON()) {
-        recomp_log("  [KERNEL] NtClose: handle=0x%08X\n", raw_handle);
+        recomp_log_i(RL_INFO, KERNEL, " NtClose: handle=0x%08X\n", raw_handle);
     }
 
     /* Close real handles but skip fake/synthetic ones */

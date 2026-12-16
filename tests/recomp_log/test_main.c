@@ -73,7 +73,7 @@ THREAD_FN(order_thread)
 {
     int t = (int)(size_t)arg, i;
     for (i = 0; i < LINES; i++)
-        recomp_log("[T] %d %d %s\n", t, i, "and some more text, as a log line has");
+        recomp_log_text(RL_INFO, TEST, "[T] %d %d %s\n", t, i, "and some more text, as a log line has");
     THREAD_END;
 }
 
@@ -88,7 +88,7 @@ THREAD_FN(turn_thread)
         while (__atomic_load_n(&s_turn, __ATOMIC_ACQUIRE) != me) {}
         r = s_round++;
         if (r < 1000)
-            recomp_log("[P] %d %d\n", me, r);
+            recomp_log_text(RL_INFO, TEST, "[P] %d %d\n", me, r);
         __atomic_store_n(&s_turn, !me, __ATOMIC_RELEASE);
         if (r >= 999)
             break;
@@ -120,7 +120,7 @@ static int full(void)
     recomp_log_hold(1);
     recomp_log_start(0);
     while (recomp_log_dropped() < 100)
-        recomp_log("[F] %06d %s\n", n++, "................................................................................");
+        recomp_log_text(RL_INFO, TEST, "[F] %06d %s\n", n++, "................................................................................");
     dropped = recomp_log_dropped();
     recomp_log_sync();
     recomp_log_sync();   /* the logger's line saying so, logged by the first */
@@ -161,7 +161,7 @@ static int next_wait(void)
 static void fill(int pieces)
 {
     for (int i = 0; i < pieces; i++)
-        recomp_log("%1000s\n", "");
+        recomp_log_more("%1000s\n", "");
 }
 
 static int kernel_file;
@@ -178,7 +178,7 @@ THREAD_FN(overflow_thread)
     for (int i = 0; i < (mixed ? 3 : 4); i++) {
         recomp_log_to(kernel_file, "lost kernel piece\n");
         if (mixed && i < 2)
-            recomp_log("lost stderr piece\n");
+            recomp_log_text(RL_INFO, TEST, "lost stderr piece\n");
     }
     THREAD_END;
 }
@@ -215,7 +215,7 @@ THREAD_FN(sync_thread)
 {
     int t = (int)(size_t)arg, i;
     for (i = 0; i < 1000; i++)
-        recomp_log("[S] %d %d\n", t, i);
+        recomp_log_text(RL_INFO, TEST, "[S] %d %d\n", t, i);
     THREAD_END;
 }
 
@@ -227,7 +227,7 @@ static int count_in(const char *path, const char *tag)
     if (!f)
         return -1;
     while (fgets(line, sizeof line, f))
-        if (!strncmp(line, tag, strlen(tag)))
+        if (!strncmp(line, "@I:TEST ", 8) && !strncmp(line + 8, tag, strlen(tag)))
             n++;
     fclose(f);
     return n;
@@ -236,7 +236,7 @@ static int count_in(const char *path, const char *tag)
 static int wake_case(const char *log)
 {
     start_parked();
-    recomp_log("[QUIET] one line\n");
+    recomp_log_text(RL_INFO, TEST, "[QUIET] one line\n");
     if (next_wait() != STEP_TIMER || count_in(log, "[QUIET]") != 1)
         return 1;
 
@@ -253,7 +253,7 @@ static int wake_case(const char *log)
     recomp_log_sync();
     recomp_log_hold(0);
     fill(127);   /* wrap past the physical end, then overshoot half */
-    recomp_log("[AWAKE] %1000s\n", "");
+    recomp_log_text(RL_INFO, TEST, "[AWAKE] %1000s\n", "");
     if (next_wait() != STEP_SIGNAL || count_in(log, "[AWAKE]") != 1 || recomp_log_dropped())
         return 5;
     __atomic_store_n(&step, STEP_OFF, __ATOMIC_RELEASE);
@@ -283,7 +283,7 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
 {
     (void)ep;
     recomp_log_end();
-    recomp_log("[CRASH] the handler's line\n");
+    recomp_log(RL_ERROR, CRASH, " the handler's line\n");
     ExitProcess(3);
     return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -293,7 +293,7 @@ static void crash_handler(int sig)
 {
     (void)sig;
     recomp_log_end();
-    recomp_log("[CRASH] the handler's line\n");
+    recomp_log(RL_ERROR, CRASH, " the handler's line\n");
     _exit(3);
 }
 static void crash_handler_set(void)
@@ -322,7 +322,7 @@ THREAD_FN(crash_thread)
 {
     int t = (int)(size_t)arg, i;
     for (i = 0; i < 1000; i++)
-        recomp_log("[C] %d %d\n", t, i);
+        recomp_log_text(RL_INFO, TEST, "[C] %d %d\n", t, i);
     THREAD_END;
 }
 
@@ -332,7 +332,7 @@ THREAD_FN(busy_thread)
 {
     int t = (int)(size_t)arg, i;
     for (i = 0; ; i++) {
-        recomp_log("[C] %d %d\n", t, i);
+        recomp_log_text(RL_INFO, TEST, "[C] %d %d\n", t, i);
         if (i % 10 == 9)
             sleep_ms(1);
     }
@@ -355,7 +355,7 @@ static int crash(int busy)
         for (i = 0; i < 4; i++)
             thread_join(t[i]);
     }
-    recomp_log("[C] the last line before the fault\n");
+    recomp_log_text(RL_INFO, TEST, "[C] the last line before the fault\n");
     crash_now();
     return 1;
 }
@@ -372,10 +372,10 @@ static int exit_case(int now)
         thread_start(&t[i], crash_thread, (void *)(size_t)i);
     for (i = 0; i < 2; i++)
         thread_join(t[i]);
-    recomp_log("[C] the last line before the exit\n");
+    recomp_log_text(RL_INFO, TEST, "[C] the last line before the exit\n");
     if (now) {
         recomp_log_end();
-        recomp_log("[C] after recomp_log_end\n");
+        recomp_log_text(RL_INFO, TEST, "[C] after recomp_log_end\n");
         fflush(stdout);
         _exit(0);
     }
@@ -390,11 +390,11 @@ static int limits(void)
     long long from;
     recomp_log_start(0);
     for (i = 0; i < 10; i++)
-        RECOMP_LOG_FIRST(3, "[FIRST] %d\n", i);
+        RECOMP_LOG_FIRST(3, RL_INFO, FIRST, " %d\n", i);
     /* 450 ms by the clock, a call each ms or so: a sleep can take longer. */
     from = clock_ms();
     for (i = 0; clock_ms() - from < 450; i++) {
-        RECOMP_LOG_EVERY(100, "[EVERY] %d\n", i);
+        RECOMP_LOG_EVERY(100, RL_INFO, EVERY, " %d\n", i);
         calls++;
         sleep_ms(1);
     }
@@ -405,17 +405,32 @@ static int limits(void)
 
 /* ---- recomp_log_on_report --------------------------------------------------- */
 
-static void reporter_a(void) { recomp_log("[REPORTER] a\n"); }
-static void reporter_b(void) { recomp_log("[REPORTER] b\n"); }
+static void reporter_a(void) { recomp_log_text(RL_INFO, TEST, "[REPORTER] a\n"); }
+static void reporter_b(void) { recomp_log_text(RL_INFO, TEST, "[REPORTER] b\n"); }
 
 static int report_case(void)
 {
     int i, taken = 0;
+    unsigned count = 9;
+    struct report_window five = REPORT_WINDOW(REPORT_SHORT_MS, REPORT_DELAY);
+    struct report_window ten = REPORT_WINDOW(REPORT_NORMAL_MS, REPORT_UPTIME);
+    struct report_window minute = REPORT_WINDOW(REPORT_MINUTE_MS, REPORT_FIXED);
+    if (recomp_report_due(&five, 0) || recomp_report_due(&five, 4999)
+        || !recomp_report_due(&five, 5000) || recomp_report_due(&five, 5000)
+        || !recomp_report_due(&ten, 12000) || recomp_report_due(&ten, 21999)
+        || !recomp_report_due(&ten, 22000) || !recomp_report_due(&ten, 1)
+        || recomp_report_due(&minute, 10) || !recomp_report_due(&minute, 60020)
+        || !recomp_report_due(&minute, 120010) || !recomp_report_due(&minute, 300100)
+        || recomp_report_due(&minute, 300101))
+        return 1;
     recomp_log_start(0);
+    recomp_report(RC_FIELDS(sample, RC(total, ~0ULL), RC(taken, RC_TAKE(count))), TEST, " one");
+    recomp_log_more(" line\n");
+    if (count || !recomp_report_tick()) return 2;
     taken += recomp_log_on_report(reporter_a);
     for (i = 0; i < 4; i++)
         taken += recomp_log_on_report(reporter_b);   /* three more fit; the last doesn't */
-    recomp_log("[REPORT] a line, so there is a [LOG] line\n");
+    recomp_log(RL_INFO, REPORT, " a line, so there is a [LOG] line\n");
     recomp_log_sync();                               /* written, so the [LOG] line counts it */
     recomp_log_report_now();                         /* as the log's own thread does each ten seconds */
     recomp_log_sync();
@@ -427,7 +442,7 @@ static int report_case(void)
 
 THREAD_FN(one_line)
 {
-    recomp_log("[R] %d\n", (int)(size_t)arg);
+    recomp_log_text(RL_INFO, TEST, "[R] %d\n", (int)(size_t)arg);
     THREAD_END;
 }
 
@@ -450,7 +465,10 @@ static int reuse(void)
 static int direct_case(const char *log)
 {
     recomp_log_start(1);
-    recomp_log("[D] one\n");
+    recomp_log_text(RL_INFO, TEST, "[D] one\n");
+    recomp_log(RL_WARN, TEST, " split");
+    recomp_log_more(" %d\n", 42);
+    recomp_log_text(RL_ERROR, TEST, "plain\n");
     printf("seen %d\n", count_in(log, "[D] "));
     return 0;
 }
@@ -466,15 +484,15 @@ static int bytes(int start, const char *path)
     f = recomp_log_file(path);
     for (i = 0; i < (int)sizeof big - 1; i++)
         big[i] = i % 64 == 63 ? '\n' : (char)('a' + i % 26);
-    recomp_log("[B] a line in pieces: ");
-    recomp_log("%d, ", 1);
-    recomp_log("%s\n", "two");
-    recomp_log("[B] %s\n", big + sizeof big - 1 - 3000);   /* longer than the stack's buffer */
-    recomp_log("%s", big);                                 /* longer than a piece goes in as */
-    recomp_log("\n[B] no newline at the end");
-    recomp_log("\n[B] %c%c %5.2f %-6s| %x\n", 'o', 'k', 3.14159, "pad", 0xBEEFu);
+    recomp_log_more("[B] a line in pieces: ");
+    recomp_log_more("%d, ", 1);
+    recomp_log_more("%s\n", "two");
+    recomp_log_more("[B] %s\n", big + sizeof big - 1 - 3000);   /* longer than the stack's buffer */
+    recomp_log_more("%s", big);                                 /* longer than a piece goes in as */
+    recomp_log_more("\n[B] no newline at the end");
+    recomp_log_more("\n[B] %c%c %5.2f %-6s| %x\n", 'o', 'k', 3.14159, "pad", 0xBEEFu);
     for (i = 0; i < 100; i++) {
-        recomp_log("[B] %d\n", i);
+        recomp_log_more("[B] %d\n", i);
         recomp_log_to(f, "[K] kernel line %d\n", i);
     }
     printf("file %d\n", f);

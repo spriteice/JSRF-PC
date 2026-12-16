@@ -90,7 +90,7 @@ static void contig_log(const char *what, uint32_t va, uint32_t size)
 {
     uint32_t n = g_contig_nalloc + g_contig_nfree;
     if (n <= 24 || (n % 512) == 0) {
-        recomp_log("  [CONTIG] %s 0x%08X %u bytes -- live %u KB, high-water %u KB,"
+        recomp_log_i(RL_INFO, CONTIG, " %s 0x%08X %u bytes -- live %u KB, high-water %u KB,"
                         " %u allocs (%u reused) %u frees, %d blocks\n",
                 what, va, size, g_contig_live / 1024,
                 (g_contig_high - XBOX_CONTIG_BASE) / 1024,
@@ -109,7 +109,7 @@ uint32_t xbox_ContiguousAlloc(uint32_t size, uint32_t alignment)
     if (alignment & (alignment - 1)) alignment = 4096;   /* not a power of two */
     if (!size) size = 1;
     if (size > XBOX_CONTIG_SIZE) {
-        recomp_log("  [CONTIG] refused %u bytes: larger than the window\n", size);
+        recomp_log_i(RL_ERROR, CONTIG, " refused %u bytes: larger than the window\n", size);
         return 0;
     }
     size = (size + 4095u) & ~4095u;
@@ -154,7 +154,7 @@ uint32_t xbox_ContiguousAlloc(uint32_t size, uint32_t alignment)
     limit = XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE - XBOX_GPU_INSTANCE_DEFAULT;
     if (result < g_contig_next || result > limit || limit - result < size
      || g_contig_block_count + 2 > XBOX_CONTIG_MAX_BLOCKS) {
-        recomp_log("  [CONTIG] arena exhausted (%u requested, %u of %u used;"
+        recomp_log_i(RL_INFO, CONTIG, " arena exhausted (%u requested, %u of %u used;"
                         " %u KB live, %u allocs %u frees, %d blocks)\n",
                 size, g_contig_next - XBOX_CONTIG_BASE,
                 (unsigned)XBOX_CONTIG_SIZE, g_contig_live / 1024,
@@ -195,7 +195,7 @@ int xbox_ContiguousFree(uint32_t va)
     if (i < 0 || g_contig_blocks[i].free || g_contig_blocks[i].addr != va) {
         static int said;
         if (said++ < 16)
-            recomp_log("  [CONTIG] free of 0x%08X: not the start of a live block\n", va);
+            recomp_log_i(RL_INFO, CONTIG, " free of 0x%08X: not the start of a live block\n", va);
         return i >= 0;   /* inside the window: not the heap's either */
     }
     size = g_contig_blocks[i].size;

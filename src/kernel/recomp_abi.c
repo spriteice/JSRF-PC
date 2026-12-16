@@ -71,7 +71,7 @@ static void recomp_abi_summary(void)
         return;
     for (i = 0; i < g_abi_count; i++)
         save[i] = g_abi_hits[i];
-    recomp_log("[ABI] %llu calls came back with a callee-saved register "
+    recomp_log(RL_ERROR, ABI, " %llu calls came back with a callee-saved register "
                     "changed; %llu repaired. By callee:\n",
             (unsigned long long)g_abi_events,
             (unsigned long long)g_recomp_abi_repairs);
@@ -83,7 +83,7 @@ static void recomp_abi_summary(void)
             if (g_abi_hits[i] && (best < 0 || g_abi_hits[i] > g_abi_hits[best]))
                 best = i;
         if (best < 0) break;
-        recomp_log("        sub_%08X  %llu time(s)\n",
+        recomp_log_text(RL_INFO, ABI, "        sub_%08X  %llu time(s)\n",
                 g_abi_seen[best], (unsigned long long)g_abi_hits[best]);
         g_abi_hits[best] = 0;
     }
@@ -124,7 +124,7 @@ void recomp_abi_violation_log(uint32_t va, uint32_t ebx0, uint32_t esi0,
         seen[count] = va;
         hits[count] = 0;
         g_abi_count = ++count;
-        recomp_log("[ABI] sub_%08X:%s%s%s%s\n"
+        recomp_log(RL_ERROR, ABI, " sub_%08X:%s%s%s%s\n"
                         "      ebx %08X->%08X esi %08X->%08X"
                         " edi %08X->%08X esp %08X->%08X\n",
                 va,
@@ -139,12 +139,12 @@ void recomp_abi_violation_log(uint32_t va, uint32_t ebx0, uint32_t esi0,
          * suspects, so name them. */
         {
             int t;
-            recomp_log("      esp delta %+d, recent icall targets:",
+            recomp_log_text(RL_INFO, ABI, "      esp delta %+d, recent icall targets:",
                     (int)(g_esp - esp0));
             for (t = 4; t >= 1; t--)
-                recomp_log(" %08X",
+                recomp_log_more(" %08X",
                         g_icall_trace[(g_icall_trace_idx - t) & 15]);
-            recomp_log("%c", '\n');
+            recomp_log_more("%c", '\n');
         }
     }
     hits[i]++;

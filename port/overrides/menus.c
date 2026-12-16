@@ -428,19 +428,19 @@ static void menu_told(uint32_t i)
     if (placed && !(2.0f * half < MENU_SMALL)) return;
     ++*tells;
     if (placed)
-        recomp_log("[INPUT] button prompts: a model of group 0x%X's set %u, type %u, id 0x%X (at %08X): "
+        recomp_log(RL_INFO, INPUT, " button prompts: a model of group 0x%X's set %u, type %u, id 0x%X (at %08X): "
                 "node %u of %u, sphere %.2f, scale %.3f, on screen at %.1f, %.1f, %.1f pixels across, in art "
                 "%d\n", (unsigned)s_menu_note[i].group, (unsigned)s_menu_note[i].set,
                 (unsigned)s_menu_note[i].type, (unsigned)s_menu_note[i].id, (unsigned)s_watch.model,
                 s_watch.node, s_watch.nodes, (double)s_watch.r, (double)s_watch.scale, (double)x, (double)y,
                 (double)(2.0f * half), input_prompts_art_now());
     else
-        recomp_log("[INPUT] button prompts: a model of group 0x%X's set %u, type %u, id 0x%X (at %08X): "
+        recomp_log(RL_INFO, INPUT, " button prompts: a model of group 0x%X's set %u, type %u, id 0x%X (at %08X): "
                 "%u nodes, none in front\n", (unsigned)s_menu_note[i].group, (unsigned)s_menu_note[i].set,
                 (unsigned)s_menu_note[i].type, (unsigned)s_menu_note[i].id, (unsigned)s_watch.model,
                 s_watch.nodes);
     if (*tells == MENU_TELLS)
-        recomp_log("[INPUT] button prompts: %d small models told of (group 0x%X's bucket); no more\n",
+        recomp_log(RL_INFO, INPUT, " button prompts: %d small models told of (group 0x%X's bucket); no more\n",
                 MENU_TELLS, (unsigned)s_menu_note[i].group);
 }
 /* A model the getter noted as a button (above), opened as one. */

@@ -263,11 +263,20 @@ static void guard_say(const char *fmt, ...)
     if (n > 0) t_said = t_said + n < HEAP_GUARD_SAY - 1 ? t_said + n : HEAP_GUARD_SAY - 1;
 }
 
+/* A flush can contain both a finding and a routine count. Mark each
+ * record when composing it, and keep the whole batch outside the lock. */
+#define guard_log(level, fmt, ...) do { \
+    if (recomp_log_marked()) \
+        guard_say("@%c [" RL_TAG_HEAPGUARD "]" fmt, (int)(level), __VA_ARGS__); \
+    else \
+        guard_say("[" RL_TAG_HEAPGUARD "]" fmt, __VA_ARGS__); \
+} while (0)
+
 /* After the lock: write what was said. */
 static void guard_flush(void)
 {
     if (!t_said) return;
-    recomp_log("%s", t_say);
+    recomp_log_more("%s", t_say);
     t_said = 0;
 }
 
@@ -356,7 +365,7 @@ static int guard_first(int kind, const uint32_t *before, const uint32_t *now)
         static int full;
         if (!full) {
             full = 1;
-            guard_say("[HEAPGUARD] %d places found; any more are not said\n",
+            guard_log(RL_ERROR, " %d places found; any more are not said\n",
                       HEAP_GUARD_SAID);
         }
         return 0;
@@ -422,7 +431,7 @@ static void guard_let_go(HeapRelease *r)
         return;   /* cannot happen: nothing else takes a held block */
     guard_pages(r->addr, r->size, PAGE_READWRITE);
     if (guard_edge_sum(r->addr, r->size) != r->sum && guard_first(FIND_WRITTEN, r->chain, NULL)) {
-        guard_say("[HEAPGUARD] written after its release: 0x%08X (%u bytes from %s)",
+        guard_log(RL_ERROR, " written after its release: 0x%08X (%u bytes from %s)",
                   r->addr, r->size, k_alloc_name[r->by]);
         guard_say_release(", released by ", r);
         guard_say(": bytes of it that share a page with another block have changed\n");
@@ -572,7 +581,7 @@ static void guard_hold(int i, XboxHeapCall call)
     r->by = g_heap_blocks[i].call;
     r->held = 1;
     if (r->by != call && guard_first(FIND_WRONG_CALL, NULL, r->chain))
-        guard_say("[HEAPGUARD] released through the wrong call: 0x%08X (%u bytes from %s),"
+        guard_log(RL_ERROR, " released through the wrong call: 0x%08X (%u bytes from %s),"
                   " by %s %s on thread %u\n", addr, size, k_alloc_name[r->by],
                   k_free_name[call], guard_chain_text(r->chain, at, sizeof at), r->thread);
     r->sum = guard_edge_sum(addr, size);
@@ -589,7 +598,7 @@ static void guard_hold(int i, XboxHeapCall call)
            guard_let_go_oldest())
         g_guard_crowded++;
     if (g_guard_releases % HEAP_GUARD_COUNT_EVERY == 0)
-        guard_say("[HEAPGUARD] %u releases: %u blocks held (%u KB); let go %u as their space"
+        guard_log(RL_INFO, " %u releases: %u blocks held (%u KB); let go %u as their space"
                   " was handed out, %u as their records were the oldest, %u for the block"
                   " table's room; the heap's top 0x%08X, at most 0x%08X, of 0x%08X, and"
                   " the largest block it could hand out %u KB\n", g_guard_releases,
@@ -620,14 +629,14 @@ static void guard_stray(uint32_t xbox_va, XboxHeapCall call)
         r = guard_record(xbox_va);
     if (r) {
         if (!guard_first(FIND_TWICE, r->chain, now)) return;
-        guard_say("[HEAPGUARD] released twice: 0x%08X (%u bytes from %s), by %s %s on"
+        guard_log(RL_ERROR, " released twice: 0x%08X (%u bytes from %s), by %s %s on"
                   " thread %u", xbox_va, r->size, k_alloc_name[r->by], k_free_name[call],
                   guard_chain_text(now, at, sizeof at), (uint32_t)GetCurrentThreadId());
         guard_say_release("; released before by ", r);
         guard_say(r->held ? " (still held)\n" : " (let go since)\n");
     } else if (w == HEAP_LIVE_INSIDE || w == HEAP_HELD_INSIDE) {
         if (!guard_first(FIND_INSIDE, NULL, now)) return;
-        guard_say("[HEAPGUARD] a release inside a block: 0x%08X is %u bytes into 0x%08X"
+        guard_log(RL_ERROR, " a release inside a block: 0x%08X is %u bytes into 0x%08X"
                   " (%u bytes from %s, %s), by %s %s on thread %u\n", xbox_va,
                   xbox_va - g_heap_blocks[i].addr, g_heap_blocks[i].addr,
                   g_heap_blocks[i].size, k_alloc_name[g_heap_blocks[i].call],
@@ -635,7 +644,7 @@ static void guard_stray(uint32_t xbox_va, XboxHeapCall call)
                   guard_chain_text(now, at, sizeof at), (uint32_t)GetCurrentThreadId());
     } else {
         if (!guard_first(FIND_UNKNOWN, NULL, now)) return;
-        guard_say("[HEAPGUARD] a release of heap space no block holds: 0x%08X, by %s %s on"
+        guard_log(RL_ERROR, " a release of heap space no block holds: 0x%08X, by %s %s on"
                   " thread %u, and none of the last %d releases was of it\n", xbox_va,
                   k_free_name[call], guard_chain_text(now, at, sizeof at),
                   (uint32_t)GetCurrentThreadId(), HEAP_GUARD_RECORDS);
@@ -649,12 +658,12 @@ void xbox_HeapInit(void)
         g_guard_ring = calloc(HEAP_GUARD_RECORDS, sizeof *g_guard_ring);
         g_guard_high = g_heap_next;
         if (g_guard_ring)
-            recomp_log("[HEAPGUARD] on: a released block is held, with its whole pages'"
+            recomp_log(RL_INFO, HEAPGUARD, " on: a released block is held, with its whole pages'"
                             " access taken away, until the heap hands its space out again,"
                             " and the last %d releases are kept; each block goes where it"
                             " would with the guard off\n", HEAP_GUARD_RECORDS);
         else
-            recomp_log("[HEAPGUARD] off: no memory for its records\n");
+            recomp_log(RL_WARN, HEAPGUARD, " off: no memory for its records\n");
     }
 }
 
@@ -676,7 +685,7 @@ static void heap_check(const char *where)
         if (i + 1 < g_heap_block_count && e > g_heap_blocks[i + 1].addr) bad = 2;
         if (e > g_heap_next_for_check()) bad = 3;
         if (bad) {
-            recomp_log("[HEAPCHK] %s: block %d addr=%08X size=%u state=%d violates rule %d (next=%08X)\n",
+            recomp_log(RL_ERROR, HEAPCHK, " %s: block %d addr=%08X size=%u state=%d violates rule %d (next=%08X)\n",
                     where, i, a, g_heap_blocks[i].size, g_heap_blocks[i].state, bad,
                     i + 1 < g_heap_block_count ? g_heap_blocks[i + 1].addr : 0);
             recomp_log_end();
@@ -803,7 +812,7 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
     if (size > XBOX_HEAP_TOP - XBOX_HEAP_BASE ||
         result + size < result ||
         result + size > XBOX_HEAP_TOP) {
-        recomp_log("xbox_HeapAlloc: cannot serve %u bytes (0x%08X) at "
+        recomp_log_text(RL_ERROR, HEAP, "xbox_HeapAlloc: cannot serve %u bytes (0x%08X) at "
                 "0x%08X align %u -- used %u/%u%s\n",
                 size, size, result, alignment, g_heap_next - XBOX_HEAP_BASE,
                 (unsigned)(XBOX_HEAP_TOP - XBOX_HEAP_BASE),
@@ -812,7 +821,7 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
         /* The guard's: how large a block there was room for, which "used"
          * (the top) doesn't say. Off, the request fails just the same. */
         if (g_guard_ring)
-            guard_say("[HEAPGUARD] cannot serve %u bytes: the largest block the heap could"
+            guard_log(RL_ERROR, " cannot serve %u bytes: the largest block the heap could"
                       " hand out is %u KB, and %u blocks are held (%u KB)\n", size,
                       guard_largest() / 1024, g_guard_held, g_guard_held_bytes / 1024);
         /* A request larger than the console ever had is not an exhausted heap,
@@ -820,7 +829,7 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
          * question nobody asked. What is wanted is who asked for it, so scan
          * the caller's stack for code addresses and name the callers. */
         if (size > (XBOX_HEAP_TOP - XBOX_HEAP_BASE)) {
-            recomp_log("  request exceeds the whole heap: corrupt size."
+            recomp_log_text(RL_ERROR, HEAP, "  request exceeds the whole heap: corrupt size."
                             " Guest callers:\n");
             xbox_log_guest_callers(g_esp, 400, 24);
         }
@@ -845,7 +854,7 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
                 }
                 for (int j = 0; j < used; j++) {
                     if ((uint64_t)hist[j].n * hist[j].size < 1024 * 1024) continue;
-                    recomp_log("  [HEAP] %d live blocks of %u bytes (%u KB)\n",
+                    recomp_log_i(RL_INFO, HEAP, " %d live blocks of %u bytes (%u KB)\n",
                             hist[j].n, hist[j].size,
                             (unsigned)((uint64_t)hist[j].n * hist[j].size / 1024));
                 }
@@ -873,7 +882,7 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
     /* Rate-limited: a debug title makes thousands of these and the log is a
      * diagnostic, not a transaction record. */
     if (g_heap_alloc_count <= 32 || (g_heap_alloc_count % 512) == 0) {
-        recomp_log("  [HEAP] #%d: size=%u align=%u → 0x%08X..0x%08X (used %u/%u)\n",
+        recomp_log_i(RL_INFO, HEAP, " #%d: size=%u align=%u → 0x%08X..0x%08X (used %u/%u)\n",
                 g_heap_alloc_count, size, alignment, result, result + size,
                 g_heap_next - XBOX_HEAP_BASE,
                 (unsigned)(XBOX_HEAP_TOP - XBOX_HEAP_BASE));
@@ -896,10 +905,10 @@ int xbox_mmtrace_on(void)
 }
 void xbox_mmtrace(const char *what, uint32_t size, uint32_t alignment, uint32_t va)
 {
-    recomp_log("  [MMTRACE] t=%.3fs %s %u bytes", host_info_seconds ? host_info_seconds() : 0.0,
+    recomp_log_i(RL_INFO, MMTRACE, " t=%.3fs %s %u bytes", host_info_seconds ? host_info_seconds() : 0.0,
             what, size);
-    if (alignment) recomp_log(" (aligned to %u)", alignment);
-    recomp_log(" at 0x%08X, from guest 0x%08X\n", va,
+    if (alignment) recomp_log_more(" (aligned to %u)", alignment);
+    recomp_log_more(" at 0x%08X, from guest 0x%08X\n", va,
             kernel_guest_caller ? kernel_guest_caller() : 0u);
 }
 
@@ -921,12 +930,18 @@ uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
  * call that has held any. Read without the heap's lock, as a log line's
  * figures (a moment apart at worst): the report thread that asks must never
  * wait on a thread that has stopped holding it. */
-void xbox_heap_usage(char *out, size_t n)
+static void heap_usage(char *out, size_t n, struct report_counter *fields)
 {
-    static const char *const k_short[XBOX_HEAP_CALLS] = {
-        "the runtime", "pool", "virtual", "system", "kernel stacks", "io space", "devices",
-        "contiguous (heap)"
+#define POOL(key, label) { label, #key "_bytes", #key "_peak_bytes", #key "_blocks" }
+    static const struct {
+        const char *label, *live, *peak, *blocks;
+    } pool[] = {
+        POOL(runtime, "the runtime"), POOL(pool, "pool"), POOL(virtual, "virtual"),
+        POOL(system, "system"), POOL(stacks, "kernel stacks"), POOL(io, "io space"),
+        POOL(devices, "devices"), POOL(contiguous, "contiguous (heap)")
     };
+#undef POOL
+    _Static_assert(sizeof pool / sizeof pool[0] == XBOX_HEAP_CALLS, "every heap call");
     size_t len = 0;
     int c, held = 0;
     if (!n) return;
@@ -934,11 +949,17 @@ void xbox_heap_usage(char *out, size_t n)
     for (c = 0; c < XBOX_HEAP_CALLS; c++) {
         char one[96];
         int k;
-        if (!g_heap_peak[c]) continue;
+        unsigned long long live = g_heap_live[c], peak = g_heap_peak[c];
+        unsigned blocks = g_heap_live_blocks[c];
+        if (fields) {
+            *fields++ = (struct report_counter){pool[c].live, live};
+            *fields++ = (struct report_counter){pool[c].peak, peak};
+            *fields++ = (struct report_counter){pool[c].blocks, blocks};
+        }
+        if (!peak) continue;
         held = 1;
         k = snprintf(one, sizeof one, "%s%s %llu KB (peak %llu) in %u", len ? ", " : "",
-                     k_short[c], (unsigned long long)(g_heap_live[c] / 1024),
-                     (unsigned long long)(g_heap_peak[c] / 1024), g_heap_live_blocks[c]);
+                     pool[c].label, live / 1024, peak / 1024, blocks);
         if (k < 0) continue;
         if (len + (size_t)k + 1 > n) {   /* whole calls only, and "..." for the rest */
             snprintf(out + len, n - len, "%s...", len ? " " : "");
@@ -948,6 +969,20 @@ void xbox_heap_usage(char *out, size_t n)
         len += (size_t)k;
     }
     if (!held) snprintf(out, n, "nothing yet");
+}
+
+void xbox_heap_usage(char *out, size_t n)
+{
+    heap_usage(out, n, NULL);
+}
+
+void xbox_heap_report(double seconds)
+{
+    char line[2048];
+    struct report_counter fields[3 * XBOX_HEAP_CALLS + 1] = {0};
+    heap_usage(line, sizeof line, fields);
+    recomp_report_write("heap", fields, "", "  [" RL_TAG_MEM "] t=%.1fs: the heap by call: %s\n",
+                        seconds, line);
 }
 
 /* How big is the block at this guest address?
@@ -1075,7 +1110,7 @@ static void heap_free(uint32_t xbox_va, XboxHeapCall call)
     heap_check("free-entry");
     frees++;
     if (frees <= 8) {
-        recomp_log("  [HEAP] free #%d va=0x%08X blocks=%d\n",
+        recomp_log_i(RL_INFO, HEAP, " free #%d va=0x%08X blocks=%d\n",
                 frees, xbox_va, g_heap_block_count);
     }
     i = heap_find(xbox_va);
@@ -1085,7 +1120,7 @@ static void heap_free(uint32_t xbox_va, XboxHeapCall call)
         return;
     }
     if (++matched % 512 == 0) {
-        recomp_log("  [HEAP] frees=%d matched=%d blocks=%d\n",
+        recomp_log_i(RL_INFO, HEAP, " frees=%d matched=%d blocks=%d\n",
                 frees, matched, g_heap_block_count);
     }
     heap_count_gone((XboxHeapCall)g_heap_blocks[i].call, g_heap_blocks[i].size);
@@ -1141,7 +1176,7 @@ int xbox_HeapGuardFault(uintptr_t native, int access, const char *where)
             DWORD old;
             guard_chain(now);
             if (guard_first(FIND_TOUCHED, r ? r->chain : NULL, now)) {
-                guard_say("[HEAPGUARD] a %s of released memory: 0x%08X, %u bytes into 0x%08X"
+                guard_log(RL_ERROR, " a %s of released memory: 0x%08X, %u bytes into 0x%08X"
                           " (%u bytes from %s), from %s %s on thread %u",
                           k_access[access < 0 || access > 2 ? 2 : access], va, va - addr,
                           addr, end - addr, k_alloc_name[g_heap_blocks[i].call],

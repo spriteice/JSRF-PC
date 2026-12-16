@@ -184,7 +184,7 @@ static void se_frame(MCPXAPUState *d)
         if (sw_given(SW_RECOMP_APU_STATS)) {
             int na = 0, i;
             for (i = 0; i < 256; i++) na += g_dbg.vp.v[i].active ? 1 : 0;
-            recomp_log("[APU] %d frames/s, %d voices active\n",
+            recomp_log(RL_INFO, APU, " %d frames/s, %d voices active\n",
                     g_dbg.frames_processed, na);
         }
         d->frame_count_time_ms = now_ms;
@@ -220,7 +220,8 @@ void *mcpx_apu_frame_thread(void *arg)
      * mode off, front end halted), which re-send the previous output (see
      * the lightweight branch). A trapped front end runs the pipeline. */
     int st_on = sw_given(SW_RECOMP_APU_STATS);
-    int64_t st_last = 0; int st_full = 0, st_off = 0, st_halt = 0,
+    struct report_window stats = REPORT_WINDOW(1000, REPORT_DELAY);
+    int st_full = 0, st_off = 0, st_halt = 0,
             st_run = 0, st_longest = 0;
     int64_t st_halt_us = 0, st_run_us = 0, st_longest_us = 0;
     int st_ran_trapped = 0;
@@ -305,16 +306,20 @@ void *mcpx_apu_frame_thread(void *arg)
             st_ran_trapped++;
 
         if (st_on) {
-            int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+            long long now = recomp_report_tick();
+            if (!now) now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
             if (apu_active) { st_full++; st_run = 0; }
             else {
                 if (xcntmode == NV_PAPU_SECTL_XCNTMODE_OFF) st_off++;
                 else st_halt++;
                 if (++st_run > st_longest) st_longest = st_run;
             }
-            if (!st_last) st_last = now;
-            if (now - st_last >= 1000) {
-                recomp_log("[APU] loop: %d full (%d of them trapped), %d re-sent (off %d, "
+            if (recomp_report_due(&stats, now)) {
+                recomp_report(RC_FIELDS(loop, RC(full, st_full), RC(trapped, st_ran_trapped),
+                                        RC(off, st_off), RC(halt, st_halt), RC(longest, st_longest),
+                                        RC(halt_us, st_halt_us), RC(max_halt_us, st_longest_us),
+                                        RC(resets, g_apu_throttle_resets), RC(lost_us, g_apu_throttle_lost_us)),
+                        APU, " loop: %d full (%d of them trapped), %d re-sent (off %d, "
                         "halted %d; longest %d frames); waited out halts %.1f ms "
                         "(longest %.1f ms); %d throttle resets losing %.1f ms; "
                         "ring %d frames\n",
@@ -322,7 +327,9 @@ void *mcpx_apu_frame_thread(void *arg)
                         st_halt, st_longest, st_halt_us / 1000.0,
                         st_longest_us / 1000.0, g_apu_throttle_resets,
                         g_apu_throttle_lost_us / 1000.0, xa2_ring_level());
-                recomp_log("[APU] gaps between voice processor frames: the longest "
+                recomp_report(RC_FIELDS(gaps, RC(max_us, st_gap_longest_us), RC(over, st_gap_over),
+                                        RC(idle, st_gap_idle), RC(max_idle_us, st_gap_idle_longest_us)),
+                        APU, " gaps between voice processor frames: the longest "
                         "%.1f ms, %d over 5 ms; %d across a halt, the counter off or a "
                         "pause (the longest %.1f ms)\n",
                         st_gap_longest_us / 1000.0, st_gap_over, st_gap_idle,
@@ -332,7 +339,6 @@ void *mcpx_apu_frame_thread(void *arg)
                 st_full = st_off = st_halt = st_longest = 0; st_ran_trapped = 0;
                 st_halt_us = st_longest_us = 0;
                 g_apu_throttle_resets = 0; g_apu_throttle_lost_us = 0;
-                st_last = now;
             }
         }
         if (apu_active && !apu_test_tone_on()) {

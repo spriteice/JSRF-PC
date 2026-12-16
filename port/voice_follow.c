@@ -87,7 +87,7 @@ void voice_follow_played(const uint8_t *mem, uint32_t ram, uint32_t handle, uint
     l->frames = 0;
     if (!s_said && apu_gpfx_timed()) {
         s_said = 1;
-        recomp_log("[APU] effects: the characters' voice lines kept on them as they move,"
+        recomp_log(RL_INFO, APU, " effects: the characters' voice lines kept on them as they move,"
                 " as the game keeps its looped one (RECOMP_APU_GPFX)\n");
     }
 }
@@ -98,7 +98,7 @@ static void let_go(unsigned i, int gone)
     VfLine *l = &s_kept[i];
 
     if (apu_gpfx_timed()) {
-        recomp_log("[APU] effects: a voice line kept on its speaker for %.1f s,"
+        recomp_log(RL_INFO, APU, " effects: a voice line kept on its speaker for %.1f s,"
                 " who went up to %.0f from where it began%s\n",
                 (double)l->frames / VF_FRAMES_PER_S, (double)l->farthest,
                 gone ? "; its speaker gone" : "");

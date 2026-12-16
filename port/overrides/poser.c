@@ -54,7 +54,7 @@ void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
     int i;
     snprintf(path, sizeof path, "%s/%s", dir, name);
     f = fopen(path, "wb");
-    if (!f) { recomp_log("[SNAP] cannot write %s\n", path); return; }
+    if (!f) { recomp_log(RL_ERROR, SNAP, " cannot write %s\n", path); return; }
     memset(hdr, 0, sizeof hdr);
     memcpy(hdr, "JSRFSNAP", 8);
     w[0] = 1; w[1] = va; w[2] = phase; w[3] = (uint32_t)ram;
@@ -88,7 +88,7 @@ void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
             }
         }
         (void)pwrite(fd, bitmap, npages / 8, (off_t)sizeof hdr + (off_t)ram);
-        if (bad) recomp_log("[SNAP] %s: %zu unreadable page(s) written as zeros\n", name, bad);
+        if (bad) recomp_log(RL_INFO, SNAP, " %s: %zu unreadable page(s) written as zeros\n", name, bad);
     }
     fclose(f);
 }
@@ -162,12 +162,12 @@ static void jsrf_evt_pose(uint32_t caller, uint32_t obj, uint32_t motion)
         seen[slot].next = now + evt_period();
         nb = *(const uint32_t *)(m + obj + SKEL_BONES);
         mats = *(const uint32_t *)(m + obj + SKEL_MATRICES);
-        recomp_log("[EVT] t=%.2f flip %u obj %08X from %08X %s", now, nv2a_gl_flips(), obj, caller,
+        recomp_log(RL_INFO, EVT, " t=%.2f flip %u obj %08X from %08X %s", now, nv2a_gl_flips(), obj, caller,
                 kind ? "world" : "other");
-        if (mt) recomp_log(" | matrix at (%.2f %.2f %.2f) up (%.3f %.3f %.3f)",
+        if (mt) recomp_log_more(" | matrix at (%.2f %.2f %.2f) up (%.3f %.3f %.3f)",
                         mt[12], mt[13], mt[14], mt[4], mt[5], mt[6]);
         if (xbox_guest_span(motion, MOTION_READ))
-            recomp_log(" | motion %08X root flags %08X", *(const uint32_t *)(m + motion),
+            recomp_log_more(" | motion %08X root flags %08X", *(const uint32_t *)(m + motion),
                     *(const uint32_t *)(m + motion + MOTION_FLAGS));
         if (nb == SKATER_BONES && xbox_guest_span(mats, MATRIX_SIZE * SKATER_BONES)) {
             for (i = 0; i < SKATER_BONES; i++) {
@@ -176,10 +176,10 @@ static void jsrf_evt_pose(uint32_t caller, uint32_t obj, uint32_t motion)
                 if (b[13] > yhi) { yhi = b[13]; hi = i; }
             }
             b = (const float *)(m + mats);
-            recomp_log(" | bone0 (%.2f %.2f %.2f) bone1 (%.2f %.2f %.2f) lowest %u y %.2f highest %u y %.2f",
+            recomp_log_more(" | bone0 (%.2f %.2f %.2f) bone1 (%.2f %.2f %.2f) lowest %u y %.2f highest %u y %.2f",
                     b[12], b[13], b[14], b[16 + 12], b[16 + 13], b[16 + 14], lo, ylo, hi, yhi);
         }
-        recomp_log("\n");
+        recomp_log_more("\n");
     }
 }
 void jsrf_evt_char(uint32_t self)
@@ -198,7 +198,7 @@ void jsrf_evt_char(uint32_t self)
     if (now < seen[slot].next) return;
     seen[slot].next = now + evt_period();
     p = (const float *)(m + self + CHR_POSITION);
-    recomp_log("[EVTCHAR] t=%.2f flip %u char %08X at (%.2f %.2f %.2f)\n", now, nv2a_gl_flips(),
+    recomp_log(RL_INFO, EVTCHAR, " t=%.2f flip %u char %08X at (%.2f %.2f %.2f)\n", now, nv2a_gl_flips(),
             self, p[0], p[1], p[2]);
 }
 

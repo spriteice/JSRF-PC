@@ -124,7 +124,7 @@ static void kernel_data_init(void)
 
                 BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_LAUNCH_DATA_PAGE) =
                     page;
-                recomp_log("  Launch data: type 3 at 0x%08X, "
+                recomp_log_text(RL_INFO, KERNEL, "  Launch data: type 3 at 0x%08X, "
                                 "command line %s\n", page, cmdline);
             } else {
                 BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_LAUNCH_DATA_PAGE) = 0;
@@ -217,7 +217,7 @@ static void kernel_data_init(void)
         }
     }
 
-    recomp_log("  Kernel data exports: initialized at Xbox VA 0x%08X\n",
+    recomp_log_text(RL_INFO, KERNEL, "  Kernel data exports: initialized at Xbox VA 0x%08X\n",
             XBOX_KERNEL_DATA_BASE);
 }
 
@@ -336,12 +336,12 @@ void kernel_apu_tick(void)
      * raises a notification) could only be read from a run that had already
      * gone wrong. One line every ten seconds costs nothing and makes a good
      * run as informative as a bad one. */
-    { static long long said;
-      long long now2 = (long long)GetTickCount64();
-      extern void mcpx_apu_debug_print(const char *) __attribute__((weak));
-      if (mcpx_apu_debug_print && now2 - said >= 10000) {
-          said = now2;
-          mcpx_apu_debug_print("  [APU] ");
+    { static struct report_window audio = REPORT_WINDOW(REPORT_NORMAL_MS, REPORT_UPTIME);
+      extern void mcpx_apu_debug_print(const char *, const char *) __attribute__((weak));
+      long long tick = recomp_report_tick();
+      if (!tick) tick = (long long)GetTickCount64();
+      if (mcpx_apu_debug_print && recomp_report_due(&audio, tick)) {
+          mcpx_apu_debug_print("audio", "  [" RL_TAG_APU "] ");
       } }
 
     { static long long next;
@@ -370,7 +370,7 @@ void kernel_apu_tick(void)
     if (claimed > 0) g_apu_claimed++;
     if (raised <= 3 || (claimed <= 0 && declined < 3)) {
         if (claimed <= 0) declined++;
-        recomp_log("  [APU] interrupt #%u -> ISR %s\n", raised,
+        recomp_log_i(RL_INFO, APU, " interrupt #%u -> ISR %s\n", raised,
                 claimed < 0 ? "not callable" :
                 claimed ? "claimed it" : "declined it");
     }
@@ -440,7 +440,7 @@ void kernel_cvfs_watch(void)
         if (state == last_state[n] && pos == last_pos[n] && state != 2)
             continue;
         live++;
-        recomp_log("  [CVFS] h%02d %08X state=%u pos=%u/%u issue=%u "
+        recomp_log_i(RL_INFO, CVFS, " h%02d %08X state=%u pos=%u/%u issue=%u "
                         "pending=%u off=%u len=%u%s\n",
                 n, h, state, pos, total, issue, pending,
                 BRIDGE_MEM32(h + 0x140), BRIDGE_MEM32(h + 0x144),
@@ -450,7 +450,7 @@ void kernel_cvfs_watch(void)
         last_pos[n]   = pos;
     }
     if (live) {
-        recomp_log("  [CVFS] server guard @%08X = %u%s\n",
+        recomp_log_i(RL_INFO, CVFS, " server guard @%08X = %u%s\n",
                 CVFS_GUARD, BRIDGE_MEM32(CVFS_GUARD),
                 BRIDGE_MEM32(CVFS_GUARD) ? "   <-- HELD: the server is dead" : "");
     }
@@ -641,7 +641,7 @@ static void kernel_thunk_dispatch(void)
     ULONG ordinal;
 
     if (slot < 0 || slot >= XBOX_KERNEL_THUNK_TABLE_SIZE) {
-        recomp_log("  [KERNEL] bad slot %d\n", slot);
+        recomp_log_i(RL_ERROR, KERNEL, " bad slot %d\n", slot);
         g_eax = 0;
         g_esp += 4;  /* pop dummy return address */
         return;
@@ -659,7 +659,7 @@ static void kernel_thunk_dispatch(void)
          * can't. */
         if (!__atomic_load_n(&g_ordinal_seen[ordinal], __ATOMIC_RELAXED)
          && !__atomic_exchange_n(&g_ordinal_seen[ordinal], 1, __ATOMIC_RELAXED)) {
-            recomp_log("  [KERNEL] first call of ordinal %lu (slot %d), from guest "
+            recomp_log_i(RL_INFO, KERNEL, " first call of ordinal %lu (slot %d), from guest "
                             "0x%08X, at t=%.1fs\n", (unsigned long)ordinal, slot,
                     g_esp ? BRIDGE_MEM32(g_esp) : 0u, host_info_seconds());
         }
@@ -683,8 +683,8 @@ static void kernel_thunk_dispatch(void)
          * caller pushed it before dispatching here. Logging it turns "some
          * function is calling this" into "this call site is", which is the
          * difference between guessing and knowing when a title recurses. */
-        recomp_log(
-                "  [KERNEL] #%d: ordinal %u (slot %d) esp=0x%08X ret=0x%08X\n",
+        recomp_log_i(RL_INFO, KERNEL,
+                " #%d: ordinal %u (slot %d) esp=0x%08X ret=0x%08X\n",
                 g_kernel_call_count, ordinal, slot, g_esp,
                 g_esp ? BRIDGE_MEM32(g_esp) : 0);
     }
@@ -694,7 +694,7 @@ static void kernel_thunk_dispatch(void)
         DWORD now = GetTickCount();
         if (last_summary_tick == 0) last_summary_tick = now;
         if (now - last_summary_tick >= 2000 && g_kernel_call_count > 200) {
-            recomp_log("  [KERNEL] summary: %d total calls, latest ordinal %u (slot %d) esp=0x%08X\n",
+            recomp_log_i(RL_INFO, KERNEL, " summary: %d total calls, latest ordinal %u (slot %d) esp=0x%08X\n",
                     g_kernel_call_count, ordinal, slot, g_esp);
             /* And which ones, ranked. "Latest" names whatever the sample
              * happened to land on; the question behind this line is what a
@@ -714,7 +714,7 @@ static void kernel_thunk_dispatch(void)
                     if (best < 0)
                         break;
                     shown_ord[best] = 1;
-                    recomp_log("  [KERNEL]   ordinal %3d x%llu\n", best,
+                    recomp_log_i(RL_INFO, KERNEL, "   ordinal %3d x%llu\n", best,
                             (unsigned long long)g_ordinal_calls[best]);
                 }
             }
@@ -731,7 +731,7 @@ static void kernel_thunk_dispatch(void)
                  * different question, and the call count alone cannot answer
                  * it. */
                 extern unsigned long long g_read_bytes, g_read_calls;
-                recomp_log("  [KERNEL-IO] file reads: %llu calls, "
+                recomp_log_i(RL_INFO, KERNEL_IO, " file reads: %llu calls, "
                         "%llu KB\n", g_read_calls, g_read_bytes / 1024);
             }
             if (kernel_io_on()) {
@@ -754,7 +754,7 @@ static void kernel_thunk_dispatch(void)
                 int q;
                 for (q = 0; io[q].nm; q++)
                     if (g_ordinal_calls[io[q].ord])
-                        recomp_log("  [KERNEL-IO] %-26s x%llu\n", io[q].nm,
+                        recomp_log_i(RL_INFO, KERNEL_IO, " %-26s x%llu\n", io[q].nm,
                                 (unsigned long long)g_ordinal_calls[io[q].ord]);
             }
             kthread_report();
@@ -772,7 +772,7 @@ static void kernel_thunk_dispatch(void)
                 int stuck = kthread_all_stuck_ms();
                 if (stuck >= 2000 && said < 3) {
                     said++;
-                    recomp_log("  [STALL] every guest thread has been "
+                    recomp_log_i(RL_ERROR, STALL, " every guest thread has been "
                             "blocked or spinning for %d ms -- this is the "
                             "loading-screen hang, not slow loading\n", stuck);
                     if (w32_handoff_report) w32_handoff_report();
@@ -814,7 +814,7 @@ static void kernel_thunk_dispatch(void)
             static uint32_t seen = 0xDEADBEEFu;
             if (_watch_before != seen) {
                 seen = _watch_before;
-                recomp_log("  [KWATCH] 0x%08X = %08X before ordinal %u"
+                recomp_log_i(RL_INFO, KWATCH, " 0x%08X = %08X before ordinal %u"
                                 " (call #%d)\n",
                         g_kernel_watch_va, _watch_before, ordinal,
                         g_kernel_call_count);
@@ -867,13 +867,13 @@ static void kernel_thunk_dispatch(void)
         static uint8_t warned[XBOX_KERNEL_THUNK_TABLE_SIZE];
         if (!warned[slot]) {
             warned[slot] = 1;
-            recomp_log("  [KERNEL] WARNING: no bridge for ordinal %u (slot %d), returning 0\n",
+            recomp_log_i(RL_WARN, KERNEL, " WARNING: no bridge for ordinal %u (slot %d), returning 0\n",
                     ordinal, slot);
             /* An unknown size leaves any callee-cleaned arguments on the
              * stack. The caller can then restore registers from the wrong
              * slots and crash several frames away. */
             if (g_slot_functions[slot].unknown)
-                recomp_log("  [KERNEL]   ordinal %u has no entry in "
+                recomp_log_i(RL_ERROR, KERNEL, "   ordinal %u has no entry in "
                         "stdcall_args_for_ordinal(). If it takes arguments, "
                         "this call is corrupting the caller's stack -- add its "
                         "entry in kernel_exports.inc before anything else.\n", ordinal);
@@ -887,15 +887,15 @@ static void kernel_thunk_dispatch(void)
     if (g_kernel_watch_va) {
         uint32_t _after = BRIDGE_MEM32(g_kernel_watch_va);
         if (_after != _watch_before) {
-            recomp_log(
-                    "  [KWATCH] ordinal %u changed Xbox VA 0x%08X: "
+            recomp_log_i(RL_INFO, KWATCH,
+                    " ordinal %u changed Xbox VA 0x%08X: "
                     "%08X -> %08X\n",
                     ordinal, g_kernel_watch_va, _watch_before, _after);
         }
     }
 
     if (KERNEL_LOG_ON()) {
-        recomp_log("  [KERNEL] → returned 0x%08X\n", g_eax);
+        recomp_log_i(RL_INFO, KERNEL, " → returned 0x%08X\n", g_eax);
     }
 }
 
@@ -945,7 +945,7 @@ void xbox_kernel_set_thunk_address(uint32_t xbox_va, uint32_t count)
     if (count && count <= XBOX_KERNEL_THUNK_TABLE_SIZE) {
         g_thunk_table_count = count;
     } else if (count > XBOX_KERNEL_THUNK_TABLE_SIZE) {
-        recomp_log(
+        recomp_log_text(RL_INFO, KERNEL,
                 "  Kernel thunk bridge: XBE declares %u thunk slots, clamping to %d\n",
                 count, XBOX_KERNEL_THUNK_TABLE_SIZE);
         g_thunk_table_count = XBOX_KERNEL_THUNK_TABLE_SIZE;
@@ -980,7 +980,7 @@ void xbox_kernel_bridge_init(void)
     int unbridged = 0;
     DWORD old_protect;
 
-    recomp_log("  Kernel thunk bridge: resolving %d entries at 0x%08X\n",
+    recomp_log_text(RL_INFO, KERNEL, "  Kernel thunk bridge: resolving %d entries at 0x%08X\n",
             g_thunk_table_count, g_thunk_table_base);
 
     /* The thunk table lives in .rdata which is marked PAGE_READONLY.
@@ -1029,7 +1029,7 @@ void xbox_kernel_bridge_init(void)
                 bridged++;
             } else {
                 unbridged++;
-                recomp_log("  [KERNEL] unbridged function thunk: ordinal %lu"
+                recomp_log_i(RL_INFO, KERNEL, " unbridged function thunk: ordinal %lu"
                         " (slot %u, VA 0x%08X)\n",
                         (unsigned long)ordinal, i, KERNEL_VA_BASE + i * 4);
             }
@@ -1083,7 +1083,7 @@ void xbox_kernel_bridge_init(void)
             resolved++;
             if (g_slot_functions[slot].bridge) bridged++; else unbridged++;
 
-            recomp_log("  [KERNEL] extra thunk at 0x%08X: ordinal %u (slot %d)\n",
+            recomp_log_i(RL_INFO, KERNEL, " extra thunk at 0x%08X: ordinal %u (slot %d)\n",
                     va, g_slot_ordinals[slot], slot);
         }
 
@@ -1099,9 +1099,9 @@ void xbox_kernel_bridge_init(void)
         &old_protect
     );
 
-    recomp_log("  Kernel thunk bridge: %d/%d resolved (%d bridged, %d stub)\n",
+    recomp_log_text(RL_INFO, KERNEL, "  Kernel thunk bridge: %d/%d resolved (%d bridged, %d stub)\n",
             resolved, g_thunk_table_count, bridged, unbridged);
-    recomp_log("  Synthetic VA range: 0x%08X-0x%08X\n",
+    recomp_log_text(RL_INFO, KERNEL, "  Synthetic VA range: 0x%08X-0x%08X\n",
             KERNEL_VA_BASE, KERNEL_VA_BASE + (resolved - 1) * 4);
 
     /* Before the title's code runs, so a hang at its first frame is
@@ -1150,7 +1150,7 @@ static void watch_parse(const char *v, uint32_t *lo, uint32_t *span)
     if (!end || *end != ':') return;
     n = strtoul(end + 1, NULL, 0);
     *lo = (uint32_t)a; *span = (uint32_t)n;
-    recomp_log("[WATCH] armed: guest %08lX..%08lX\n", a, a + n);
+    recomp_log(RL_INFO, WATCH, " armed: guest %08lX..%08lX\n", a, a + n);
 }
 
 __attribute__((constructor)) static void watch_init(void)
@@ -1193,16 +1193,16 @@ void recomp_watch_hit(uint32_t a, uint32_t n)
     if (now.tv_sec - last.tv_sec >= 4) {
         int f;
         last = now;
-        recomp_log("[WATCH] %lu stores so far, %d distinct writers:\n",
+        recomp_log(RL_INFO, WATCH, " %lu stores so far, %d distinct writers:\n",
                 total, nseen);
         for (i = 0; i < nseen; i++) {
-            recomp_log("[WATCH]   writer 0x%llx x%lu  guest %08X..%08X  chain",
+            recomp_log(RL_INFO, WATCH, "   writer 0x%llx x%lu  guest %08X..%08X  chain",
                     (unsigned long long)seen[i].ra, seen[i].hits,
                     seen[i].amin, seen[i].amax);
             for (f = 1; f < seen[i].nbt; f++)
-                recomp_log(" 0x%llx",
+                recomp_log_more(" 0x%llx",
                         (unsigned long long)(uintptr_t)seen[i].bt[f]);
-            recomp_log("\n");
+            recomp_log_more("\n");
         }
     }
     pthread_mutex_unlock(&mu);
@@ -1247,9 +1247,9 @@ void recomp_trig_log(int kind, float a, float b, int32_t r, uint32_t guest_ret)
     clock_gettime(CLOCK_MONOTONIC, &now);
     if (now.tv_sec - last.tv_sec >= 5) {
         last = now;
-        recomp_log("[TRIG] %d call sites:\n", nrec);
+        recomp_log(RL_INFO, TRIG, " %d call sites:\n", nrec);
         for (i = 0; i < nrec; i++)
-            recomp_log("[TRIG]   %s from %08X x%-8lu in [%.4f %.4f]%s"
+            recomp_log(RL_INFO, TRIG, "   %s from %08X x%-8lu in [%.4f %.4f]%s"
                     " -> angle [%d %d]  out-of-domain %lu\n",
                     nm[rec[i].kind], rec[i].site, rec[i].n, rec[i].amin, rec[i].amax,
                     rec[i].kind == 2 ? "" : "", rec[i].rmin, rec[i].rmax, rec[i].bad);
@@ -1290,9 +1290,9 @@ void recomp_rot_log(int axis, int32_t angle, uint32_t guest_ret)
     clock_gettime(CLOCK_MONOTONIC, &now);
     if (now.tv_sec - last.tv_sec >= 5) {
         last = now;
-        recomp_log("[ROT] %d call sites:\n", nrec);
+        recomp_log(RL_INFO, ROT, " %d call sites:\n", nrec);
         for (i = 0; i < nrec; i++)
-            recomp_log("[ROT]   Rotate%c from %08X x%-9lu angle [%d %d]"
+            recomp_log(RL_INFO, ROT, "   Rotate%c from %08X x%-9lu angle [%d %d]"
                     " (%.1f..%.1f deg)  over 90deg: %lu\n", "XYZ"[rec[i].axis],
                     rec[i].site, rec[i].n, rec[i].amin, rec[i].amax,
                     rec[i].amin * 360.0 / 65536.0, rec[i].amax * 360.0 / 65536.0,
@@ -1351,16 +1351,16 @@ void recomp_zyx_log(uint32_t p, uint32_t guest_ret)
           /* +0x68 is only a per-frame copy of +0x204 (sub_000AD7C0 copies it
            * across); the value is computed into +0x204, so watch that. */
           g_recomp_watch2_lo = p - 0x68 + 0x204; g_recomp_watch2_span = 12; armed = 1;
-          recomp_log("[ZYX] lean triple at %08X = (%d %d %d): store watch armed on"
+          recomp_log(RL_INFO, ZYX, " lean triple at %08X = (%d %d %d): store watch armed on"
                   " its source %08X\n", p, a[0], a[1], a[2], p - 0x68 + 0x204);
       } }
     clock_gettime(CLOCK_MONOTONIC, &now);
     if (now.tv_sec - last.tv_sec >= 5) {
         last = now;
-        recomp_log("[ZYX] %d call sites:\n", nrec);
+        recomp_log(RL_INFO, ZYX, " %d call sites:\n", nrec);
         for (i = 0; i < nrec; i++) {
             if (!rec[i].bad) continue;
-            recomp_log("[ZYX]   from %08X x%-8lu BAD %lu  first bad triple at %08X ="
+            recomp_log(RL_ERROR, ZYX, "   from %08X x%-8lu BAD %lu  first bad triple at %08X ="
                     " (%d %d %d)\n", rec[i].site, rec[i].n, rec[i].bad, rec[i].bad_p,
                     rec[i].bx, rec[i].by, rec[i].bz);
         }

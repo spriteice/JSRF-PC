@@ -135,7 +135,7 @@ void apu_mixer_play(int slot, int looping)
 
     static int play_log_count = 0;
     if (play_log_count < 20) {
-        recomp_log("[APU-MIX] Play voice %d: %u bytes, %u ch, %u Hz, vol=%.2f, loop=%d\n",
+        recomp_log(RL_INFO, APU_MIX, " Play voice %d: %u bytes, %u ch, %u Hz, vol=%.2f, loop=%d\n",
                 slot, v->pcm_bytes, v->num_channels, v->sample_rate, v->volume, looping);
         play_log_count++;
     }

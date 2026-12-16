@@ -112,7 +112,7 @@ static void note(uint32_t subch, uint32_t method)
         static int warned;
         if (!warned) {
             warned = 1;
-            recomp_log("[PB] method table full at %d -- inventory is"
+            recomp_log(RL_INFO, PB, " method table full at %d -- inventory is"
                             " truncated\n", PB_MAX_METHODS);
         }
     }
@@ -187,12 +187,12 @@ void nv2a_pb_scan_report(void)
         nv2a_pb_exec_report();
     if (!s_seen_count || !scan_on())
         return;
-    recomp_log("[PB] %u segments, %u words, %u jumps, %u unrecognised"
+    recomp_log(RL_INFO, PB, " %u segments, %u words, %u jumps, %u unrecognised"
                     " -- %d distinct (subchannel, method) pairs\n",
             s_tot_segments, s_tot_words, s_tot_jumps, s_tot_unknown,
             s_seen_count);
     for (i = 0; i < s_seen_count; i++)
-        recomp_log("  [PB]   subch %u  method 0x%04X  x%-6u %s\n",
+        recomp_log_i(RL_INFO, PB, "   subch %u  method 0x%04X  x%-6u %s\n",
                 s_seen[i].subch, s_seen[i].method, s_seen[i].count,
                 nv097_name(s_seen[i].method));
 }
@@ -268,7 +268,7 @@ uint32_t nv2a_pb_scan(uint32_t start_va, uint32_t end_va)
             if (nocall < 0) nocall = sw_given(SW_RECOMP_PB_NOCALL);
             s_tot_calls++;
             if (s_tot_calls <= 12 || (s_tot_calls & (s_tot_calls - 1)) == 0)
-                recomp_log("[PB] call #%u at %08X -> %08X%s\n", s_tot_calls,
+                recomp_log(RL_INFO, PB, " call #%u at %08X -> %08X%s\n", s_tot_calls,
                         va - 4, tgt, s_in_sub ? " (inside a call: ignored)"
                                                : nocall ? " (RECOMP_PB_NOCALL: skipped)" : "");
             if (!s_in_sub && !nocall && exec) {

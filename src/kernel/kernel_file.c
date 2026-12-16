@@ -28,6 +28,13 @@
                           * twenty-five years. */
 #include "platform/recomp_log.h"
 
+/* Missing cache and save files are normal. A missing disc file isn't. */
+static enum recomp_level open_failure_level(const char *path)
+{
+    return path && (path[0] == 'D' || path[0] == 'd') && path[1] == ':'
+        && (path[2] == '\\' || path[2] == '/') ? RL_ERROR : RL_INFO;
+}
+
 #if !defined(_WIN32)
 #include <fcntl.h>
 #include <unistd.h>
@@ -169,7 +176,7 @@ NTSTATUS __stdcall xbox_NtCreateFile(
         GetFileAttributesW(win_path) != INVALID_FILE_ATTRIBUTES &&
         !(GetFileAttributesW(win_path) & FILE_ATTRIBUTE_DIRECTORY)) {
         NTSTATUS st = 0xC0000103u;   /* STATUS_NOT_A_DIRECTORY */
-        recomp_log("  [FILE] open %s -> %S FAILED (a file, opened as a folder) opts=0x%X disp=%u -> 0x%08X\n",
+        recomp_log_i(open_failure_level(xbox_path), FILE, " open %s -> %S FAILED (a file, opened as a folder) opts=0x%X disp=%u -> 0x%08X\n",
                 xbox_path ? xbox_path : "?", win_path, (unsigned)CreateOptions, (unsigned)CreateDisposition, (unsigned)st);
         if (IoStatusBlock) {
             IoStatusBlock->Status = st;
@@ -225,7 +232,7 @@ NTSTATUS __stdcall xbox_NtCreateFile(
             case ERROR_DIRECTORY:      st = 0xC0000103u; break;   /* STATUS_NOT_A_DIRECTORY */
             default:                   st = STATUS_UNSUCCESSFUL; break;
         }
-        recomp_log("  [FILE] open %s -> %S FAILED err=%u opts=0x%X disp=%u -> 0x%08X\n",
+        recomp_log_i(open_failure_level(xbox_path), FILE, " open %s -> %S FAILED err=%u opts=0x%X disp=%u -> 0x%08X\n",
                 xbox_path ? xbox_path : "?", win_path, (unsigned)err, (unsigned)CreateOptions,
                 (unsigned)CreateDisposition, (unsigned)st);
         if (IoStatusBlock) {
@@ -240,7 +247,7 @@ NTSTATUS __stdcall xbox_NtCreateFile(
         IoStatusBlock->Status = STATUS_SUCCESS;
         IoStatusBlock->Information = (CreateDisposition == XBOX_FILE_CREATE) ? 2 : 1;
     }
-    recomp_log("  [FILE] open %s -> %S (handle=%p, opts=0x%X)\n",
+    recomp_log_i(RL_INFO, FILE, " open %s -> %S (handle=%p, opts=0x%X)\n",
             xbox_path ? xbox_path : "?", win_path, h, (unsigned)CreateOptions);
     { extern void xbox_file_open_hook(const char *) __attribute__((weak));
       if (xbox_file_open_hook && xbox_path) xbox_file_open_hook(xbox_path); }
@@ -547,7 +554,7 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
              * surfaces far away. Halo's save path hits one, gets
              * STATUS_NOT_IMPLEMENTED, converts it to DOS error 317 and asserts
              * "couldn't open or create saved game file". */
-            recomp_log("  [FILE] NtSetInformationFile: unhandled class %d\n",
+            recomp_log_i(RL_WARN, FILE, " NtSetInformationFile: unhandled class %d\n",
                     (int)FileInformationClass);
             return STATUS_NOT_IMPLEMENTED;
     }
@@ -597,7 +604,7 @@ NTSTATUS __stdcall xbox_NtQueryVolumeInformationFile(
                 info->AvailableAllocationUnits.QuadPart = avail / cs;
                 { static int n;
                   if (n++ < 12)
-                      recomp_log("  [FILE] free space on %S: %llu of %llu units of %u bytes\n",
+                      recomp_log_i(RL_INFO, FILE, " free space on %S: %llu of %llu units of %u bytes\n",
                               where ? where : L"(current drive)",
                               (unsigned long long)info->AvailableAllocationUnits.QuadPart,
                               (unsigned long long)info->TotalAllocationUnits.QuadPart,
@@ -905,7 +912,7 @@ NTSTATUS __stdcall xbox_NtCreateFile(
          * than "the path does not exist". */
         if (e == ENOTDIR && (CreateOptions & XBOX_FILE_DIRECTORY_FILE))
             st = 0xC0000103u;   /* STATUS_NOT_A_DIRECTORY */
-        recomp_log("  [FILE] open %s -> %s FAILED errno=%d opts=0x%X disp=%u -> 0x%08X\n",
+        recomp_log_i(open_failure_level(xbox_path), FILE, " open %s -> %s FAILED errno=%d opts=0x%X disp=%u -> 0x%08X\n",
                 xbox_path, host_path, e, CreateOptions, CreateDisposition, (unsigned)st);
         if (IoStatusBlock) {
             IoStatusBlock->Status = st;
@@ -919,7 +926,7 @@ NTSTATUS __stdcall xbox_NtCreateFile(
         IoStatusBlock->Status = STATUS_SUCCESS;
         IoStatusBlock->Information = (CreateDisposition == XBOX_FILE_CREATE) ? 2 : 1;
     }
-    recomp_log("  [FILE] open %s -> %s (handle=%p, opts=0x%X)\n", xbox_path, host_path, *FileHandle, CreateOptions);
+    recomp_log_i(RL_INFO, FILE, " open %s -> %s (handle=%p, opts=0x%X)\n", xbox_path, host_path, *FileHandle, CreateOptions);
     { extern void xbox_file_open_hook(const char *) __attribute__((weak));
       if (xbox_file_open_hook) xbox_file_open_hook(xbox_path); }
     return STATUS_SUCCESS;
@@ -1136,7 +1143,7 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
     int fd = w32_handle_fd(FileHandle);
     if (fd < 0)
         return STATUS_INVALID_HANDLE;
-    if (sw_given(SW_JSRF_DBG)) recomp_log("  [FILE] NtSetInformationFile class %d len %u fd %d\n", (int)FileInformationClass, (unsigned)Length, fd);
+    if (sw_given(SW_JSRF_DBG)) recomp_log_i(RL_INFO, FILE, " NtSetInformationFile class %d len %u fd %d\n", (int)FileInformationClass, (unsigned)Length, fd);
 
     switch (FileInformationClass) {
         case XboxFilePositionInformation: {
@@ -1174,7 +1181,7 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
              * surfaces far away. Halo's save path hits one, gets
              * STATUS_NOT_IMPLEMENTED, converts it to DOS error 317 and asserts
              * "couldn't open or create saved game file". */
-            recomp_log("  [FILE] NtSetInformationFile: unhandled class %d\n",
+            recomp_log_i(RL_WARN, FILE, " NtSetInformationFile: unhandled class %d\n",
                     (int)FileInformationClass);
             return STATUS_NOT_IMPLEMENTED;
     }
@@ -1218,7 +1225,7 @@ NTSTATUS __stdcall xbox_NtQueryVolumeInformationFile(
             { static int n;   /* what a title's free-space check is told */
               if (n++ < 12) {
                   const char *p = w32_handle_path(FileHandle);
-                  recomp_log("  [FILE] free space on %s: %llu of %llu units of %u bytes%s\n",
+                  recomp_log_i(RL_INFO, FILE, " free space on %s: %llu of %llu units of %u bytes%s\n",
                           p ? p : "?", (unsigned long long)info->AvailableAllocationUnits.QuadPart,
                           (unsigned long long)info->TotalAllocationUnits.QuadPart,
                           (unsigned)(info->BytesPerSector * info->SectorsPerAllocationUnit),
@@ -1336,7 +1343,7 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
     if (ctx->dir && !RestartScan && FileName && FileName->Buffer && FileName->Length > 0) {
         static int n;
         if (n++ < 8)
-            recomp_log("  [DIR] stale enumeration on handle %p: new pattern '%.*s', old '%s'\n",
+            recomp_log_i(RL_INFO, DIR, " stale enumeration on handle %p: new pattern '%.*s', old '%s'\n",
                     FileHandle, (int)FileName->Length, FileName->Buffer, ctx->pattern);
     }
     if (RestartScan || ctx->dir == NULL) {
@@ -1404,7 +1411,7 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
     IoStatusBlock->Status = STATUS_SUCCESS;
     IoStatusBlock->Information = header_size + name_len;
     if (sw_given(SW_JSRF_DBG))
-        recomp_log("  [DIR] %s: %s size=%lld attrs=0x%X (hdr %u, len %u)\n",
+        recomp_log_i(RL_INFO, DIR, " %s: %s size=%lld attrs=0x%X (hdr %u, len %u)\n",
                 dpath ? dpath : "?", de->d_name, (long long)st.st_size,
                 (unsigned)entry->FileAttributes, (unsigned)header_size, Length);
     return STATUS_SUCCESS;
@@ -1526,13 +1533,13 @@ void bridge_NtCreateFile(void)
         extern uint32_t xbox_LastFileError(void);
         uint32_t _e = g_eax ? xbox_LastFileError() : 0u;
         if (g_eax)
-            recomp_log("  [FILE] -> 0x%08X FAILED (win32 err=%u%s)\n",
+            recomp_log_i(RL_INFO, FILE, " -> 0x%08X FAILED (win32 err=%u%s)\n",
                     g_eax, _e,
                     _e == 32u ? " ERROR_SHARING_VIOLATION"
                   : _e ==  2u ? " ERROR_FILE_NOT_FOUND"
                   : _e ==  3u ? " ERROR_PATH_NOT_FOUND" : "");
         else
-            recomp_log("  [FILE] -> 0x%08X\n", g_eax);
+            recomp_log_i(RL_INFO, FILE, " -> 0x%08X\n", g_eax);
     }
 }
 
@@ -1616,13 +1623,13 @@ void bridge_NtReadFile(void)
          * early looks identical to one that never started -- until you can
          * see where each one landed. */
         if (poff)
-            recomp_log("  [READ] @%lld want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
+            recomp_log_i(RL_INFO, READ, " @%lld want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
                     (long long)off.QuadPart, length, got,
                     (uint32_t)ios.Status,
                     got > 0 ? p[0] : 0, got > 1 ? p[1] : 0,
                     got > 2 ? p[2] : 0, got > 3 ? p[3] : 0);
         else
-            recomp_log("  [READ] @seq want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
+            recomp_log_i(RL_INFO, READ, " @seq want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
                     length, got, (uint32_t)ios.Status,
                     got > 0 ? p[0] : 0, got > 1 ? p[1] : 0,
                     got > 2 ? p[2] : 0, got > 3 ? p[3] : 0);
@@ -1821,8 +1828,8 @@ void bridge_NtQuerySymbolicLinkObject(void)
         if (!buf_va || len >= max_len) {
             static unsigned warned;
             if (warned++ < 4) {
-                recomp_log(
-                        "  [KERNEL] NtQuerySymbolicLinkObject: buffer 0x%08X "
+                recomp_log_i(RL_INFO, KERNEL,
+                        " NtQuerySymbolicLinkObject: buffer 0x%08X "
                         "max=%u cannot hold %u bytes; returning "
                         "STATUS_BUFFER_TOO_SMALL\n",
                         buf_va, (unsigned)max_len, (unsigned)len + 1);
@@ -1916,7 +1923,7 @@ void bridge_NtDeviceIoControlFile(void)
         if (!size.QuadPart && h && h != INVALID_HANDLE_VALUE)
             GetFileSizeEx(h, &size);
         /* The length a title formats the partition to, so a log shows it. */
-        recomp_log("  [FILE] partition length %lld bytes\n", (long long)size.QuadPart);
+        recomp_log_i(RL_INFO, FILE, " partition length %lld bytes\n", (long long)size.QuadPart);
         BRIDGE_FIELD32(out_va, XBOX_PARTITION_INFORMATION, StartingOffset.LowPart) = 0;
         BRIDGE_FIELD32(out_va, XBOX_PARTITION_INFORMATION, StartingOffset.HighPart) = 0;
         BRIDGE_FIELD32(out_va, XBOX_PARTITION_INFORMATION, PartitionLength.LowPart) = (uint32_t)size.LowPart;
@@ -1930,7 +1937,7 @@ void bridge_NtDeviceIoControlFile(void)
         return;
     }
 
-    recomp_log("  [FILE] NtDeviceIoControlFile(0x%X) - unhandled\n", ioctl);
+    recomp_log_i(RL_WARN, FILE, " NtDeviceIoControlFile(0x%X) - unhandled\n", ioctl);
     bridge_write_iostatus(ios_va, 0xC00000BBu, 0);
     g_eax = 0xC00000BBu; /* STATUS_NOT_SUPPORTED */
 }
@@ -1940,7 +1947,7 @@ void bridge_NtFsControlFile(void)
 {
     uint32_t fsctl = STACK_ARG(5);
     uint32_t ios_va = STACK_ARG(4);
-    recomp_log("  [FILE] NtFsControlFile(0x%X) - stub\n", fsctl);
+    recomp_log_i(RL_INFO, FILE, " NtFsControlFile(0x%X) - stub\n", fsctl);
     bridge_write_iostatus(ios_va, 0xC00000BBu, 0);
     g_eax = 0xC00000BBu;
 }

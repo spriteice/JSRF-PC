@@ -313,7 +313,7 @@ int prompt_art_image(const char *name, PromptImage *out)
                                        sizeof prompt_art_files[0], by_name);
     if (!f) {
         static int said;
-        if (!said++) recomp_log("[INPUT] button prompts: no picture %s built in\n", name);
+        if (!said++) recomp_log(RL_INFO, INPUT, " button prompts: no picture %s built in\n", name);
         return 0;
     }
     i = (int)(f - prompt_art_files);
@@ -332,7 +332,7 @@ int prompt_art_image(const char *name, PromptImage *out)
         rgba = prompt_art_png(f->png, f->size, &w, &h);
         if (!rgba) {
             static int said;
-            if (!said++) recomp_log("[INPUT] button prompts: %s.png doesn't decode\n", name);
+            if (!said++) recomp_log(RL_INFO, INPUT, " button prompts: %s.png doesn't decode\n", name);
             return 0;
         }
         d->w = w;

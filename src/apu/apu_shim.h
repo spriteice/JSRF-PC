@@ -371,7 +371,7 @@ static inline void *qemu_add_vm_change_state_handler(VMChangeStateHandler fn,
 #ifndef warn_reportf_err
 static inline void warn_reportf_err(Error *err, const char *fmt, ...) {
     if (err) {
-        recomp_log("[APU-WARN] %s%s\n", fmt ? fmt : "", err->msg);
+        recomp_log(RL_WARN, APU_WARN, " %s%s\n", fmt ? fmt : "", err->msg);
         error_free(err);
     }
 }

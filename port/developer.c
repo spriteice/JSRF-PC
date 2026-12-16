@@ -229,9 +229,9 @@ static void log_flip(void)
 {
     s_log = !s_log;
     nv_window_pref_set_num("logging", s_log);
-    if (!s_log) recomp_log("[DEV] Log to file off: nothing more is written here until it is on again\n");
+    if (!s_log) recomp_log(RL_INFO, DEV, " Log to file off: nothing more is written here until it is on again\n");
     log_output(s_log);
-    if (s_log) recomp_log("[DEV] Log to file on again\n");
+    if (s_log) recomp_log(RL_INFO, DEV, " Log to file on again\n");
 }
 static void switch_flip(int i)
 {
@@ -240,7 +240,7 @@ static void switch_flip(int i)
     int on = dev_cfg_on(sw->on), bare = !strcmp(sw->on, "1");
     int ticked = s_on[i] = !s_on[i];
     nv_window_file_set(DEV_FILE, name, ticked ? on : !on);
-    recomp_log("[DEV] %s%s%s %s from the next start\n", name, bare ? "" : "=",
+    recomp_log(RL_INFO, DEV, " %s%s%s %s from the next start\n", name, bare ? "" : "=",
             bare ? "" : sw->on, ticked ? "on" : "off");
 }
 /* A page's ticks, one row at a time (menu.h, ticked), from its first
@@ -276,7 +276,7 @@ void developer_start(void)
         if (sw_given(sw->id)) continue;
         switches_put(sw->id, sw->on);
         s_ours[i] = 1;
-        recomp_log("[DEV] %s=%s from " DEV_FILE "\n", name, sw->on);
+        recomp_log(RL_INFO, DEV, " %s=%s from " DEV_FILE "\n", name, sw->on);
     }
 #if defined(XBOXRECOMP_MENU)
     for (i = 0; i < DEV_NAMED; i++) {
@@ -319,7 +319,7 @@ void developer_start(void)
 #endif
     if (nv_window_pref_num("logging", &v) > 0 && v == 0) {
         s_log = 0;
-        recomp_log("[DEV] Log to file off (logging=0 in the settings): nothing more is written here\n");
+        recomp_log(RL_INFO, DEV, " Log to file off (logging=0 in the settings): nothing more is written here\n");
         log_output(0);
     }
 #endif

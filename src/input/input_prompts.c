@@ -103,7 +103,7 @@ void input_prompts_set_style(int style)
 {
     if (style < 0 || style >= PROMPT_STYLES || style == g_style) return;
     g_style = style;
-    recomp_log("[INPUT] button prompts: %s\n", k_style_names[style]);
+    recomp_log(RL_INFO, INPUT, " button prompts: %s\n", k_style_names[style]);
     retake();
 }
 
@@ -137,7 +137,7 @@ void input_prompts_start(void)
     if (nv_window_pref_num && nv_window_pref_num(PROMPT_SETTING, &v)) {
         int s = (int)v;
         if (s >= 0 && s < PROMPT_STYLES && (double)s == v) input_prompts_set_style(s);
-        else recomp_log("[INPUT] settings: %s=%g is no style; %s kept\n", PROMPT_SETTING, v,
+        else recomp_log(RL_INFO, INPUT, " settings: %s=%g is no style; %s kept\n", PROMPT_SETTING, v,
                      k_style_names[PROMPT_STYLE_START]);
     }
     retake();

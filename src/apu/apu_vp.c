@@ -32,7 +32,7 @@
 /* #define DEBUG_MCPX */
 
 #ifdef DEBUG_MCPX
-#define DPRINTF(fmt, ...) recomp_log(fmt, ## __VA_ARGS__)
+#define DPRINTF(fmt, ...) recomp_log_text(RL_WARN, APU, fmt, ## __VA_ARGS__)
 #else
 #define DPRINTF(fmt, ...) do { } while (0)
 #endif
@@ -359,41 +359,48 @@ static void g1_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
 /* The two lines, every ten seconds, from the frame thread (tests/apu_trap_lines
  * builds this file with every frame's). */
 #ifndef APU_G1_REPORT_MS
-#define APU_G1_REPORT_MS 10000
+#define APU_G1_REPORT_MS REPORT_NORMAL_MS
 #endif
 static void g1_report(void)
 {
-    static int64_t last_ms;
-    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
-    unsigned long n;
-    unsigned long long us;
+    static struct report_window audio = REPORT_WINDOW(APU_G1_REPORT_MS, REPORT_DELAY);
+    unsigned long n, traps, methods, reads, other, restarted;
+    unsigned long long us, longest;
     if (!sw_given(SW_RECOMP_APU_STATS)) return;
-    if (!last_ms) last_ms = now;
-    if (now - last_ms < APU_G1_REPORT_MS) return;
-    last_ms = now;
-    recomp_log("[APU] the front end, the last 10 s: %lu traps for an idle voice, %lu of "
+    long long tick = recomp_report_tick();
+    if (!tick) tick = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+    if (!recomp_report_due(&audio, tick)) return;
+    traps = RC_TAKE(s_g1.traps);
+    methods = RC_TAKE(s_g1.trapped_methods);
+    reads = RC_TAKE(s_g1.reads);
+    other = RC_TAKE(s_g1.reads_other);
+    recomp_report(RC_FIELDS(traps, RC(idle, traps), RC(methods, methods), RC(reads, reads),
+                            RC(other, other), RC(none, s_left[0]), RC(one, s_left[1]),
+                            RC(two, s_left[2]), RC(more, s_left[3]), RC(max, s_left_most),
+                            RC(restarted, s_left_restarted)),
+            APU, " the front end, the last 10 s: %lu traps for an idle voice, %lu of "
             "the title's methods run while one was set; FEDECPARAM read %lu times while "
             "trapped, %lu of them not the voice it trapped for; %lu idle voices out of their "
             "lists, after 1 report %lu, 2 %lu, 3 or more %lu (the most %u), none %lu; %lu "
             "started again first\n",
-            __atomic_exchange_n(&s_g1.traps, 0, __ATOMIC_RELAXED),
-            __atomic_exchange_n(&s_g1.trapped_methods, 0, __ATOMIC_RELAXED),
-            __atomic_exchange_n(&s_g1.reads, 0, __ATOMIC_RELAXED),
-            __atomic_exchange_n(&s_g1.reads_other, 0, __ATOMIC_RELAXED),
+            traps, methods, reads, other,
             s_left[0] + s_left[1] + s_left[2] + s_left[3], s_left[1], s_left[2], s_left[3],
             s_left_most, s_left[0], s_left_restarted);
     memset(s_left, 0, sizeof s_left);
     s_left_most = 0;
     s_left_restarted = 0;
-    n = __atomic_exchange_n(&s_g1.off_retired, 0, __ATOMIC_RELAXED);
-    us = __atomic_exchange_n(&s_g1.off_us, 0, __ATOMIC_RELAXED);
-    recomp_log("[APU] the title's VOICE_OFFs, the last 10 s: %lu out of their lists, "
+    n = RC_TAKE(s_g1.off_retired);
+    us = RC_TAKE(s_g1.off_us);
+    restarted = RC_TAKE(s_g1.off_restarted);
+    longest = RC_TAKE(s_g1.off_longest_us);
+    recomp_report(RC_FIELDS(stops, RC(retired, n), RC(us, us), RC(max_us, longest), RC(restarted, restarted)),
+            APU, " the title's VOICE_OFFs, the last 10 s: %lu out of their lists, "
             "the longest %.1f ms from VOICE_OFF to out of its list, %.2f ms on average "
             "(what DirectSound's stop wait spins on); %lu started again before a frame "
             "found them out\n",
-            n, (double)__atomic_exchange_n(&s_g1.off_longest_us, 0, __ATOMIC_RELAXED) / 1000.0,
+            n, (double)longest / 1000.0,
             n ? (double)us / 1000.0 / (double)n : 0.0,
-            __atomic_exchange_n(&s_g1.off_restarted, 0, __ATOMIC_RELAXED));
+            restarted);
 }
 
 /* ---- RECOMP_APU_WATCH ---- */
@@ -463,7 +470,7 @@ static void watch_after_line_b(MCPXAPUState *d, uint16_t v, uint32_t ba, uint32_
             samples++;
         }
     }
-    recomp_log("[APUWATCH] t=%.3fs line B (voice %u, ba 0x%06X) %s: the %u bytes after "
+    recomp_log(RL_INFO, APUWATCH, " t=%.3fs line B (voice %u, ba 0x%06X) %s: the %u bytes after "
             "its line (from ba + %u): peak %d, rms %.0f decoded from %u of its %u blocks, "
             "hash %08X%s\n",
             watch_seconds(), v, ba, when, end > LINE_B_BYTES ? end - LINE_B_BYTES : 0,
@@ -514,17 +521,17 @@ static void watch_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         pass = __atomic_load_n(&s_lb.pass_frame, __ATOMIC_RELAXED);
         look = __atomic_load_n(&s_lb.look_frame, __ATOMIC_RELAXED);
         if (!pass)
-            recomp_log("[APUWATCH] t=%.3fs line B (voice %u) off at sample %u, before it "
+            recomp_log(RL_INFO, APUWATCH, " t=%.3fs line B (voice %u) off at sample %u, before it "
                     "passed sample %u\n", watch_seconds(), off,
                     voice_get_mask(d, (uint16_t)off, NV_PAVS_VOICE_PAR_OFFSET,
                                    NV_PAVS_VOICE_PAR_OFFSET_CBO), LINE_B_LAST);
         else if (!look)
-            recomp_log("[APUWATCH] t=%.3fs line B (voice %u) off %u frames (%.1f ms) after "
+            recomp_log(RL_INFO, APUWATCH, " t=%.3fs line B (voice %u) off %u frames (%.1f ms) after "
                     "it passed sample %u, with no look at it between\n", watch_seconds(), off,
                     now - pass, (double)(us - __atomic_load_n(&s_lb.pass_us, __ATOMIC_RELAXED)) / 1000.0,
                     LINE_B_LAST);
         else
-            recomp_log("[APUWATCH] t=%.3fs line B (voice %u) off %u frames (%.1f ms) after "
+            recomp_log(RL_INFO, APUWATCH, " t=%.3fs line B (voice %u) off %u frames (%.1f ms) after "
                     "it passed sample %u; the game's first look at it after that (a VOICE_LOCK "
                     "with nothing changed) %u frames (%.1f ms) after, at sample %u\n",
                     watch_seconds(), off, now - pass,
@@ -572,9 +579,9 @@ static void watch_before(MCPXAPUState *d, uint16_t v)
     for (k = 0; k < 4; k++) {
         if (w[k] == s_w[v].w[k] || s_w_lines >= WATCH_LINES) continue;
         if (++s_w_lines == WATCH_LINES)
-            recomp_log("[APUWATCH] the change lines' cap of %d is reached: no more\n",
+            recomp_log(RL_INFO, APUWATCH, " the change lines' cap of %d is reached: no more\n",
                     WATCH_LINES);
-        recomp_log("[APUWATCH] t=%.3fs voice %u's %s %u -> %u, %s, %u frames after "
+        recomp_log(RL_INFO, APUWATCH, " t=%.3fs voice %u's %s %u -> %u, %s, %u frames after "
                 "VOICE_ON\n", watch_seconds(), v, k_watch_word[k], s_w[v].w[k], w[k],
                 (m & (1 << k)) ? "by a method" : "in memory, by no method",
                 s_vp_frame - s_w[v].on_frame);
@@ -636,7 +643,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
             else n_other++;
             if (!last_ms) last_ms = now;
             if (trace && now - last_ms >= 2000) {
-                recomp_log("  [APU-FE] %u methods: VOICE_ON %u, VOICE_OFF "
+                recomp_log_i(RL_INFO, APU_FE, " %u methods: VOICE_ON %u, VOICE_OFF "
                         "%u, voice cfg %u, other %u\n",
                         n_total, n_on, n_off, n_cfg, n_other);
                 last_ms = now;
@@ -681,7 +688,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
          * which, and there are only a handful of these per run. */
         { uint32_t fmt = voice_get_mask(d, (uint16_t)selected_handle,
                                         NV_PAVS_VOICE_CFG_FMT, 0xFFFFFFFF);
-          recomp_log("  [VOICE] on %u: CFG_FMT=0x%08X data_type=%u "
+          recomp_log_i(RL_INFO, VOICE, " on %u: CFG_FMT=0x%08X data_type=%u "
                           "(%s) loop=%u\n",
                   selected_handle, fmt,
                   (unsigned)voice_get_mask(d, (uint16_t)selected_handle,
@@ -1121,7 +1128,7 @@ static hwaddr get_data_ptr(hwaddr sge_base, unsigned int max_sge, uint32_t addr)
     { static int said;
       if (sw_given(SW_RECOMP_APU_ADDR) && said < 8) {
           said++;
-          recomp_log("  [APU-ADDR] sge table at %08X, entry %u -> "
+          recomp_log_i(RL_INFO, APU_ADDR, " sge table at %08X, entry %u -> "
                   "%08X, virtual %08X -> physical %08X%s\n",
                   (unsigned)sge_base, entry, prd_address, addr,
                   (unsigned)(prd_address + addr % TARGET_PAGE_SIZE),
@@ -1264,7 +1271,7 @@ static float voice_step_envelope(MCPXAPUState *d, uint16_t v, uint32_t reg_0,
         return 0.0f;
 
     default:
-        recomp_log("[APU] Unknown envelope state 0x%x\n", cur);
+        recomp_log(RL_INFO, APU, " Unknown envelope state 0x%x\n", cur);
         return 0.0f;
     }
 }
@@ -1347,7 +1354,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
                     if (a < 0) a = -a;
                     if (a > pk) pk = a;
                 }
-                recomp_log("  [VOICE %3u] ba=%08X cbo=%u ebo=%u %s%s"
+                recomp_log_text(RL_INFO, APU, "  [VOICE %3u] ba=%08X cbo=%u ebo=%u %s%s"
                         "  bytes-at-ba peak %d  fmt: %s %s %uch spb=%u%s\n",
                         v, (unsigned)ba, cbo, ebo,
                         stream ? "stream" : "buffer", paused ? " PAUSED" : "",
@@ -1503,7 +1510,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
                               fwrite(&w, 2, 1, f);
                           }
                           fclose(f);
-                          recomp_log("  [APU] wrote 64 KB of voice %u's "
+                          recomp_log_i(RL_INFO, APU, " wrote 64 KB of voice %u's "
                                   "buffer (ba=%08X, %u-byte container, "
                                   "stride %u) to %s\n", v, (unsigned)ba,
                                   (unsigned)container_size,
@@ -1870,7 +1877,7 @@ static void voice_process(MCPXAPUState *d,
           init = 1;
           if (e) { const char *c = strchr(e, ':');
                    if (c) { want = atoi(e); vf = fopen(c + 1, "wb");
-                            if (vf) recomp_log("  [APU] dumping voice %d's "
+                            if (vf) recomp_log_i(RL_INFO, APU, " dumping voice %d's "
                                     "decoded stream to %s\n", want, c + 1); } } }
       if (vf && v == (uint16_t)want) {
           int16_t out[NUM_SAMPLES_PER_FRAME][2]; int i;
@@ -1901,7 +1908,7 @@ static void voice_process(MCPXAPUState *d,
           if (now - last_ms >= 100 && n++ < 200) {
               uint32_t cbo_now = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_OFFSET,
                                                 NV_PAVS_VOICE_PAR_OFFSET_CBO);
-              recomp_log("  [CBO] voice %u  cbo %6u  (+%6d since %llu ms)\n",
+              recomp_log_i(RL_INFO, CBO, " voice %u  cbo %6u  (+%6d since %llu ms)\n",
                       v, cbo_now, (int)(cbo_now - prev),
                       (unsigned long long)(last_ms ? now - last_ms : 0));
               prev = cbo_now; last_ms = now;
@@ -1926,14 +1933,14 @@ static void voice_process(MCPXAPUState *d,
                     float a = samples[i][0] < 0 ? -samples[i][0] : samples[i][0];
                     if (a > pk) pk = a;
                 }
-                recomp_log("  [VOICE %3u] decoded peak %.4f  envelope %.4f"
+                recomp_log_text(RL_INFO, APU, "  [VOICE %3u] decoded peak %.4f  envelope %.4f"
                         "  rate %.3f (~%.0f Hz source)"
                         "  bins/vols", v, (double)pk, (double)ea_value,
                         (double)rate, (double)(rate > 1e-4f ? 48000.0f / rate : 0.0f));
                 for (b = 0; b < 8; b++)
-                    recomp_log(" %u:%.3f", bin[b],
+                    recomp_log_more(" %u:%.3f", bin[b],
                             (double)attenuate(vol[b]));
-                recomp_log("\n");
+                recomp_log_more("\n");
                 last_ms[v] = now;
             }
         }
@@ -2093,7 +2100,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
             }
             if (!last_ms) last_ms = now;
             if (now - last_ms >= 1000) {
-                recomp_log("[APU] voice locks: %d frames waited, %.1f ms "
+                recomp_log(RL_INFO, APU, " voice locks: %d frames waited, %.1f ms "
                         "in all (longest %.1f ms)\n", waits, total_us / 1000.0,
                         longest_us / 1000.0);
                 last_ms = now; waits = 0; total_us = longest_us = 0;
@@ -2139,7 +2146,7 @@ void mcpx_apu_vp_init(MCPXAPUState *d)
     if (mix && !strcmp(mix, "xemu")) {
         d->monitor.point = MCPX_APU_DEBUG_MON_VP;
         g_config.audio.hrtf = true;
-        recomp_log("[APU] RECOMP_APU_MIX=xemu: each voice's own left and "
+        recomp_log(RL_INFO, APU, " RECOMP_APU_MIX=xemu: each voice's own left and "
                         "right, the 3D voices through HRTF, as xemu plays them\n");
     }
 }

@@ -36,7 +36,7 @@ static int  menu_skip(void) { return s_skip; }
 static void menu_skip_flip(void)
 {
     s_skip = !s_skip;
-    recomp_log("[INTRO] skip %s (the menu)\n", s_skip ? "on" : "off");
+    recomp_log(RL_INFO, INTRO, " skip %s (the menu)\n", s_skip ? "on" : "off");
     nv_window_pref_set_num("skipintro", s_skip);
 }
 #endif
@@ -45,7 +45,7 @@ void intro_start(void)
 {
     double v;
     s_skip = nv_window_pref_num("skipintro", &v) > 0 ? v != 0 : INTRO_SKIP_DEFAULT;
-    recomp_log("[INTRO] skip %s (settings)\n", s_skip ? "on" : "off");
+    recomp_log(RL_INFO, INTRO, " skip %s (settings)\n", s_skip ? "on" : "off");
 #if defined(XBOXRECOMP_MENU)
     {
         /* In Gameplay's Skips, which the window adds once it is up. */

@@ -15,7 +15,7 @@
 #include "apu_state.h"
 #include "platform/recomp_log.h"
 
-void mcpx_apu_debug_print(const char *prefix);
+void mcpx_apu_debug_print(const char *group, const char *prefix);
 void mcpx_apu_music_watchdog(int count);
 
 /* apu_output.c's sound output, apu_sdl.c, which needs SDL: none here. */
@@ -51,10 +51,10 @@ int main(int argc, char **argv)
     g_apu_voices_seen = g_apu_stream_voices = g_apu_voices_paused = ULONG_MAX;
     mcpx_apu_music_watchdog(-32768);   /* the watchdog's count, an int16, at its widest */
 
-    recomp_log("max %lu %u\n", ULONG_MAX, UINT_MAX);
-    mcpx_apu_debug_print("no state: ");
+    recomp_log_text(RL_INFO, TEST, "max %lu %u\n", ULONG_MAX, UINT_MAX);
+    mcpx_apu_debug_print("audio", "no state: ");
     g_apu_state = &d;
     for (i = 1; i < argc; i++)
-        mcpx_apu_debug_print(argv[i]);
+        mcpx_apu_debug_print("audio", argv[i]);
     return 0;
 }

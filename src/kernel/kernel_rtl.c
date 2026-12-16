@@ -182,7 +182,7 @@ static CRITICAL_SECTION* xbox_cs_shadow(PRTL_CRITICAL_SECTION guest)
     const char* mode = sw_text(SW_RECOMP_CS_MODE);
     if (mode && !strcmp(mode, "single")) {
         if (!__atomic_exchange_n(&g_cs_single_said, 1, __ATOMIC_RELAXED))
-            recomp_log("  [CS] RECOMP_CS_MODE=single: every guest lock "
+            recomp_log_i(RL_INFO, CS, " RECOMP_CS_MODE=single: every guest lock "
                             "shares one recursive lock\n");
         if (!guest)
             return NULL;
@@ -262,7 +262,7 @@ static void xbox_guest_backtrace(int depth)
     int n = xbox_guest_callers(g_esp, 0, 256, caller, NULL, depth < 16 ? depth : 16), i;
 
     for (i = 0; i < n; i++)
-        recomp_log("  [CS]     guest 0x%08X\n", caller[i]);
+        recomp_log_i(RL_INFO, CS, "     guest 0x%08X\n", caller[i]);
 }
 
 static LONG g_cs_contention_reports;
@@ -332,20 +332,20 @@ static void crt_lock_trace(const char *what, PRTL_CRITICAL_SECTION guest)
     {
         const char *w = sw_text(SW_RECOMP_CS_WATCH);
         if (w && va == (uint32_t)strtoul(w, NULL, 0)) {
-            recomp_log("  [CSWATCH] t%-6lu %s 0x%08X\n",
+            recomp_log_i(RL_INFO, CSWATCH, " t%-6lu %s 0x%08X\n",
                     (unsigned long)GetCurrentThreadId(), what, va);
             xbox_guest_backtrace(8);
         }
     }
 
     if (all) {
-        recomp_log("  [CSTRACE] t%-6lu %-4s 0x%08X idx %d\n",
+        recomp_log_i(RL_INFO, CSTRACE, " t%-6lu %-4s 0x%08X idx %d\n",
                 (unsigned long)GetCurrentThreadId(), what, va, idx);
         return;
     }
     if (idx < 0)
         return;
-    recomp_log("  [CSTRACE] t%-6lu %-4s lock %d\n",
+    recomp_log_i(RL_INFO, CSTRACE, " t%-6lu %-4s lock %d\n",
             (unsigned long)GetCurrentThreadId(), what, idx);
 }
 
@@ -386,7 +386,7 @@ VOID __stdcall xbox_RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSectio
     }
     xbox_kernel_call_waited(1);
     if (InterlockedIncrement(&g_cs_contention_reports) <= 16) {
-        recomp_log("  [CS] thread %lu waiting on guest lock 0x%08X"
+        recomp_log_i(RL_INFO, CS, " thread %lu waiting on guest lock 0x%08X"
                         " (held by thread %lu)\n",
                 (unsigned long)GetCurrentThreadId(),
                 (uint32_t)((uintptr_t)CriticalSection
@@ -397,7 +397,7 @@ VOID __stdcall xbox_RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSectio
                 (uint32_t)((uintptr_t)CriticalSection
                            - (uintptr_t)g_xbox_mem_offset));
             if (idx >= 0)
-                recomp_log("  [CS]   that is CRT lock %d\n", idx);
+                recomp_log_i(RL_INFO, CS, "   that is CRT lock %d\n", idx);
         }
         {
             /* Where the holder took it. The waiter's own backtrace below
@@ -405,11 +405,11 @@ VOID __stdcall xbox_RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSectio
              * at. */
             XBOX_CS_SLOT* slot = xbox_cs_slot_of(cs);
             if (slot && slot->owner_tid)
-                recomp_log("  [CS]   holder thread %lu took it at guest"
+                recomp_log_i(RL_INFO, CS, "   holder thread %lu took it at guest"
                                 " 0x%08X (depth %ld)\n",
                         slot->owner_tid, slot->owner_site, slot->depth);
         }
-        recomp_log("  [CS] enters=%ld leaves=%ld (outstanding %ld)\n",
+        recomp_log_i(RL_INFO, CS, " enters=%ld leaves=%ld (outstanding %ld)\n",
                 (long)g_cs_enters, (long)g_cs_leaves,
                 (long)(g_cs_enters - g_cs_leaves));
         xbox_guest_backtrace(10);
@@ -417,7 +417,7 @@ VOID __stdcall xbox_RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSectio
     EnterCriticalSection(cs);
     xbox_cs_note_owner(cs);
     if (g_cs_contention_reports <= 16) {
-        recomp_log("  [CS] thread %lu acquired 0x%08X\n",
+        recomp_log_i(RL_INFO, CS, " thread %lu acquired 0x%08X\n",
                 (unsigned long)GetCurrentThreadId(),
                 (uint32_t)((uintptr_t)CriticalSection
                            - (uintptr_t)g_xbox_mem_offset));
@@ -768,7 +768,7 @@ void bridge_RtlRaiseException(void)
     static int raise_count = 0;
     raise_count++;
     if (raise_count <= 10) {
-        recomp_log("  [KERNEL] RtlRaiseException: record=0x%08X code=0x%08X (#%d)\n",
+        recomp_log_i(RL_INFO, KERNEL, " RtlRaiseException: record=0x%08X code=0x%08X (#%d)\n",
                 record_ptr, code, raise_count);
     }
 

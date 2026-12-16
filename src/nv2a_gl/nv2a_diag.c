@@ -14,11 +14,11 @@ static struct Nv2aDrawDiagnostics s_draw_diagnostics = { .dump_burst_every = 1 }
 void ring_dump(void)
 {
     uint32_t i, n = s_draw_diagnostics.ring_n < DRAW_RING ? s_draw_diagnostics.ring_n : DRAW_RING;
-    recomp_log("  [GL] last %u draws of the frame (oldest first):\n", n);
+    recomp_log_i(RL_INFO, GL, " last %u draws of the frame (oldest first):\n", n);
     for (i = 0; i < n; i++) {
         uint32_t k = (s_draw_diagnostics.ring_n - n + i) % DRAW_RING;
         const struct Nv2aDrawRing *entry = &s_draw_diagnostics.ring[k];
-        recomp_log("    #%-8u %4u verts prim %u  tex %08X %ux%u  "
+        recomp_log_text(RL_INFO, GL, "    #%-8u %4u verts prim %u  tex %08X %ux%u  "
                 "%u stage(s)  blend %d %04X/%04X  depth %d/%d  atest %d  "
                 "v0 x %.0f..%.0f y %.0f..%.0f\n",
                 entry->draw, entry->verts, entry->prim,
@@ -129,7 +129,7 @@ void dump_fbo(uint32_t rt, const char *prefix, int *counter, int limit)
         if (buf[i*4] | buf[i*4+1] | buf[i*4+2]) nz++;
     snprintf(nm, sizeof nm, "%s%03d.bmp", prefix, (*counter)++);
     write_bmp(nm, buf, pw, ph);
-    recomp_log("  [GL] wrote %s (%u non-black)\n", nm, nz);
+    recomp_log_i(RL_INFO, GL, " wrote %s (%u non-black)\n", nm, nz);
 
     /* RECOMP_GL_DUMP_DEPTH=1 writes the depth buffer as well, from the same
      * frame, beside the colour.
@@ -156,7 +156,7 @@ void dump_fbo(uint32_t rt, const char *prefix, int *counter, int limit)
               float lo = 1e30f, hi = -1e30f;
               unsigned h[10] = {0}, at1 = 0, j;
               if (!gfx->target_read_depth(rt, pw, ph, zb)) {
-                  recomp_log("  [GL] depth readback: not on the %s backend\n", gfx->name);
+                  recomp_log_i(RL_INFO, GL, " depth readback: not on the %s backend\n", gfx->name);
                   return;
               }
               for (i = 0; i < np; i++) {
@@ -183,14 +183,14 @@ void dump_fbo(uint32_t rt, const char *prefix, int *counter, int limit)
               { static float smp[4096]; uint32_t ns = 0, step = np / 4096 + 1, a, b;
                 for (j = 0; j < np && ns < 4096; j += step) if (zb[j] < 1.0f) smp[ns++] = zb[j];
                 for (a = 1; a < ns; a++) { float v = smp[a]; for (b = a; b > 0 && smp[b-1] > v; b--) smp[b] = smp[b-1]; smp[b] = v; }
-                if (ns) recomp_log("  [GL] depth as w (x 2^24): 1%% %.2f, 10%% %.2f, median %.2f, "
+                if (ns) recomp_log_i(RL_INFO, GL, " depth as w (x 2^24): 1%% %.2f, 10%% %.2f, median %.2f, "
                                 "90%% %.2f, 99%% %.2f (%u samples)\n",
                                 smp[ns / 100] * 16777216.0, smp[ns / 10] * 16777216.0,
                                 smp[ns / 2] * 16777216.0, smp[ns * 9 / 10] * 16777216.0,
                                 smp[ns * 99 / 100] * 16777216.0, ns); }
               snprintf(nm, sizeof nm, "%s%03d_z.bmp", prefix, *counter - 1);
               write_bmp(nm, buf, pw, ph);
-              recomp_log("  [GL] wrote %s -- %u px at the far plane "
+              recomp_log_i(RL_INFO, GL, " wrote %s -- %u px at the far plane "
                       "(nothing drawn there); rest by tenth: "
                       "%u %u %u %u %u %u %u %u %u %u  (nearest %.8f)\n",
                       nm, at1, h[0],h[1],h[2],h[3],h[4],
@@ -215,20 +215,20 @@ void batch_size_note(int inl, uint32_t n)
     static uint32_t big_idx, big_inl;
     if (inl) {
         if (regs->inline_count >= MAX_INLINE && full++ < CUT_BATCH_SAID)
-            recomp_log("  [GL] draw %u: an inline batch filled %u words and was cut\n", regs->draws, MAX_INLINE);
+            recomp_log_i(RL_INFO, GL, " draw %u: an inline batch filled %u words and was cut\n", regs->draws, MAX_INLINE);
         if (regs->inline_count <= OLD_BATCH_MAX) return;
         over_inl++;
         if (regs->inline_count > big_inl) big_inl = regs->inline_count;
     } else {
         if (n >= MAX_INDICES && full++ < CUT_BATCH_SAID)
-            recomp_log("  [GL] draw %u: a batch filled %u indices and was cut\n", regs->draws, MAX_INDICES);
+            recomp_log_i(RL_INFO, GL, " draw %u: a batch filled %u indices and was cut\n", regs->draws, MAX_INDICES);
         if (n <= OLD_BATCH_MAX) return;
         over_idx++;
         if (n > big_idx) big_idx = n;
     }
     if (said < BIG_BATCH_SAID || (over_idx + over_inl) % BIG_BATCH_EVERY == 0) {
         said++;
-        recomp_log("  [GL] big batch: draw %u flip %u prim %u %s %u %s -- past the old %u "
+        recomp_log_i(RL_INFO, GL, " big batch: draw %u flip %u prim %u %s %u %s -- past the old %u "
                         "(%lu index batches so far, largest %u; %lu inline, largest %u words)\n",
                 regs->draws, regs->flips, regs->prim, regs->xf_mode == NV2A_XF_MODE_FIXED ? "ff" : "vp",
                 inl ? regs->inline_count : n, inl ? "inline words" : "indices", OLD_BATCH_MAX,
@@ -256,7 +256,7 @@ void points_note(int inl)
     draws[k]++; verts[k] += n;
     if (lines < 24) {
         lines++;
-        recomp_log("[POINTS] draw %u flip %u %s start %u, %u %s; size %u/8, params %s "
+        recomp_log(RL_INFO, POINTS, " draw %u flip %u %s start %u, %u %s; size %u/8, params %s "
                 "(%g %g %g %g %g %g %g %g), smooth %s; tex0 %s %ux%u fmt %08X; blend %d, depth test %d mask %d\n",
                 regs->draws, regs->flips, k ? "prog" : "ff", regs->prog_start, n, inl ? "inline words" : "indices",
                 regs->point_size, regs->point_params_enable ? "on" : "off",
@@ -268,7 +268,7 @@ void points_note(int inl)
     }
     if (mono_now() >= next) {
         next = mono_now() + every;
-        recomp_log("[POINTS] so far: %lu fixed-function draws (%lu), %lu programmable (%lu)\n",
+        recomp_log(RL_INFO, POINTS, " so far: %lu fixed-function draws (%lu), %lu programmable (%lu)\n",
                 draws[0], verts[0], draws[1], verts[1]);
     }
 }
@@ -307,7 +307,7 @@ int texgen_note(uint32_t n)
         if (!found && nseen < 64 && lines < 40) {
             const float *m = &regs->u.ff_texmat[0][0];
             seen[nseen++] = key; lines++;
-            recomp_log("[TEXGEN] draw %u flip %u n %u: stage0 %04X %04X %04X %04X stage1 %04X %04X %04X %04X; "
+            recomp_log(RL_INFO, TEXGEN, " draw %u flip %u n %u: stage0 %04X %04X %04X %04X stage1 %04X %04X %04X %04X; "
                     "texmat %X; lit %d normal array %d normalize %u; tex0 %s %ux%u fmt %08X tex1 %s %ux%u fmt %08X; "
                     "texmat0 [%g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g]\n",
                     regs->draws, regs->flips, n,
@@ -321,7 +321,7 @@ int texgen_note(uint32_t n)
         }
         if (mono_now() >= next) {
             next = mono_now() + every;
-            recomp_log("[TEXGEN] so far: %lu draws, %lu triangles\n", draws, tris);
+            recomp_log(RL_INFO, TEXGEN, " so far: %lu draws, %lu triangles\n", draws, tris);
         }
     }
     /* =ab: every other displayed frame without them */
@@ -353,12 +353,12 @@ void gl_error_check(int after_draw, uint32_t verts)
     e = glGetError();
     if (e == GL_NO_ERROR) return;
     if (after_draw)
-        recomp_log("  [GL] glGetError 0x%04X after draw %u "
+        recomp_log_i(RL_ERROR, GL, " glGetError 0x%04X after draw %u "
                 "(prim=%u verts=%u fbo=%ux%u status=0x%04X)\n",
                 e, regs->draws, regs->prim, verts, targets->fbo_w, targets->fbo_h,
                 glCheckFramebufferStatus(GL_FRAMEBUFFER));
     else
-        recomp_log("  [GL] glGetError 0x%04X in frame %u, by draw %u "
+        recomp_log_i(RL_ERROR, GL, " glGetError 0x%04X in frame %u, by draw %u "
                 "(fbo=%ux%u status=0x%04X); RECOMP_GL_ERRORS_PER_DRAW=1 "
                 "names the draw\n",
                 e, regs->frames, regs->draws, targets->fbo_w, targets->fbo_h,

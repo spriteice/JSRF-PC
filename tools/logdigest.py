@@ -23,7 +23,7 @@ lines before the first banner are a part of their own):
    spaces; a line without one is "(no tag)"), with each tag's first and last
    line. The counts add up to the run's lines, and the digest says so.
 3. Every error, check, crash and freeze line in full, with its line number
-   and the line before and after it, grouped by ERRORS below. Past 100 lines
+   and the line before and after it, grouped by tag (by pattern in old logs). Past 100 lines
    in a group, its first 50 and last 50 with the count between. A crash
    report is given whole to the run's end (the process ends with it), up to
    200 lines and then its last 20; a freeze report, which repeats every 10 s
@@ -62,7 +62,7 @@ except ImportError:
     import logsum                       # run as python3 tools/logdigest.py
 
 BANNER = logsum.HEADER                  # the run's banner, as logsum reads it
-TAG = re.compile(r"^\s*\[([A-Z][A-Z0-9_]*)\]")
+TAG = re.compile(r"^\s*\[([A-Za-z][A-Za-z0-9_-]*)\]")
 NO_TAG = "(no tag)"
 # A kind: paths, then numbers (inside words too, a sign only where it starts
 # a word), then spaces.
@@ -87,12 +87,7 @@ RESTART = "[WIN] restart chosen; restarting"
 CRASH_START = re.compile(r"^\[CRASH\] ")
 FREEZE_START = re.compile(r"^\[FROZEN\] nothing has been presented")
 
-# Error, check, crash and freeze lines: (group, pattern), matched by search
-# against the line without its leading and trailing spaces. The first group
-# that matches takes the line. tools/test_logdigest.py checks that each is
-# printed by the engine, and that every line the engine prints with an error
-# word (fail, error, cannot, refused, crash, frozen, fatal, corrupt, bad ...)
-# is here or in NOT_ERRORS, and not in both.
+# Frozen compatibility patterns for logs without recorded levels.
 ERRORS = (
     ("Crash report", r"^\[CRASH\] "),
     ("Freeze report", r"^\[FROZEN\] "),
@@ -141,49 +136,44 @@ ERRORS = (
 )
 OUTSIDE_THE_ENGINE = {"Outside the engine: the loader's errors"}
 
-# Lines with an error word that aren't errors, each with why.
-NOT_ERRORS = (
-    ("A failed open the game expects: its cache (Z:) or a save not made yet (U:), before the disc",
-     r"^\[FILE\] open (?!D:\\).* FAILED|^\[FILE\] -> \S+ FAILED "),
-    ("[GL]'s count of shader failures", r"^\[GL\] skipped: .* shader failures"),
-    ("[UPSCALE]'s counts", r"^\[UPSCALE\] .* failed, "),
-    ("A graffiti soul's course, the game's own", r"^\[SOUL\] .*fail"),
-    ("A reservation clamped to what the heap holds", r"^\[KERNEL\] NtAllocateVirtualMemory: reserve .* cannot back "),
-    ("A buffer too small, which the call reports as asked", r"^\[KERNEL\] NtQuerySymbolicLinkObject: .* cannot hold "),
-    ("A vertex check's detail", r"^batch uses source indices "),
-    ("Random graffiti's count of own designs left out, each said when it happened",
-     r"^\[GRAFFITI\] .*the player's own designs: .* left out as the builder couldn't read them"),
-)
-
 _ERRORS = tuple((name, re.compile(p)) for name, p in ERRORS)
-_NOT_ERRORS = tuple((name, re.compile(p)) for name, p in NOT_ERRORS)
 
 
 def error_group(stripped):
-    """The ERRORS group a line belongs to, or None."""
+    """Only unmarked records need the historical text classifier."""
+    level, tag, body, _ = logsum.record(stripped)
+    return classify(level, tag, body)
+
+
+def classify(level, tag, body):
+    if level:
+        if level != "E":
+            return None
+        tag = tag or payload_tag(body)
+        return {"CRASH": "Crash report", "FROZEN": "Freeze report"}.get(tag, f"[{tag}] errors")
     for name, rx in _ERRORS:
-        if rx.search(stripped):
-            return name
-    return None
-
-
-def not_error(stripped):
-    """The NOT_ERRORS entry a line matches, or None."""
-    for name, rx in _NOT_ERRORS:
-        if rx.search(stripped):
+        if rx.search(body):
             return name
     return None
 
 
 def tag_of(line):
-    m = TAG.match(line)
+    _, tag, body, _ = logsum.record(line)
+    return tag or payload_tag(body)
+
+
+def payload_tag(body):
+    m = TAG.match(body)
     return m.group(1) if m else NO_TAG
 
 
 def kind_of(line):
     """The line with its tag kept, and its paths, numbers, lists of numbers
     and runs of spaces each made one."""
-    s = line.strip()
+    return payload_kind(logsum.record(line)[2].strip())
+
+
+def payload_kind(s):
     m = TAG.match(s)
     head = s[:m.end()] if m else ""
     rest = PATHS.sub("<path>", s[len(head):])
@@ -311,17 +301,18 @@ def digest_log(path):
         for entry in waiting:
             entry[3] = line
         waiting = []
-        if BANNER.match(line):
+        level, tag, body, _ = logsum.record(line)
+        if BANNER.match(body):
             if part.last >= part.first:
                 parts.append(part)
-            part = Part(BANNER.match(line).group(1), n)
+            part = Part(BANNER.match(body).group(1), n)
             before = None
         part.last = n
         part.bytes += nbytes
         if part.first_line is None:
             part.first_line = line
         part.last_line = line
-        tag = tag_of(line)
+        tag = tag or payload_tag(body)
         rec = part.tags.get(tag)
         if rec is None:
             part.tags[tag] = [1, n, n]
@@ -329,13 +320,13 @@ def digest_log(path):
             rec[0] += 1
             rec[2] = n
         kinds = part.kinds.setdefault(tag, {})
-        k = kind_of(line)
+        k = payload_kind(body.strip())
         e = kinds.get(k)
         if e is None:
             kinds[k] = [n, line, 1]
         else:
             e[2] += 1
-        s = line.strip()
+        s = body.strip()
         for block in (part.crash, part.freeze_last):
             if block is not None and block.open:
                 block.add(n, line)
@@ -343,7 +334,7 @@ def digest_log(path):
             part.clean = n
         elif s == RESTART:
             part.restart = n
-        group = error_group(s)
+        group = classify(level, tag, s)
         if group is not None:
             if CRASH_START.match(s) and part.crash is None:
                 part.crash = Block(n, before, CRASH_LINES, CRASH_TAIL)

@@ -321,13 +321,12 @@ before the first are a part of their own):
   after spaces, or "(no tag)"), with each tag's first and last line. The
   counts add up to the run's lines, and the digest says so.
 - **Every error, check, crash and freeze line in full,** with the line
-  before and after it, grouped as the tool's `ERRORS` list says. Past 100
+  before and after it, grouped by tag for marked records. Past 100
   lines in a group, its first and last 50 with the count between, and
   `--tag` for all of them. A crash report is given whole to the run's end
   (up to 200 lines, then its last 20), and a freeze report, which repeats
-  every 10 s, as its first and its last. Lines with an error word that
-  aren't errors, such as a failed open of the game's cache before the disc,
-  are in `NOT_ERRORS`, each with why.
+  every 10 s, as its first and its last. An explicit information or warning level
+  excludes the line from errors even if the message says it failed.
 - **The first of each kind of line,** with its line number and count. A
   kind is the line with its numbers, lists of numbers and paths made one
   (`#`, `<path>`): the first 20 kinds of each tag, then how many more. A
@@ -341,13 +340,20 @@ standard library, and logsum beside it. A log of a million lines gives a
 digest under 64 KB; the logs of November 2026 give 16 to 50 KB, and a 145 MB
 log takes about 45 s.
 
-Its test, `tools/test_logdigest.py`, writes its logs from the engine's own
-lines, as logsum's does. It also reads every format the engine prints (each
-call of recomp_log, recomp_log_to, fprintf, printf, guard_say and fputs, and
-each string that starts with a tag): every line among them with an error word (fail, error, cannot,
-could not, refused, crash, frozen, fatal, corrupt, bad, unable, abort) must
-be in `ERRORS` or `NOT_ERRORS`, and not in both, so a new error line in the
-engine fails the test until the tool has it.
+All three readers use `logsum.record` to decode the
+[engine headers](../docs/pipeline/05-runtime.md#the-log) and the kernel's
+timestamped records. The digest uses the recorded severity and retains
+raw line numbers, bytes and context. Only unmarked lines use the legacy
+error patterns, so old runs can share a file with new ones. Headers are
+excluded from comparisons of message kinds and from line templates.
+
+A periodic sample such as `@I{queue walks=2 bytes=65536}   [NV2A] ...`
+supplies named counters. `logsum --json` includes the samples under
+`counters`, each with its source line and values such as `queue.bytes`.
+The summary uses cumulative differences for frames, draws and voices,
+per-window queue bytes and fence durations in microseconds. Old lines
+still supply the rounded figures when named fields are absent. The
+source-based tests read tag spellings from the engine table.
 
 ## Holding logs to numbered checks: logcompare
 
@@ -378,7 +384,9 @@ limit = <= 50
   `...` for any text, and a run of spaces for any run of spaces, matched
   from the line's start (the spaces before it ignored); a line worded two
   ways gives a template a line. `measure` names the number, where the
-  template has more than one. Or `measure = report KEY`, one of logsum's
+  template has more than one. Use `measure = counter GROUP.NAME` without
+  a line to take a raw sample, for example `counter timer.late_ms`.
+  Or `measure = report KEY`, one of logsum's
   values (`late_pct`, `held`, `worst_ms` and the rest), for each full
   10 s report, the first and last of each run left out as logsum's finish
   line leaves them out.

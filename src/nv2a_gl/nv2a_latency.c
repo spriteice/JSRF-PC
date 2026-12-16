@@ -22,7 +22,7 @@ static void say(Nv2aLat *L, const char *line)
     if (L->say) {
         L->say(line);
     } else {
-        recomp_log("%s\n", line);
+        recomp_log_text(RL_INFO, LATENCY, "%s\n", line);
     }
 }
 
@@ -100,7 +100,7 @@ static void finish(Nv2aLat *L, Nv2aLatPress *p)
     char line[LAT_LINE];
     double end = p->refresh > 0.0 ? p->refresh : p->swapped;
     int n;
-    n = snprintf(line, sizeof line, "[LATENCY] %s %s, read %u:", p->key ? "key" : "pad",
+    n = snprintf(line, sizeof line, "[" RL_TAG_LATENCY "] %s %s, read %u:", p->key ? "key" : "pad",
                  p->what, p->pass);
     if (p->key) {
         n += snprintf(line + n, sizeof line - (size_t)n, " pumped %.1f ms before the read",
@@ -181,7 +181,7 @@ static void give_up(Nv2aLat *L, double t)
         Nv2aLatPress *p = &L->live[i];
         char line[LAT_LINE];
         if (p->state == LAT_DONE || t - p->read < NV2A_LAT_LOST) continue;
-        snprintf(line, sizeof line, "[LATENCY] %s %s, read %u: not shown in %.0f s (%s)",
+        snprintf(line, sizeof line, "[" RL_TAG_LATENCY "] %s %s, read %u: not shown in %.0f s (%s)",
                  p->key ? "key" : "pad", p->what, p->pass, NV2A_LAT_LOST, k_where[p->state]);
         say(L, line);
         L->lost++;
@@ -211,7 +211,7 @@ static void report(Nv2aLat *L, double t)
         char line[LAT_LINE];
         int n;
         if (!L->presses[k]) continue;
-        n = snprintf(line, sizeof line, "[LATENCY] the last %.0f s, %s: %u press%s; median (worst), ms:",
+        n = snprintf(line, sizeof line, "[" RL_TAG_LATENCY "] the last %.0f s, %s: %u press%s; median (worst), ms:",
                      NV2A_LAT_REPORT, k_src[k], L->presses[k], L->presses[k] == 1 ? "" : "es");
         if (k)
             n += snprintf(line + n, sizeof line - (size_t)n, " the pump to the read %.1f (%.1f),",
@@ -233,7 +233,7 @@ static void report(Nv2aLat *L, double t)
     s_full = __atomic_load_n(&L->s_full, __ATOMIC_RELAXED);
     if (L->lost || L->dropped || q_full != L->q_full_seen || s_full != L->s_full_seen) {
         char line[LAT_LINE];
-        snprintf(line, sizeof line, "[LATENCY] the last %.0f s: %u press%s not shown in %.0f s, "
+        snprintf(line, sizeof line, "[" RL_TAG_LATENCY "] the last %.0f s: %u press%s not shown in %.0f s, "
                  "%u not kept (%u with the GPU thread's list full, %u with the game's), "
                  "%u swaps not kept", NV2A_LAT_REPORT, L->lost, L->lost == 1 ? "" : "es",
                  NV2A_LAT_LOST, L->dropped + (q_full - L->q_full_seen), L->dropped,
@@ -252,7 +252,7 @@ void nv2a_lat_flip(Nv2aLat *L, uint32_t at, double t)
     int i;
     if (!L->told) {
         L->told = 1;
-        say(L, "[LATENCY] on: a line for each press on the first pad and the keyboard, from the "
+        say(L, "[" RL_TAG_LATENCY "] on: a line for each press on the first pad and the keyboard, from the "
                "game's read to the frame that shows it, and each stage's median and worst every "
                "10 s (RECOMP_INPUT_LATENCY)");
     }

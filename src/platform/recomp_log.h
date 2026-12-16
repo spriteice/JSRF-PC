@@ -4,11 +4,10 @@
  * Everything the engine writes to its log, what the launchers keep as
  * last-run.log, goes through one call:
  *
- *     recomp_log("[LOAD] mission %08X stage %08X\n", mission, stage);
+ *     recomp_log(RL_INFO, LOAD, " mission %08X stage %08X\n", mission, stage);
  *
- * as fprintf(stderr, ...) wrote it: the same text, a piece of a line or a
- * whole one, each call one piece, and the pieces in the order they were
- * logged.
+ * Continue a split line with recomp_log_more(). Each call is one piece,
+ * in the order it was logged. The level and tag belong to the first piece.
  *
  * What a thread logs isn't written by that thread. It is formatted on the
  * thread's own stack and copied into a ring of the thread's own, and the
@@ -38,9 +37,27 @@
 extern "C" {
 #endif
 
-/* A piece of the log, formatted as printf formats it. Safe on any thread. */
-void recomp_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-void recomp_logv(const char *fmt, va_list ap) __attribute__((format(printf, 1, 0)));
+#include "recomp_report.h"
+
+/* A record starts with @ and its severity. The tag is part of the literal,
+ * so printf still checks the caller's conversions and formats only once.
+ * _i retains the two-space indent. _text carries the tag in the header
+ * when the body already has one or must keep its original layout. */
+int recomp_log_marked(void);  /* also for preformatted batches */
+enum recomp_level { RL_INFO = 'I', RL_WARN = 'W', RL_ERROR = 'E' };
+void recomp_log_record(unsigned prefix, const char *fmt, ...)
+    __attribute__((format(printf, 2, 3)));
+#define RL_RECORD(head, level, fmt, ...) \
+    recomp_log_record(sizeof(head) - 1, head fmt, (int)(level), ##__VA_ARGS__)
+#define recomp_log(level, tag, ...) \
+    RL_RECORD("@%c ", level, "[" RL_TAG_##tag "]" __VA_ARGS__)
+#define recomp_log_i(level, tag, ...) \
+    RL_RECORD("@%c ", level, "  [" RL_TAG_##tag "]" __VA_ARGS__)
+#define recomp_log_text(level, tag, ...) \
+    RL_RECORD("@%c:" RL_TAG_##tag " ", level, __VA_ARGS__)
+
+/* Continue the current line without inserting another header. */
+void recomp_log_more(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 /* A file of its own, written the same way, in its own order: the kernel's
  * xbox_kernel.log. The number recomp_log_to writes to, or -1 if the file

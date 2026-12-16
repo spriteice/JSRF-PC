@@ -280,12 +280,61 @@ port/main.c's `host_main()`, in order, once the Developer menu's switches are in
 
 ## The log
 
-Everything the engine writes to its log (what the launchers keep as
-`last-run.log`: the game's standard output and error, one file) goes through
-one call, `recomp_log()` (src/platform/recomp_log.h), as
-`fprintf(stderr, ...)` did: the same text, a piece of a line or a whole one
-each call. The kernel's own log, `xbox_log()` into `xbox_kernel.log`, goes
-the same way, into a file of its own (`recomp_log_file()`).
+The launchers keep stdout and stderr in `last-run.log`. Start a record with
+`recomp_log(RL_INFO, LOAD, " mission %08X\n", mission)`. The logger takes
+the literal tag from `src/platform/log_tags.h` at compile time. Use
+`recomp_log_i` for the traditional two-space indent and `recomp_log_text`
+for a preformatted or untagged body. Continue a record with
+`recomp_log_more`. A continuation adds no metadata and needs no shared
+state to guess which line is open. A multiline dump is one record.
+The heap guard can queue several records before releasing its lock and
+marks each separately.
+
+The header is `@I `, `@W ` or `@E ` for information, warning or error.
+A tag in the header, as in `@E:HEAP `, leaves the body unchanged. The
+caller chooses severity, including for failed opens on the disc versus
+ordinary probes for saves and cache files. Once logging starts the same
+headers apply in ring mode, direct mode and crash output after shutdown.
+Standalone programs that never start logging retain plain stderr.
+The kernel keeps the timestamp, severity and subsystem of its own
+`xbox_kernel.log` through `recomp_log_to`. It shares the tag table.
+
+### Periodic counters
+
+The logger publishes its monotonic millisecond tick once per drain cycle.
+Owners poll a `report_window` at their existing safe points. This keeps GL
+calls on the renderer, audio state on the frame thread and the freeze watch
+on its independent 20 ms loop. A blocked log write can delay a sample.
+The next eligible tick takes one sample, with no burst of missed intervals.
+Without a running logger the same window code can use the caller's clock.
+
+| Interval | Samples |
+|---|---|
+| 1 s | Optional APU loop, gaps, ring and device pulls |
+| 5 s | Guest lock and interrupt waits, timer lateness, draw distance and origin |
+| 10 s | GPU walk and renderer, presenter, APU totals, traps and stops, CRI lock, logger |
+| 60 s | Live and peak heap use by call, contiguous memory and stack use |
+
+GPU and APU totals keep their early first report against uptime. Other
+windows wait a full interval. The minute and logger retain fixed deadlines.
+A forced renderer report at exit still captures a partial window. The
+watchdog, per-event throttles, audio sample counts and profiler clocks
+that measure work keep their own timing.
+
+Use `RC_FIELDS` to register a group of named values with the reporter in
+`src/platform/recomp_report.h`. It serializes them in the same piece as the
+readable line, for example `@I{fence asleep=3 spun=2 us=950 max_us=500}   [NV2A] ...`.
+Names carry units. Pace, renderer, audio and interrupt totals stay
+cumulative. Only the periodic `audio` group advances the voice totals in
+`logsum`. Lock and freeze snapshots use `lock_audio` and `frozen_audio`.
+Heap values are gauges and peaks. Queue, fence, timer, draw
+and audio diagnostic windows reset on their owning thread. For a shared
+interval counter use `RC_TAKE` once and reuse the result for the fields and
+the text. The reporter retains no pointers. A sample that cannot fit the
+2048-byte combined header and format buffer falls back to its readable
+format. The normal piece-size rules still apply to formatted output.
+
+### Delivery
 
 A thread formats its text and copies each numbered piece into its own
 256 KiB ring without waiting for file I/O. A piece that takes the ring

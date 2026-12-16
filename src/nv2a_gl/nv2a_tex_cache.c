@@ -86,7 +86,7 @@ uint32_t surface_texture_for(const TexStage *t, float *sx, float *sy, int *slot_
     *sy = linear ? 1.0f / (float)targets->slots[i].h : 1.0f;
     if (i != targets->current) return gfx->target_texture(targets->slots[i].rt);
     if (g_fb_copies++ < 4)
-        recomp_log("  [GL] draw %u samples surface %08X while drawing into it:"
+        recomp_log_i(RL_INFO, GL, " draw %u samples surface %08X while drawing into it:"
                         " sampling a copy\n", regs->draws, targets->slots[i].offset);
     return gfx->target_snapshot(targets->slots[i].rt);
 }
@@ -219,7 +219,7 @@ static void up3_say(int k, const Nv2aUp3Bind *b, int verdict)
     said.blue_alpha = up_blue_alpha();
     nv2a_up3_census_line(line, sizeof line, nv2a_gl_tcache[k].offset, nv2a_gl_tcache[k].format, &said,
                          regs->xf_mode != NV2A_XF_MODE_FIXED, verdict);
-    recomp_log("%s", line);
+    recomp_log_text(RL_INFO, UPSCALE, "%s", line);
 }
 
 /*
@@ -281,7 +281,7 @@ static void up2_note(int k, int screen, int over, int mode, int alpha_only, int 
         nv2a_gl_tcache[k].up_said |= (uint8_t)said;
         nv2a_up_census_line(line, sizeof line, nv2a_gl_tcache[k].offset, nv2a_gl_tcache[k].format, &b,
                             regs->xf_mode != NV2A_XF_MODE_FIXED, v);
-        recomp_log("%s", line);
+        recomp_log_text(RL_INFO, UPSCALE, "%s", line);
     }
 }
 
@@ -371,7 +371,7 @@ static void upg_note(int k, int screen, int over, int mode, int alpha_only, int 
         b.blue_alpha = up_blue_alpha();
         nv2a_upg_census_line(line, sizeof line, nv2a_gl_tcache[k].offset, nv2a_gl_tcache[k].format, &b,
                              regs->xf_mode != NV2A_XF_MODE_FIXED, v);
-        recomp_log("%s", line);
+        recomp_log_text(RL_INFO, UPSCALE, "%s", line);
     }
     upg_capture((uint32_t)k);
 }
@@ -406,7 +406,7 @@ void up_other_way(int k)
      && made.mag_linear == now->mag_linear)
         return;
     nv2a_gl_tcache[k].up_said |= UP_SAID_OTHER;
-    recomp_log("[UPSCALE] copy of %08X %ux%u drawn another way: made %s and %s, magnified %s; "
+    recomp_log(RL_INFO, UPSCALE, " copy of %08X %ux%u drawn another way: made %s and %s, magnified %s; "
                     "drawn %s and %s, magnified %s, into %08X\n",
             nv2a_gl_tcache[k].offset, nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h,
             wrap[made.wrap_s % 3], wrap[made.wrap_t % 3], made.mag_linear ? "linearly" : "nearest",
@@ -721,7 +721,7 @@ void aniso_take(void)
     int want = s_texture_options.aniso_want, was = s_texture_options.aniso_now;
     if (want == was) return;
     s_texture_options.aniso_now = want;
-    recomp_log("  [GL] anisotropic filtering: %dx from present %u (was %dx), at every draw\n",
+    recomp_log_i(RL_INFO, GL, " anisotropic filtering: %dx from present %u (was %dx), at every draw\n",
             want, regs->flips, was);
 }
 
@@ -912,7 +912,7 @@ static void upg_capture(uint32_t k)
     last_frame = regs->frames;
     made = world_make(k, 1, &ft, &smp, r, &n, &held);
     if (up_log() > 0)
-        recomp_log("[UPSCALE] graffiti copy %s at the draw: %08X %ux%u at %dx, for a draw "
+        recomp_log(RL_INFO, UPSCALE, " graffiti copy %s at the draw: %08X %ux%u at %dx, for a draw "
                         "into %08X, %ux%u\n", made ? "made" : "failed", nv2a_gl_tcache[k].offset,
                 nv2a_gl_tcache[k].w, nv2a_gl_tcache[k].h, ft, regs->color_offset, (unsigned)regs->clip_w,
                 (unsigned)regs->clip_h);
@@ -978,7 +978,7 @@ static void up_seen_frame(void)
     size_t o = 0;
     int i;
     if (up_log() > 0 && g_up_seen_n) {
-        up_put(line, sizeof line, &o, "[UPSCALE] larger pictures drawn this frame, of %u "
+        up_put(line, sizeof line, &o, "[" RL_TAG_UPSCALE "] larger pictures drawn this frame, of %u "
                "passes:", regs->flips - g_up_seen_base);
         for (i = 0; i < g_up_seen_n; i++) {
             if (g_up_seen[i].surface)
@@ -994,7 +994,7 @@ static void up_seen_frame(void)
         }
         up_put(line, sizeof line, &o, "%s\n", g_up_seen_more ? "; and more" : "");
         if (strcmp(line, last) && mono_now() - t >= 1.0) {
-            recomp_log("%s", line);
+            recomp_log_text(RL_INFO, UPSCALE, "%s", line);
             memcpy(last, line, sizeof last);
             t = mono_now();
         }
@@ -1018,7 +1018,7 @@ static void up_waiting_line(int graffiti)
     int n = 0, more = 0;
     if (mono_now() - t[graffiti] < 5.0) return;
     t[graffiti] = mono_now();
-    up_put(line, sizeof line, &o, "[UPSCALE] %s waiting:", graffiti ? "graffiti" : "3D");
+    up_put(line, sizeof line, &o, "[" RL_TAG_UPSCALE "] %s waiting:", graffiti ? "graffiti" : "3D");
     for (k = 0; k < TEX_CACHE; k++) {
         if (!nv2a_gl_tcache[k].tex || *world_of(k, graffiti) != UP_WANTED) continue;
         if (n == 4) { more++; continue; }
@@ -1029,7 +1029,7 @@ static void up_waiting_line(int graffiti)
     }
     if (more) up_put(line, sizeof line, &o, "; and %d more", more);
     up_put(line, sizeof line, &o, "\n");
-    recomp_log("%s", line);
+    recomp_log_text(RL_INFO, UPSCALE, "%s", line);
 }
 
 /* Drops every texture with a copy of any row's, to be the game's own again
@@ -1087,10 +1087,10 @@ void up_take(void)
             else if (nv2a_gl_tcache[k].up == UP_FAILED) nv2a_gl_tcache[k].up = UP_WANTED;
         }
         if (was != s_texture_options.up_now)
-            recomp_log("  [GL] 2D upscaling: %dx from present %u (was %dx; 0 is off), "
+            recomp_log_i(RL_INFO, GL, " 2D upscaling: %dx from present %u (was %dx; 0 is off), "
                     "%u textures made again\n", s_texture_options.up_now, regs->flips, was, n);
         else if (s_texture_options.up_now)
-            recomp_log("  [GL] 2D upscaling: %s from present %u, for the resolution; "
+            recomp_log_i(RL_INFO, GL, " 2D upscaling: %s from present %u, for the resolution; "
                     "%u textures made again\n", s_texture_options.up_above ? "made again" : "none made at Default",
                     regs->flips, n);
     }
@@ -1102,7 +1102,7 @@ void up_take(void)
             if (nv2a_gl_tcache[k].tex && nv2a_gl_tcache[k].up3 == UP_MADE) { tcache_drop(k); n++; }
             else if (nv2a_gl_tcache[k].up3 == UP_FAILED) nv2a_gl_tcache[k].up3 = UP_WANTED;
         }
-        recomp_log("  [GL] 3D upscaling: %dx from present %u (was %dx; 0 is off), "
+        recomp_log_i(RL_INFO, GL, " 3D upscaling: %dx from present %u (was %dx; 0 is off), "
                 "%u textures made again\n", s_texture_options.up3_now, regs->flips, was, n);
     }
     if (s_texture_options.upg_want != s_texture_options.upg_now) {
@@ -1113,7 +1113,7 @@ void up_take(void)
             if (nv2a_gl_tcache[k].tex && nv2a_gl_tcache[k].upg == UP_MADE) { tcache_drop(k); n++; }
             else if (nv2a_gl_tcache[k].upg == UP_FAILED) nv2a_gl_tcache[k].upg = UP_WANTED;
         }
-        recomp_log("  [GL] graffiti upscaling: %dx from present %u (was %dx; 0 is off), "
+        recomp_log_i(RL_INFO, GL, " graffiti upscaling: %dx from present %u (was %dx; 0 is off), "
                 "%u textures made again\n", s_texture_options.upg_now, regs->flips, was, n);
     }
     if (s_texture_options.up_sharp_want != s_texture_options.up_sharp_now) {
@@ -1121,7 +1121,7 @@ void up_take(void)
         uint32_t n;
         s_texture_options.up_sharp_now = nv2a_up_sharp(s_texture_options.up_sharp_want);
         n = up_drop_copies();
-        recomp_log("  [GL] upscale sharpness: %s from present %u (was %s; weight %.1f), "
+        recomp_log_i(RL_INFO, GL, " upscale sharpness: %s from present %u (was %s; weight %.1f), "
                 "%u textures made again\n", nv2a_up_sharp_names[s_texture_options.up_sharp_now], regs->flips,
                 nv2a_up_sharp_names[was], (double)up_weight(), n);
     }
@@ -1130,7 +1130,7 @@ void up_take(void)
         uint32_t n;
         s_texture_options.up_edge_now = nv2a_up_edge(s_texture_options.up_edge_want);
         n = up_drop_copies();
-        recomp_log("  [GL] upscale edge strength: %s from present %u (was %s; strength %.1f), "
+        recomp_log_i(RL_INFO, GL, " upscale edge strength: %s from present %u (was %s; strength %.1f), "
                 "%u textures made again\n", nv2a_up_edge_names[s_texture_options.up_edge_now], regs->flips,
                 nv2a_up_edge_names[was], (double)up_edge(), n);
     }
@@ -1139,7 +1139,7 @@ void up_take(void)
         uint32_t n;
         s_texture_options.up_clean_now = s_texture_options.up_clean_want;
         n = up_drop_copies();
-        recomp_log("  [GL] upscale cleanup: %s from present %u (was %s), %u textures made again\n",
+        recomp_log_i(RL_INFO, GL, " upscale cleanup: %s from present %u (was %s), %u textures made again\n",
                 nv2a_up_clean_said(s_texture_options.up_clean_now), regs->flips, nv2a_up_clean_said(was), n);
     }
     f = up_factor();
@@ -1199,18 +1199,18 @@ void up_take(void)
         }
         if (g_up_sec.taken || g_up_sec.made || g_up_sec.failed || g_up_sec.waiting) {
             nv2a_up_second_line(line, sizeof line, &g_up_sec);
-            recomp_log("%s", line);
+            recomp_log_text(RL_INFO, UPSCALE, "%s", line);
         }
         if (g_up3_sec.taken || g_up3_sec.made || g_up3_sec.failed || g_up3_sec.waiting
          || g_up3_sec.dropped) {
             nv2a_up3_second_line(line, sizeof line, &g_up3_sec);
-            recomp_log("%s", line);
+            recomp_log_text(RL_INFO, UPSCALE, "%s", line);
             if (g_up3_sec.waiting) up_waiting_line(0);
         }
         if (g_upg_sec.taken || g_upg_sec.made || g_upg_sec.failed || g_upg_sec.waiting
          || g_upg_sec.dropped) {
             nv2a_upg_second_line(line, sizeof line, &g_upg_sec);
-            recomp_log("%s", line);
+            recomp_log_text(RL_INFO, UPSCALE, "%s", line);
             if (g_upg_sec.waiting) up_waiting_line(1);
         }
         memset(&g_up_sec, 0, sizeof g_up_sec);
@@ -1245,7 +1245,7 @@ static int tex_dxt_direct(const Nv2aSampler *smp)
         else if (sw_given(SW_RECOMP_GL_TEXALPHA) || sw_text(SW_RECOMP_GL_DUMP_TEX))
             why = "the census or the dump reads their texels";
         g_dxt_direct = !why;
-        if (why) recomp_log("  [GL] DXT textures decoded (%s)\n", why);
+        if (why) recomp_log_i(RL_INFO, GL, " DXT textures decoded (%s)\n", why);
     }
     return g_dxt_direct && !tex_upload_bias() && !(smp->mip && smp->levels < 2);
 }
@@ -1282,7 +1282,7 @@ static uint32_t upload_texture_inner(const TexStage *t)
           else                         cls = off < mark ? 2 : 3;
           n[cls]++;
           if (++said % 2000 == 0)
-              recomp_log("  [DMA] texture uploads by route: bit31 %llu, contiguous %llu, "
+              recomp_log_i(RL_INFO, DMA, " texture uploads by route: bit31 %llu, contiguous %llu, "
                               "HEAP-BELOW-MARK %llu, heap-above-mark %llu, low-above-mark %llu\n",
                       (unsigned long long)n[0], (unsigned long long)n[1],
                       (unsigned long long)n[2], (unsigned long long)n[3],
@@ -1347,7 +1347,7 @@ static uint32_t upload_texture_inner(const TexStage *t)
                     on = v ? 1 : 0; from = v ? atof(v) : 0; t0 = mono_now(); }
       if (on && n < 400 && mono_now() - t0 >= from) {
           n++;
-          recomp_log("[TEXUP] draw %u flip %u: %08X %ux%u fmt %02X pitch %u (draw uses prog %s)\n",
+          recomp_log(RL_INFO, TEXUP, " draw %u flip %u: %08X %ux%u fmt %02X pitch %u (draw uses prog %s)\n",
                   regs->draws, regs->flips, t->offset, w, h, t->color, t->pitch,
                   regs->xf_mode == NV2A_XF_MODE_FIXED ? "ff" : "vp");
       } }
@@ -1370,13 +1370,13 @@ static uint32_t upload_texture_inner(const TexStage *t)
                 hl = hl > 1 ? hl / 2 : 1;
             }
             if (!nv2a_gl_tmake.dxt)
-                recomp_log("  [GL] DXT textures handed to the device as they are\n");
+                recomp_log_i(RL_INFO, GL, " DXT textures handed to the device as they are\n");
             dec = 0.0;
             dxt = 1;
             goto made;
         }
         g_dxt_direct = 0;
-        recomp_log("  [GL] DXT textures decoded (the device doesn't take them)\n");
+        recomp_log_i(RL_INFO, GL, " DXT textures decoded (the device doesn't take them)\n");
     }
 
     /* Level 0, and the rest of the title's chain after it when it has one
@@ -1403,7 +1403,7 @@ static uint32_t upload_texture_inner(const TexStage *t)
                 for (q = 0; q < nseen; q++) if (seen[q] == k) { found = 1; break; }
                 if (!found && nseen < 32) {
                     seen[nseen++] = k;
-                    recomp_log("  [GL] TEXTURE FORMAT %02X NOT DECODED: %ux%u at %08X "
+                    recomp_log_i(RL_INFO, GL, " TEXTURE FORMAT %02X NOT DECODED: %ux%u at %08X "
                             "(pitch %u, draw %u; %lu such uploads so far)\n",
                             t->color, w, h, t->offset, t->pitch, regs->draws, total);
                 }
@@ -1479,7 +1479,7 @@ static uint32_t upload_texture_inner(const TexStage *t)
                         fwrite(pad, 1, row - w*3, f);
                     }
                     fclose(f);
-                    recomp_log("  [GL] texture %s (%u non-black)\n", nm, nz);
+                    recomp_log_i(RL_INFO, GL, " texture %s (%u non-black)\n", nm, nz);
                 }
                 /* And its alpha, as grey: a texture that decodes with alpha
                  * one everywhere draws opaque where the title meant soft. */
@@ -1510,7 +1510,7 @@ made:
       n++;
       if (nlev > 1) { with++; lv += nlev; }
       if (n == 200 || n % 2000 == 0)
-          recomp_log("  [GL] mipmaps: %lu of %lu textures uploaded with the title's own "
+          recomp_log_i(RL_INFO, GL, " mipmaps: %lu of %lu textures uploaded with the title's own "
                           "chain (%.1f levels each)\n",
                   with, n, with ? (double)lv / with : 0.0); }
     /* Made: what it took, decoding and the rest apart (see nv2a_gl_tmake). */

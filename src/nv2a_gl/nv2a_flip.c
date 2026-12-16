@@ -54,7 +54,7 @@ int nv2a_flip(const struct Nv2aSurf surf[SURF_CACHE], const struct Nv2aFlipRegs 
             load_surf = surf[g_present_slot].offset;
             load_clear = r->clear_color;
         } else if (load_run) {
-            recomp_log("  [GL] %u frame(s) in a row drew no scene after their "
+            recomp_log_i(RL_INFO, GL, " %u frame(s) in a row drew no scene after their "
                     "pass ended (a load): shown, surface %08X, last clear %08X\n",
                     load_run, load_surf, load_clear);
             load_run = 0;

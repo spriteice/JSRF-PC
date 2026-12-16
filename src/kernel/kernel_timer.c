@@ -186,7 +186,7 @@ void kernel_timer_start(void)
      * block. */
     slot = xbox_worker_stack_alloc();
     if (slot < 0) {
-        recomp_log("  [KERNEL] timer thread has no worker stack; "
+        recomp_log_i(RL_WARN, KERNEL, " timer thread has no worker stack; "
                         "it doesn't start: no clock, timers or DPCs\n");
         return;
     }
@@ -197,12 +197,12 @@ void kernel_timer_start(void)
      * routine runs. */
     g_timer_tib = xbox_AllocThreadTib();
     if (!g_timer_tib) {
-        recomp_log("  [KERNEL] timer thread has no TIB; "
+        recomp_log_i(RL_WARN, KERNEL, " timer thread has no TIB; "
                         "it doesn't start: no clock, timers or DPCs\n");
         return;
     }
     CloseHandle(CreateThread(NULL, 0, kernel_timer_thread, NULL, 0, NULL));
-    recomp_log("  Kernel timer thread: KeTickCount, timers, DPCs and "
+    recomp_log_text(RL_INFO, KERNEL, "  Kernel timer thread: KeTickCount, timers, DPCs and "
                     "device interrupts every millisecond\n");
 }
 

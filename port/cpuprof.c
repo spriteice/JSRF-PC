@@ -211,10 +211,10 @@ static void report(void)
     int i, nc = -1, shown = 0;
     s_window_start = now;
     if (pcores_kinds(cpus, sizeof cpus) == 2)
-        nc = snprintf(cores, sizeof cores, "[CPUPROF]   on the P cores (CPUs %s), "
+        nc = snprintf(cores, sizeof cores, "[" RL_TAG_CPUPROF "]   on the P cores (CPUs %s), "
                                            "share of each thread's samples:", cpus);
     if (secs <= 0.0) return;
-    recomp_log("[CPUPROF] the last %.1f s, by thread (share of a core) and function "
+    recomp_log(RL_INFO, CPUPROF, " the last %.1f s, by thread (share of a core) and function "
                     "(share of the thread's samples)%s\n", secs,
             s_lost ? "; some samples lost" : "");
     s_lost = 0;
@@ -244,16 +244,16 @@ static void report(void)
             if (t->lib[k]) top_insert(top, &ntop, t->lib[k], s_lib[k]);
         if (t->unknown) top_insert(top, &ntop, t->unknown, "(elsewhere)");
         if (core >= 0.0)
-            len = snprintf(line, sizeof line, "[CPUPROF]   thread %d (%s) %.0f%% of a core, %lu samples:",
+            len = snprintf(line, sizeof line, "[" RL_TAG_CPUPROF "]   thread %d (%s) %.0f%% of a core, %lu samples:",
                            (int)t->tid, name, core * 100.0, t->samples);
         else
-            len = snprintf(line, sizeof line, "[CPUPROF]   thread %d (%s) %lu samples:",
+            len = snprintf(line, sizeof line, "[" RL_TAG_CPUPROF "]   thread %d (%s) %lu samples:",
                            (int)t->tid, name, t->samples);
         for (k = 0; k < ntop && len > 0 && (size_t)len < sizeof line; k++)
             len += snprintf(line + len, sizeof line - (size_t)len, "%s %s %.1f%%", k ? "," : "",
                             top[k].name, 100.0 * (double)top[k].count / (double)t->weight);
         /* One write for the line, so another thread's output can't split it. */
-        recomp_log("%s\n", line);
+        recomp_log_text(RL_INFO, CPUPROF, "%s\n", line);
         if (nc > 0 && (size_t)nc < sizeof cores && t->weight)
             nc += snprintf(cores + nc, sizeof cores - (size_t)nc, "%s thread %d %.0f%%",
                            shown++ ? "," : "", (int)t->tid,
@@ -266,7 +266,7 @@ static void report(void)
         t->samples = 0;
         i++;
     }
-    if (shown) recomp_log("%s\n", cores);
+    if (shown) recomp_log_text(RL_INFO, CPUPROF, "%s\n", cores);
     snapshot();
 }
 
@@ -507,7 +507,7 @@ void cpuprof_start(void)
     pthread_detach(th);
     atexit(at_exit);
     timer_set(CPUPROF_SAMPLE_US);
-    recomp_log("[CPUPROF] on: a sample each %d us of CPU time, %zu functions known, "
+    recomp_log(RL_INFO, CPUPROF, " on: a sample each %d us of CPU time, %zu functions known, "
                     "a report every %d s\n", CPUPROF_SAMPLE_US, s_nsym, s_window_s);
 }
 
@@ -843,7 +843,7 @@ void cpuprof_start(void)
     s_window_start = clock_now();
     atexit(cpuprof_stop);
     ResumeThread(s_sampler);
-    recomp_log("[CPUPROF] on: each thread that ran, looked at each %d us and weighed by the cycles "
+    recomp_log(RL_INFO, CPUPROF, " on: each thread that ran, looked at each %d us and weighed by the cycles "
                     "it used, %zu functions known, a report every %d s\n",
             CPUPROF_SAMPLE_US, s_nsym, s_window_s);
 }
@@ -867,7 +867,7 @@ void cpuprof_start(void)
 {
     const char *e = sw_text(SW_RECOMP_CPU_PROFILE);
     if (e && atoi(e))
-        recomp_log("[CPUPROF] not on this system: the CPU profile is Linux and Windows only for now\n");
+        recomp_log(RL_INFO, CPUPROF, " not on this system: the CPU profile is Linux and Windows only for now\n");
 }
 
 void cpuprof_stop(void) {}

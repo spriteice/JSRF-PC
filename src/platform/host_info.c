@@ -447,7 +447,7 @@ void host_info_report(const char *prefix)
     host_info_power_linux("", tids, power, sizeof power);
     s_power_inline++;
 #endif
-    recomp_log("%st=%.1fs: %s\n", prefix, host_info_seconds(), power);
+    recomp_log_text(RL_INFO, HOST, "%st=%.1fs: %s\n", prefix, host_info_seconds(), power);
 }
 
 long host_info_power_samples(void)
@@ -475,6 +475,6 @@ void host_info_start(void)
 #endif
     if (ok) strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S UTC", &tm);
     host_info_switches(HOST_ENVIRON, switches, sizeof switches);
-    recomp_log("[RUN] started %s; switches: %s\n", when, switches);
-    host_info_report("[HOST] ");
+    recomp_log(RL_INFO, RUN, " started %s; switches: %s\n", when, switches);
+    host_info_report("[" RL_TAG_HOST "] ");
 }

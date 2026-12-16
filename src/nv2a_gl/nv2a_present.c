@@ -144,7 +144,7 @@ void sdl_show_minimized(void)
         g_min_start = 1;
         return;
     }
-    recomp_log("  [WIN] no handle for the window (%s): shown, then minimized\n", SDL_GetError());
+    recomp_log_i(RL_INFO, WIN, " no handle for the window (%s): shown, then minimized\n", SDL_GetError());
 #endif
     SDL_ShowWindow(nv2a_window());
     SDL_MinimizeWindow(nv2a_window());
@@ -168,7 +168,7 @@ static void sdl_min_shown(void)
     if (!g_min_start || IsIconic(g_min_hwnd) || !IsWindowVisible(g_min_hwnd))
         return;
     f = SDL_GetWindowFlags(nv2a_window());
-    recomp_log("[WIN] the window shown, after starting minimized (SDL had it as %s, %s)\n",
+    recomp_log(RL_INFO, WIN, " the window shown, after starting minimized (SDL had it as %s, %s)\n",
             (f & SDL_WINDOW_HIDDEN) ? "hidden" : "shown",
             (f & SDL_WINDOW_MINIMIZED) ? "minimized" : "not minimized");
     SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
@@ -191,17 +191,23 @@ static int ps_bucket(double dt)
     return dt < 0.014 ? 0 : dt < 0.0195 ? 1 : dt < 0.030 ? 2 : dt < 0.045 ? 3 : 4;
 }
 
-static void ps_line(const char *what, const uint64_t *on, uint64_t shown, uint64_t dropped)
+static void ps_line(const char *what, const uint64_t *on, uint64_t shown, uint64_t dropped, int total)
 {
     if (g_vs_period > 0.0)
-        recomp_log("[PRESENT] %s: %llu frames shown, %llu replaced before they could be; "
+        recomp_report(RC_FIELDS(presenter, RC(total, total), RC(shown, shown), RC(replaced, dropped),
+                                RC(one, on[0]), RC(two, on[1]), RC(three, on[2]), RC(four, on[3]),
+                                RC(more, on[4]), RC(period_us, g_vs_period > 0 ? g_vs_period * 1e6 + 0.5 : 0)),
+                       PRESENT, " %s: %llu frames shown, %llu replaced before they could be; "
                 "on screen for 1 refresh %llu, 2 %llu, 3 %llu, 4 %llu, more %llu "
                 "(display %.2f Hz)\n", what,
                 (unsigned long long)shown, (unsigned long long)dropped,
                 (unsigned long long)on[0], (unsigned long long)on[1], (unsigned long long)on[2],
                 (unsigned long long)on[3], (unsigned long long)on[4], 1.0 / g_vs_period);
     else
-        recomp_log("[PRESENT] %s: %llu frames shown, %llu replaced before they could be; "
+        recomp_report(RC_FIELDS(presenter, RC(total, total), RC(shown, shown), RC(replaced, dropped),
+                                RC(one, on[0]), RC(two, on[1]), RC(three, on[2]), RC(four, on[3]),
+                                RC(more, on[4]), RC(period_us, g_vs_period > 0 ? g_vs_period * 1e6 + 0.5 : 0)),
+                       PRESENT, " %s: %llu frames shown, %llu replaced before they could be; "
                 "on screen under 14 ms %llu, a 60th of a second %llu, 19-30 ms %llu, "
                 "30-45 ms %llu, longer %llu (the display's refresh not measured)\n", what,
                 (unsigned long long)shown, (unsigned long long)dropped,
@@ -272,7 +278,7 @@ static int pres_check(double (*swap)(void), double *period, double *med,
         for (i = 0; i < PRES_SWAPS; i++) t[i] = swap();
         v = pres_measure(t, period, med, kept, gaps);
         if (v != PRES_UNEVEN || *tries == PRES_TRIES) return v;
-        recomp_log("[WIN] the swaps were uneven (%d of %d alike, around %.2f ms): "
+        recomp_log(RL_INFO, WIN, " the swaps were uneven (%d of %d alike, around %.2f ms): "
                 "measuring again\n", *kept, *gaps, *med * 1000.0);
     }
 }
@@ -297,17 +303,17 @@ static void pres_calibrate(void)
     int v = pres_check(pres_swap, &period, &med, &kept, &gaps, &tries);
     g_vs_period = v == PRES_PACED ? period : 0.0;
     if (v == PRES_PACED)
-        recomp_log("[WIN] display: %.3f Hz, measured over %d swaps (%d Hz reported)\n",
+        recomp_log(RL_INFO, WIN, " display: %.3f Hz, measured over %d swaps (%d Hz reported)\n",
                 1.0 / g_vs_period, kept, g_vs_hz);
     else if (v == PRES_UNEVEN)
-        recomp_log("[WIN] the swaps stayed too uneven to measure the display (%d of %d "
+        recomp_log(RL_INFO, WIN, " the swaps stayed too uneven to measure the display (%d of %d "
                 "alike, around %.2f ms, %d tries; %d Hz reported): frames are paced by the "
                 "game's clock\n", kept, gaps, med * 1000.0, tries, g_vs_hz);
     else if (v == PRES_SLOW)
-        recomp_log("[WIN] a swap takes %.2f ms, longer than a display's refresh (%d Hz "
+        recomp_log(RL_INFO, WIN, " a swap takes %.2f ms, longer than a display's refresh (%d Hz "
                 "reported): frames are paced by the game's clock\n", med * 1000.0, g_vs_hz);
     else
-        recomp_log("[WIN] the swap does not wait for the display (a swap takes %.2f ms; "
+        recomp_log(RL_INFO, WIN, " the swap does not wait for the display (a swap takes %.2f ms; "
                 "%d Hz reported): frames are paced by the game's clock\n", med * 1000.0, g_vs_hz);
     g_vs_last = mono_now();
 }
@@ -317,11 +323,11 @@ static int SDLCALL pres_main(void *arg)
     GLuint fbo[3] = { 0, 0, 0 };
     Nv2aFit fit = { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, 0, 0, 0 };   /* this context's */
     uint64_t seen = 0, shown0 = 0, dropped0 = 0, on0[5] = { 0, 0, 0, 0, 0 };
-    double report = 0.0;
+    struct report_window report = REPORT_WINDOW(REPORT_NORMAL_MS, REPORT_DELAY);
     int told = 0;
     (void)arg;
     if (SDL_GL_MakeCurrent(nv2a_window(), g_pres_ctx) != 0) {
-        recomp_log("[WIN] the presenter has no context (%s): frames are shown at the flip\n",
+        recomp_log(RL_INFO, WIN, " the presenter has no context (%s): frames are shown at the flip\n",
                 SDL_GetError());
         nv2a_presenter = -1;
         return 0;
@@ -333,7 +339,7 @@ static int SDLCALL pres_main(void *arg)
      * libepoxy has already fetched are good for both. */
     SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH);
     if (SDL_GL_SetSwapInterval(1) != 0)
-        recomp_log("[WIN] no synchronised swap: %s\n", SDL_GetError());
+        recomp_log(RL_INFO, WIN, " no synchronised swap: %s\n", SDL_GetError());
     glGenFramebuffers(3, fbo);
     /* A window opened minimized has no swaps to time: the display is
      * measured once it is first shown (sdl_min_shown). Until then nothing is
@@ -341,7 +347,7 @@ static int SDLCALL pres_main(void *arg)
      * compositor's refresh where Windows gives it, else by the game's clock. */
     SDL_LockMutex(g_gs_mu);
     if (g_min_start) {
-        recomp_log("[WIN] the window is minimized: the display is measured when it is "
+        recomp_log(RL_INFO, WIN, " the window is minimized: the display is measured when it is "
                 "first shown\n");
         while (g_min_start) SDL_CondWait(g_gs_cv, g_gs_mu);
     }
@@ -350,14 +356,14 @@ static int SDLCALL pres_main(void *arg)
 #if defined(_WIN32)
     { double l = 0.0, p = 0.0;
       if (dwm_vblank(&l, &p))
-          recomp_log("[WIN] the compositor refreshes at %.3f Hz: frames are lined up with it\n",
+          recomp_log(RL_INFO, WIN, " the compositor refreshes at %.3f Hz: frames are lined up with it\n",
                   1.0 / p); }
 #endif
     /* What was handed over while that ran is not counted as replaced. */
     SDL_LockMutex(g_gs_mu);
     seen = g_gs_serial ? g_gs_serial - 1 : 0;
     SDL_UnlockMutex(g_gs_mu);
-    report = mono_now() + 10.0;
+    recomp_report_due(&report, recomp_report_at((long long)(mono_now() * 1000)));
     for (;;) {
         int slot, w, h, ww = 0, wh = 0, dw, dh;
         float shape;
@@ -388,7 +394,7 @@ static int SDLCALL pres_main(void *arg)
             nv2a_fit_blit(&fit, fbo[slot], w, h, 0, (ww - dw) / 2, (wh - dh) / 2, dw, dh);
             if (told < 3) {
                 told++;
-                recomp_log("[WIN] presented #%d: %dx%d frame into %dx%d (%dx%d), from the "
+                recomp_log(RL_INFO, WIN, " presented #%d: %dx%d frame into %dx%d (%dx%d), from the "
                         "presenter\n", told, w, h, ww, wh, dw, dh);
             }
         }
@@ -407,13 +413,12 @@ static int SDLCALL pres_main(void *arg)
         nv2a_present_ps.last = t;
         nv2a_present_ps.shown++;
         g_vs_last = t;
-        if (t >= report) {
+        if (recomp_report_due(&report, recomp_report_at((long long)(t * 1000)))) {
             uint64_t on[5];
             int i;
             for (i = 0; i < 5; i++) { on[i] = nv2a_present_ps.on[i] - on0[i]; on0[i] = nv2a_present_ps.on[i]; }
-            ps_line("the last 10 s", on, nv2a_present_ps.shown - shown0, nv2a_present_ps.dropped - dropped0);
+            ps_line("the last 10 s", on, nv2a_present_ps.shown - shown0, nv2a_present_ps.dropped - dropped0, 0);
             shown0 = nv2a_present_ps.shown; dropped0 = nv2a_present_ps.dropped;
-            report = t + 10.0;
         }
     }
     return 0;
@@ -441,18 +446,18 @@ void pres_start(void)
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
     SDL_GL_MakeCurrent(nv2a_window(), nv2a_context());
     if (!g_gs_mu || !g_gs_cv || !g_pres_ctx) {
-        recomp_log("[WIN] no presenter (%s): frames are shown at the flip\n", SDL_GetError());
+        recomp_log(RL_INFO, WIN, " no presenter (%s): frames are shown at the flip\n", SDL_GetError());
         nv2a_presenter = -1;
         return;
     }
     nv2a_presenter = 1;
     if (!SDL_CreateThread(pres_main, "nv2a-present", NULL)) {
-        recomp_log("[WIN] no presenter thread (%s): frames are shown at the flip\n",
+        recomp_log(RL_INFO, WIN, " no presenter thread (%s): frames are shown at the flip\n",
                 SDL_GetError());
         nv2a_presenter = -1;
         return;
     }
-    recomp_log("[WIN] frames are put on screen by a presenter thread, in step with the display\n");
+    recomp_log(RL_INFO, WIN, " frames are put on screen by a presenter thread, in step with the display\n");
 }
 
 /* The flip's half: copy the finished frame into a free slot and say so. */
@@ -575,7 +580,7 @@ static void sdl_pump(void)
 #endif
         switch (ev.type) {
         case SDL_QUIT:
-            recomp_log("  [GL] window closed; stopping\n");
+            recomp_log_i(RL_INFO, GL, " window closed; stopping\n");
             nv2a_gl_report();
             exit(0);
         case SDL_KEYDOWN:
@@ -694,7 +699,7 @@ static void wide_fill_sides(uint32_t rt, uint32_t pw, float shape)
     gfx->fill_sides(rt, l, r);
     if (told_shape != shape) {
         told_shape = shape;
-        recomp_log("[WIDE] piece %u: the side fill, at %.3f:1 on a raster %u wide, the 4:3 "
+        recomp_log(RL_INFO, WIDE, " piece %u: the side fill, at %.3f:1 on a raster %u wide, the 4:3 "
                 "screen %u..%u: column %u across 0..%u, column %u across %u..%u\n",
                 wide->fill_piece, (double)shape, pw, x0, x1, l, l, r, r + 1u, pw);
     }
@@ -722,7 +727,7 @@ static void wide_fill_strip(uint32_t rt, uint32_t pw, uint32_t ph, float shape, 
     if (k == n_told && n_told < 8) {
         told_shape[n_told] = shape;
         told_width[n_told++] = width;
-        recomp_log("[WIDE] piece %u: its strip at the top, %u title pixels into the 4:3 "
+        recomp_log(RL_INFO, WIDE, " piece %u: its strip at the top, %u title pixels into the 4:3 "
                 "picture, hidden, at %.3f:1 on a raster %ux%u: rows %u..%u of columns 0..%u "
                 "take row %u's colour\n",
                 wide->fill_piece, width, (double)shape, pw, ph, r0, r1, x1, r1);
@@ -768,7 +773,7 @@ void nv2a_present(int is_frame)
     if (is_frame) {
         static int told_moved;
         if (wide->fill && wide->moved && !told_moved++)
-            recomp_log("[WIDE] piece %u: the side fill left out, on a frame with parts at "
+            recomp_log(RL_INFO, WIDE, " piece %u: the side fill left out, on a frame with parts at "
                     "the screen's edges\n", wide->fill_piece);
         wide_hud_frame_end();
         prompts_upright_frame_end();
@@ -812,7 +817,7 @@ void nv2a_present(int is_frame)
             if (dt >= 1.0) {
                 since = (double)(now.tv_sec - t0.tv_sec)
                       + (double)(now.tv_nsec - t0.tv_nsec) * 1e-9;
-                recomp_log("[PACE] t=%6.1fs frames=%-7u (%5.1f/s) "
+                recomp_log(RL_INFO, PACE, " t=%6.1fs frames=%-7u (%5.1f/s) "
                                 "draws=%-8u (%6.0f/s) vbl=%-7lu (%5.1f/s)\n",
                         since, regs->frames, (double)(regs->frames - fprev) / dt,
                         regs->draws, (double)(regs->draws - dprev) / dt,
@@ -998,7 +1003,7 @@ void nv2a_present(int is_frame)
                     dump_fbo(g_shown_rt, pf, &aa_n, 72);
                 }
                 targets->fbo_w = sw; targets->fbo_h = sh; targets->fbo_pw = spw; targets->fbo_ph = sph;
-                recomp_log("  [GL] shown at this flip: slot %d = surface %08X %ux%u (frame %u, %d shown)\n",
+                recomp_log_i(RL_INFO, GL, " shown at this flip: slot %d = surface %08X %ux%u (frame %u, %d shown)\n",
                         k2, targets->slots[k2].offset, targets->slots[k2].w, targets->slots[k2].h, regs->frames, shown_n);
             }
             { char nm[256]; FILE *sf;
@@ -1048,6 +1053,6 @@ int presenter_running(void) { return nv2a_presenter == 1; }
 
 void presenter_report(void)
 {
-    if (presenter_running()) ps_line("the whole run", nv2a_present_ps.on, nv2a_present_ps.shown, nv2a_present_ps.dropped);
+    if (presenter_running()) ps_line("the whole run", nv2a_present_ps.on, nv2a_present_ps.shown, nv2a_present_ps.dropped, 1);
 }
 #endif

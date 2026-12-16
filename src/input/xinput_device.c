@@ -85,7 +85,7 @@ static int input_script(DWORD port, XBOX_INPUT_STATE *pState)
                 else continue;
                 n++;
             }
-            recomp_log("[INPUT] scripted: %d press(es) from \"%s\"\n",
+            recomp_log(RL_INFO, INPUT, " scripted: %d press(es) from \"%s\"\n",
                     n, spec);
         }
     }
@@ -97,7 +97,7 @@ static int input_script(DWORD port, XBOX_INPUT_STATE *pState)
         {
             static int said[SCRIPT_MAX];
             if (!said[i]) { said[i] = 1;
-                recomp_log("[INPUT] scripted press %d at %.1fs\n", i, t); }
+                recomp_log(RL_INFO, INPUT, " scripted press %d at %.1fs\n", i, t); }
         }
         memset(pState, 0, sizeof *pState);
         pState->dwPacketNumber = (DWORD)(t * 1000.0);
@@ -174,10 +174,10 @@ static void list_devices(void)
     int i, n = SDL_NumJoysticks();
     if (n == last) return;
     last = n;
-    recomp_log("[PAD] SDL sees %d input device(s)\n", n < 0 ? 0 : n);
+    recomp_log(RL_INFO, PAD, " SDL sees %d input device(s)\n", n < 0 ? 0 : n);
     for (i = 0; i < n; i++) {
         const char *nm = SDL_JoystickNameForIndex(i);
-        recomp_log("[PAD]   %d: %s (%04x:%04x)%s\n", i, nm ? nm : "unnamed",
+        recomp_log(RL_INFO, PAD, "   %d: %s (%04x:%04x)%s\n", i, nm ? nm : "unnamed",
                 SDL_JoystickGetDeviceVendor(i), SDL_JoystickGetDeviceProduct(i),
                 SDL_IsGameController(i) ? "" : " -- no controller mapping, not used");
     }
@@ -215,7 +215,7 @@ static void open_controllers(void)
     list_devices();
     for (slot = 0; slot < XBOX_MAX_CONTROLLERS; slot++)
         if (g_pads[slot] && !SDL_GameControllerGetAttached(g_pads[slot])) {
-            recomp_log("[PAD] controller %d gone\n", slot);
+            recomp_log(RL_INFO, PAD, " controller %d gone\n", slot);
             SDL_GameControllerClose(g_pads[slot]);
             g_pads[slot] = NULL;
         }
@@ -232,7 +232,7 @@ static void open_controllers(void)
             if (!g_pads[slot]) {
                 g_pads[slot] = SDL_GameControllerOpen(i);
                 if (g_pads[slot])
-                    recomp_log("[PAD] %s in slot %d: SDL's type %d, prompts' kind %s\n",
+                    recomp_log(RL_INFO, PAD, " %s in slot %d: SDL's type %d, prompts' kind %s\n",
                             SDL_GameControllerName(g_pads[slot])
                                 ? SDL_GameControllerName(g_pads[slot]) : "controller", slot,
                             (int)SDL_GameControllerGetType(g_pads[slot]),
@@ -352,7 +352,7 @@ void xbox_InputInit(void)
         SDL_SetHint(SDL_HINT_JOYSTICK_THREAD, "1");
 #endif
         if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0)
-            recomp_log("[PAD] no controller support: %s\n", SDL_GetError());
+            recomp_log(RL_INFO, PAD, " no controller support: %s\n", SDL_GetError());
     }
     open_controllers();
 }
@@ -426,7 +426,7 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
         return ERROR_DEVICE_NOT_CONNECTED;
     }
     if (!g_controller_connected[dwPort])
-        recomp_log("[PAD] controller %u connected\n", (unsigned)dwPort);
+        recomp_log(RL_INFO, PAD, " controller %u connected\n", (unsigned)dwPort);
     g_controller_connected[dwPort] = TRUE;
     pState->dwPacketNumber = ++g_packet[dwPort];
     latency_presses(dwPort, pad_held, keys_held, &keys_layout, pState->dwPacketNumber);
@@ -515,7 +515,7 @@ DWORD xbox_InputSetState(DWORD dwPort, const XBOX_VIBRATION *pVibration)
         static int said;
         if (said < 64) {
             said++;
-            recomp_log("[PAD] vibration %u: left %u, right %u%s\n", (unsigned)dwPort,
+            recomp_log(RL_INFO, PAD, " vibration %u: left %u, right %u%s\n", (unsigned)dwPort,
                     pVibration->wLeftMotorSpeed, pVibration->wRightMotorSpeed,
                     said == 64 ? " (no more of these)" : "");
         }

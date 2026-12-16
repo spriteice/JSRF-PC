@@ -136,8 +136,12 @@ static void xbox_log_line(int level, const char *subsystem, const char *text)
         st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
     if (g_log_file >= 0)
         recomp_log_to(g_log_file, "[%s] %s [%-6s] %s\n", timestamp, xbox_log_level_str(level), subsystem, text);
-    else
-        recomp_log("[%s] %s [%-6s] %s\n", timestamp, xbox_log_level_str(level), subsystem, text);
+    else {
+        enum recomp_level severity = level == XBOX_LOG_ERROR ? RL_ERROR
+                                   : level == XBOX_LOG_WARN ? RL_WARN : RL_INFO;
+        recomp_log_text(severity, KERNEL, "[%s] %s [%-6s] %s\n",
+                        timestamp, xbox_log_level_str(level), subsystem, text);
+    }
 }
 
 /* What each place has held back since it last said so: on the log's own

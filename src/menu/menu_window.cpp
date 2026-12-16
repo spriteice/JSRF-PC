@@ -134,7 +134,7 @@ static_assert(sizeof k_preset_rows / sizeof k_preset_rows[0] == XBOX_PRESETS
 
 static void preset_pick(int i)
 {
-    recomp_log("[MENU] preset %s chosen\n", k_preset_names[i]);
+    recomp_log(RL_INFO, MENU, " preset %s chosen\n", k_preset_names[i]);
     /* A (Restart) row the preset set was kept, or its own row asked first:
      * the game starts again (returns only where it can't). */
     if (menu_preset_apply(i) || k_preset_asks[i]) nv_window_restart();
@@ -216,7 +216,7 @@ static void set_open(int on)
         io.ClearInputMouse();
     }
     g_open = on;
-    recomp_log("[MENU] %s\n", on ? "open" : "closed");
+    recomp_log(RL_INFO, MENU, " %s\n", on ? "open" : "closed");
 }
 
 /* With the window's lock held: F9's box shut, what was held let go of, as
@@ -229,7 +229,7 @@ static void box_shut(const char *how)
     io.ClearInputMouse();
     g_box_up = 0;
     g_shown = 0;
-    recomp_log("[MENU] %s box closed%s\n", g_box.title, how);
+    recomp_log(RL_INFO, MENU, " %s box closed%s\n", g_box.title, how);
 }
 
 /* With the window's lock held, between ImGui::NewFrame() and
@@ -241,7 +241,7 @@ static void box_frame(void)
     g_box_just = 0;
     if (r == MENU_BOX_UP) return;
     if (r >= 0) {
-        recomp_log("[MENU] %s: %s chosen\n", g_box.title, g_box.choices[r]);
+        recomp_log(RL_INFO, MENU, " %s: %s chosen\n", g_box.title, g_box.choices[r]);
         g_box.pick(r);
     }
     box_shut(r >= 0 ? "" : ", nothing chosen");
@@ -414,7 +414,7 @@ extern "C" int menu_window_box(const XBOX_MENU_BOX *box)
     g_box = *box;
     g_box_just = 1;
     g_box_up = 1;
-    recomp_log("[MENU] %s box open\n", box->title);
+    recomp_log(RL_INFO, MENU, " %s box open\n", box->title);
     return 1;
 }
 

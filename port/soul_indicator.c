@@ -40,7 +40,7 @@ static int  menu_on(void) { return s_on; }
 static void menu_flip(void)
 {
     s_on = !s_on;
-    recomp_log("[SOUL] visual indicator %s (the menu)\n", s_on ? "on" : "off");
+    recomp_log(RL_INFO, SOUL, " visual indicator %s (the menu)\n", s_on ? "on" : "off");
     nv_window_pref_set_num("soulindicator", s_on);
 }
 #endif
@@ -49,7 +49,7 @@ void soul_indicator_start(void)
 {
     double v;
     s_on = nv_window_pref_num("soulindicator", &v) > 0 ? v != 0 : SOUL_INDICATOR_DEFAULT;
-    recomp_log("[SOUL] visual indicator %s (settings)\n", s_on ? "on" : "off");
+    recomp_log(RL_INFO, SOUL, " visual indicator %s (settings)\n", s_on ? "on" : "off");
 #if defined(XBOXRECOMP_MENU)
     {
         /* In Gameplay's Graffiti souls, which the window adds once it is up. */
@@ -417,21 +417,21 @@ static void log_found(const SoulChallenge *c, double now)
     unsigned k;
     mission_name(name, sizeof name, c->mission);
     if (c->kind == SOUL_COURSE) {
-        recomp_log("[SOUL] t=%.1f %s: a course (trigger %u: course %u, player %u), its "
+        recomp_log(RL_INFO, SOUL, " t=%.1f %s: a course (trigger %u: course %u, player %u), its "
                 "award RT[%X]", now, name, c->trigger, c->course, c->player,
                 FLAG_INDEX(c->award));
     } else if (c->kind == SOUL_SHEETS) {
         for (k = 0; k < c->nsheets; k++)
             snprintf(flags + strlen(flags), sizeof flags - strlen(flags), " %X",
                      FLAG_INDEX(c->sheet[k]));
-        recomp_log("[SOUL] t=%.1f %s: %u sheets (trigger %u: MF%s), its award RT[%X]",
+        recomp_log(RL_INFO, SOUL, " t=%.1f %s: %u sheets (trigger %u: MF%s), its award RT[%X]",
                 now, name, c->nsheets, c->trigger, flags, FLAG_INDEX(c->award));
     } else {
-        recomp_log("[SOUL] t=%.1f %s: no soul challenge to show\n", now, name);
+        recomp_log(RL_INFO, SOUL, " t=%.1f %s: no soul challenge to show\n", now, name);
         return;
     }
-    if (c->others) recomp_log("; %u more, not shown", c->others);
-    recomp_log("\n");
+    if (c->others) recomp_log_more("; %u more, not shown", c->others);
+    recomp_log_more("\n");
 }
 
 void soul_indicator_flow(const uint8_t *mem, uint32_t top, uint32_t flow, double now)
@@ -468,14 +468,14 @@ int soul_indicator_once(unsigned loop, uint32_t pass)
     if (drawn && loop == drawn_in) {
         if (s_on && !said_again) {
             said_again = 1;
-            recomp_log("[SOUL] the gauge drew again in one pass of the game's loop, on its "
+            recomp_log(RL_INFO, SOUL, " the gauge drew again in one pass of the game's loop, on its "
                     "pass %u after %u: the badge drawn with the first only\n", pass, drawn_on);
         }
         return 0;
     }
     if (s_on && !said_first) {
         said_first = 1;
-        recomp_log("[SOUL] the gauge drew, on its pass %u: the badge goes with its first "
+        recomp_log(RL_INFO, SOUL, " the gauge drew, on its pass %u: the badge goes with its first "
                 "draw in each pass of the game's loop\n", pass);
     }
     drawn = 1;
@@ -490,14 +490,14 @@ int soul_indicator_once(unsigned loop, uint32_t pass)
 static void log_course(const SoulSample *s, double now)
 {
     if (s->moving && !s_course.moving)
-        recomp_log("[SOUL] t=%.1f the course under way, at step %d\n", now, s->step);
+        recomp_log(RL_INFO, SOUL, " t=%.1f the course under way, at step %d\n", now, s->step);
     else if (s->moving && s->step > s_course.step)
-        recomp_log("[SOUL] t=%.1f the course on to step %d\n", now, s->step);
+        recomp_log(RL_INFO, SOUL, " t=%.1f the course on to step %d\n", now, s->step);
     else if (!s->moving && s_course.moving && !s->done && !s_course.done)
-        recomp_log("[SOUL] t=%.1f the game failed the course, at step %d\n", now,
+        recomp_log(RL_INFO, SOUL, " t=%.1f the game failed the course, at step %d\n", now,
                 s_course.step);
     if (s->done && !s_course.done)
-        recomp_log("[SOUL] t=%.1f the course done, at step %d\n", now, s->step);
+        recomp_log(RL_INFO, SOUL, " t=%.1f the course done, at step %d\n", now, s->step);
     s_course = *s;
 }
 
@@ -518,9 +518,9 @@ int soul_indicator_frame(const uint8_t *mem, uint32_t top, double now, SoulQuad 
     if (s_challenge.kind == SOUL_COURSE) log_course(&s, now);
     event = soul_indicator_step(&s_show, s_challenge.kind, &s, now);
     if (event == SOUL_PULSED)
-        recomp_log("[SOUL] t=%.1f a pulse: %d of %u sheets\n", now, s.progress,
+        recomp_log(RL_INFO, SOUL, " t=%.1f a pulse: %d of %u sheets\n", now, s.progress,
                 s_challenge.nsheets);
     else if (event != SOUL_SAME)
-        recomp_log("[SOUL] t=%.1f %s\n", now, said[event]);
+        recomp_log(RL_INFO, SOUL, " t=%.1f %s\n", now, said[event]);
     return soul_indicator_quad(&s_show, now, q);
 }

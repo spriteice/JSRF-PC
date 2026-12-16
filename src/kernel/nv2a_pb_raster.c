@@ -330,7 +330,7 @@ static void dump_surface_bmp(void)
     }
     fclose(f);
     if (seq == 1)
-        recomp_log("  [GPU] framebuffer dump: %s (%ux%u from 0x%08X %ubpp)\n",
+        recomp_log_i(RL_INFO, GPU, " framebuffer dump: %s (%ux%u from 0x%08X %ubpp)\n",
                 path, w, h, s_gpu.color_offset, bpp);
 }
 
@@ -388,7 +388,7 @@ static void clear_surface(uint32_t param)
      * summary says drawing stopped; only a marker next to the surrounding
      * activity says what the title was doing when it stopped. */
     if ((s_gpu.clears % 100) == 0)
-        recomp_log("  [GPU] clear #%u\n", s_gpu.clears);
+        recomp_log_i(RL_INFO, GPU, " clear #%u\n", s_gpu.clears);
     /* Distinct clear colours actually used. "Cleared to black" and "the clear
      * never ran" look identical in the framebuffer, and only one of them is a
      * bug -- so record what was asked for, not just how often. */
@@ -400,7 +400,7 @@ static void clear_surface(uint32_t param)
             if (seen[i] == s_gpu.clear_color) break;
         if (i == n && n < 8) {
             seen[n++] = s_gpu.clear_color;
-            recomp_log("  [GPU] clear colour 0x%08X -> surface 0x%08X"
+            recomp_log_i(RL_INFO, GPU, " clear colour 0x%08X -> surface 0x%08X"
                             " (%ubpp)\n",
                     s_gpu.clear_color, s_gpu.color_offset, surface_bpp());
         }
@@ -430,7 +430,7 @@ static void clear_surface(uint32_t param)
             c[0] = s_gpu.clip_w * 0.15f; c[1] = s_gpu.clip_h * 0.85f;
             raster_triangle(a, b, c, 0xFFFF00FFu, NULL);  /* magenta: never a clear colour */
             if (announced++ == 0)
-            recomp_log("  [GPU] raster self-test: triangle (%.0f,%.0f)"
+            recomp_log_i(RL_INFO, GPU, " raster self-test: triangle (%.0f,%.0f)"
                             " (%.0f,%.0f) (%.0f,%.0f) into 0x%08X %ubpp\n",
                     a[0], a[1], b[0], b[1], c[0], c[1],
                     s_gpu.color_offset, surface_bpp());
@@ -686,7 +686,7 @@ static void dump_texture_bmp(uint32_t seq)
         }
     }
     fclose(f);
-    recomp_log("  [TEXDUMP] %s (%ux%u fmt 0x%02X)\n",
+    recomp_log_i(RL_INFO, TEXDUMP, " %s (%ux%u fmt 0x%02X)\n",
             path, w, h, s_gpu.tex.color);
 }
 
@@ -1031,7 +1031,7 @@ static void raster_batch(void)
     }
 
     if (s_gpu.tris_drawn && (s_gpu.tris_drawn % 500) == 0)
-        recomp_log("  [GPU] %u triangles rasterised\n", s_gpu.tris_drawn);
+        recomp_log_i(RL_INFO, GPU, " %u triangles rasterised\n", s_gpu.tris_drawn);
 
     /* Capture the surface while the geometry is still on it.
      *
@@ -1059,7 +1059,7 @@ static void draw_primitive(void)
         return;
     s_gpu.draws++;
     if ((s_gpu.draws % 200) == 0)
-        recomp_log("  [GPU] draw #%u\n", s_gpu.draws);
+        recomp_log_i(RL_INFO, GPU, " draw #%u\n", s_gpu.draws);
     s_gpu.verts += s_gpu.idx_count;
 
     /* How many batches carry coordinates at all, and what range they span.
@@ -1083,7 +1083,7 @@ static void draw_primitive(void)
     if (pb_verbose()) {
         static int shown;
         if (shown++ < 6) {
-            recomp_log("  [GPU] prim %u, %u indices, pos attr:"
+            recomp_log_i(RL_INFO, GPU, " prim %u, %u indices, pos attr:"
                             " off 0x%08X type %u size %u stride %u\n",
                     s_gpu.prim, s_gpu.idx_count, s_gpu.attr[0].offset,
                     s_gpu.attr[0].type, s_gpu.attr[0].size, s_gpu.attr[0].stride);
@@ -1092,7 +1092,7 @@ static void draw_primitive(void)
              * vertex arrays -- Half-Life 2's menu, for one -- showed no
              * texture state at all, and the reason a quad sampled flat was
              * invisible. */
-            recomp_log("  [GPU]   tex: off 0x%08X %ux%u pitch %u"
+            recomp_log_i(RL_INFO, GPU, "   tex: off 0x%08X %ux%u pitch %u"
                             " colour 0x%02X swizzled %d valid %d\n",
                     s_gpu.tex.offset, s_gpu.tex.width, s_gpu.tex.height,
                     s_gpu.tex.pitch, s_gpu.tex.color,
@@ -1102,7 +1102,7 @@ static void draw_primitive(void)
                 for (k = 0; k < s_gpu.idx_count && k < 3; k++) {
                     float t[2];
                     if (fetch_texcoord(s_gpu.idx[k], t))
-                        recomp_log("  [GPU]   uv[%u] = %.3f %.3f\n",
+                        recomp_log_i(RL_INFO, GPU, "   uv[%u] = %.3f %.3f\n",
                                 k, t[0], t[1]);
                 }
             }
@@ -1110,17 +1110,17 @@ static void draw_primitive(void)
              * vertices are the payload -- so print the payload too. */
             if (s_gpu.inline_active) {
                 uint32_t k;
-                recomp_log("  [GPU]   inline %u dwords:", s_gpu.inline_count);
+                recomp_log_i(RL_INFO, GPU, "   inline %u dwords:", s_gpu.inline_count);
                 for (k = 0; k < s_gpu.inline_count && k < 16; k++)
-                    recomp_log(" %08X", s_gpu.inline_buf[k]);
-                recomp_log("\n");
+                    recomp_log_more(" %08X", s_gpu.inline_buf[k]);
+                recomp_log_more("\n");
                 for (k = 0; k < s_gpu.idx_count && k < 4; k++) {
                     float t[2];
                     if (fetch_texcoord(s_gpu.idx[k], t))
-                        recomp_log("  [GPU]   uv[%u] = %.3f %.3f\n",
+                        recomp_log_i(RL_INFO, GPU, "   uv[%u] = %.3f %.3f\n",
                                 k, t[0], t[1]);
                 }
-                recomp_log("  [GPU]   tex: off 0x%08X %ux%u pitch %u"
+                recomp_log_i(RL_INFO, GPU, "   tex: off 0x%08X %ux%u pitch %u"
                                 " colour 0x%02X valid %d\n",
                         s_gpu.tex.offset, s_gpu.tex.width, s_gpu.tex.height,
                         s_gpu.tex.pitch, s_gpu.tex.color, s_gpu.tex.valid);
@@ -1138,7 +1138,7 @@ static void draw_primitive(void)
                         continue;
                     for (k = 0; k < 64; k++)
                         if (mem[at->offset + k]) nz++;
-                    recomp_log("  [GPU]   attr%-2u off 0x%08X type %u"
+                    recomp_log_i(RL_INFO, GPU, "   attr%-2u off 0x%08X type %u"
                                     " size %u stride %-3u  %u/64 bytes set\n",
                             a, at->offset, at->type, at->size, at->stride, nz);
                 }
@@ -1149,18 +1149,18 @@ static void draw_primitive(void)
                  * buffer genuinely has not been filled yet. */
                 const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
                 uint32_t k;
-                recomp_log("  [GPU]   bytes @0x%08X:", s_gpu.attr[0].offset);
+                recomp_log_i(RL_INFO, GPU, "   bytes @0x%08X:", s_gpu.attr[0].offset);
                 for (k = 0; k < 32; k++)
-                    recomp_log(" %02X", mem[s_gpu.attr[0].offset + k]);
-                recomp_log("\n");
-                recomp_log("  [GPU]   indices:");
+                    recomp_log_more(" %02X", mem[s_gpu.attr[0].offset + k]);
+                recomp_log_more("\n");
+                recomp_log_i(RL_INFO, GPU, "   indices:");
                 for (k = 0; k < s_gpu.idx_count && k < 8; k++)
-                    recomp_log(" %u", s_gpu.idx[k]);
-                recomp_log("\n");
+                    recomp_log_more(" %u", s_gpu.idx[k]);
+                recomp_log_more("\n");
             }
             for (i = 0; i < s_gpu.idx_count && i < 3; i++) {
                 if (fetch_attr(&s_gpu.attr[0], s_gpu.idx[i], v))
-                    recomp_log("  [GPU]   v[%u] = %.3f %.3f %.3f %.3f\n",
+                    recomp_log_i(RL_INFO, GPU, "   v[%u] = %.3f %.3f %.3f %.3f\n",
                             s_gpu.idx[i], v[0], v[1], v[2], v[3]);
             }
         }
@@ -1254,7 +1254,7 @@ void nv2a_pb_raster_method(uint32_t subch, uint32_t method, uint32_t param)
         default: break;
         }
         if (slot >= 0 && shown[slot]++ < 4)
-            recomp_log("  [GPU] subch %u method 0x%04X param 0x%08X\n",
+            recomp_log_i(RL_INFO, GPU, " subch %u method 0x%04X param 0x%08X\n",
                     subch, method, param);
     }
 
@@ -1350,7 +1350,7 @@ void nv2a_pb_raster_method(uint32_t subch, uint32_t method, uint32_t param)
         if (pb_verbose()) {
             static unsigned n;
             if (n++ < 8) {
-                recomp_log("  [GPU] flip %u: read=%u write=%u\n",
+                recomp_log_i(RL_INFO, GPU, " flip %u: read=%u write=%u\n",
                         s_gpu.flips, s_gpu.flip_read, s_gpu.flip_write);
             }
         }
@@ -1424,12 +1424,12 @@ void nv2a_pb_raster_report(void)
 {
     int i, j;
 
-    recomp_log("[GPU] surface 0x%08X pitch %u clip %ux%u+%u+%u"
+    recomp_log(RL_WARN, GPU, " surface 0x%08X pitch %u clip %ux%u+%u+%u"
                     " clears %u | %u unhandled methods (%d distinct)\n",
             s_gpu.color_offset, s_gpu.pitch, s_gpu.clip_w, s_gpu.clip_h,
             s_gpu.clip_x, s_gpu.clip_y, s_gpu.clears,
             s_gpu.unhandled_total, s_unhandled_count);
-    recomp_log("[GPU] draws %u (%u with coordinates), %u indices;"
+    recomp_log(RL_INFO, GPU, " draws %u (%u with coordinates), %u indices;"
                     " x %.1f..%.1f  y %.1f..%.1f\n",
             s_gpu.draws, s_gpu.nonzero_draws, s_gpu.verts,
             s_gpu.min_x, s_gpu.max_x, s_gpu.min_y, s_gpu.max_y);
@@ -1440,7 +1440,7 @@ void nv2a_pb_raster_report(void)
     /* Drawn and skipped separately: "nothing appeared" and "every batch needed
      * a vertex program we do not run" look identical on screen, and only one
      * of them means the rasteriser is broken. */
-    recomp_log("[GPU] rasterised %u triangles; %u batches skipped as not"
+    recomp_log(RL_INFO, GPU, " rasterised %u triangles; %u batches skipped as not"
                     " screen-space, %u triangles fully off-surface\n",
             s_gpu.tris_drawn, s_gpu.batches_untransformed,
             s_gpu.tris_skipped_offscreen);
@@ -1449,11 +1449,11 @@ void nv2a_pb_raster_report(void)
      * that draws its background from one texture and its text from another
      * shows both as flat colour if either half is missing, so the split is
      * what says which half. */
-    recomp_log("[GPU] batches: %u textured, %u with no texcoords,"
+    recomp_log(RL_INFO, GPU, " batches: %u textured, %u with no texcoords,"
                     " %u with texcoords but no usable stage\n",
             s_gpu.batches_textured, s_gpu.batches_no_uv, s_gpu.batches_no_tex);
     for (i = 0; i < s_tex_use_count; i++)
-        recomp_log("  [TEXUSE] 0x%08X %ux%u fmt 0x%02X%s: %u batches\n",
+        recomp_log_i(RL_INFO, TEXUSE, " 0x%08X %ux%u fmt 0x%02X%s: %u batches\n",
                 s_tex_use[i].offset, s_tex_use[i].width, s_tex_use[i].height,
                 s_tex_use[i].color,
                 d3d8_format_dxt_block_bytes(s_tex_use[i].color) ? " dxt"
@@ -1464,7 +1464,7 @@ void nv2a_pb_raster_report(void)
         uint32_t k;
         for (k = 0; k < sizeof s_tex_set / sizeof s_tex_set[0]; k++)
             if (s_tex_set[k])
-                recomp_log("  [TEX] 0x%04X = 0x%08X\n",
+                recomp_log_i(RL_INFO, TEX, " 0x%04X = 0x%08X\n",
                         (unsigned)(NV097_SET_TEXTURE_OFFSET + k * 4), s_tex_reg[k]);
     }
 
@@ -1488,7 +1488,7 @@ void nv2a_pb_raster_report(void)
             s_unhandled[i] = s_unhandled[best];
             s_unhandled[best] = t;
         }
-        recomp_log("  [GPU]   0x%04X x%u\n",
+        recomp_log_i(RL_INFO, GPU, "   0x%04X x%u\n",
                 s_unhandled[i].method, s_unhandled[i].count);
     }
     }

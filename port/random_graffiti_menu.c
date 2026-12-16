@@ -98,7 +98,7 @@ static void switch_keep(int on)
 {
     s_next = on != 0;
     nv_window_pref_set_num(RG_SWITCH_KEY, s_next);
-    recomp_log("[GRAFFITI] Random graffiti %s from the next start (the menu)\n", s_next ? "on" : "off");
+    recomp_log(RL_INFO, GRAFFITI, " Random graffiti %s from the next start (the menu)\n", s_next ? "on" : "off");
 }
 static int  switch_now(void) { return s_next; }
 static void switch_flip(void)
@@ -113,9 +113,9 @@ static void set(int which, int value, const char *how)
     random_graffiti_option(which, value);
     nv_window_pref_set_num(k_key[which], value);
     if (which == RG_OPT_DESIGNS)
-        recomp_log("[GRAFFITI] Designs: %s (%s)\n", k_designs[value], how);
+        recomp_log(RL_INFO, GRAFFITI, " Designs: %s (%s)\n", k_designs[value], how);
     else
-        recomp_log("[GRAFFITI] %s %s (%s)\n", which == RG_OPT_KEEP ? "Keep sprayed tags"
+        recomp_log(RL_INFO, GRAFFITI, " %s %s (%s)\n", which == RG_OPT_KEEP ? "Keep sprayed tags"
                 : which == RG_OPT_AREA ? "Shuffle at Area load" : "Shuffle at Graffiti soul",
                 value ? "on" : "off", how);
 }
@@ -170,13 +170,13 @@ void random_graffiti_start(void)
         random_graffiti_option(k, value);
     }
     if (env)
-        recomp_log("[GRAFFITI] Random graffiti %s (" RG_SWITCH_ENV "=%s in the environment, over "
+        recomp_log(RL_INFO, GRAFFITI, " Random graffiti %s (" RG_SWITCH_ENV "=%s in the environment, over "
                 RG_SWITCH_KEY "=%d)\n", random_graffiti_on() ? "on" : "off", env, s_next);
     else
-        recomp_log("[GRAFFITI] Random graffiti %s (%s)\n", random_graffiti_on() ? "on" : "off",
+        recomp_log(RL_INFO, GRAFFITI, " Random graffiti %s (%s)\n", random_graffiti_on() ? "on" : "off",
                 from_old ? RG_SWITCH_ENV "=1 in " RG_SWITCH_OLD_FILE ", from Developer > Experimental, "
                            "now kept as " RG_SWITCH_KEY "=1" : "settings");
-    recomp_log("[GRAFFITI] options: Keep sprayed tags %s, Designs %s, Shuffle at Area load %s and at "
+    recomp_log(RL_INFO, GRAFFITI, " options: Keep sprayed tags %s, Designs %s, Shuffle at Area load %s and at "
             "Graffiti soul %s (settings)\n",
             random_graffiti_option_now(RG_OPT_KEEP) ? "on" : "off",
             k_designs[random_graffiti_option_now(RG_OPT_DESIGNS)],

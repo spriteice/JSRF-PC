@@ -72,7 +72,7 @@ static void menu_pick(int i)
     if (i < 0 || i >= CAMSCENES) return;
     bit = CAMSCENE_BIT(i);
     s_ticks ^= bit;
-    recomp_log("[CAMSCENE] %s %s (the menu)\n", k_names[i], s_ticks & bit ? "on" : "off");
+    recomp_log(RL_INFO, CAMSCENE, " %s %s (the menu)\n", k_names[i], s_ticks & bit ? "on" : "off");
     nv_window_pref_set_num(k_keys[i], (s_ticks & bit) != 0);
 }
 #endif
@@ -87,11 +87,11 @@ void camscene_start(void)
         if (r > 0 && (v == 0 || v == 1))
             on = v != 0;
         else if (r != 0)
-            recomp_log("[CAMSCENE] settings: %s is not 0 or 1; using %d\n", k_keys[i], on);
+            recomp_log(RL_INFO, CAMSCENE, " settings: %s is not 0 or 1; using %d\n", k_keys[i], on);
         if (on) ticks |= CAMSCENE_BIT(i);
     }
     s_ticks = ticks;
-    recomp_log("[CAMSCENE] %s %s, %s %s, %s %s (settings)\n",
+    recomp_log(RL_INFO, CAMSCENE, " %s %s, %s %s, %s %s (settings)\n",
             k_names[0], ticks & CAMSCENE_BIT(0) ? "on" : "off",
             k_names[1], ticks & CAMSCENE_BIT(1) ? "on" : "off",
             k_names[2], ticks & CAMSCENE_BIT(2) ? "on" : "off");

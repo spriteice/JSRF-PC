@@ -78,7 +78,7 @@ def run(exe, work, *args, expect_exit=0):
 
 
 def lines_of(text):
-    return text.replace("\r\n", "\n").split("\n")
+    return re.sub(r"(?m)^@[IWE](?::[\w-]+)?(?:\{[^}\n]+\})? ", "", text).replace("\r\n", "\n").split("\n")
 
 
 with tempfile.TemporaryDirectory(prefix="recomp_log-") as directory:
@@ -159,7 +159,8 @@ with tempfile.TemporaryDirectory(prefix="recomp_log-") as directory:
         out, text, _ = run(exe, work, case, expect_exit=None)
         lines = lines_of(text)
         crash_at = lines.index("[CRASH] the handler's line") if "[CRASH] the handler's line" in lines else -1
-        check(f"{case}: the handler's line is there", crash_at >= 0, text[-500:])
+        check(f"{case}: the handler records severity after shutdown",
+              crash_at >= 0 and "@E [CRASH] the handler's line" in text, text[-500:])
         before = lines[:crash_at] if crash_at >= 0 else lines
         last = "[C] the last line before the fault"
         check(f"{case}: the last line before the fault is before the handler's", last in before)
@@ -214,6 +215,9 @@ with tempfile.TemporaryDirectory(prefix="recomp_log-") as directory:
     lines = lines_of(text)
     reporters = [i for i, l in enumerate(lines) if l.startswith("[REPORTER]")]
     report_line = next((i for i, l in enumerate(lines) if l.startswith("[LOG] the last")), -1)
+    check("report: exact counters, one header, one reset",
+          "@I{sample total=18446744073709551615 taken=9} [TEST] one line\n" in text.replace("\r\n", "\n")
+          and "@I{logger lines=" in text, text[:700])
     check("report: four functions taken, a fifth refused", "taken 4" in out, out.strip())
     check("report: each called once, before the [LOG] line",
           [lines[i] for i in reporters] == ["[REPORTER] a"] + ["[REPORTER] b"] * 3
@@ -230,6 +234,7 @@ with tempfile.TemporaryDirectory(prefix="recomp_log-") as directory:
     # direct
     out, text, _ = run(exe, work, "direct", "{log}")
     check("direct: written before the call returns", "seen 1" in out, out.strip())
+    check("direct: one header per record", "@W [TEST] split 42\n@E:TEST plain\n" in text.replace("\r\n", "\n"), text)
     check("direct: the log says so", lines_of(text)[0].startswith("[LOG] each line written at once"),
           lines_of(text)[0])
 

@@ -226,17 +226,17 @@ static double cfg_num(const char *key, double def, double lo, double hi)
     if (r == 0) return def;
     if (r > 0 && v >= lo && v <= hi) return v;
     if (r > 0)
-        recomp_log("[FREECAM] settings: %s=%g is outside %g to %g; using %g\n",
+        recomp_log(RL_INFO, FREECAM, " settings: %s=%g is outside %g to %g; using %g\n",
                 key, v, lo, hi, def);
     else
-        recomp_log("[FREECAM] settings: %s is not a number; using %g\n", key, def);
+        recomp_log(RL_INFO, FREECAM, " settings: %s is not a number; using %g\n", key, def);
     return def;
 }
 
 /* The switch and tuning, to the log: why is where they came from. */
 static void say(const char *why, const FREECAM_SETTINGS *c)
 {
-    recomp_log("[FREECAM] %s (%s); invert x %d y %d, sensitivity x %g y %g, deadzone %g, auto centre %s,"
+    recomp_log(RL_INFO, FREECAM, " %s (%s); invert x %d y %d, sensitivity x %g y %g, deadzone %g, auto centre %s,"
             " mouse look %s at %g\n", c->on ? "on" : "off", why, c->invert_x, c->invert_y, c->sens_x, c->sens_y,
             c->deadzone, freecam_centre_name(c->centre), c->mouse ? "on" : "off", c->mouse_sens);
 }
@@ -248,7 +248,7 @@ static void say(const char *why, const FREECAM_SETTINGS *c)
 static void freecam_flip(void)
 {
     s_asked.on = !s_asked.on;
-    recomp_log("[FREECAM] %s (F8, the pad or the menu)\n", s_asked.on ? "on" : "off");
+    recomp_log(RL_INFO, FREECAM, " %s (F8, the pad or the menu)\n", s_asked.on ? "on" : "off");
     nv_window_pref_set_num("freecam", s_asked.on);
 }
 #endif
@@ -317,7 +317,7 @@ void freecam_frame(void)
     s_mouse[0] = mouse ? dx : 0;
     s_mouse[1] = mouse ? dy : 0;
     if (steer != s_steer || held != s_held)
-        recomp_log("[FREECAM] %s\n", steer ? "steering the camera"
+        recomp_log(RL_INFO, FREECAM, " %s\n", steer ? "steering the camera"
                 : held ? "held: its camera did not run; keeping the view"
                 : s_cfg.on ? "idle: the follow camera is not running" : "idle");
     if (!s_follow_ran && s_cam_ran) s_cam = 0;      /* the game has it, in a mode of its own */
@@ -342,7 +342,7 @@ void freecam_ran(uint32_t cam)
         s_kept_cam = s_cam;
         s_kept_yaw = remainder(s_yaw - s_gyaw, 2 * 180.0 * k_rad);
         s_kept_pitch = s_pitch - s_gpitch;
-        recomp_log("[FREECAM] the game's shot on camera %08X: heading %.0f, pitch %.0f"
+        recomp_log(RL_INFO, FREECAM, " the game's shot on camera %08X: heading %.0f, pitch %.0f"
                 " from the game's view kept, to ease back to\n",
                 s_cam, s_kept_yaw / k_rad, s_kept_pitch / k_rad);
     } else if (cam == s_kept_cam && said <= 0)
@@ -362,7 +362,7 @@ void freecam_shown(uint32_t cam, const float eye[3], const float tgt[3])
     if (!cam) return;
     if (cam == s_glide_cam) {
         if (s_glide && !s_glide_stepped) {
-            recomp_log("[FREECAM] the glide %s the game's shot on camera %08X let go: its follow camera"
+            recomp_log(RL_INFO, FREECAM, " the glide %s the game's shot on camera %08X let go: its follow camera"
                     " did not run\n", s_glide_in ? "into" : "out of", cam);
             s_glide = 0;
         }
@@ -449,7 +449,7 @@ static void glide_step(float eye[3], float tgt[3])
     s_glide_stepped = 1;
     s_glide = s_glide < s_glide_len ? s_glide + 1 : 0;
     if (!s_glide)
-        recomp_log("[FREECAM] glided %s the game's shot\n", s_glide_in ? "into" : "out of");
+        recomp_log(RL_INFO, FREECAM, " glided %s the game's shot\n", s_glide_in ? "into" : "out of");
 }
 
 int freecam_view(uint32_t cam, int shot, float eye[3], float tgt[3])
@@ -465,7 +465,7 @@ int freecam_view(uint32_t cam, int shot, float eye[3], float tgt[3])
         if (cam != s_shown_cam || !s_shown_free || back < PLAYBACK_BACK_GLIDE || back > PLAYBACK_BACK_STEADY)
             return 0;
         glide_start(cam, 1, back);
-        recomp_log("[FREECAM] gliding into the game's graffiti shot on camera %08X, over %d frames%s\n",
+        recomp_log(RL_INFO, FREECAM, " gliding into the game's graffiti shot on camera %08X, over %d frames%s\n",
                 cam, s_glide_len, s_glide_ahead ? ", the controls following the shot's view" : "");
     }
     if (!s_glide || cam != s_glide_cam || s_glide_in != shot) return 0;
@@ -556,7 +556,7 @@ int freecam_orbit(uint32_t cam, uint32_t mode, const float tgt[3], const float s
         s_glide = 0;
         if (glide) glide_start(cam, 0, back);
         again = 1;
-        recomp_log("[FREECAM] following camera %08X (mode %u) from heading %.0f, pitch %.0f%s%s\n",
+        recomp_log(RL_INFO, FREECAM, " following camera %08X (mode %u) from heading %.0f, pitch %.0f%s%s\n",
                 cam, mode, s_yaw / k_rad, s_pitch / k_rad,
                 glide ? ", where it was before the game's shot, gliding there from the shot's view"
                 : back ? ", easing back to where it was before the game's shot"
@@ -571,7 +571,7 @@ int freecam_orbit(uint32_t cam, uint32_t mode, const float tgt[3], const float s
     s_mouse[0] = s_mouse[1] = 0;
     if (x != 0 || y != 0 || mx != 0 || my != 0) {
         s_idle = 0;
-        if (s_back) recomp_log("[FREECAM] easing back: the stick or the mouse took over\n");
+        if (s_back) recomp_log(RL_INFO, FREECAM, " easing back: the stick or the mouse took over\n");
         s_back = 0;                         /* the player's again, from where it is */
     } else if (s_idle < k_centre[s_cfg.centre].wait) s_idle++;
     if (s_back) {

@@ -100,7 +100,7 @@ void xbox_log_guest_callers(uint32_t esp, int words, int most)
         int n = xbox_guest_callers(esp, from, words - from < 32 ? words - from : 32, va, at,
                                    most - shown < 32 ? most - shown : 32);
         for (k = 0; k < n; k++)
-            recomp_log("    [esp+%-4d] 0x%08X\n", at[k] * 4, va[k]);
+            recomp_log_text(RL_INFO, KERNEL, "    [esp+%-4d] 0x%08X\n", at[k] * 4, va[k]);
         shown += n;
     }
 }

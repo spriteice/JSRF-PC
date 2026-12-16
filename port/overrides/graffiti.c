@@ -88,30 +88,30 @@ OVERRIDE(0003FEC0)
         if (k < 0 && nseen < SPOT_SEEN) {
             k = nseen++; seen[k] = spot; st[k] = w[GRF_SPOT_STATE / 4];
             d4c[k] = w[GRF_SPOT_4C / 4]; d50[k] = w[GRF_SPOT_50 / 4];
-            recomp_log("[SPOT] t=%.1f new %08X id %08X state %u player (%.1f %.1f %.1f) |",
+            recomp_log(RL_INFO, SPOT, " t=%.1f new %08X id %08X state %u player (%.1f %.1f %.1f) |",
                     pad_now(), spot, w[GRF_SPOT_ID / 4], w[GRF_SPOT_STATE / 4],
                     s_player_pos[0], s_player_pos[1], s_player_pos[2]);
             for (i = 0; i < (int)(GRF_SPOT_DUMPED / 4); i++) {
                 float f; memcpy(&f, &w[i], 4);
                 if (w[i] && f == f && fabsf(f) > FLOAT_SHOWN_LO && fabsf(f) < FLOAT_SHOWN_HI)
-                    recomp_log(" %02X=%.2f", i * 4, f);
+                    recomp_log_more(" %02X=%.2f", i * 4, f);
                 else if (w[i])
-                    recomp_log(" %02X:%08X", i * 4, w[i]);
+                    recomp_log_more(" %02X:%08X", i * 4, w[i]);
             }
-            recomp_log("\n");
+            recomp_log_more("\n");
             /* Its record. */
             { uint32_t rec = w[GRF_SPOT_RECORD / 4];
               if (xbox_guest_span(rec, GRF_RECORD_SIZE)) {
                   const uint32_t *r = (const uint32_t *)(m + rec);
-                  recomp_log("[SPOT]   record %08X:", rec);
+                  recomp_log(RL_INFO, SPOT, "   record %08X:", rec);
                   for (i = 0; i < (int)(GRF_RECORD_SIZE / 4); i++) {
                       float f; memcpy(&f, &r[i], 4);
                       if (r[i] && f == f && fabsf(f) > FLOAT_SHOWN_LO && fabsf(f) < FLOAT_SHOWN_HI)
-                          recomp_log(" %02X=%.2f", i * 4, f);
+                          recomp_log_more(" %02X=%.2f", i * 4, f);
                       else if (r[i])
-                          recomp_log(" %02X:%08X", i * 4, r[i]);
+                          recomp_log_more(" %02X:%08X", i * 4, r[i]);
                   }
-                  recomp_log("\n");
+                  recomp_log_more("\n");
               } }
         }
     }
@@ -119,7 +119,7 @@ OVERRIDE(0003FEC0)
     if (on && k >= 0) {
         const uint32_t *w = (const uint32_t *)(m + spot);
         if (w[GRF_SPOT_STATE / 4] != st[k] || w[GRF_SPOT_4C / 4] != d4c[k] || w[GRF_SPOT_50 / 4] != d50[k]) {
-            recomp_log("[SPOT] t=%.1f %08X id %08X state %u -> %u, +4C %08X -> %08X, "
+            recomp_log(RL_INFO, SPOT, " t=%.1f %08X id %08X state %u -> %u, +4C %08X -> %08X, "
                     "+50 %08X -> %08X, player (%.1f %.1f %.1f)\n",
                     pad_now(), spot, w[GRF_SPOT_ID / 4], st[k], w[GRF_SPOT_STATE / 4], d4c[k], w[GRF_SPOT_4C / 4],
                     d50[k], w[GRF_SPOT_50 / 4],
@@ -132,7 +132,7 @@ OVERRIDE(0003FEC0)
               if (q[DESC_UNSPRAYED / 4] != da0[k] || q[DESC_DESIGNS / 4] != da4[k] || q[DESC_REPLACED / 4] != da8[k] ||
                   q[DESC_E4 / 4] != de4[k]) {
                   uint32_t np = q[DESC_PART_COUNT / 4], pa = q[DESC_PARTS / 4], i2;
-                  recomp_log("[SPOT] t=%.1f desc %08X id %08X parts %u: A0 %u A4 %08X A8 %08X "
+                  recomp_log(RL_INFO, SPOT, " t=%.1f desc %08X id %08X parts %u: A0 %u A4 %08X A8 %08X "
                           "B8 %08X BC %08X E4 %u FC %08X | spot +8C %08X +90 %08X | timers",
                           pad_now(), de, w[GRF_SPOT_ID / 4], np, q[DESC_UNSPRAYED / 4], q[DESC_DESIGNS / 4],
                           q[DESC_REPLACED / 4], q[DESC_B8 / 4], q[DESC_BC / 4], q[DESC_E4 / 4], q[DESC_FC / 4],
@@ -140,10 +140,10 @@ OVERRIDE(0003FEC0)
                   for (i2 = 0; i2 < np && i2 < SPOT_TIMERS_SHOWN
                        && xbox_guest_span(pa, i2 * GRF_RECORD_SIZE + GRF_RECORD_SIZE); i2++) {
                       const float *pf = (const float *)(m + pa + i2 * GRF_RECORD_SIZE);
-                      recomp_log(" %.2f@(%.0f %.0f %.0f)", pf[PART_TIMER / 4], pf[PART_AT / 4], pf[PART_AT / 4 + 1],
+                      recomp_log_more(" %.2f@(%.0f %.0f %.0f)", pf[PART_TIMER / 4], pf[PART_AT / 4], pf[PART_AT / 4 + 1],
                               pf[PART_AT / 4 + 2]);
                   }
-                  recomp_log("\n");
+                  recomp_log_more("\n");
                   da0[k] = q[DESC_UNSPRAYED / 4]; da4[k] = q[DESC_DESIGNS / 4]; da8[k] = q[DESC_REPLACED / 4];
                   de4[k] = q[DESC_E4 / 4];
               }
@@ -175,7 +175,7 @@ OVERRIDE(0003FEC0)
                       double now = pad_now();
                       if (key != lastkey[k] || now - lastt[k] > SPRAY_SAY_EVERY) {
                           lastkey[k] = key; lastt[k] = now;
-                          recomp_log("[SPRAY] t=%.2f spot %08X: player at (%.1f %.1f %.1f) +2C0 %08X +438 %u +44C %u "
+                          recomp_log(RL_INFO, SPRAY, " t=%.2f spot %08X: player at (%.1f %.1f %.1f) +2C0 %08X +438 %u +44C %u "
                                   "+C9C %u +CA0 %u +450 %08X +468 %08X | inside mask %X (nearest miss %.1f) A4 %08X B4 %08X C4 %u\n",
                                   now, w[GRF_SPOT_ID / 4], P[0], P[1], P[2], pl[CHR_SPRAY_SPOT / 4], pl[CHR_438 / 4],
                                   pl[CHR_44C / 4], pl[CHR_DESIGN / 4], pl[CHR_CA0 / 4], pl[CHR_450 / 4], pl[CHR_468 / 4],
@@ -302,16 +302,16 @@ OVERRIDE(00042EE0)
         if (k < 0) { if (nseen >= GRF_SEEN) return; k = nseen++; seen[k] = mesh; when[k] = -9; }
         if (now - when[k] < 1.0) return;
         when[k] = now;
-        recomp_log("[GRF] t=%.2f mesh %08X: +0 %08X +4 %08X +8 %08X", now, mesh, w[0], w[1], w[2]);
+        recomp_log(RL_INFO, GRF, " t=%.2f mesh %08X: +0 %08X +4 %08X +8 %08X", now, mesh, w[0], w[1], w[2]);
         if (xbox_guest_span(w[2], 16u)) {
             const uint32_t *tl = (const uint32_t *)(m + w[2]);
-            recomp_log(" (texlist n=%u id %08X %08X)", tl[0], tl[1], tl[2]);
+            recomp_log_more(" (texlist n=%u id %08X %08X)", tl[0], tl[1], tl[2]);
         }
         for (i = 0; i < 2; i++) {
             uint32_t o = w[i];
             if (xbox_guest_span(o, D3D_TEX_READ)) {
                 const uint32_t *b = (const uint32_t *)(m + o);
-                recomp_log(" | +%d-> %08X %08X %08X %08X %08X", i * 4, b[0], b[1], b[2], b[3], b[4]);
+                recomp_log_more(" | +%d-> %08X %08X %08X %08X %08X", i * 4, b[0], b[1], b[2], b[3], b[4]);
             }
         }
         { uint32_t t = *(const uint32_t *)(m + GAME_STAGE0_SET);
@@ -319,39 +319,40 @@ OVERRIDE(00042EE0)
            * passes the table's texture for the handle to D3DDevice_SetTexture
            * when the handle is below the count. */
           uint32_t tab = *(const uint32_t *)(m + TEX_TABLE), cnt = *(const uint32_t *)(m + TEX_TABLE_COUNT);
-          recomp_log(" | stage0 handle %u (table %08X n %u)", t, tab, cnt);
+          recomp_log_more(" | stage0 handle %u (table %08X n %u)", t, tab, cnt);
           if (t < cnt && xbox_guest_span(tab, 4u * cnt)) {
               uint32_t tx = *(const uint32_t *)(m + tab + 4u * t);
-              recomp_log(" -> D3D tex %08X", tx);
+              recomp_log_more(" -> D3D tex %08X", tx);
               if (xbox_guest_span(tx, D3D_TEX_READ)) {
                   const uint32_t *b = (const uint32_t *)(m + tx);
-                  recomp_log(" = common %08X data %08X lock %08X format %08X size %08X", b[0], b[1], b[2], b[3], b[4]);
+                  recomp_log_more(" = common %08X data %08X lock %08X format %08X size %08X", b[0], b[1], b[2], b[3], b[4]);
               }
           } }
         { uint32_t r = *(const uint32_t *)(m + GRF_FX);
           if (xbox_guest_span(r, GRF_FX_READ))
-              recomp_log(" | fx %08X/%08X", *(const uint32_t *)(m + r + GRF_FX_544), *(const uint32_t *)(m + r + GRF_FX_56C));
-          recomp_log(" dev %08X vb? %08X draws %u", *(const uint32_t *)(m + GRF_DRAWER),
+              recomp_log_more(" | fx %08X/%08X", *(const uint32_t *)(m + r + GRF_FX_544), *(const uint32_t *)(m + r + GRF_FX_56C));
+          recomp_log_more(" dev %08X vb? %08X draws %u", *(const uint32_t *)(m + GRF_DRAWER),
                   *(const uint32_t *)(m + GRF_DRAWER_ARG), *(const uint32_t *)(m + GRF_DRAWS));
           { uint32_t d = *(const uint32_t *)(m + GAME_DEVICE), d2 = *(const uint32_t *)(m + GRF_DRAWER);
             if (xbox_guest_span(d, 8u)) {
                 uint32_t vt = *(const uint32_t *)(m + d);
                 if (xbox_guest_span(vt, DEV_STAGE_OPS + 8u))
-                    recomp_log(" | d3d %08X vt %08X +144 %08X", d, vt, *(const uint32_t *)(m + vt + DEV_SET_TEXTURE));
+                    recomp_log_more(" | d3d %08X vt %08X +144 %08X", d, vt, *(const uint32_t *)(m + vt + DEV_SET_TEXTURE));
             }
             if (xbox_guest_span(d2, 8u)) {
                 uint32_t vt = *(const uint32_t *)(m + d2);
                 if (xbox_guest_span(vt, GRF_DRAWER_DRAW + 8u))
-                    recomp_log(" | drawer vt %08X +58 %08X", vt, *(const uint32_t *)(m + vt + GRF_DRAWER_DRAW));
+                    recomp_log_more(" | drawer vt %08X +58 %08X", vt, *(const uint32_t *)(m + vt + GRF_DRAWER_DRAW));
             } } }
-        recomp_log("\n[GRF]   parts (fadeA fadeB | offA offB):");
+        recomp_log_more("\n");
+        recomp_log(RL_INFO, GRF, "   parts (fadeA fadeB | offA offB):");
         for (i = 0; i < (int)RG_PARTS; i++) {
             float a, b2, c, d;
             memcpy(&a, m + mesh + RG_MESH_SHOWN + 4 + i * 8, 4); memcpy(&b2, m + mesh + RG_MESH_SHOWN + i * 8, 4);
             memcpy(&c, m + mesh + RG_MESH_ROW + 4 + i * 8, 4); memcpy(&d, m + mesh + RG_MESH_ROW + i * 8, 4);
-            recomp_log(" %d:%.2f %.2f|%.2f %.2f", i, a, b2, c, d);
+            recomp_log_more(" %d:%.2f %.2f|%.2f %.2f", i, a, b2, c, d);
         }
-        recomp_log("\n");
+        recomp_log_more("\n");
     }
 }
 

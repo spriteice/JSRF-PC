@@ -69,6 +69,8 @@ import sys
 XBOX_LINES = 480        # the Xbox's frame is 480 lines at 1x, at every shape
 HEADER = re.compile(r"^=== JSRF-PC (\S+)")
 DEV = re.compile(r"^\[DEV\] (\S+=\S*) from developer\.cfg$")
+PACE_FIELDS = ("pace.frames", "pace.late", "pace.under14", "pace.normal",
+               "pace.held19", "pace.held30", "pace.longer")
 PACE = re.compile(r"\[PACE\] (\d+) frames paced at the flip: (\d+) reached it late .*?flip to flip: "
                   r"under 14 ms (\d+), a 60th of a second (\d+), 19-30 ms (\d+), 30-45 ms (\d+), longer (\d+)")
 HITCH = re.compile(r"^\[HITCH\] frame (\d+): ([0-9.]+) ms flip to flip, (\d+) draws \| (\d+) programs built "
@@ -98,9 +100,31 @@ DISPLAY = re.compile(r"\[PACE\] the display: ([0-9.]+) Hz by the kernel's count;
 DISPLAY_PACED = re.compile(r"^(\d+) paced by it, ([0-9.]+) ms into a refresh, ([0-9.]+) ms from that on average "
                            r"and (\d+) more than a quarter")
 DISPLAY_NOT = re.compile(r"\[PACE\] the display: frames paced by the game's clock \((.*)\); counted (\d+) times")
+PRESENTER_FIELDS = tuple("presenter." + key for key in
+                         ("total", "shown", "replaced", "one", "two", "three", "four", "more", "period_us"))
 PRESENT = re.compile(r"\[PRESENT\] the last 10 s: (\d+) frames shown, (\d+) replaced.*?on screen "
                      r"(for 1 refresh|under 14 ms) (\d+), (?:2|a 60th of a second) (\d+), (?:3|19-30 ms) (\d+), "
                      r"(?:4|30-45 ms) (\d+), (?:more|longer) (\d+)(?: \(display ([0-9.]+) Hz\))?")
+
+
+KERNEL_RECORD = re.compile(r"^\[\d\d:\d\d:\d\d\.\d{3}\] (ERROR|WARN |INFO |DEBUG|TRACE) \[([\w-]+) *\] ")
+RECORD = re.compile(r"^@([IWE])(?::([\w-]+))?(?:\{(\w+)((?: \w+=[0-9]{1,20})+)\})? ")
+
+
+def record(line):
+    """Decode a marked record without changing the payload or line numbering."""
+    m = RECORD.match(line)
+    if not m:
+        kernel = KERNEL_RECORD.match(line)
+        if kernel:
+            return kernel[1][0], kernel[2], line[kernel.end():], {}
+        return None, None, line, {}
+    fields = {}
+    if m[3]:
+        for pair in m[4].split():
+            key, value = pair.split("=")
+            fields[f"{m[3]}.{key}"] = int(value)
+    return m[1], m[2], line[m.end():], fields
 
 
 def new_window():
@@ -182,7 +206,7 @@ def parse(path):
     cpu_threads = None
     with open(path, encoding="utf-8", errors="replace") as f:
         for n, raw in enumerate(f, 1):
-            line = raw.rstrip("\n")
+            _, _, line, fields = record(raw.rstrip("\n"))
             m = HEADER.match(line)
             if m:
                 run = new_run(m.group(1))
@@ -191,6 +215,8 @@ def parse(path):
                 continue
             if run is None:
                 continue
+            if fields:
+                run.setdefault("counters", []).append({"line": n, "values": fields})
             s = line.strip()
             m = DEV.match(s)
             if m:
@@ -222,10 +248,17 @@ def parse(path):
             if m:
                 run["tmake"] = m
             m = FENCE.search(s)
-            if m:
+            if fields and {"fence.asleep", "fence.us", "fence.max_us", "fence.spun"} <= fields.keys():
+                fence = (fields["fence.asleep"], fields["fence.us"] / 1000,
+                         fields["fence.max_us"] / 1000, fields["fence.spun"])
+            else:
+                fence = (int(m[1]), int(m[2]), float(m[3]), int(m[4])) if m else None
+            if fence:
                 f = run.setdefault("fence", [0, 0, 0.0, 0])
-                f[0] += int(m.group(1)); f[1] += int(m.group(2))
-                f[2] = max(f[2], float(m.group(3))); f[3] += int(m.group(4))
+                f[0] += fence[0]
+                f[1] += fence[1]
+                f[2] = max(f[2], fence[2])
+                f[3] += fence[3]
             m = HITCH.match(s)
             if m:
                 h = (int(m.group(1)), float(m.group(2)), int(m.group(3)), int(m.group(4)), float(m.group(5)),
@@ -265,6 +298,13 @@ def parse(path):
             if m:
                 run["cur"]["card"].append((int(m.group(1)), float(m.group(2)), float(m.group(3))))
                 continue
+            if "presenter.shown" in fields and all(k in fields for k in PRESENTER_FIELDS):
+                total, shown, replaced, *buckets, period_us = (fields[k] for k in PRESENTER_FIELDS)
+                if not total:
+                    held = (sum(c for k, c in enumerate(buckets, 1) if k * period_us >= 19000)
+                            if period_us else sum(buckets[2:]))
+                    run["present"].append((n, (shown, replaced, held)))
+                continue
             m = PRESENT.search(s)
             if m:
                 # Held is up 19 ms or longer, as [PACE] counts it: by refreshes
@@ -278,18 +318,24 @@ def parse(path):
                     held = sum(b[2:])
                 run["present"].append((n, (int(m.group(1)), int(m.group(2)), held)))
                 continue
+            if fields and all(k in fields for k in PACE_FIELDS):
+                pending = close_window(run, tuple(fields[k] for k in PACE_FIELDS), n)
+                continue
             m = PACE.search(s)
             if m:
                 pending = close_window(run, tuple(int(x) for x in m.groups()), n)
                 continue
             # The cumulative block after [PACE]: draws, the queue's walks, voices.
             m = GL_DRAWS.search(s)
-            if m and pending is not None:
-                total = int(m.group(1))
+            if pending is not None and ("renderer.draws" in fields or m):
+                total = fields["renderer.draws"] if "renderer.draws" in fields else int(m[1])
                 pending["draws"] = None if run["gl_draws"] is None else total - run["gl_draws"]
                 if run["gl_draws"] is None:
                     pending["draws"] = total
                 run["gl_draws"] = total
+                continue
+            if "queue.bytes" in fields and pending is not None:
+                pending["queue_kb"] = fields["queue.bytes"] / 1024
                 continue
             m = QUEUE.search(s)
             if m and pending is not None:
@@ -314,8 +360,8 @@ def parse(path):
                 pending["display"] = f"game's clock ({m.group(1)})"
                 continue
             m = APU.search(s)
-            if m and pending is not None:
-                total = int(m.group(1))
+            if pending is not None and ("audio.voice_on" in fields or m):
+                total = fields["audio.voice_on"] if "audio.voice_on" in fields else int(m[1])
                 pending["voices"] = total - (run["voices"] or 0)
                 run["voices"] = total
                 continue
@@ -436,6 +482,7 @@ def run_json(run):
                                    "dxt_as_they_are", "dxt_as_they_are_ms", "dxt_decoded", "dxt_decoded_ms"),
                                   map(num, tm.groups()))) if tm else None,
         "fence_waits": dict(zip(("asleep", "ms", "longest_ms", "spun"), fw)) if fw else None,
+        **({"counters": run["counters"]} if "counters" in run else {}),
         "reports": reports, "totals": totals(run), "finish_line": finish_line(run),
         "slow_frames": [dict(zip(("frame", "ms", "draws", "programs", "programs_ms", "textures", "textures_ms",
                                   "rest_ms", "dxt"), h)) for h in slow_frames(run)],

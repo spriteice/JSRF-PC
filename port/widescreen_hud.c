@@ -79,10 +79,10 @@ int widescreen_hud_begin(uint8_t *mem, uint32_t device, int piece, int on,
     if (!told[piece]) {
         told[piece] = 1;
         if (p->side == NV2A_WIDE_HUD_MIDDLE)
-            recomp_log("[WIDE] HUD piece %d, %s (sub_%08X): marked, in the middle\n",
+            recomp_log(RL_INFO, WIDE, " HUD piece %d, %s (sub_%08X): marked, in the middle\n",
                     piece, p->name, p->va);
         else
-            recomp_log("[WIDE] HUD piece %d, %s (sub_%08X): marked for the %s edge, at "
+            recomp_log(RL_INFO, WIDE, " HUD piece %d, %s (sub_%08X): marked for the %s edge, at "
                     "the %s\n", piece, p->name, p->va, p->side < 0 ? "left" : "right",
                     (p->flags & NV2A_WIDE_HUD_LOW) ? "bottom" : "top");
     }
@@ -106,7 +106,7 @@ int widescreen_hud_text_now(void)
     if (piece < 0 || piece >= WIDE_HUD_PIECES) return 0;
     if (!told[piece]) {
         told[piece] = 1;
-        recomp_log("[WIDE] HUD piece %d, %s: its text drawn with it\n",
+        recomp_log(RL_INFO, WIDE, " HUD piece %d, %s: its text drawn with it\n",
                 piece, widescreen_hud_pieces[piece].name);
     }
     return 1;

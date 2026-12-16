@@ -66,7 +66,7 @@ OVERRIDE(0013B180)
 extern void sub_00012770_gen(void);
 OVERRIDE(00012770)
 {
-    recomp_log("[FATALX] sub_00012770 reached, ecx=%08X -- guest callers on its stack:\n", g_ecx);
+    recomp_log(RL_ERROR, FATALX, " sub_00012770 reached, ecx=%08X -- guest callers on its stack:\n", g_ecx);
     xbox_log_guest_callers(g_esp, FATAL_STACK_WORDS, FATAL_STACK_WORDS);
     sub_00012770_gen();
 }
@@ -94,7 +94,7 @@ static void jsrf_dump_tree(uint32_t node, int depth)
         const uint32_t *w = (const uint32_t *)(m + node);
         uint32_t vt = w[0], upd = 0, drw = 0;
         if (jsrf_node_ok(vt)) { upd = *(uint32_t *)(m + vt + TASK_UPDATE); drw = *(uint32_t *)(m + vt + TASK_DRAW); }
-        recomp_log("[TASK] %*s%08X vt %08X upd %08X drw %08X f4 %08X f8 %08X fC %08X f10 %08X f14 %08X f18 %08X f1C %08X f20 %08X f24 %08X\n",
+        recomp_log(RL_INFO, TASK, " %*s%08X vt %08X upd %08X drw %08X f4 %08X f8 %08X fC %08X f10 %08X f14 %08X f18 %08X f1C %08X f20 %08X f24 %08X\n",
                 depth * 2, "", node, vt, upd, drw, w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9]);
         if (depth < TASK_DEPTH && w[TASK_CHILD / 4]) jsrf_dump_tree(w[TASK_CHILD / 4], depth + 1);
         node = w[TASK_NEXT / 4];
@@ -116,7 +116,7 @@ OVERRIDE(00011070)
     }
     if (depth == 0 && idump < ndump && g_ecx && pad_now() >= dump_t[idump]) {
         idump++;
-        recomp_log("[TASK] ---- t=%.1f root %08X ----\n", pad_now(), g_ecx);
+        recomp_log(RL_INFO, TASK, " ---- t=%.1f root %08X ----\n", pad_now(), g_ecx);
         jsrf_dump_tree(g_ecx, 0);
     }
     depth++;
@@ -137,7 +137,7 @@ void xbox_file_open_hook(const char *path)
      * frame count: a cutscene timed in frames drifts from its voice track
      * whenever the game runs below 60 fps, and this is how that shows. */
     if (strstr(path, "Z_ADX") && strstr(path, ".adx"))
-        recomp_log("[ADXOPEN] t=%.2f frame %u %s\n", pad_now(), s_game_frames, path);
+        recomp_log(RL_INFO, ADXOPEN, " t=%.2f frame %u %s\n", pad_now(), s_game_frames, path);
 }
 
 /* ---- sub_0017CAB0: _chkstk -- report absurd frame sizes */
@@ -150,7 +150,7 @@ STACK_PROBE_OVERRIDE(0017CAB0)
     static int n;
     if (g_eax > CHKSTK_ABSURD && n++ < CHKSTK_SAID_MOST) {
         uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-        recomp_log("[CHKSTK] size=0x%X esp=%08X ret=%08X\n", g_eax, g_esp, *(uint32_t *)(m + g_esp));
+        recomp_log(RL_INFO, CHKSTK, " size=0x%X esp=%08X ret=%08X\n", g_eax, g_esp, *(uint32_t *)(m + g_esp));
         xbox_log_guest_callers(g_esp, CHKSTK_STACK_WORDS, CHKSTK_STACK_WORDS);
     }
     sub_0017CAB0_gen();
@@ -213,7 +213,7 @@ OVERRIDE(00013A80)
     if (w94) waitv++;
     if (pad_now() >= next) {
         uint32_t v = *(uint32_t *)(m + VBLANK_COUNT);
-        recomp_log("[FRAMES] t=%.1f passes %u, no-present %u, vblank-wait %u, vblanks %u, sound updates %u\n",
+        recomp_log(RL_INFO, FRAMES, " t=%.1f passes %u, no-present %u, vblank-wait %u, vblanks %u, sound updates %u\n",
                 pad_now(), n, nopres, waitv, v - v0, s_game_frames);
         n = nopres = waitv = 0; v0 = v; next = pad_now() + 1.0;
     }
@@ -329,13 +329,13 @@ int jsrf_snap_begin(uint32_t va)
         double now = jsrf_now();
         if (now < SN.sec) return 0;
         SN.flip = fl; SN.sec = -1;
-        recomp_log("[SNAP] armed at flip %u (%.1f s after launch) for sub_%08X call #%u\n",
+        recomp_log(RL_INFO, SNAP, " armed at flip %u (%.1f s after launch) for sub_%08X call #%u\n",
                 fl, now, va, SN.k);
     }
     if (fl < SN.flip) return 0;
     if (SN.have_arg && GARG(SN.argi) != SN.argv) return 0;
     if (++SN.seen != SN.k) return 0;
-    recomp_log("[SNAP] capturing sub_%08X call #%u at flip %u: esp=%08X from=%08X"
+    recomp_log(RL_INFO, SNAP, " capturing sub_%08X call #%u at flip %u: esp=%08X from=%08X"
             " args %08X %08X %08X %08X %08X\n", va, SN.seen, fl, g_esp, GARG(0),
             GARG(1), GARG(2), GARG(3), GARG(4), GARG(5));
     jsrf_snap_write(SN.dir, "snap_in.bin", va, 0, fl, SN.seen);
@@ -346,6 +346,6 @@ void jsrf_snap_end(uint32_t va)
 {
     jsrf_snap_write(SN.dir, "snap_out.bin", va, 1, nv2a_gl_flips(), SN.seen);
     SN.done = 1;
-    recomp_log("[SNAP] written: %s/snap_in.bin, snap_out.bin\n", SN.dir);
+    recomp_log(RL_INFO, SNAP, " written: %s/snap_in.bin, snap_out.bin\n", SN.dir);
 }
 

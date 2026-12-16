@@ -81,7 +81,7 @@ extern "C" int xbox_MenuInit(SDL_Window *window, void *gl_context, const char *a
     w.quit = window_quit;
     menu_window_start(&w);
     if (!ImGui_ImplSDL2_InitForOpenGL(window, gl_context) || !ImGui_ImplOpenGL3_Init(OV_GLSL)) {
-        recomp_log("[MENU] Dear ImGui did not start: no in-game menu\n");
+        recomp_log(RL_INFO, MENU, " Dear ImGui did not start: no in-game menu\n");
         return 0;
     }
     g_mu = SDL_CreateMutex();
@@ -91,7 +91,7 @@ extern "C" int xbox_MenuInit(SDL_Window *window, void *gl_context, const char *a
         xbox_MenuAdd(rows, menu_window_file_rows(rows, recomp_restart_self ? 1 : 0));
     }
     g_ready = 1;
-    recomp_log("[MENU] in-game menu: F1, or Back on a controller (Dear ImGui %s)\n",
+    recomp_log(RL_INFO, MENU, " in-game menu: F1, or Back on a controller (Dear ImGui %s)\n",
             IMGUI_VERSION);
     return 1;
 }

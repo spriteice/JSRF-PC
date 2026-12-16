@@ -530,6 +530,7 @@ void xbox_HeapFree(uint32_t xbox_va, XboxHeapCall call);
  * blocks, "pool 123 KB (peak 456) in 7, ...", or "nothing yet".
  */
 void xbox_heap_usage(char *out, size_t n);
+void xbox_heap_report(double seconds);
 
 /**
  * RECOMP_MMTRACE: nonzero when it is set, and its [MMTRACE] line for a block

@@ -98,20 +98,20 @@ void xbox_guest_cs_report(void)
         if (!printed) {
             printed = 1;
             said = now;
-            recomp_log("  [CS] a guest critical section has been held "
+            recomp_log_i(RL_INFO, CS, " a guest critical section has been held "
                             "against a waiting thread:\n");
         }
-        recomp_log("       thread %lu has waited %lld ms for section "
+        recomp_log_text(RL_INFO, CS, "       thread %lu has waited %lld ms for section "
                         "0x%08X (from 0x%08X)\n",
                 g_gcs_wait[i].tid, waited, g_gcs_wait[i].cs,
                 g_gcs_wait[i].site);
         h = gcs_find(g_gcs_wait[i].cs);
         if (h >= 0 && g_gcs[h].owner)
-            recomp_log("       it is held by thread %lu, taken %lld ms "
+            recomp_log_text(RL_INFO, CS, "       it is held by thread %lu, taken %lld ms "
                             "ago from 0x%08X\n",
                     g_gcs[h].owner, now - g_gcs[h].since, g_gcs[h].site);
         else
-            recomp_log("       nothing here owns it -- the section is "
+            recomp_log_text(RL_INFO, CS, "       nothing here owns it -- the section is "
                             "free and the wait is inside the host mutex\n");
     }
 }
@@ -382,7 +382,7 @@ void xbox_guest_lock_acquire(void)
         static int said;
         t_guest_idle = 0;
         if (!said++)
-            recomp_log("  [LOCK] a thread left idle priority and is "
+            recomp_log_i(RL_INFO, LOCK, " a thread left idle priority and is "
                             "taking the guest lock again (it would have run "
                             "unsynchronised for the rest of the run)\n");
     }
@@ -409,9 +409,11 @@ void xbox_guest_lock_acquire(void)
            * on with nobody holding the lock. */
           if (g_lock_freed_us > t0_us) {
               long long idle = host_info_us() - g_lock_freed_us;
-              g_lock_idle_us += idle;
-              if (idle > g_lock_idle_max_us) g_lock_idle_max_us = idle;
-              g_lock_idle_takes++;
+              long long peak = __atomic_load_n(&g_lock_idle_max_us, __ATOMIC_RELAXED);
+              __atomic_fetch_add(&g_lock_idle_us, idle, __ATOMIC_RELAXED);
+              while (idle > peak && !__atomic_compare_exchange_n(&g_lock_idle_max_us, &peak,
+                         idle, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+              __atomic_fetch_add(&g_lock_idle_takes, 1, __ATOMIC_RELAXED);
           }
       } }
     t_guest_holds = 1;
@@ -475,17 +477,17 @@ void xbox_guest_lock_report(void)
     if (now - since < 500) return;
     if (now - said < 1000) return;
     said = now;
-    recomp_log("  [LOCK] thread %lu has held the guest lock for %lld ms"
+    recomp_log_i(RL_INFO, LOCK, " thread %lu has held the guest lock for %lld ms"
                     " (critical-section handoffs %lu, free releases %lu)\n",
             owner, now - since, g_cs_handoffs, g_cs_free_releases);
     if (g_lock_owner_edge) {
-        extern void mcpx_apu_debug_print(const char *) __attribute__((weak));
-        recomp_log("  [LOCK] its latest loop back edge: guest 0x%08X at "
+        extern void mcpx_apu_debug_print(const char *, const char *) __attribute__((weak));
+        recomp_log_i(RL_INFO, LOCK, " its latest loop back edge: guest 0x%08X at "
                         "IRQL %u; APU interrupts taken on a spinning thread: "
                         "%lu\n", g_lock_owner_edge, g_lock_owner_irql,
                 g_spin_isrs);
         if (mcpx_apu_debug_print)
-            mcpx_apu_debug_print("  [LOCK] APU: ");
+            mcpx_apu_debug_print("lock_audio", "  [" RL_TAG_LOCK "] APU: ");
     }
     { extern void xbox_kernel_thread_report(void);
       xbox_kernel_thread_report(); }
@@ -495,39 +497,51 @@ void xbox_guest_lock_report(void)
  * often, how long they hold it and how long they queue for it. */
 void xbox_guest_lock_stats(void)
 {
-    static long long last;
-    long long now;
+    static struct report_window lock = REPORT_WINDOW(REPORT_SHORT_MS, REPORT_DELAY);
+    long long elapsed;
     int i;
     if (!lock_watch()) return;
-    now = (long long)GetTickCount64();
-    if (last && now - last < 5000) return;
-    if (!last) { last = now; return; }
-    recomp_log("  [LOCK] t=%.1fs, in the last %lld ms:\n", host_info_seconds(), now - last);
-    last = now;
+    long long tick = recomp_report_tick();
+    if (!tick) tick = (long long)GetTickCount64();
+    elapsed = tick - lock.last;
+    if (!recomp_report_due(&lock, tick)) return;
+    /* Take each interval count once, before formatting any of its lines. */
+    long long lock_idle_us = RC_TAKE(g_lock_idle_us);
+    long long lock_idle_max_us = RC_TAKE(g_lock_idle_max_us);
+    unsigned long lock_idle_takes = RC_TAKE(g_lock_idle_takes);
+    unsigned long slice_handoffs = RC_TAKE(g_slice_handoffs);
+    unsigned long slice_handoff_timeouts = RC_TAKE(g_slice_handoff_timeouts);
+    unsigned long slice_held_raised = RC_TAKE(g_slice_held_raised);
+    unsigned long resume_handoffs = RC_TAKE(g_resume_handoffs);
+    unsigned long resume_handoff_timeouts = RC_TAKE(g_resume_handoff_timeouts);
+    recomp_report_i(RC_FIELDS(lock, RC(ms, elapsed), RC(idle_us, lock_idle_us),
+                              RC(idle_takes, lock_idle_takes), RC(max_idle_us, lock_idle_max_us),
+                              RC(slices, slice_handoffs), RC(timeouts, slice_handoff_timeouts),
+                              RC(deferred, slice_held_raised), RC(resumes, resume_handoffs),
+                              RC(resume_timeouts, resume_handoff_timeouts)),
+                    LOCK, " t=%.1fs, in the last %lld ms:\n", host_info_seconds(), elapsed);
     for (i = 0; i < LOCK_SLOTS; i++) {
         if (!g_lock_takes[i]) continue;
-        recomp_log("        thread %-6lu %8lu takes, held %6lld ms, "
+        recomp_log_text(RL_INFO, LOCK, "        thread %-6lu %8lu takes, held %6lld ms, "
                         "queued %6lld ms\n",
                 g_lock_tid[i], g_lock_takes[i], g_lock_hold_ms[i],
                 g_lock_wait_ms[i]);
         g_lock_takes[i] = 0; g_lock_hold_ms[i] = 0; g_lock_wait_ms[i] = 0;
     }
-    recomp_log("        %lu time slices ended in a hand-over (%lu taken over by "
+    recomp_log_text(RL_INFO, LOCK, "        %lu time slices ended in a hand-over (%lu taken over by "
                     "nobody within RECOMP_HANDOFF_US), %lu slice ends put off at "
                     "raised IRQL or in an interrupt or DPC\n",
-            g_slice_handoffs, g_slice_handoff_timeouts, g_slice_held_raised);
-    recomp_log("        %lu resumes of a thread above the caller's priority handed "
+            slice_handoffs, slice_handoff_timeouts, slice_held_raised);
+    recomp_log_text(RL_INFO, LOCK, "        %lu resumes of a thread above the caller's priority handed "
                     "it the lock (%lu taken over by nobody within RECOMP_HANDOFF_US)\n",
-            g_resume_handoffs, g_resume_handoff_timeouts);
+            resume_handoffs, resume_handoff_timeouts);
     kernel_call_lock_report();
     /* The baseline's figures (b3's row 22): what rows 13, 15, 18 and 9d are
      * held to. Each since the last report, but for the counts said to be
      * since the start. */
-    recomp_log("        queued while nobody held it: %lld us in %lu takes (the "
+    recomp_log_text(RL_INFO, LOCK, "        queued while nobody held it: %lld us in %lu takes (the "
                     "longest %lld us)\n",
-            g_lock_idle_us, g_lock_idle_takes, g_lock_idle_max_us);
-    g_lock_idle_us = g_lock_idle_max_us = 0;
-    g_lock_idle_takes = 0;
+            lock_idle_us, lock_idle_takes, lock_idle_max_us);
     {   char line[640];
         int len = snprintf(line, sizeof line, "        changes of hands by priority "
                            "(the last holder's to the taker's):");
@@ -540,44 +554,53 @@ void xbox_guest_lock_stats(void)
         if (g_lock_pairs_other && len < (int)sizeof line)
             snprintf(line + len, sizeof line - len, ", %lu more", g_lock_pairs_other);
         g_lock_pairs_other = 0;
-        recomp_log("%s\n", line);
+        recomp_log_text(RL_INFO, LOCK, "%s\n", line);
     }
     {   unsigned long raises, late, dpcs, passes, vraised, vclaimed, vdeclined, queued, run;
         long long longest, dpc_longest, gap, timer_late;
         long waiting;
         unsigned araised, aclaimed;
         uint32_t enabled;
-        kernel_interrupt_latency(kernel_vblank_vector(), &raises, &late, &longest);
-        recomp_log("        interrupts: the display's %lu raised, %lu over 1 ms for the "
-                        "lock (the longest %lld us)", raises, late, longest);
+        unsigned long display_raises, display_late;
+        long long display_longest;
+        kernel_interrupt_latency(kernel_vblank_vector(), &display_raises, &display_late, &display_longest);
         kernel_interrupt_latency(APU_VECTOR, &raises, &late, &longest);
-        recomp_log("; the APU's %lu, %lu over 1 ms (the longest %lld us)\n",
-                raises, late, longest);
+        recomp_report_text(RC_FIELDS(irq_wait, RC(display, display_raises), RC(display_late, display_late),
+                                      RC(display_max_us, display_longest), RC(apu, raises),
+                                      RC(apu_late, late), RC(apu_max_us, longest)),
+                LOCK, "        interrupts: the display's %lu raised, %lu over 1 ms for the "
+                "lock (the longest %lld us); the APU's %lu, %lu over 1 ms (the longest %lld us)\n",
+                display_raises, display_late, display_longest, raises, late, longest);
         kernel_vblank_counts(&vraised, &vclaimed, &vdeclined, &enabled);
         kernel_dpc_counts(&queued, &run, &waiting);
         kernel_apu_counts(&araised, &aclaimed);
-        recomp_log("        since the start: the display's %lu raised, %lu claimed; the "
+        unsigned long spin_isrs = g_spin_isrs;
+        recomp_report_text(RC_FIELDS(irq_total, RC(display, vraised), RC(display_claimed, vclaimed),
+                                      RC(apu, araised), RC(apu_claimed, aclaimed), RC(spin, spin_isrs),
+                                      RC(queued, queued), RC(run, run)),
+                LOCK, "        since the start: the display's %lu raised, %lu claimed; the "
                         "APU's %u raised, %u claimed, %lu taken on a spinning thread; DPCs "
                         "%lu queued, %lu run\n",
-                vraised, vclaimed, araised, aclaimed, g_spin_isrs, queued, run);
+                vraised, vclaimed, araised, aclaimed, spin_isrs, queued, run);
         kernel_dpc_waits(&dpcs, &dpc_longest);
         kernel_timer_lateness(&passes, &gap, &timer_late);
-        recomp_log("        DPCs: %lu run, the longest wait from queued to run %lld us; "
+        long long vblank_late = kernel_vblank_lateness();
+        recomp_report_text(RC_FIELDS(timer, RC(dpcs, dpcs), RC(max_wait_us, dpc_longest),
+                                      RC(passes, passes), RC(max_gap_us, gap), RC(late_ms, timer_late),
+                                      RC(vblank_late_ms, vblank_late)),
+                LOCK, "        DPCs: %lu run, the longest wait from queued to run %lld us; "
                         "the timer thread: %lu passes, the longest gap %lld us, a timer at most "
                         "%lld ms late, the vblank at most %lld ms late\n",
-                dpcs, dpc_longest, passes, gap, timer_late, kernel_vblank_lateness());
+                dpcs, dpc_longest, passes, gap, timer_late, vblank_late);
     }
-    recomp_log("        since the start: %lu critical section releases slept 20 us for a "
-                    "waiter (%lu with none)", g_cs_handoffs, g_cs_free_releases);
+    unsigned long handoffs = g_cs_handoffs, free_releases = g_cs_free_releases;
+    recomp_report_text(RC_FIELDS(cs, RC(handoffs, handoffs), RC(free_releases, free_releases)),
+            LOCK, "        since the start: %lu critical section releases slept 20 us for a "
+                    "waiter (%lu with none)", handoffs, free_releases);
 #if !defined(_WIN32)
-    recomp_log("; the polling wait's 1 ms laps %lu", win32_compat_wait_laps());
+    recomp_log_more("; the polling wait's 1 ms laps %lu", win32_compat_wait_laps());
 #endif
-    recomp_log("%c", '\n');
-    g_slice_handoffs = 0;
-    g_slice_handoff_timeouts = 0;
-    g_resume_handoffs = 0;
-    g_resume_handoff_timeouts = 0;
-    g_slice_held_raised = 0;
+    recomp_log_more("%c", '\n');
 }
 
 /* The guest lock's reports, and the freeze watch, on a thread of their own.
@@ -793,7 +816,7 @@ void xbox_guest_lock_yield_now(void)
           e = sw_text(SW_RECOMP_SLICE_RAISED_MS);
           raised = e ? atoll(e) : 50;
           if (ran < raised && (t_in_callback || xbox_KeCurrentIrql() >= DISPATCH_LEVEL)) {
-              g_slice_held_raised++;
+              __atomic_fetch_add(&g_slice_held_raised, 1, __ATOMIC_RELAXED);
               return;
           }
       } }
@@ -838,7 +861,7 @@ void xbox_GuestCpuPreempt(uint32_t va)
     if (g_lock_owner_irql < DISPATCH_LEVEL)
         xbox_guest_lock_yield_now();
     else
-        g_slice_held_raised++;
+        __atomic_fetch_add(&g_slice_held_raised, 1, __ATOMIC_RELAXED);
 }
 /* Give the guest lock up across a wait that is not a kernel call.
  *
@@ -1083,7 +1106,7 @@ void xbox_waitlog_report(void)
     last_ms = now;
     EnterCriticalSection(&g_waitlog_cs);
     n = g_waitlog_n;
-    recomp_log("  [WAITLOG] %.1f s window\n", secs);
+    recomp_log_i(RL_INFO, WAITLOG, " %.1f s window\n", secs);
     for (i = 0; i < n; i++) {
         WaitRow *r = &g_waitlog[i];
         unsigned long long dw = r->waits - prev[i].waits;
@@ -1091,7 +1114,7 @@ void xbox_waitlog_report(void)
         long long dms = r->total_ms - prev[i].total_ms;
         prev[i] = *r;
         if (!dw) continue;
-        recomp_log("  [WAITLOG] tid %-6llu ord %-3u obj 0x%08X from 0x%08X"
+        recomp_log_i(RL_INFO, WAITLOG, " tid %-6llu ord %-3u obj 0x%08X from 0x%08X"
                 "%s%08X:"
                 " %.1f waits/s (%llu), %llu timeouts (%.0f%%), %.0f ms/s inside,"
                 " %.1f ms each, asked %s (%lld), max %lld ms\n",
@@ -1108,7 +1131,7 @@ void xbox_waitlog_report(void)
         unsigned long long ds = g_waitsig[i].signals - prevs[i].signals;
         prevs[i] = g_waitsig[i];
         if (!ds) continue;
-        recomp_log("  [WAITLOG] signal ord %-3u obj 0x%08X from 0x%08X:"
+        recomp_log_i(RL_INFO, WAITLOG, " signal ord %-3u obj 0x%08X from 0x%08X:"
                 " %.1f/s (%llu)\n",
                 g_waitsig[i].ordinal, g_waitsig[i].object, g_waitsig[i].caller,
                 (double)ds / secs, (unsigned long long)ds);
@@ -1119,7 +1142,7 @@ void xbox_waitlog_report(void)
         unsigned long long dr = g_waitdpc[i].runs - prevd[i].runs;
         prevd[i] = g_waitdpc[i];
         if (!dr) continue;
-        recomp_log("  [WAITLOG] dpc routine 0x%08X ran %.1f/s (%llu)\n",
+        recomp_log_i(RL_INFO, WAITLOG, " dpc routine 0x%08X ran %.1f/s (%llu)\n",
                 g_waitdpc[i].routine, (double)dr / secs,
                 (unsigned long long)dr);
     }
@@ -1273,15 +1296,16 @@ static void kernel_freeze_watch(void)
 
     /* The frame named is the title's own. The count watched has more in it:
      * the frames the start-up shader build showed before the title's first. */
-    recomp_log("\n  [FROZEN] nothing has been presented for %lld ms "
+    recomp_log_more("\n");
+    recomp_log_i(RL_ERROR, FROZEN, " nothing has been presented for %lld ms "
                     "(still at frame %lu). Every guest thread:\n",
             now - since, nv2a_gl_flips ? (unsigned long)nv2a_gl_flips() : frames);
-    {   extern void mcpx_apu_debug_print(const char *) __attribute__((weak));
+    {   extern void mcpx_apu_debug_print(const char *, const char *) __attribute__((weak));
         unsigned araised, aclaimed;
         if (mcpx_apu_debug_print)
-            mcpx_apu_debug_print("  [FROZEN] APU: ");
+            mcpx_apu_debug_print("frozen_audio", "  [" RL_TAG_FROZEN "] APU: ");
         kernel_apu_counts(&araised, &aclaimed);
-        recomp_log("  [FROZEN] APU interrupts: %u raised, %u claimed by "
+        recomp_log_i(RL_ERROR, FROZEN, " APU interrupts: %u raised, %u claimed by "
                         "the title's ISR\n", araised, aclaimed);
     }
     /* In the first-frame freeze (known bug 16) the display interrupt declined
@@ -1293,7 +1317,7 @@ static void kernel_freeze_watch(void)
         uint32_t enabled;
         kernel_dpc_counts(&queued, &run, &waiting);
         kernel_vblank_counts(&raised, &claimed, &declined, &enabled);
-        recomp_log("  [FROZEN] display interrupts: %lu raised, %lu claimed, "
+        recomp_log_i(RL_ERROR, FROZEN, " display interrupts: %lu raised, %lu claimed, "
                         "%lu declined since the last claim; PMC_INTR_EN_0 = "
                         "0x%08X. DPCs: %lu queued, %lu run, %ld waiting\n",
                 raised, claimed, declined, enabled, queued, run, waiting);
@@ -1309,7 +1333,7 @@ static void kernel_freeze_watch(void)
         kernel_swm_counts(&raised, &waiting, &in_flight, &param, &intr, &fifo);
         if (in_flight) snprintf(what, sizeof what, "parameter %u in flight", param);
         else snprintf(what, sizeof what, "none in flight");
-        recomp_log("  [FROZEN] software methods: %lu raised, %s, %lu waiting; "
+        recomp_log_i(RL_ERROR, FROZEN, " software methods: %lu raised, %s, %lu waiting; "
                         "PGRAPH_INTR = 0x%08X, PGRAPH_FIFO = 0x%08X\n",
                 raised, what, waiting, intr, fifo);
     }
@@ -1320,7 +1344,7 @@ void kthread_report(void)
 {
     long long now = (long long)GetTickCount64();
     long i, n = __atomic_load_n(&g_kthread_n, __ATOMIC_ACQUIRE);
-    recomp_log("  [THREADS] %ld guest threads have started or called the "
+    recomp_log_i(RL_INFO, THREADS, " %ld guest threads have started or called the "
                     "kernel:\n", n);
     for (i = 0; i < n && i < KTHREAD_SLOTS; i++) {
         const KThreadState *k = &g_kthreads[i];
@@ -1336,10 +1360,10 @@ void kthread_report(void)
          * be missing from this list, and only a log of a good start beside
          * it showed that. */
         if (!k->calls)
-            recomp_log("  %s tid %-6llu starting, worker 0x%08X (ctx=0x%08X)  "
+            recomp_log_text(RL_INFO, KERNEL, "  %s tid %-6llu starting, worker 0x%08X (ctx=0x%08X)  "
                     "for %lld ms\n", mark, k->tid, k->caller, k->start_ctx, age);
         else
-            recomp_log("  %s tid %-6llu ordinal %-4u from 0x%08X  %s %lld ms  "
+            recomp_log_text(RL_INFO, KERNEL, "  %s tid %-6llu ordinal %-4u from 0x%08X  %s %lld ms  "
                     "(%llu calls)\n",
                     mark, k->tid, k->ordinal, k->caller,
                     k->left_ms ? "idle for" : "INSIDE for", age,
@@ -1363,7 +1387,7 @@ static void kernel_memory_stacks(void)
         len += (size_t)snprintf(line + len, sizeof line - len, "%stid %llu %u of %u KB",
                                 len ? ", " : "", k->tid, (top - low) / 1024, size / 1024);
     }
-    recomp_log("  [MEM] stacks, the deepest at a kernel call: %s\n",
+    recomp_log_i(RL_INFO, MEM, " stacks, the deepest at a kernel call: %s\n",
             len ? line : "no calls yet");
 }
 
@@ -1378,20 +1402,17 @@ static void kernel_memory_stacks(void)
  * they stand, a moment apart at worst. */
 static void kernel_memory_minute(void)
 {
-    static long long next_ms;
-    long long now = (long long)GetTickCount64();
-    char line[2048];
+    static struct report_window memory = REPORT_WINDOW(REPORT_MINUTE_MS, REPORT_FIXED);
+    long long tick = recomp_report_tick();
     uint32_t live, peak, high, blocks;
 
-    if (!next_ms) next_ms = now + 60000;
-    if (now < next_ms) return;
-    next_ms += 60000;
-    if (next_ms <= now) next_ms = now + 60000;   /* a stall: no catching up */
+    if (!tick) tick = (long long)GetTickCount64();
+    if (!recomp_report_due(&memory, tick)) return;
 
-    xbox_heap_usage(line, sizeof line);
-    recomp_log("  [MEM] t=%.1fs: the heap by call: %s\n", host_info_seconds(), line);
+    xbox_heap_report(host_info_seconds());
     xbox_ContiguousUsage(&live, &peak, &high, &blocks);
-    recomp_log("  [MEM] contiguous: %u KB live (peak %u) in %u, %u KB of the window "
+    recomp_report_i(RC_FIELDS(contiguous, RC(live_bytes, live), RC(peak_bytes, peak),
+                              RC(blocks, blocks), RC(high_bytes, high)), MEM, " contiguous: %u KB live (peak %u) in %u, %u KB of the window "
                     "reached\n", live / 1024, peak / 1024, blocks, high / 1024);
     kernel_memory_stacks();
 }
@@ -1447,7 +1468,7 @@ void kernel_call_unlocked(ULONG ordinal, uint32_t caller)
     if (ordinal >= XBOX_KERNEL_THUNK_TABLE_SIZE) return;
     if (said[ordinal / 8] & (1u << (ordinal % 8))) return;
     said[ordinal / 8] |= (unsigned char)(1u << (ordinal % 8));
-    recomp_log("  [LOCK] thread %lu made kernel call %u (from guest 0x%08X) "
+    recomp_log_i(RL_INFO, LOCK, " thread %lu made kernel call %u (from guest 0x%08X) "
                     "without the guest lock\n",
             (unsigned long)GetCurrentThreadId(), (unsigned)ordinal, caller);
 }
@@ -1611,11 +1632,12 @@ static void kernel_call_lock_report(void)
         gave_up += d[i].gave_up;
         taken += d[i].taken;
     }
-    recomp_log("        %lu calls gave the guest lock up, and another guest thread "
+    recomp_report_text(RC_FIELDS(lock_calls, RC(released, gave_up), RC(taken, taken)),
+            LOCK, "        %lu calls gave the guest lock up, and another guest thread "
                     "took it over at %lu of them\n", gave_up, taken);
     for (i = 0; i < XBOX_KERNEL_THUNK_TABLE_SIZE; i++) {
         if (!d[i].taken) continue;
-        recomp_log("        kernel call %d: another guest thread took the lock at "
+        recomp_log_text(RL_INFO, LOCK, "        kernel call %d: another guest thread took the lock at "
                         "%lu of %lu calls: %lu that didn't wait (%lu by a thread below "
                         "the caller's priority, %lu at it), %lu that waited, %lu not "
                         "known\n",

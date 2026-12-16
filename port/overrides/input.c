@@ -83,7 +83,7 @@ static void pad_script_load(void)
         else if (!strcmp(name, "RT")) s_pad_script[s_pad_script_n].analog[XBOX_BUTTON_RTRIGGER] = UINT8_MAX;
         s_pad_script_n++;
     }
-    recomp_log("[PAD] script: %d scheduled presses\n", s_pad_script_n);
+    recomp_log(RL_INFO, PAD, " script: %d scheduled presses\n", s_pad_script_n);
 }
 /* ---- autopilot for headless runs: JSRF_AUTOPILOT="t:x,z;t:x,z;...".
  * Waypoints are taken in order. Once a waypoint's time t has come (same
@@ -129,7 +129,7 @@ static void auto_load(void)
         }
         s_auto_n++;
     }
-    recomp_log("[AUTO] %d waypoints\n", s_auto_n);
+    recomp_log(RL_INFO, AUTO, " %d waypoints\n", s_auto_n);
 }
 /* JSRF_TELEPORT="t:x,y,z" -- once, at time t, put the player at (x, y, z).
  * Test-only shortcut to a spot the autopilot cannot path to. */
@@ -142,7 +142,7 @@ void teleport_step(float *chw)
     }
     if (state != 1 || pad_now() < t) return;
     state = 2;
-    recomp_log("[TELEPORT] t=%.1f (%.1f %.1f %.1f) -> (%.1f %.1f %.1f)\n", pad_now(),
+    recomp_log(RL_INFO, TELEPORT, " t=%.1f (%.1f %.1f %.1f) -> (%.1f %.1f %.1f)\n", pad_now(),
             chw[CHR_POSITION / 4], chw[CHR_POSITION / 4 + 1], chw[CHR_POSITION / 4 + 2], x, y, z);
     chw[CHR_POSITION / 4] = x; chw[CHR_POSITION / 4 + 1] = y; chw[CHR_POSITION / 4 + 2] = z;
 }
@@ -166,12 +166,12 @@ void test_hooks_step(uint8_t *ch)
     }
     if (cans_state == 1 && pad_now() >= cans_t) {
         cans_state = 2;
-        recomp_log("[CANS] t=%.1f cans %d -> %d\n", pad_now(), (int)cw[CHR_CANS / 4], cans_n);
+        recomp_log(RL_INFO, CANS, " t=%.1f cans %d -> %d\n", pad_now(), (int)cw[CHR_CANS / 4], cans_n);
         cw[CHR_CANS / 4] = (uint32_t)cans_n;
     }
     timer = cw[CHR_BOOST_TIMER / 4];
     if (timer != last_timer && (timer == 0 || last_timer == 0))
-        recomp_log("[BOOST] t=%.2f flip %u boost %s: timer %u cans %d\n",
+        recomp_log(RL_INFO, BOOST, " t=%.2f flip %u boost %s: timer %u cans %d\n",
                 pad_now(), nv2a_gl_flips(), timer ? "starts" : "ends", timer,
                 (int)cw[CHR_CANS / 4]);
     last_timer = timer;
@@ -195,7 +195,7 @@ static void trace_at_step(void)
         }
     }
     if (cur >= n || pad_now() < t[cur]) return;
-    recomp_log("[TRACE] t=%.1f tracing %d frames, %d shots every %d\n", pad_now(),
+    recomp_log(RL_INFO, TRACE, " t=%.1f tracing %d frames, %d shots every %d\n", pad_now(),
             frames[cur], shots[cur], every[cur]);
     nv2a_gl_trace_frames(frames[cur]);
     if (shots[cur] > 0) nv2a_gl_dump_burst(shots[cur], every[cur]);
@@ -224,12 +224,12 @@ void auto_step(const float *camf, const float *chf)
     dist = sqrt(dx * dx + dz * dz);
     if (s_auto[cur].state == 0) {
         s_auto[cur].state = 1; s_auto[cur].t_on = now;
-        recomp_log("[AUTO] t=%.1f waypoint %d: heading for (%.0f, %.0f) from (%.1f, %.1f), %.0f units\n",
+        recomp_log(RL_INFO, AUTO, " t=%.1f waypoint %d: heading for (%.0f, %.0f) from (%.1f, %.1f), %.0f units\n",
                 now, cur, s_auto[cur].x, s_auto[cur].z, chf[CHR_POSITION / 4], chf[CHR_POSITION / 4 + 2], dist);
     }
     if (dist < AUTO_REACHED || now - s_auto[cur].t_on > AUTO_GIVE_UP) {
         s_auto[cur].state = 2; s_auto_live = 0; s_auto[cur].t_done = now;
-        recomp_log("[AUTO] t=%.1f waypoint %d %s at (%.1f %.1f %.1f)\n", now, cur,
+        recomp_log(RL_INFO, AUTO, " t=%.1f waypoint %d %s at (%.1f %.1f %.1f)\n", now, cur,
                 dist < AUTO_REACHED ? "reached" : "GAVE UP",
                 chf[CHR_POSITION / 4], chf[CHR_POSITION / 4 + 1], chf[CHR_POSITION / 4 + 2]);
         return;
@@ -251,7 +251,7 @@ void auto_step(const float *camf, const float *chf)
     s_auto_live = 1;
     if (now >= next_say) {
         next_say = now + 1.0;
-        recomp_log("[AUTO] t=%.1f at (%.1f %.1f %.1f) -> (%.0f, %.0f) %.0f units, stick (%d, %d)\n",
+        recomp_log(RL_INFO, AUTO, " t=%.1f at (%.1f %.1f %.1f) -> (%.0f, %.0f) %.0f units, stick (%d, %d)\n",
                 now, chf[CHR_POSITION / 4], chf[CHR_POSITION / 4 + 1], chf[CHR_POSITION / 4 + 2], s_auto[cur].x, s_auto[cur].z,
                 dist, s_auto_lx, s_auto_ly);
     }
@@ -286,7 +286,7 @@ int pad_test_inputs(uint32_t port, XBOX_INPUT_STATE *st)
                  * different fixes. Say which one happened, once per entry. */
                 if (!s_pad_script[i].said) {
                     s_pad_script[i].said = 1;
-                    recomp_log("[PAD] %s delivered at %.1fs\n",
+                    recomp_log(RL_INFO, PAD, " %s delivered at %.1fs\n",
                             s_pad_script[i].name, now);
                 }
             }
@@ -318,7 +318,7 @@ int pad_test_inputs(uint32_t port, XBOX_INPUT_STATE *st)
             else if (!strcmp(b, "START")) st->Gamepad.wButtons |= XBOX_GAMEPAD_START;
             { static int said[AUTO_WAYPOINTS]; int n = dt < AUTO_PRESS_HOLD ? 0 : dt < AUTO_PRESS_EVERY + AUTO_PRESS_HOLD ? 1 : 2;
               if (!(said[i] & (1 << n))) { said[i] |= 1 << n;
-                recomp_log("[AUTO] t=%.1f arrival press %s (%d of 3) for waypoint %d\n", now, b, n + 1, i); } }
+                recomp_log(RL_INFO, AUTO, " t=%.1f arrival press %s (%d of 3) for waypoint %d\n", now, b, n + 1, i); } }
         }
         st->dwPacketNumber = ++packet;
         return 1;

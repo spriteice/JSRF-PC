@@ -153,25 +153,27 @@ int xa2_submit_samples(const int16_t *samples, int num_samples)
         atomic_fetch_add_explicit(&g_drops, drop, memory_order_relaxed);
     }
     /* RECOMP_APU_STATS=1: how the ring is doing, once a second. */
-    { static uint64_t last_ms; static uint32_t lu, ld;
+    { static struct report_window window = REPORT_WINDOW(1000, REPORT_DELAY);
+      static uint32_t lu, ld;
       if (sw_given(SW_RECOMP_APU_STATS)) {
-          uint64_t now = sa_now_ms();
-          if (!last_ms) last_ms = now;
-          if (now - last_ms >= 1000) {
+          long long now = recomp_report_tick(), last_ms = window.last;
+          if (!now) now = (long long)sa_now_ms();
+          if (recomp_report_due(&window, now)) {
               uint32_t u = atomic_load(&sa_underruns), dr = atomic_load(&g_drops);
-              recomp_log("  [APU] ring %u/%u frames (%.0f ms), "
+              recomp_report_i(RC_FIELDS(ring, RC(frames, wr - rd), RC(underruns, u - lu),
+                                        RC(dropped, dr - ld)), APU, " ring %u/%u frames (%.0f ms), "
                       "%u underruns/s, %u frames dropped/s\n",
                       wr - rd, (unsigned)SA_RING_FRAMES,
                       (double)(wr - rd) * 1000.0 / SA_RATE, u - lu, dr - ld);
               /* The device's own cadence (row 12b's G8 and G10): its pulls
                * in the last second and the longest wait between two. */
-              recomp_log("  [APU] the device pulled %u times in %.2f s, the longest "
-                      "%.1f ms between two\n",
-                      (unsigned)atomic_exchange_explicit(&g_pulls, 0, memory_order_relaxed),
-                      (double)(now - last_ms) / 1000.0,
-                      (double)atomic_exchange_explicit(&g_pull_gap_us, 0,
-                                                       memory_order_relaxed) / 1000.0);
-              lu = u; ld = dr; last_ms = now;
+              unsigned pulls = atomic_exchange_explicit(&g_pulls, 0, memory_order_relaxed);
+              uint64_t gap = atomic_exchange_explicit(&g_pull_gap_us, 0, memory_order_relaxed);
+              recomp_report_i(RC_FIELDS(device, RC(pulls, pulls), RC(ms, now - last_ms),
+                                        RC(max_gap_us, gap)), APU,
+                      " the device pulled %u times in %.2f s, the longest %.1f ms between two\n",
+                      pulls, (double)(now - last_ms) / 1000.0, (double)gap / 1000.0);
+              lu = u; ld = dr;
           }
       } }
     for (i = 0; i < num_samples; i++)

@@ -4,9 +4,8 @@ lines the engine prints.
 Each log is written by the test, and the engine's own lines in it (the
 banner, the endings, the crash and freeze reports, the error lines) are taken
 from the engine's source as tools/test_logsum.py takes them, so a line
-reworded in the engine fails here before a log of it reaches the digest. The
-error lists themselves are checked against every line the engine prints with
-an error word in it: each such line must be an error or listed as not one.
+reworded in the engine fails here before a log of it reaches the digest.
+New records carry their severity. Historical logs still use the old patterns.
 """
 import pathlib
 import re
@@ -14,7 +13,7 @@ import re
 import pytest
 
 from tools import logdigest, move_check
-from tools.test_logsum import GL_DRAWS, _format_at, _literal_end, _skip_space, render
+from tools.test_logsum import GL_DRAWS, log_formats, _format_at, _literal_end, _skip_space, render
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAIN = "port/main.c"
@@ -266,10 +265,7 @@ def test_a_very_long_line_is_cut_and_says_so():
 
 # 7. The engine's own lines.
 
-# A word that may make a line an error.
-ERROR_WORD = re.compile(r"(?i)\b(?:fail\w*|errors?|cannot|could ?n[o']t|refus\w*|crash\w*|frozen|fatal\w*"
-                        r"|corrupt\w*|bad|unable|abort\w*)\b")
-PRINTS = re.compile(r"\b(?:recomp_log|recomp_log_to|fprintf|printf|guard_say|fputs)\s*\(")
+PRINTS = re.compile(r"\b(?:recomp_log|recomp_log_text|recomp_log_more|recomp_report_text|recomp_report_write|recomp_log_to|fprintf|printf|guard_log|guard_say|fputs)\s*\(")
 TAG_LITERAL = re.compile(r'"\s*\[[A-Z][A-Z0-9_]*\]')
 CONVERSION = re.compile(r"%[-+ #0]*(?:\*|\d*)(?:\.(?:\*|\d+))?(?:hh|h|ll|l|L|z|j|t)?([diouxXeEfgGcCsSp%])")
 SAMPLE = {"%": "%", "s": "x", "S": "x", "c": "x", "C": "x", "p": "0x1",
@@ -308,7 +304,7 @@ def engine_strings():
     go into a line through its format's %s."""
     for rel, path in engine_sources():
         code, _ = move_check.scan(path.read_text(encoding="utf-8").split("\n"))
-        text = "\n".join(code[n] for n in sorted(code))
+        text = log_formats("\n".join(code[n] for n in sorted(code)))
         starts = {m.start(): True for m in TAG_LITERAL.finditer(text)}
         for m in PRINTS.finditer(text):
             end = _call_end(text, m.end())
@@ -353,33 +349,38 @@ def test_the_engine_strings_are_found():
     assert not any("[CRASH] signal 10 ... fault" in line for line in found)             # a comment
 
 
-def test_every_engine_line_with_an_error_word_is_classed_once():
-    wrong = []
-    for where, line, starts in SAMPLES:
-        if not starts or not ERROR_WORD.search(line):
-            continue
-        error, fine = logdigest.error_group(line), logdigest.not_error(line)
-        if (error is None) == (fine is None):
-            wrong.append(f"{where}: {'both' if error else 'neither'}: {line}")
-    assert not wrong, "class each in logdigest.ERRORS or NOT_ERRORS:\n" + "\n".join(wrong)
+def test_recorded_severity_wins_in_mixed_logs(tmp_path):
+    lines = [BANNER, "@I " + CHECK, "@W " + UNIMPL, "@E [NEW] quiet",
+             "@E:NEW another", CHECK, "@I " + CLEAN]
+    path = write(tmp_path, lines, end="\r\n")
+    parts, n, size = logdigest.digest_log(path)
+    assert n == len(lines) and size == pathlib.Path(path).stat().st_size
+    assert parts[0].clean == 7
+    assert set(parts[0].groups) == {"[NEW] errors", "A check failed (RECOMP_CHECK)"}
+    assert "Its error lines, all 2:" in logdigest.report_tag("NEW", [path])
+    assert logdigest.kind_of("@I " + CHECK) == logdigest.kind_of(CHECK)
+    assert logdigest.error_group("@I " + CHECK) is None
+    assert logdigest.error_group("@W " + UNIMPL) is None
 
 
-def test_every_error_and_not_error_is_a_line_the_engine_prints():
-    rendered = {"A file not found on the disc"}         # needs a path on D: (below)
-    missing = []
-    for name, pattern in logdigest.ERRORS + logdigest.NOT_ERRORS:
-        if name in logdigest.OUTSIDE_THE_ENGINE or name in rendered:
-            continue
-        if not any(re.search(pattern, line) for _, line, _ in SAMPLES):
-            missing.append(name)
-    assert not missing, f"no engine line matches: {missing}"
+def test_native_kernel_log_keeps_its_subsystem_and_level():
+    error = "[01:02:03.045] ERROR [FILE  ] quiet"
+    assert logdigest.tag_of(error) == "FILE"
+    assert logdigest.error_group(error) == "[FILE] errors"
+    assert logdigest.error_group("[01:02:03.045] DEBUG [FILE  ] [CHECK] failed") is None
+
+
+def test_marked_crash_and_freeze(tmp_path):
+    path = write(tmp_path, [BANNER, "@I " + FREEZE, "@E " + FREEZE, "@E " + CRASH])
+    part = logdigest.digest_log(path)[0][0]
+    assert part.freezes == 1 and part.crash is not None
 
 
 def test_a_failed_open_is_an_error_only_on_the_disc():
     assert logdigest.error_group(failed_open("D:\\Media\\Stage\\stg00.dat").strip()) == "A file not found on the disc"
     for guest in ("Z:\\Media\\Font\\jetfont.dat", "U:\\99271B32E8BB\\SaveMeta.xbx"):
         line = failed_open(guest).strip()
-        assert logdigest.error_group(line) is None and logdigest.not_error(line) is not None
+        assert logdigest.error_group(line) is None
 
 
 def test_the_banner_endings_and_reports_are_the_engines():

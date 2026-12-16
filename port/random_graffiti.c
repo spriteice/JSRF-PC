@@ -235,7 +235,7 @@ static void list_own(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, double t)
         found++;
         bad += s_own_bad[slot];
     }
-    recomp_log("[GRAFFITI] t=%.1f the player's own designs: %u found (SS %u, S %u, M %u, L %u, XL %u), "
+    recomp_log(RL_INFO, GRAFFITI, " t=%.1f the player's own designs: %u found (SS %u, S %u, M %u, L %u, XL %u), "
             "%u left out as the builder couldn't read them, %u not a design's file, in %.1f ms\n", t, found,
             count[0], count[1], count[2], count[3], count[4], bad, wrong, now_ms() - began);
 }
@@ -355,7 +355,7 @@ static void check_stage(RG_MEMORY mem, uint32_t stage, double t)
     s_checked |= 1u << stage;
     gone = check_tags(mem, stage, &kept);
     if (kept)
-        recomp_log("[GRAFFITI] t=%.1f stage %u's kept tags checked against the save: %u of %u gone%s\n",
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f stage %u's kept tags checked against the save: %u of %u gone%s\n",
                 t, stage, gone, kept, gone ? ", and ended" : "");
 }
 
@@ -382,7 +382,7 @@ static void trip_ends(const char *how, double t)
     if (!s_trip) return;
     s_trip = 0;
     s_stage = 0;
-    recomp_log("[GRAFFITI] t=%.1f the trip away from the story %sends%s%s: the save's progress is the "
+    recomp_log(RL_INFO, GRAFFITI, " t=%.1f the trip away from the story %sends%s%s: the save's progress is the "
             "progress object's again\n", t, how[0] ? "left open " : "", how[0] ? " " : "", how);
 }
 
@@ -398,7 +398,7 @@ void random_graffiti_trip(uint32_t step, double t)
         s_trip_next = 0;
         s_trip = 1;
         s_stage = 0;
-        recomp_log("[GRAFFITI] t=%.1f a trip away from the story starts: the save's progress is kept "
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f a trip away from the story starts: the save's progress is kept "
                 "aside and the progress object reset, so the designs are drawn from the save's, and no tag is "
                 "kept, ended or checked until it ends\n", t);
         return;
@@ -423,7 +423,7 @@ void random_graffiti_slot(RG_MEMORY mem, uint32_t slot, int saved, const char *f
     if (!saved) {
         done = rg_kept_load(slot, &bad);
         gone = check_all(mem, &kept);
-        recomp_log("[GRAFFITI] t=%.1f the save's slot %u is loaded, and its kept tags: %s%s, %u tags, "
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f the save's slot %u is loaded, and its kept tags: %s%s, %u tags, "
                 "%u of them gone from the save and ended, in %.1f ms\n", t, slot,
                 done >= 0 ? "read from the save's folder"
                           : file && file[0] ? "none in the save's folder" : "no save's folder found",
@@ -433,11 +433,11 @@ void random_graffiti_slot(RG_MEMORY mem, uint32_t slot, int saved, const char *f
     gone = check_all(mem, &kept);
     done = rg_kept_save(slot, &bad);
     if (done < 0)
-        recomp_log("[GRAFFITI] t=%.1f the game is saved to slot %u, and its kept tags couldn't be written "
+        recomp_log(RL_ERROR, GRAFFITI, " t=%.1f the game is saved to slot %u, and its kept tags couldn't be written "
                 "to the save's folder%s: they stay in play, for the next save\n", t, slot,
                 file && file[0] ? "" : " (no save's folder found)");
     else
-        recomp_log("[GRAFFITI] t=%.1f the game is saved to slot %u, and its kept tags with it: %u tags%s, "
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f the game is saved to slot %u, and its kept tags with it: %u tags%s, "
                 "%u gone from the save ended first, written to the save's folder in %.1f ms\n", t, slot,
                 kept - gone, bad ? " (the file's lines that couldn't be read left out)" : "", gone,
                 now_ms() - began);
@@ -532,10 +532,10 @@ static void draw_picks(RG_MEMORY mem, uint32_t picks, uint32_t sets, int soul, i
     s_made = 0;
     s_fresh = 0;
     if (picks > 1)
-        recomp_log("[GRAFFITI] t=%.1f random graffiti's %u designs a size %s, for %u sets of "
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f random graffiti's %u designs a size %s, for %u sets of "
                 "sheets:%s\n", t, picks, hold ? "held" : "drawn", sets, line);
     else
-        recomp_log("[GRAFFITI] t=%.1f random graffiti's set %s:%s\n", t, hold ? "held" : "drawn", line);
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f random graffiti's set %s:%s\n", t, hold ? "held" : "drawn", line);
 }
 
 void random_graffiti_build(uint32_t mode)
@@ -681,7 +681,7 @@ int random_graffiti_area(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, int te
             list_own(game, mem, t);
         kept = s_stage ? rg_kept_count(s_stage) : 0;
         if (kept)
-            recomp_log("[GRAFFITI] t=%.1f the area is the save's stage %u (code %08X): %u tags kept "
+            recomp_log(RL_INFO, GRAFFITI, " t=%.1f the area is the save's stage %u (code %08X): %u tags kept "
                     "there\n", t, s_stage, code, kept);
         sets = sets_wanted(game, mem, &picks, &most, &unused, &mine, &places);
         if (!textures && sets < 2 && !kept) {   /* the game has just built its one sheet */
@@ -691,7 +691,7 @@ int random_graffiti_area(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, int te
         s_asking = 1;
         s_todraw = sets;
         s_topick = picks;
-        recomp_log("[GRAFFITI] t=%.1f an area loads, %s: the sheet %s, to be built again for "
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f an area loads, %s: the sheet %s, to be built again for "
                 "%u set%s, %u design%s a size (%u %s in the fullest size, %u KB of texture memory "
                 "never used and %u KB the other sets' before, %u texture places free)\n", t,
                 stage ? "a stage still loaded" : "no stage loaded",
@@ -719,7 +719,7 @@ int random_graffiti_area(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, int te
 
         for (k = 0; k < s_made && k < RG_OWN_SHEETS; k++)
             say(line, sizeof line, " %d", s_place[k]);
-        recomp_log("[GRAFFITI] t=%.1f the other sets' sheets: %u of %u made textures%s%s; the "
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f the other sets' sheets: %u of %u made textures%s%s; the "
                 "game's own sheet's build is asked for\n", t, s_made, (s_sets - 1u) * RG_SHEETS,
                 s_made ? ", in places" : "", line);
     }
@@ -782,7 +782,7 @@ int random_graffiti_unread(uint32_t from, uint32_t row, uint32_t size, uint32_t 
     s_unread_held = 1;
     s_unread_row = row;
     s_unread_size = size;
-    recomp_log("[GRAFFITI] t=%.1f the player's own design in slot %d (%s) couldn't be read: the place "
+    recomp_log(RL_ERROR, GRAFFITI, " t=%.1f the player's own design in slot %d (%s) couldn't be read: the place "
             "shows the game's stand-in, design %u, the progress object keeps the garage's choice%s, and the "
             "slot is left out until the game is closed\n", t, design - (int)RG_OWN, k_size[size], value,
             s_read_failed ? " (the notice stays, for a design of the garage's that failed too)"
@@ -812,7 +812,7 @@ void random_graffiti_made(uint32_t id, int place, double t)
         if (place >= 0)
             s_play_made++;
         else
-            recomp_log("[GRAFFITI] t=%.1f the game's own sheet %u was not made a texture again in "
+            recomp_log(RL_INFO, GRAFFITI, " t=%.1f the game's own sheet %u was not made a texture again in "
                     "play (%s)\n", t, id - RG_TEXTURE, why);
         return;
     }
@@ -821,7 +821,7 @@ void random_graffiti_made(uint32_t id, int place, double t)
         if (s_made > s_most) s_most = s_made;
         return;
     }
-    recomp_log("[GRAFFITI] t=%.1f set %u's sheet %u was not made a texture (%s): its spots draw "
+    recomp_log(RL_INFO, GRAFFITI, " t=%.1f set %u's sheet %u was not made a texture (%s): its spots draw "
             "the game's own\n", t, n / RG_SHEETS, n % RG_SHEETS, why);
 }
 
@@ -835,18 +835,18 @@ void random_graffiti_soul(uint32_t design, double t)
     if (!random_graffiti_on())
         return;
     if (!s_story || !s_chained) {
-        recomp_log("[GRAFFITI] t=%.1f a graffiti soul's design %u is got: the next load's draw has "
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f a graffiti soul's design %u is got: the next load's draw has "
                 "it\n", t, design);
         return;
     }
     if (!s_opt_set[RG_OPT_SOUL]) {
-        recomp_log("[GRAFFITI] t=%.1f a graffiti soul's design %u is got: Shuffle at Graffiti soul is "
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f a graffiti soul's design %u is got: Shuffle at Graffiti soul is "
                 "off, so the designs stay until the next load's draw\n", t, design);
         return;
     }
     s_soul = 1;
     s_soul_design = design < RG_SIZES * RG_DESIGNS ? (int)design : -1;
-    recomp_log("[GRAFFITI] t=%.1f a graffiti soul's design %u is got: the sheets are to be built "
+    recomp_log(RL_INFO, GRAFFITI, " t=%.1f a graffiti soul's design %u is got: the sheets are to be built "
             "again in play\n", t, design);
 }
 
@@ -860,7 +860,7 @@ static void play_built(double t)
         return;
     }
     s_play = PLAY_NONE;
-    recomp_log("[GRAFFITI] t=%.1f built again in play: %u of %u of the other sets' sheets and %u of "
+    recomp_log(RL_INFO, GRAFFITI, " t=%.1f built again in play: %u of %u of the other sets' sheets and %u of "
             "%u of the game's own made textures again, in %u steps of the holder's\n", t, s_made,
             (s_sets - 1u) * RG_SHEETS, s_play_made, RG_SHEETS, s_play_steps);
 }
@@ -889,7 +889,7 @@ void random_graffiti_play(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, doubl
         if (random_graffiti_texture(mem, RG_TEXTURE) < 0)
             return;             /* the game's own sheet isn't a texture yet */
         sets = sets_wanted(game, mem, &picks, &most, &unused, &mine, &places);
-        recomp_log("[GRAFFITI] t=%.1f a graffiti soul: the sheets are built again in play, %u set%s, "
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f a graffiti soul: the sheets are built again in play, %u set%s, "
                 "%u design%s a size (%u %s in the fullest size, %u KB of texture memory never used "
                 "and %u KB the other sets' before, %u texture places free)\n", t, sets,
                 sets > 1 ? "s" : "", picks, picks > 1 ? "s" : "", most,
@@ -909,7 +909,7 @@ void random_graffiti_play(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, doubl
     s_play_steps += n;
     if (game->busy()) {
         s_play = PLAY_RUNNING;
-        recomp_log("[GRAFFITI] t=%.1f a build in play is not done in %u steps of the holder's: left "
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f a build in play is not done in %u steps of the holder's: left "
                 "to its own pace\n", t, n);
         return;
     }
@@ -980,7 +980,7 @@ static uint32_t dealt(uint32_t spot, uint32_t kind, uint32_t size, int want, int
             char line[80] = "";
             for (k = 0; k < s_spots_sets && k < RG_SETS; k++)
                 say(line, sizeof line, "%s set %u %u", k ? "," : "", k, s_of_set[k]);
-            recomp_log("[GRAFFITI] t=%.1f the deal before this: %u%s spots dealt a design,%s\n", t,
+            recomp_log(RL_INFO, GRAFFITI, " t=%.1f the deal before this: %u%s spots dealt a design,%s\n", t,
                     s_spots, s_spots == RG_SPOTS_DEALT ? " or more" : "", line);
         }
         s_spots_deal = s_deal;
@@ -1021,7 +1021,7 @@ static uint32_t spot_stage(RG_MEMORY mem, uint32_t spot, uint32_t sheet, uint32_
     if ((size == RG_SIZES - 1u) != (sheet == RG_SHEETS - 1u)) {
         if (s_size_said < RG_TWICE_SAID) {
             s_size_said++;
-            recomp_log("[GRAFFITI] t=%.1f spot %08X's size, %u, isn't one of its sheet's (%u): its tag "
+            recomp_log(RL_INFO, GRAFFITI, " t=%.1f spot %08X's size, %u, isn't one of its sheet's (%u): its tag "
                     "isn't kept\n", t, spot, size, sheet);
         }
         return 0;
@@ -1030,7 +1030,7 @@ static uint32_t spot_stage(RG_MEMORY mem, uint32_t spot, uint32_t sheet, uint32_
     if (stage && stage != s_stage) {
         if (s_said_area != s_area_n) {
             s_said_area = s_area_n;
-            recomp_log("[GRAFFITI] t=%.1f spot %08X is on the save's stage %u (code %08X), not the "
+            recomp_log(RL_INFO, GRAFFITI, " t=%.1f spot %08X is on the save's stage %u (code %08X), not the "
                     "area's %u: its tags are kept there\n", t, spot, stage, code, s_stage);
         }
         s_stage = stage;
@@ -1071,7 +1071,7 @@ static void keep_tag(uint32_t spot, uint32_t stage, uint32_t number, uint32_t si
     }
     rg_kept_set(stage, number, size, parts, design);
     if (kept_said())
-        recomp_log("[GRAFFITI] t=%.1f spot %08X's tag is kept: stage %u, spot %u, %s, %u parts, %s %d\n",
+        recomp_log(RL_INFO, GRAFFITI, " t=%.1f spot %08X's tag is kept: stage %u, spot %u, %s, %u parts, %s %d\n",
                 t, spot, stage, number, k_size[size], parts, RG_IS_OWN(design) ? "own slot" : "design",
                 RG_IS_OWN(design) ? design - (int)RG_OWN : design);
 }
@@ -1118,7 +1118,7 @@ uint32_t random_graffiti_spot(RG_MEMORY mem, uint32_t spot, uint32_t id, uint32_
         if (tag && others) {    /* another tagger's tag has taken the spot: the player's is gone */
             rg_kept_end(stage, number);
             if (kept_said())
-                recomp_log("[GRAFFITI] t=%.1f spot %08X's kept tag is ended: another tagger's took "
+                recomp_log(RL_INFO, GRAFFITI, " t=%.1f spot %08X's kept tag is ended: another tagger's took "
                         "the spot (stage %u, spot %u)\n", t, spot, stage, number);
         }
         return 0;
@@ -1147,11 +1147,11 @@ uint32_t random_graffiti_spot(RG_MEMORY mem, uint32_t spot, uint32_t id, uint32_
         s_of_set[set]++;
         if (s_spots <= RG_SPOTS_SAID) {
             if (want >= 0)
-                recomp_log("[GRAFFITI] t=%.1f spot %08X is dealt design %u of %u: set %u's sheet, row %u, "
+                recomp_log(RL_INFO, GRAFFITI, " t=%.1f spot %08X is dealt design %u of %u: set %u's sheet, row %u, "
                         "texture %08X, its kept design's%s\n", t, spot, pick, s_picks, set, row, own,
                         shown == tag->design ? "" : " (not made a texture: the game's own sheet's instead)");
             else
-                recomp_log("[GRAFFITI] t=%.1f spot %08X is dealt design %u of %u: set %u's sheet, row %u, "
+                recomp_log(RL_INFO, GRAFFITI, " t=%.1f spot %08X is dealt design %u of %u: set %u's sheet, row %u, "
                         "texture %08X\n", t, spot, pick, s_picks, set, row, own);
         }
     }
@@ -1191,7 +1191,7 @@ uint32_t random_graffiti_spot(RG_MEMORY mem, uint32_t spot, uint32_t id, uint32_
             ;
         if (k == s_twices && s_twices < RG_TWICE_SAID) {
             s_twice[s_twices++] = spot;
-            recomp_log("[GRAFFITI] t=%.1f spot %08X is drawn twice: another tagger's layers from the "
+            recomp_log(RL_INFO, GRAFFITI, " t=%.1f spot %08X is drawn twice: another tagger's layers from the "
                     "game's own sheet %s, the player's from texture %08X; the first with depth test %X, the "
                     "second with the game's (depth write %u, test %X)\n", t, spot, game ? "last" : "first",
                     own, RG_Z_LESS, word(mem, RS_ZWRITE), word(mem, RS_ZFUNC));
