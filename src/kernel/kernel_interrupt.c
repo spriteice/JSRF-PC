@@ -32,8 +32,9 @@
  * interrupt service routine is expected to do almost nothing except mask the
  * source and queue a DPC, so with this missing every driver that follows the
  * normal pattern acknowledges its interrupt and then does none of the work.
- * For example, a USB ISR can mask the master interrupt enable and queue the
- * deferred routine that starts enumeration.
+ * JSRF's vblank handler depends on its DPC to unmask the display
+ * interrupt. Losing that queue entry can freeze the game on the first
+ * frame. See the pending queue below for the race with the USB ISR.
  *
  * Queued, and run after the ISR has returned: the pending DPC queue, below.
  */
