@@ -21,9 +21,8 @@
  * `VA & 0x0FFFFFFF` and reads the GPU's position back as `GET | 0x80000000`,
  * then compares the two. That holds for any address in this window and for
  * nothing in the general heap, whose position depends on what the title
- * reserved first -- Half-Life 2 reserves 128 MB and then 200 MB before D3D
- * allocates its pushbuffer, which put the buffer at 0x15782000 and left the
- * engine comparing 0x857844C0 against it forever.
+ * reserved first. An arbitrary heap VA can leave a push-buffer wait comparing
+ * addresses in different windows forever.
  *
  * Grows up from the base; XBOX_GPU_INSTANCE_DEFAULT is carved off the top by
  * the GPU-instance bridge, so the two do not meet until the window is full.

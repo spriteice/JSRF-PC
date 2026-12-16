@@ -38,24 +38,21 @@
  * DirectSound does not stop at creating the device. It hands the audio DSP a
  * command block in guest RAM, writes a command word, and spins until the DSP
  * writes zero back. On real hardware the GP runs a DSP56300 program that does
- * that. Here the DSP is a passthrough stub, so the word never changes and the
- * title hangs inside DirectSound initialisation -- which on Wreckless gates the
- * entire engine, not just audio.
+ * that. Without an acknowledgement JSRF stalls in DirectSound initialisation
+ * before the first frame.
  *
- * RECOMP_APU_DSP_ACK=<addr>[,<addr>...] clears those guest dwords once per APU
- * frame, which is what "the command completed" looks like to the title.
+ * JSRF's hook in port/overrides/sound.c finds the doorbell through the
+ * DirectSound object. The allocation can move when the heap layout changes.
+ * RECOMP_APU_DSP_ACK=<addr>[,<addr>...] supplies addresses for diagnostics.
+ * RECOMP_WATCHDOG_SECS shows the spin at ebx plus the poll offset.
  *
- * ponytail: this is a handshake acknowledgement, not a DSP. It says every
- * command succeeded instantly and computes nothing, so anything whose *result*
- * the title reads back will still be wrong. The real fix is DSP56300 emulation
- * in the GP/EP; this exists so audio init stops blocking everything behind it.
+ * Each frame, dsp_ack_frame passes pending commands to apu_gpfx_command
+ * before clearing the doorbell. This tracks effect image and state loads
+ * for guest readback without executing the DSP program.
  *
- * The address is not derivable from the APU registers: GPSADDR/GPFADDR/
- * EPSADDR/EPFADDR point at the DSP's own scratch and frame memory, while the
- * command block is a DirectSound heap allocation. On Wreckless the registers
- * read 0x01504000 / 0x014EC000 / 0x0151C000 / 0x014F0000 and the doorbell is at
- * 0x014F8810 -- inside none of them. So it has to be observed: run with
- * RECOMP_WATCHDOG_SECS and the spin shows up as ebx plus the poll offset.
+ * GPSADDR points to a page table. Comparing the doorbell with the raw
+ * scratch and frame register values misses that indirection. See g3_compare
+ * below for the check against the first scratch page plus 0x810.
  */
 #define APU_DSP_ACK_MAX 8
 /* The contiguous window d->ram_ptr points at (XBOX_CONTIG_SIZE, kernel.h). */
@@ -88,11 +85,9 @@ static void dsp_ack_init(void)
 
 /* G3's comparison (row 12b): whether the device could find the doorbell
  * itself, as the first page of the GP's scratch memory plus 0x810, read from
- * the table GPSADDR points at, in place of port/'s hook on sub_001A1769. On
- * Wreckless the doorbell, 0x014F8810, is in no block the four registers
- * name (above), but GPSADDR names a table of pages, not a block. Said once
- * for each address the title registers, from the frame thread, once GPSADDR
- * is set, or ten seconds on if it isn't. */
+ * the table GPSADDR points at, in place of port/'s hook on sub_001A1769.
+ * Compare once per registered address on the frame thread when GPSADDR is
+ * set, or after ten seconds if it stays unset. */
 static uint32_t s_g3_addr;      /* registered, not compared yet; atomic */
 static unsigned s_g3_frames;
 
@@ -144,11 +139,8 @@ static void dsp_ack_frame(MCPXAPUState *d)
 
 /* Register a doorbell address discovered at runtime.
  *
- * RECOMP_APU_DSP_ACK exists because the address cannot be derived from the APU
- * registers -- but it can be derived from the *title*, whose DirectSound code
- * computes it from its own object before spinning on it. A title that knows
- * where its doorbell is can say so here, which beats an environment variable
- * that has to be rediscovered every time the heap layout shifts underneath it.
+ * Use the address computed by DirectSound. The comparison with the GP
+ * scratch page is diagnostic only and never selects the address to clear.
  *
  * Idempotent: a call site inside a per-frame function may register the same
  * address thousands of times.

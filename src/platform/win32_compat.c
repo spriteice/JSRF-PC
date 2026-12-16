@@ -1152,12 +1152,9 @@ DWORD SuspendThread(HANDLE h)
          *
          * A title that hands work between threads with SuspendThread(self) +
          * ResumeThread(worker) is relying on a single CPU to order the two,
-         * and here they race: measured on this title, about one suspend in
-         * seven waits for a resume that never arrives. An untimed wait turns
-         * that into a thread stopped for the rest of the run -- and a
-         * sampling profile of a session that had stopped responding found
-         * exactly that, one worker parked here for the whole twelve seconds
-         * it was watched.
+         * and here they race. An earlier profile found a worker parked for
+         * the entire twelve-second sample. An untimed wait can leave it
+         * stopped for the rest of the run.
          *
          * Releasing it after a while is the lesser wrong. A thread that
          * carries on a quarter-second late is a hitch; a thread that never

@@ -284,9 +284,7 @@ void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
          * these registers got an APU that stayed asleep. Nothing then advanced
          * the front end, and a title waiting on a notify completion (the
          * FEMEMDATA magic write, which is how completion reaches guest memory)
-         * waited forever. Wreckless hangs exactly there during DirectSound
-         * init, and because it initialises its whole engine behind a
-         * successful DirectSound create, that hang is not confined to audio.
+         * waited forever, blocking DirectSound initialisation.
          *
          * Resume whenever the write is not switching the block off; the thread
          * re-checks FECTL itself and idles again if it is halted or trapped. */

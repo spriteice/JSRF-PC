@@ -94,9 +94,7 @@ static void kernel_data_init(void)
      * This is how a title receives a command line. XGetLaunchInfo reads the
      * page, takes LaunchDataType from its first dword, and copies 3072 bytes
      * from +0x400; a type of 3 means those bytes *are* the command line.
-     * Half-Life 2 does exactly that in sub_00596710, and falls back to the
-     * empty string at 0x00772EA7 when the call fails -- which is what a NULL
-     * page produces, so the engine started with no arguments and no map.
+     * A NULL page can leave the caller with an empty command line.
      *
      * On hardware the launcher fills this in before rebooting into the title.
      * RECOMP_CMDLINE does the same thing here, so a title can be told to load
@@ -199,11 +197,8 @@ static void kernel_data_init(void)
         struct { uint32_t str_off, buf_off; const char *text; } d[] = {
             { KDATA_DISK_MODEL_STR,  KDATA_DISK_MODEL_BUF,  "XBOXRECOMP VIRTUAL HDD" },
             { KDATA_DISK_SERIAL_STR, KDATA_DISK_SERIAL_BUF, "XR0000000000" },
-            /* XeImageFileName (ordinal 326). Declared but never filled in, so
-             * its Buffer held whatever was in the page -- Half-Life 2's CRT
-             * reads it while working out the running image's path, took the
-             * uninitialised bytes as a char*, and dereferenced 0x68737572
-             * (the ASCII "rush"). A disc-booted title's value looks like this. */
+            /* XeImageFileName (ordinal 326). The CRT follows Buffer to find
+             * the running image. Give it a guest pointer to a disc path. */
             { KDATA_XE_IMAGE_FILENAME, KDATA_XE_IMAGE_BUF,
               "\\Device\\CdRom0\\default.xbe" },
         };
@@ -926,9 +921,8 @@ recomp_func_t recomp_lookup_kernel(uint32_t xbox_va)
  * header's KernelImageThunkAddress), so xbox_MemoryLayoutInit() parses the
  * real address out of the binary and overrides it here.
  *
- * Halo build 2276 puts it at 0x00253090 against the default's 0x0036B7C0 --
- * without the override the bridge patches ordinals into whatever happens to
- * live at the wrong address and every kernel call goes somewhere arbitrary.
+ * Using the fallback for a different layout would overwrite unrelated data
+ * and leave the real thunks unpatched.
  */
 static uint32_t g_thunk_table_base  = XBOX_KERNEL_THUNK_TABLE_BASE;
 static uint32_t g_thunk_table_count = XBOX_KERNEL_THUNK_TABLE_SIZE;
@@ -1046,13 +1040,9 @@ void xbox_kernel_bridge_init(void)
      * Thunk entries below the header-declared base.
      *
      * KernelImageThunkAddress points at the main import run, but the linker can
-     * emit further runs just before it, separated by a NULL. Halo has three at
-     * base-0x10 (ordinals 52, 51 and 5). Those stay unpatched, so game code
-     * doing "mov ebx,[thunk]; call ebx" jumps to the raw 0x8000xxxx marker
-     * instead of a kernel function. The indirect call cannot resolve it, yields
-     * 0, and a caller looping until it sees an error code never sees one - in
-     * Halo that hung main() in a file-enumeration loop before it reached any
-     * initialisation.
+     * emit earlier runs separated by a NULL. A register call through a missed
+     * slot jumps to a raw 0x8000xxxx marker. The unresolved call returns
+     * zero, so file enumeration can loop waiting for an error.
      *
      * Only entries still carrying the ordinal marker are touched, so scanning
      * back over unrelated .rdata is harmless.

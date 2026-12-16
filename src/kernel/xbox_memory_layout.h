@@ -41,10 +41,8 @@ extern "C" {
  * and fs-relative accesses use the current thread's XBOX_FS_BASE. */
 #define XBOX_MAP_START          0x00000000
 
-/* Xbox physical memory. 64 MB is the retail default; debug/beta builds ship for
- * 128 MB devkits and allocate accordingly (Halo's cachebeta pre-allocates ~57 MB
- * plus its debug arrays, which only fits on a devkit). Runtime-overridable via
- * xbox_SetTotalRam() before xbox_MemoryLayoutInit(); see g_xbox_total_ram. */
+/* Retail defaults to 64 MB. For a 128 MB devkit layout, call
+ * xbox_SetTotalRam() before xbox_MemoryLayoutInit(). */
 #define XBOX_TOTAL_RAM          (64 * 1024 * 1024)  /* 64 MB (default) */
 #define XBOX_DEVKIT_RAM         (128 * 1024 * 1024) /* 128 MB (debug kit) */
 #define XBOX_GPU_RESERVED       (4 * 1024 * 1024)   /* ~4 MB for GPU */
@@ -78,11 +76,8 @@ static inline int xbox_guest_span(uint32_t va, uint32_t bytes)
  * addresses on a 26-bit bus -- so anything a title allocates above the mapped
  * range silently shares storage with low memory.
  *
- * Half-Life 2 needs this: its allocator sub-allocates past the top of RAM, and
- * at 64 MB its first commit past the boundary (0x04F80000) aliases the base of
- * the live heap (0x00F80000). A CUtlRBTree element array landed at 0x0CB80000,
- * aliasing 0x00B80000, and its links were overwritten between one insert and
- * the next search.
+ * For example, a commit at 0x04F80000 in a mirrored 64 MB mapping aliases
+ * 0x00F80000 at the base of the live heap.
  *
  * Raising g_xbox_total_ram instead does not work: the heap top and anything
  * the guest is told about memory derive from that, so the title sizes itself
@@ -150,16 +145,15 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size);
 /**
  * Mirror a GPU completion fence the title spins on.
  *
- * The NV2A tables in nv2a_device.c acknowledge handshakes that live at
- * fixed aperture offsets. Some titles instead wait on a semaphore the GPU
- * writes into contiguous memory: D3D seeds it, submits work, then spins until
- * it reaches the submitted count. Wreckless does this at guest 0x000FE920,
- * waiting on the 96-byte MmAllocateContiguousMemoryEx block its device struct
- * points at.
+ * JSRF's D3D waits for a semaphore in contiguous memory to reach the
+ * submitted count. port/main.c registers the device pointer and field
+ * offsets with xbox_Nv2aMirrorFence.
  *
- * Nothing executes the push buffer -- the renderer draws -- so everything
- * submitted is complete, and advancing the fence is the same honest
- * acknowledgement the register tables make.
+ * Normally the pushbuffer executor writes the semaphore when it reaches
+ * the release command (nv2a_pb_fence.c). Mirroring the submitted count
+ * early lets JSRF reuse dynamic buffers before the renderer reads them.
+ * By default the mirror runs only with the executor disabled. See
+ * fence_mirrors_tick in nv2a_device.c and RECOMP_FENCE_MIRROR.
  *
  * The fence has no fixed address; it is reached through the title's device
  * struct, so it is registered as the chain of indirections to follow:
@@ -380,10 +374,8 @@ typedef union RecompXmm {
  *
  * Per-thread, because a TIB is. It used to be one constant address for the
  * whole process, which meant every guest thread shared one SEH chain head
- * and -- through fs:[4] -- one CRT per-thread data block. Half-Life 2
- * deadlocked on that: two threads in _lock() each holding the CRT lock the
- * other wanted, because the bookkeeping that decides who owns what was
- * shared between them.
+ * and, through fs:[4], one CRT per-thread data block. Sharing lock ownership
+ * records can deadlock two threads inside _lock().
  *
  * XBOX_TIB_MAIN is where the first thread's TIB is built; every spawned
  * thread gets its own from xbox_AllocThreadTib() and points g_fs_base at
@@ -411,18 +403,10 @@ extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi, g_ebp, g_seh_ebp;
  * the runtimes reunite (see docs/technical/burnout3-reunification.md in
  * sp00nznet/xboxrecomp).
  *
- * The default model (Halo, Crimson Skies) runs the game's entry routine inline
- * and it drives its own main loop. Some titles instead return from their entry
- * after spawning an init thread, and expect the *host* to drive the per-frame
- * tick -- Burnout 3 is tick-driven, not main-loop-driven. To call recompiled
- * code from the host's own message-loop thread, that thread needs a guest stack
- * (its g_esp starts at 0), which is what a worker slice provides.
- *
- * These slices carve the low end of the same 8 MB stack region xbox_AllocThreadStack
- * uses, and a title uses one model or the other -- never both -- so they do not
- * coexist at runtime. For a title that never calls xbox_worker_stack_alloc
- * (every default-model title), this is unused address space and dead code, so
- * adding it changes nothing for them.
+ * The default model runs the game's entry routine inline. A host-driven tick
+ * needs a guest stack on the host's message-loop thread because its g_esp
+ * starts at zero. These slices use the low end of the fixed stack region. The
+ * thread stacks from xbox_AllocThreadStack come from the heap.
  */
 #define XBOX_WORKER_STACK_SIZE   (256 * 1024)
 #define XBOX_WORKER_STACK_BASE   XBOX_STACK_BASE             /* 0x00780000 */
@@ -452,8 +436,7 @@ extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi, g_ebp, g_seh_ebp;
  * arena above the heap looked tidy and was wrong: the guest CRT's own
  * bookkeeping never learns about that region, so realloc's block lookup
  * fails for a pointer in it and the copy is skipped -- a grown buffer
- * comes back empty with the old one still intact. Half-Life 2 loses a
- * 129-node CUtlRBTree that way, and the tree then self-cycles.
+ * comes back empty with the old one still intact.
  *
  * Letting the ordinary heap serve the whole mapped range keeps every
  * allocation inside one allocator the guest already understands.
@@ -619,9 +602,9 @@ void   xbox_set_game_thread(void *h);  /* HANDLE, recorded for the host watchdog
 void  *xbox_thread_debug_handle(void); /* the game thread, or NULL under inline model */
 
 /* PsCreateSystemThreadEx behaviour. Default INLINE runs the first call as the
- * game (Halo, Crimson Skies). SPAWN makes every call a real thread so a
- * host-tick-driven title's entry can return and let the host drive -- call
- * xbox_SetThreadMode(XBOX_THREAD_MODE_SPAWN) before the game starts. */
+ * game. SPAWN creates a thread on every call so the entry can return control
+ * to the host. Select it with xbox_SetThreadMode(XBOX_THREAD_MODE_SPAWN)
+ * before the game starts. */
 #define XBOX_THREAD_MODE_INLINE 0
 #define XBOX_THREAD_MODE_SPAWN  1
 void xbox_SetThreadMode(int mode);

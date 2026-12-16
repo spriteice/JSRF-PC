@@ -304,7 +304,7 @@ typedef VOID (*PIO_APC_ROUTINE)(
  * The address is parsed from the XBE header at runtime. Game code calls kernel
  * functions via: call [thunk_addr]. We fill this table with our xbox_* implementations.
  *
- * Legacy define for backward compatibility (Burnout 3 address).
+ * Legacy fallback for callers without an XBE thunk address.
  * New code should use xbox_kernel_set_thunk_address() instead.
  */
 #define XBOX_KERNEL_THUNK_TABLE_BASE  0x0036B7C0  /* default; overridden at runtime */
@@ -338,12 +338,10 @@ void xbox_kernel_bridge_init(void);
 /**
  * Per-title kernel ordinal remap.
  *
- * The bridge routes ordinals with one hardcoded table -- the ordinal ABI of the
- * XDK it was written against (Halo's 3911 / Crimson's 5659). A title built with
- * a different XDK numbers the same kernel functions differently: Burnout 3's
- * XDK 5849 has HalRequestSoftwareInterrupt at 49 where the older XDKs have
- * HalReturnToFirmware. Without this, swapping such a title onto the shared kernel
- * misroutes it (Burnout 3 exited via HalReturnToFirmware during engine setup).
+ * The bridge uses the canonical ordinals in kernel_exports.inc. For example,
+ * it routes 48 to HalRequestSoftwareInterrupt and 49 to HalReturnToFirmware.
+ * An import table that puts the interrupt at 49 needs a remap to avoid
+ * returning to firmware during setup.
  *
  * `map[title_ordinal] = canonical_ordinal` translates a title's ordinals into
  * the kernel's canonical space before every routing decision. An entry of 0
@@ -739,9 +737,8 @@ NTSTATUS __stdcall xbox_ExSaveNonVolatileSetting(ULONG ValueIndex, ULONG Type, P
  * through the parental-control entries used to be listed one higher than it
  * actually is, while ONLINE_IP_ADDRESS onward were already right - so a title
  * asking for 0x0A (parental control: games) was answered with XC_AUDIO's
- * flags. Halo compares its XBE certificate's GameRatings against that value
- * and boots to the dashboard when it loses the comparison, which it always
- * did against 0x00010001.
+ * flags. Comparing the certificate's GameRatings against 0x00010001
+ * could then trigger a return to the dashboard.
  */
 #define XC_TIMEZONE_BIAS          0x00
 #define XC_TZ_STD_NAME            0x01
@@ -768,7 +765,7 @@ NTSTATUS __stdcall xbox_ExSaveNonVolatileSetting(ULONG ValueIndex, ULONG Type, P
 #define XC_PARENTAL_CONTROL       XC_P_CONTROL_GAMES
 #define XC_PARENTAL_PASSWORD      XC_P_CONTROL_PASSWORD
 
-/* Video standard flags in XC_VIDEO */
+/* Legacy XC_VIDEO masks. The query returns the low bits as defined here. */
 #define XC_VIDEO_FLAGS_WIDESCREEN   0x01
 #define XC_VIDEO_FLAGS_HDTV         0x02
 #define XC_VIDEO_FLAGS_PAL_I        0x04

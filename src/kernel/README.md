@@ -51,7 +51,7 @@ Linux, src/platform's `win32_compat.c` gives the same calls on POSIX.
 | `kernel_hal.c` | The hardware abstraction layer: IRQLs, performance counters, system time, PCI |
 | `kernel_crypto.c` | Crypto: SHA-1, RC4, HMAC |
 | `kernel_ob.c` | The object manager: reference counts, lookup by name |
-| `kernel_xbox.c` | The EEPROM's settings, and the network PHY |
+| `kernel_xbox.c` | EEPROM settings and network PHY. [kernel_settings](../../tests/kernel_settings/test_main.c) checks the raw video and audio replies through the guest bridge. |
 | `kernel_mmio.c` | The devices' registers: each guest load and store in their range, sent to the device that owns it by address |
 | `nv2a_intr.c` | The NV2A's interrupt registers, the display's vertical blank, and the GPU's software methods |
 | `nv2a_pb_scan.c`, `nv2a_pb_exec.c`, `.h` | The game's NV2A pushbuffer: a read-only survey of it, and the part of it that decides the surface drawn into and clears it, which hands each method to the two below. Its header has the methods and the report for the survey, and where a DMA offset lands (`nv2a_dma_resolve`) |
@@ -111,8 +111,8 @@ BOOL      xbox_IsXboxAddress(uintptr_t address);
 HANDLE    xbox_GetMappingHandle(void); // For creating additional mirror views
 
 // The guest heap (xbox_heap.c)
-uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);
-void     xbox_HeapFree(uint32_t xbox_va);
+uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment, XboxHeapCall call);
+void     xbox_HeapFree(uint32_t xbox_va, XboxHeapCall call);
 ```
 
 ### NV2A write-combine flush

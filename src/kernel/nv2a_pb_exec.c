@@ -73,16 +73,9 @@ int nv2a_pb_surface_hits_image(uint32_t base, uint32_t bytes)
  * pages, so a framebuffer at physical 0x84000 does not overlap it. Here it
  * would.
  *
- * The title tells us which it is by where it allocated. Half-Life 2's
- * framebuffer comes from MmAllocateContiguousMemory, which this runtime
- * serves from the window at XBOX_CONTIG_BASE, so physical P is visible at
- * XBOX_CONTIG_BASE + P -- clear of the image, and the same bytes the title's
- * own writes and the framebuffer window reach.
- *
- * So: use the offset as a VA when that is credible, and fall back to the
- * physical mirror exactly when it is not. Titles whose surfaces already sit
- * in ordinary RAM (Wreckless renders to the tiled alias of physical
- * 0x01954000) keep the first path and are unaffected.
+ * MmAllocateContiguousMemory serves framebuffers from XBOX_CONTIG_BASE, where
+ * physical P is visible at XBOX_CONTIG_BASE + P. Surfaces in ordinary RAM
+ * still need their original offsets.
  *
  * The renderer asks the same question. nv2a_gl.c had its own copy of this
  * and the copy was wrong -- it sent every offset under sixty-four megabytes
@@ -92,20 +85,11 @@ int nv2a_pb_surface_hits_image(uint32_t base, uint32_t bytes)
  */
 uint32_t nv2a_dma_resolve(uint32_t offset)
 {
-    /* Did this runtime hand the offset out as contiguous memory? Then the
-     * bytes live in the window, and that is not a guess: the arena is a bump
-     * allocator from XBOX_CONTIG_BASE, so everything below its high-water
-     * mark is memory some MmAllocateContiguousMemory call returned. The
-     * title's own writes go through the window, so the executor's must too.
-     *
-     * Checking this BEFORE the image test is the whole point. The image test
-     * only catches an offset that would land on the title's code, and whether
-     * it does is an accident of where the image happens to end: Half-Life 2's
-     * colour surface is physical 0x00A6C000, which clears the image by 700 KB.
-     * So it looked like an ordinary VA, and the executor cleared 1.2 MB of
-     * black straight through the guest heap -- which faulted the title three
-     * frames later on a pointer that had been overwritten, while the real
-     * framebuffer at 0x80A6C000 stayed untouched and the screen stayed black. */
+    /* Check the contiguous high-water mark first. Freeing a block does
+     * not change how its physical offset maps. An offset beyond the loaded
+     * image can still alias live guest memory. Clearing a contiguous surface
+     * at P must write to XBOX_CONTIG_BASE + P or the clear can corrupt
+     * guest data while leaving the framebuffer untouched. */
     if (offset < xbox_ContiguousAllocatedBytes())
         return XBOX_CONTIG_BASE + offset;
     if (!nv2a_pb_surface_hits_image(offset, 1))

@@ -304,29 +304,16 @@ static void report_bad_pointer(uintptr_t fault_addr)
 }
 
 #if !defined(_WIN32)
-/*
- * The faulting instruction pointer and stack pointer, whatever the host is.
- *
- * Every architecture spells this differently and none of the spellings
- * compile anywhere else: Linux keeps a gregs[] array indexed by x86 register
- * names on x86, and named fields on ARM. Getting it wrong is a compile error
- * rather than a wrong answer, which is the one mercy here.
- */
+/* Read RIP and RSP from the Linux x86-64 signal context. */
 static void host_fault_regs(void *ctx, uintptr_t *pc, uintptr_t *sp)
 {
     *pc = 0; *sp = 0;
     if (!ctx) return;
-#if defined(__linux__) && (defined(__x86_64__) || defined(__i386__))
+#if defined(__linux__) && defined(__x86_64__)
     {
         ucontext_t *uc = (ucontext_t *)ctx;
         *pc = (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
         *sp = (uintptr_t)uc->uc_mcontext.gregs[REG_RSP];
-    }
-#elif defined(__linux__) && defined(__aarch64__)
-    {
-        ucontext_t *uc = (ucontext_t *)ctx;
-        *pc = (uintptr_t)uc->uc_mcontext.pc;
-        *sp = (uintptr_t)uc->uc_mcontext.sp;
     }
 #else
     (void)ctx;
@@ -375,37 +362,16 @@ static void segv_handler(int sig, siginfo_t *si, void *ctx)
                  : "SIGBUS";
         recomp_log(RL_ERROR, CRASH, " signal %d (si_code %d: %s), fault addr=0x%llX\n",
                 sig, si->si_code, what, (unsigned long long)fault_addr);
-        /* The faulting instruction itself.
-         *
-         * "Misaligned access" on arm64 is not the whole answer, because plain
-         * unaligned loads and stores work there -- only some instructions
-         * insist on alignment, and which one this is decides whether the fix
-         * belongs in the memory accessors, the atomics, or the code that
-         * emits them. One word, printed, ends the guessing. */
+        /* Dump the first eight bytes at the faulting instruction. */
         {
             uintptr_t pc = 0, sp = 0;
             host_fault_regs(ctx, &pc, &sp);
-#if defined(__aarch64__) || defined(__arm64__)
-            if (pc) {
-                uint32_t insn;
-                memcpy(&insn, (const void *)pc, 4);
-                Dl_info di;
-                if (dladdr((void *)pc, &di) && di.dli_sname)
-                    recomp_log_text(RL_INFO, CRASH, "  faulting instruction at %p: %08X"
-                            "  in %s+0x%lx\n", (void *)pc, insn, di.dli_sname,
-                            di.dli_saddr ? (unsigned long)(pc - (uintptr_t)di.dli_saddr) : 0ul);
-                else
-                    recomp_log_text(RL_INFO, CRASH, "  faulting instruction at %p: %08X\n",
-                            (void *)pc, insn);
-            }
-#else
             if (pc) {
                 const uint8_t *p = (const uint8_t *)pc;
                 recomp_log_text(RL_INFO, CRASH, "  faulting instruction at %p: "
                         "%02X %02X %02X %02X %02X %02X %02X %02X\n", (void *)pc,
                         p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
             }
-#endif
         }
     }
     { extern void xbox_kernel_thread_report(void);
@@ -775,12 +741,8 @@ static int host_main(void)
 
     /* Build the flat dispatch table before the guest runs.
      *
-     * Without this recomp_lookup falls back to a binary search over the
-     * whole function table -- roughly log2(n) branches on *every*
-     * indirect call, which for a 45,000-function C++ title is about 16
-     * every time the game goes through a vtable. Half-Life 2 spent most
-     * of its static initialisation inside recomp_lookup for exactly this
-     * reason, and it read as a hang.
+     * The fallback binary search costs roughly log2(n) branches per
+     * indirect call. Repeated vtable calls can make startup look hung.
      *
      * Optional by design: if the allocation fails the search still works,
      * so a failure is worth one line and not a fatal error. */
@@ -812,8 +774,8 @@ static int host_main(void)
     /* JSRF's D3D8 (XDK 4134): the device struct pointer lives at 0x0019DCE0;
      * MakeSpace spins until *(dev+0x34) -- the GPU's GET write-back block, a
      * 0x60-byte contiguous allocation -- catches up with the CPU put pointer
-     * at dev+0x30. Mirror PUT into it, which is what a GPU that has consumed
-     * everything looks like. */
+     * at dev+0x30. Register the fallback mirror here. The pushbuffer
+     * executor normally writes the semaphore itself (nv2a_pb_fence.c). */
     xbox_Nv2aMirrorFence(0x0019DCE0u, 0x30u, 0x34u);
 
     /* Audio processor: the frame thread is what answers the DSP doorbell

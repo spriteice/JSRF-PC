@@ -3929,9 +3929,8 @@ class BatchTranslator:
         # so they never reached `translations` and got no entry -- which means
         # a *direct* call to one linked fine by symbol while an *indirect* call
         # to the same address found nothing in recomp_lookup and was dropped.
-        # That is a silent hole, and it grows with every function a project
-        # implements natively: on Half-Life 2 it covered memcpy, memmove,
-        # _initterm and atexit. The header already declares them.
+        # Keep native implementations such as memcpy and _initterm in the
+        # dispatch table too. The header already declares them.
         # Sorted by address: recomp_lookup binary-searches this array, so an
         # appended entry would silently break every lookup past it.
         dispatch_entries = sorted(

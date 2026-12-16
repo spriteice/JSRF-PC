@@ -1166,10 +1166,8 @@ def try_match_cmp_jcc(insns, idx, lifter=None):
 # ── Single instruction lifting ───────────────────────────────
 
 # MSVC's __SEH_prolog establishes the caller's frame pointer, so the lifter has
-# to know which function it is. The address is per-title, and hardcoding it
-# meant every other game silently got no frame set up after the call: ebp kept
-# whatever stale value it had, and the first ebp-relative local access read
-# through it. In Halo that surfaced as a read of 0xFFFFFFFC (ebp=0, [ebp-4]).
+# to identify it in the current image. A fixed address can miss the helper
+# and leave ebp stale. With ebp zero, [ebp-4] then reads 0xFFFFFFFC.
 #
 # Both helpers are compiler boilerplate with distinctive bodies, so detect them
 # rather than asking every project to look them up by hand.
@@ -1441,12 +1439,10 @@ class Lifter:
         self.referenced_calls = {}
         # Mnemonics that fell through to the TODO comment, as
         # {mnemonic: [addr, ...]}. An unimplemented instruction becomes a
-        # comment, which is a silent no-op in the generated C: Wreckless spent
-        # a whole bring-up dying inside RtlAllocateHeap because `bsf eax, ecx`
-        # was a comment, so the heap's free-list bitmap scan returned its own
-        # input and the allocator handed out the address of an empty list head.
-        # The translator reports this at the end of a run, so the next one
-        # costs a line of output instead of an afternoon.
+        # comment in the generated C. Dropping `bsf eax, ecx`, for example,
+        # leaves eax unchanged for a nonzero bitmap in ecx. RtlAllocateHeap
+        # can then use a stale index and select an empty free-list bucket.
+        # The translator reports these sites at the end of translation.
         self.unimplemented = {}
 
         # Detect if either is missing, so overriding one does not silently
@@ -1645,11 +1641,8 @@ class Lifter:
             # zero dwords pushed as a 256-bit character map, "bts [esp], eax"
             # per character of the set, "bt [esp], eax" per character of the
             # string. Folded onto one dword the map aliases mod 32, so '?'
-            # (0x3F) sets the same bit '_' (0x5F) tests. Half-Life 2 stats every
-            # file for wildcards before opening it, and its archives are
-            # zip0_xbox.xzp and zip0_xbox_english.xzp -- every path with an
-            # underscore came back "contains a wildcard" and the engine loaded
-            # no content at all.
+            # (0x3F) sets the same bit '_' (0x5F) tests. A wildcard check can
+            # then reject every path containing an underscore.
             #
             # An immediate offset is genuinely limited to 0..31 within the
             # addressed dword, so it keeps the simple form.
@@ -1694,8 +1687,7 @@ class Lifter:
         #
         # Emitting nothing for that int3 is not laziness about breakpoints: a
         # __debugbreak() there terminates the process with STATUS_BREAKPOINT,
-        # which is exit code 3 and no message at all. Wreckless hit it the
-        # first time it tried to print a debug line, after a full boot.
+        # which can kill the process on its first debug print.
         if m == "int" and ops and ops[0].type == "imm" and ops[0].imm == 0x2D:
             return ["recomp_debug_service(eax, ecx); /* int 0x2d */"]
         if m == "int3":
@@ -1744,8 +1736,7 @@ class Lifter:
         # ── SSE (scalar float) ──
         # Non-temporal SSE stores differ from the ordinary ones only in
         # cache behaviour, which nothing here models -- but they are
-        # stores, and dropping them loses the data. Wreckless writes 50
-        # of them in its texture upload path.
+        # stores, and dropping them loses data such as texture uploads.
         if m in ("movntps", "movntpd", "movntdq"):
             m = "movaps"
 
@@ -1878,8 +1869,8 @@ class Lifter:
         # port's. D3D's vblank ISR reads the TV encoder's field pin from
         # 0x80C0 bit 5 into [device+0x1DF8]; the stale register always read
         # as "odd field", and the XMV player, which starts its clock only on
-        # an even field, never started (Burnout 3's EA intro). The runtime
-        # answers the ports it models and logs the rest.
+        # an even field, never started. The runtime answers the ports it
+        # models and logs the rest.
         if m in ("in", "out") and len(ops) == 2:
             data, port = (ops[0], ops[1]) if m == "in" else (ops[1], ops[0])
             width = _operand_width(data) or 1
@@ -1998,20 +1989,18 @@ class Lifter:
         # `mov ebp, esp` establishes this function's frame. Publish it, because
         # ebp is a per-function local and a callee with no prologue of its own
         # reads its caller's frame through ebp -- MSVC emits those routinely for
-        # shared tails (Halo's CRT float formatting is one). Without the
-        # publish, such a callee starts from an uninitialised ebp and its
-        # [ebp-N] stores land wherever that garbage points.
+        # shared tails such as CRT float formatting. Without the publish,
+        # a callee starts with an uninitialised ebp and its [ebp-N] stores
+        # land wherever that points.
         if (ops[0].type == "reg" and ops[0].reg == "ebp" and
                 ops[1].type == "reg" and ops[1].reg == "esp"):
             out.append("g_ebp = ebp; /* publish frame for frameless callees */")
             # g_seh_ebp too. A callee with no prologue inherits through
             # g_seh_ebp, not g_ebp, but only tail jumps and the SEH helpers
             # ever wrote it -- so one reached by an ordinary call read whatever
-            # frame the last tail jump had left behind. Wreckless hit this in
-            # setjmp: it saved that stale ebp into the jmp_buf, and the longjmp
-            # that should have resumed the catch restored a frame two calls
-            # dead, so the exception unwound past every handler and off the top
-            # of the stack.
+            # frame the last tail jump had left behind. If setjmp saves that
+            # stale ebp in jmp_buf, longjmp can restore an expired frame and
+            # unwind past the intended handler.
             out.append("g_seh_ebp = ebp;")
         return out
 
@@ -2583,10 +2572,8 @@ class Lifter:
             # guest longjmp that only rewrites esp leaves the abandoned frames
             # sitting on the native stack: the resume point runs, returns, and
             # C unwinds straight back into frames the guest has already left,
-            # which then keep executing against a stack pointer that moved. In
-            # Wreckless that turned a correctly caught image-loader exception
-            # into the decoder being re-entered with a garbage context, and
-            # then an endless drain loop.
+            # which then keep executing with a stale stack pointer. Even a
+            # caught exception can re-enter the decoder with invalid state.
             #
             # So each guest jmp_buf gets a native one taken here, in the frame
             # that calls setjmp -- the only place a native setjmp is valid --
@@ -2652,10 +2639,8 @@ class Lifter:
             # and restored the callee-saved registers from the wrong stack slots.
             #
             # That corrupts ebx/esi/edi across any SEH function that calls
-            # another - which is most of them. In Halo it left esi holding a
-            # stack address where the caller had just zeroed it, so an
-            # "if (status < 0)" test against esi failed and XapiInitProcess
-            # bailed to the dashboard.
+            # another. For example, a stale stack address in esi can replace
+            # a status value and send XapiInitProcess down its failure path.
             if insn.call_target in self.SEH_HELPERS:
                 lines.insert(0, "g_seh_ebp = ebp; /* publish frame to SEH helper */")
                 lines.append("ebp = g_seh_ebp; /* read back frame from SEH helper */")
@@ -2892,8 +2877,7 @@ class Lifter:
                 return lines
             # `jmp <reg>` where the register was loaded with an address
             # inside this same function: a hand-written continuation chain,
-            # not a call. The XMV YUV-to-RGB converter in Half-Life 2's
-            # loader is built this way -- four blocks that each do
+            # not a call. In one XMV YUV-to-RGB converter, four blocks use
             # `mov ebx, <next>; jmp <shared tail>`, and the shared tail ends
             # `jmp ebx`. Treated as an indirect tail call it resolved to
             # nothing, so the shared tail never came back and the function's
@@ -3255,10 +3239,8 @@ class Lifter:
         # into the LOW half of an xmm whose upper lanes are preserved. The
         # destination is an xmm and the source an mm register or m64, so
         # neither goes through the mm paths above and it fell through to a
-        # TODO comment: in Half-Life 2's loader that silently deleted every
-        # integer-to-float step of the XMV YUV-to-RGB converter, which then
-        # ran its whole float pipeline on stale registers and painted every
-        # frame of the intro solid red.
+        # TODO comment. That left the XMV YUV-to-RGB converter working on
+        # stale registers and turning entire frames red.
         if m == "cvtpi2ps" and len(ops) >= 2 and dst.type == "reg" \
                 and dst.reg and dst.reg.startswith("xmm"):
             s_op = ops[1]
@@ -3654,7 +3636,7 @@ class Lifter:
         # is not harmless: RenderWare's frustum build normalises each side
         # plane as `cmpltss mask, len2; rsqrtss; andps mask`, so with the
         # mask stuck at zero every side plane came out (0,0,0,0) and
-        # culled the whole world out of Burnout 3's race view.
+        # culled the whole scene.
         if m in _SSE_CMP_NAMED or m in ("cmpps", "cmpss"):
             if m in _SSE_CMP_NAMED:
                 pred, width = _SSE_CMP_NAMED[m]
@@ -3802,8 +3784,7 @@ class Lifter:
             # fst/fstp st(i): copy st0 to st(i); fstp then pops. This used to be
             # a bare comment -- a no-op -- which LEAKS the FPU stack. `fstp st(0)`
             # is the common idiom for "pop the value fptan/fsincos just pushed";
-            # dropping it left every later float op one slot off. That is why
-            # Halo's field-of-view came out 0.
+            # dropping it left every later float op one slot off.
             if len(ops) >= 1 and ops[0].type == "reg" and ops[0].reg:
                 mm = re.search(r"st\(?(\d+)\)?", ops[0].reg)
                 idx = int(mm.group(1)) if mm else 0
@@ -3847,8 +3828,7 @@ class Lifter:
             # variant, so `fmul [mem]`, `fadd st(0),st(0)`, and the reversed
             # fsubr/fdivr were all wrong -- and fsubr/fdivr fell through to a
             # no-op. That corrupted the FPU stack on any float that used a
-            # memory or register operand; Halo's field-of-view chain multiplied
-            # by a constant with `fmul [k]` and came out 0.
+            # memory or register operand, even a multiply by a constant.
             # The fi* forms are the same operations against a signed integer
             # in memory (fiadd -> fadd, fisubr -> fsubr). They are memory-only
             # and never pop.
@@ -3892,9 +3872,8 @@ class Lifter:
             #   faddp st(i)  ->  st(i) = st(i) op st0 ; pop
             # Treating faddp st(i) as the no-pop st0 form left the FP stack one
             # slot deep AND wrote the wrong slot, so a normalize's sum of squares
-            # double-counted -- a unit vector got length sqrt(2) and Halo's
-            # world_to_view basis came out scaled by 1/sqrt(2) (0.707), failing
-            # valid_real_matrix4x3.
+            # double-counted. A unit vector got length sqrt(2), scaling the
+            # world_to_view basis by 1/sqrt(2) and failing valid_real_matrix4x3.
             if len(ops) >= 1 and ops[0].type == "reg":
                 si = self._st_index(ops[0].reg)
                 if pops:
@@ -4006,8 +3985,7 @@ class Lifter:
             # Compare st0 against the operand, not always st1. `fcomp [mem]`
             # compares st0 with the memory value; only the no-operand form
             # compares st0 with st1. Getting this wrong made every float compare
-            # against a constant read a garbage st1 -- Halo's camera FOV and
-            # world_to_view checks both fed on it.
+            # against a constant use a stale st1, breaking camera checks.
             rhs = self._fcom_rhs(ops)
             if m.startswith("fi") and ops and ops[0].type == "mem":
                 rhs = f"(double){_smem_accessor(ops[0].mem_size)}({_fmt_mem(ops[0])})"
@@ -4231,9 +4209,8 @@ def lift_basic_block(lifter, bb, flag_state=None):
         # LAHF copies SF ZF AF PF CF into AH. It used to lift to a comment,
         # leaving AH as whatever EAX held, so every `ucomiss; lahf; test ah,
         # 0x44; jnp` -- MSVC's "is this float zero" -- answered at random.
-        # Burnout 3 guards a divide with exactly that; the guard fell
-        # through on 0, the 0/0 became the player's position, and the race
-        # camera, every matrix and the stunt-distance readout went NaN.
+        # A failed zero check can let 0/0 through and propagate NaNs
+        # into the camera matrices.
         # The flags come from the tracked setter, through the same
         # conditions the jcc forms use. AF is not modelled and reads 0.
         if curr.mnemonic == "lahf" and last_flag_setter:

@@ -547,10 +547,9 @@ void bridge_KeWaitForSingleObject(void)
 
 /* ── NtWaitForSingleObject (ordinal 233) ─────────────────── */
 /*
- * The synchronous sibling of ...Ex. Halo's synchronous ReadFile issues the read
- * and then waits on its completion event through this; unbridged it fell to the
- * "return 0" default (STATUS_SUCCESS = "already signalled"), so the read handshake
- * completed before the data arrived and the UI-map precache never made progress.
+ * Synchronous ReadFile can wait here for its completion event. Returning
+ * STATUS_SUCCESS unconditionally would release the caller before the data
+ * arrived.
  */
 void bridge_NtWaitForSingleObject(void)
 {
@@ -567,8 +566,7 @@ void bridge_NtWaitForSingleObject(void)
 }
 
 /* ── NtClearEvent (ordinal 186) ──────────────────────────── */
-/* Resets an event to non-signalled. Halo clears the read-completion event
- * before each async map read; a no-op here left the event stuck signalled. */
+/* Clear the completion event before reusing it for another async read. */
 void bridge_NtClearEvent(void)
 {
     HANDLE handle = bridge_resolve_handle(STACK_ARG(0));
@@ -576,10 +574,8 @@ void bridge_NtClearEvent(void)
 }
 
 /* ── NtSetEvent (ordinal 225) ────────────────────────────── */
-/* Signals an event and optionally returns its previous state. Unbridged it
- * no-op'd, so a producer's "work ready" signal never landed -- Halo's map-copy
- * worker thread then slept forever in WaitForSingleObject on the decompress
- * context's go-event and only the first 14 KB of the map ever loaded. */
+/* Signal the event and optionally return its previous state. Silently
+ * skipping the signal leaves the consumer blocked in WaitForSingleObject. */
 void bridge_NtSetEvent(void)
 {
     HANDLE   handle = bridge_resolve_handle(STACK_ARG(0));
@@ -603,9 +599,8 @@ void bridge_NtPulseEvent(void)
 /*
  * Unbridged, this fell through to the "no bridge, returning 0" default -- and 0
  * is STATUS_SUCCESS, so every wait returned instantly as though the object were
- * already signalled. Halo's main loop then spun: 91 million calls in 100
- * seconds, no blocking, no progress. A wait that always succeeds is worse than
- * one that always fails, because it looks like the game is running.
+ * already signalled. A polling loop then consumes CPU without making
+ * progress.
  */
 
 void bridge_NtWaitForSingleObjectEx(void)
@@ -639,26 +634,16 @@ void bridge_NtWaitForSingleObjectEx(void)
  *                                     BOOLEAN Alertable,
  *                                     PLARGE_INTEGER Timeout);
  *
- * Six, not five: WaitMode sits between WaitType and Alertable. Half-Life 2's
- * own call site settles it -- sub_0059BE0F pushes six dwords before the
- * thunk (esi, eax, ebx, 1, [ebp+0x18], edi) and the callee is expected to pop
- * them all.
- *
- * Getting it wrong cost 4 bytes of guest stack per call and shifted every
- * argument after WaitType, so the wait read Alertable as its timeout pointer
- * and reported INFINITE for every wait. The leak was invisible to the esp
- * invariant because sub_0059BE0F restores esp with `leave`: its own frame
- * came back correct while `pop edi; pop esi; pop ebx` took their values one
- * slot out, so the caller's `this` -- kept in ebx by sub_005ACDC0 -- came
- * back holding what esi had, and the next [ebx+0x94] read a string as a
- * pointer.
+ * The caller pushes six DWORDs. WaitMode sits between WaitType and
+ * Alertable even though the bridge ignores its value. Skipping the slot
+ * reads Alertable as the timeout pointer. Popping only five DWORDs would
+ * leave four bytes on the stack, shifting the caller's saved registers.
+ * A subsequent `leave` can hide that imbalance from an ESP check.
  *
  * xbox_NtWaitForMultipleObjectsEx has been in kernel_sync.c all along; only
  * the bridge wrapper was missing, so the thunk fell through to the fallback
  * and returned 0 -- STATUS_SUCCESS, meaning 'object 0 is signalled'. A wait
- * that always reports signalled turns a blocking wait into a busy loop, which
- * is exactly what Half-Life 2 does after spawning its first worker: the main
- * thread spins in a CUtlLinkedList walk making no indirect calls at all.
+ * that always reports signalled turns a blocking wait into a busy loop.
  *
  * Handles is a guest array of tokens, so each has to be resolved
  * individually -- the array cannot just be pointed at. Bounded because a

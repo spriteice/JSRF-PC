@@ -176,8 +176,7 @@ static HANDLE bridge_read_handle(uint32_t va)
  *
  * NtSetInformationFile and friends take the handle by value, but were calling
  * bridge_read_handle on it -- dereferencing the token as if it were an address.
- * Halo created its save file successfully and then failed the very next call,
- * which surfaced as "couldn't open or create saved game file". */
+ * That can make a save fail immediately after a successful file creation. */
 HANDLE bridge_resolve_handle(uint32_t token)
 {
     if ((token & 0xFF000000u) == BRIDGE_HANDLE_TAG) {

@@ -499,8 +499,8 @@ NTSTATUS __stdcall xbox_NtResumeThread(
  * Ported from the Burnout 3 fork as the runtimes reunite. A host-driven title
  * returns from its entry after spawning an init thread and expects the host's
  * own thread to drive the per-frame tick; to call recompiled code from there it
- * needs a guest stack, which a worker slice provides. Additive: a default-model
- * title never calls any of this, so it is inert for Halo, Crimson Skies, etc.
+ * needs a guest stack, which a worker slice provides. The default inline
+ * model does not use these slices.
  * See docs/technical/burnout3-reunification.md in sp00nznet/xboxrecomp, and
  * XBOX_WORKER_STACK_* in xbox_memory_layout.h.
  */
@@ -685,12 +685,11 @@ static HANDLE bridge_spawn_thread(recomp_func_t fn, uint32_t routine,
  *
  * INLINE (default): the first call IS the game starting -- run the routine
  * inline, inheriting register state, and it drives its own main loop forever.
- * This is what Halo and Crimson Skies need and the historical behavior.
  *
  * SPAWN: the title's entry spawns an init thread and RETURNS, expecting the host
- * to drive the per-frame tick afterwards (Burnout 3 is tick-driven). Here the
- * first call must spawn a real thread and return, so control comes back to the
- * host. Opt in with xbox_SetThreadMode before the game starts. See
+ * to drive the per-frame tick afterwards. The first call must spawn a real
+ * thread and return control to the host. Opt in with xbox_SetThreadMode
+ * before the game starts. See
  * docs/technical/burnout3-reunification.md in sp00nznet/xboxrecomp. */
 /* XBOX_THREAD_MODE_* and xbox_SetThreadMode are declared in xbox_memory_layout.h. */
 static int g_thread_mode = XBOX_THREAD_MODE_INLINE;
@@ -744,9 +743,9 @@ void bridge_PsCreateSystemThreadEx(void)
                  *
                  * This used to run the routine synchronously and restore the
                  * caller's registers afterwards, which is fine only for a
-                 * worker that finishes. Halo's cache/file worker does not -- it
-                 * blocks on an event waiting for requests, so CreateThread
-                 * never returned and startup deadlocked before the main loop.
+                 * worker that finishes. A worker waiting on an event for
+                 * requests would prevent CreateThread from returning,
+                 * deadlocking startup.
                  *
                  * Now that the register set is thread-local (RECOMP_TLS), a
                  * spawned thread gets its own, and the caller's is untouched by
@@ -827,8 +826,8 @@ void bridge_PsCreateSystemThreadEx(void)
  * lpOverlapped is the IO_STATUS_BLOCK pointer: an NT OVERLAPPED begins with
  * Internal/InternalHigh, which is exactly a IO_STATUS_BLOCK, so the title's
  * OVERLAPPED and the block it handed to NtReadFile are the same address.
- * Halo's cache_files_windows completion relies on that -- it reads its own
- * field at lpOverlapped+0x10 and sets the flag the setup loop polls.
+ * The completion routine can then read its own fields beyond the status block
+ * and signal the waiting caller.
  */
 void bridge_NtUserIoApcDispatcher(void)
 {
@@ -860,7 +859,7 @@ void bridge_NtUserIoApcDispatcher(void)
 
 /* ── KeDelayExecutionThread (ordinal 99) ─────────────────── */
 /* Unbridged this returned instantly, turning every "sleep and retry" in the
- * title into a hot spin. Halo's cache-partition setup retries this way. */
+ * title into a hot spin. */
 void bridge_KeDelayExecutionThread(void)
 {
     uint32_t wait_mode    = STACK_ARG(0);
@@ -902,9 +901,7 @@ void bridge_PsTerminateSystemThread(void)
      * This does not return on hardware. Returning was survivable while every
      * thread ran on the host's main thread, but a spawned worker that returns
      * here falls off the end of its start routine and into whatever bytes
-     * follow -- Halo's input worker landed on an int 3, and the resulting
-     * breakpoint took down the whole process while the main thread was still
-     * inside input_initialize.
+     * follow. Landing on an int 3 there takes down the whole process.
      *
      * The main thread still returns: it is the host's thread and unwinding
      * back to main() is how the process shuts down cleanly.
@@ -968,11 +965,8 @@ void bridge_KeSetDisableBoostThread(void)
  *
  * NTSTATUS NtSuspendThread(HANDLE ThreadHandle, PULONG PreviousSuspendCount);
  *
- * The implementation was already here and only the dispatch entry was missing,
- * which is worse than an outright stub: the call returned 0, so a thread that
- * parked itself believed it had stopped and carried straight on. Wreckless
- * does that on a worker, and the "suspended" thread spun through 289 million
- * kernel calls while the title thought it was idle.
+ * A missing dispatch entry returned success without suspending the caller,
+ * leaving a supposedly idle worker spinning.
  *
  * The guest lock is given up only when the thread suspends itself, because
  * only then does the call block the caller. Suspending another thread lets

@@ -496,10 +496,8 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
             return STATUS_SUCCESS;
         }
         case XboxFileAllocationInformation: {
-            /* Reserve space for a file. Halo's save path calls this before
-             * writing, and an unimplemented class here returned
-             * STATUS_NOT_IMPLEMENTED, which the title turned into DOS error
-             * 317 and reported as "couldn't open or create saved game file".
+            /* A save can reserve file space before writing. Returning
+             * STATUS_NOT_IMPLEMENTED here can surface as DOS error 317.
              *
              * Same payload shape as EndOfFile: one LARGE_INTEGER. Windows
              * FileAllocationInfo is the direct equivalent; if the filesystem
@@ -549,11 +547,8 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
             return STATUS_SUCCESS;
         }
         default:
-            /* stderr, not xbox_log: WARN is filtered out by default, and an
-             * unimplemented info class is exactly the kind of silent gap that
-             * surfaces far away. Halo's save path hits one, gets
-             * STATUS_NOT_IMPLEMENTED, converts it to DOS error 317 and asserts
-             * "couldn't open or create saved game file". */
+            /* Report unhandled classes even when xbox_log filters warnings.
+             * Otherwise the caller may see only DOS error 317. */
             recomp_log_i(RL_WARN, FILE, " NtSetInformationFile: unhandled class %d\n",
                     (int)FileInformationClass);
             return STATUS_NOT_IMPLEMENTED;
@@ -562,13 +557,9 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
 
 /* Xbox volume geometry.
  *
- * FATX uses 16 KB clusters: 512-byte sectors, 32 sectors per cluster. That is
- * not cosmetic. A title's CRT startup asks for FileFsSizeInformation and
- * multiplies SectorsPerAllocationUnit by BytesPerSector, then *requires* the
- * product to equal the cluster size it was built for. Half-Life 2 checks for
- * 0x4000 and returns STATUS_DEVICE_NOT_READY (0xC000014F) otherwise, which
- * aborts CRT init before main ever runs -- the process then exits cleanly,
- * which reads as a title that did nothing rather than one that failed.
+ * FATX uses 16 KB clusters (512-byte sectors, 32 sectors per cluster). CRT
+ * startup can check SectorsPerAllocationUnit * BytesPerSector against 0x4000
+ * and return STATUS_DEVICE_NOT_READY before main on a mismatch.
  *
  * Reporting the host's PC-typical 4 KB cluster (512 x 8) fails that check. */
 
@@ -1176,11 +1167,8 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
             IoStatusBlock->Status = STATUS_SUCCESS;
             return STATUS_SUCCESS;
         default:
-            /* stderr, not xbox_log: WARN is filtered out by default, and an
-             * unimplemented info class is exactly the kind of silent gap that
-             * surfaces far away. Halo's save path hits one, gets
-             * STATUS_NOT_IMPLEMENTED, converts it to DOS error 317 and asserts
-             * "couldn't open or create saved game file". */
+            /* Report unhandled classes even when xbox_log filters warnings.
+             * Otherwise the caller may see only DOS error 317. */
             recomp_log_i(RL_WARN, FILE, " NtSetInformationFile: unhandled class %d\n",
                     (int)FileInformationClass);
             return STATUS_NOT_IMPLEMENTED;
@@ -1562,18 +1550,12 @@ void bridge_NtOpenFile(void)
 /*
  * Completion for a file request that carried an Event or an APC routine.
  *
- * Both bridges below do the I/O synchronously, and used to drop args 1-3
- * (Event, ApcRoutine, ApcContext) on the floor. A title that issues an async
- * request and waits alertably for the completion then waits forever: Halo's
- * cache-partition setup does exactly that, gives up after its 5-second SleepEx,
- * and asserts "setup for new cache file failed (#0)".
- *
- * ponytail: the APC runs inline here rather than at the next alertable wait.
- * The data really is ready by then, so the observable result matches; a title
- * that depends on the APC *not* having run yet would notice. A per-thread
- * deferred queue drained at alertable waits was tried for Halo's map streamer
- * and made no difference (it still issues one 14 KB batch and stops), so it was
- * dropped rather than risk changing this shared path for the other titles.
+ * Both bridges perform synchronous I/O. An asynchronous caller can still wait
+ * on the completion event or rely on an APC at its next alertable wait.
+ * Signal the event and normally queue the APC once the data is ready.
+ * JSRF's CRI server checks its pending flag before accounting for bytes.
+ * Delivering inline can skip that step and starve the stream. See
+ * kernel_apc.c for RECOMP_APC_INLINE and the full-ring fallback.
  */
 
 static void bridge_complete_file_io(uint32_t event_token, uint32_t apc_routine,
@@ -1808,11 +1790,8 @@ void bridge_NtQuerySymbolicLinkObject(void)
      *
      * Reporting STATUS_SUCCESS with an untouched output buffer is the same
      * defect that left ordinal 215 unrouted: the caller believes it has a
-     * device path and parses whatever was already in that memory. Half-Life 2
-     * does exactly that -- it walked uninitialised bytes and dereferenced
-     * 0x68737572, the ASCII "rush", as a pointer. That only looked survivable
-     * because the RAM mirrors happened to back the address; with a mapping
-     * that does not alias, it faults immediately.
+     * device path and parses whatever was already in that memory. RAM mirrors
+     * can mask an invalid pointer read from those bytes.
      *
      * STATUS_BUFFER_TOO_SMALL is the honest answer, and it is one the caller
      * already has to handle -- it is what a real kernel returns when the

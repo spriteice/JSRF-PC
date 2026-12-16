@@ -56,8 +56,8 @@ void bridge_KeInitializeTimerEx(void)
  * These used to return FALSE and do nothing, on the grounds that timers were
  * not needed for basic execution. They are needed for more than that: a driver
  * that polls its hardware does it from a timer DPC, and one that never fires
- * is a state machine that never advances. Half-Life 2's USB stack sets one up
- * during XInitDevices and enumerates from it.
+ * is a state machine that never advances. For example, a USB driver can
+ * schedule a timer during XInitDevices to run enumeration.
  *
  * A due time is in 100 ns units, negative for relative and positive for an
  * absolute time since 1601. Only the relative form is honoured here; an
@@ -124,10 +124,9 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
          * It was written at the bottom of the GPU thread's loop, so it moved
          * a frame at a time and stood still through a long frame, such as a
          * shader build. Before that it was written once and left frozen,
-         * which broke every timeout that polls it: Halo's DHCP setup waits
-         * on a tick deadline that never came and spun forever bringing up
-         * XNet. One writer and an aligned store, so no lock; atomic, so the
-         * guest's reads on other threads see it. */
+         * which broke timeouts that poll it, including DHCP deadlines during
+         * XNet startup. One thread writes the counter. The aligned atomic
+         * store makes it visible to guest reads on other threads. */
         __atomic_store_n(&BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_TICK_COUNT),
                          (uint32_t)GetTickCount(), __ATOMIC_RELAXED);
         kernel_vblank_tick();  /* the GPU's frame clock */

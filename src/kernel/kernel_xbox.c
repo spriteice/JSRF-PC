@@ -33,14 +33,10 @@ XBOX_KRNL_VERSION xbox_KrnlVersion = {
 /* ============================================================================
  * EEPROM / Non-Volatile Settings
  *
- * ExQueryNonVolatileSetting / ExSaveNonVolatileSetting read and write EEPROM
- * settings. On real hardware these are stored in the 256-byte EEPROM on the
- * SMBus. For recompilation, we return sensible defaults:
- *   - Region: North America
- *   - Video: NTSC, widescreen+HDTV enabled
- *   - Language: English
- *   - Audio: Stereo, Dolby Digital
- *   - DVD Region: Region 1 (North America)
+ * On the console these settings live in the 256-byte EEPROM on the SMBus.
+ * ExQueryNonVolatileSetting returns fixed defaults here. Writes succeed
+ * without persisting data. JSRF's use of the video and audio bits has
+ * not been verified.
  * ============================================================================ */
 
 NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
@@ -63,7 +59,9 @@ NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
         break;
 
     case XC_VIDEO:
-        /* NTSC with widescreen and HDTV support enabled */
+        /* The legacy reply 0x00000003 leaves the high half clear. A reader
+         * using only that half sees zero (xboxrecomp #301). The encoder
+         * reports its pack and capabilities separately in kernel_hal.c. */
         if (ValueLength >= sizeof(ULONG)) {
             *(PULONG)Value = XC_VIDEO_FLAGS_WIDESCREEN | XC_VIDEO_FLAGS_HDTV;
             if (Type) *Type = 4; /* REG_DWORD */
@@ -72,7 +70,9 @@ NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
         break;
 
     case XC_AUDIO:
-        /* Stereo + Dolby Digital enabled (0x00000001 = stereo, 0x00010000 = AC3) */
+        /* Keep 0x00010001. xboxrecomp (8a78867, GTTeancum) interprets
+         * this as mono with AC3 enabled. The host mixer has its own
+         * stereo output path. */
         if (ValueLength >= sizeof(ULONG)) {
             *(PULONG)Value = 0x00010001;
             if (Type) *Type = 4; /* REG_DWORD */
@@ -82,9 +82,7 @@ NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
 
     case XC_P_CONTROL_GAMES:
     case XC_P_CONTROL_MOVIES:
-        /* Unrestricted. Titles compare their XBE certificate's rating against
-         * this and refuse to run (Halo boots to the dashboard) if the console
-         * is configured more strictly, so 0 means "no restriction". */
+        /* Zero leaves the XBE certificate rating unrestricted. */
         if (ValueLength >= sizeof(ULONG)) {
             *(PULONG)Value = 0;
             if (Type) *Type = 4;
@@ -194,11 +192,8 @@ void bridge_ExQueryNonVolatileSetting(void)
  *
  * NTSTATUS XeLoadSection(PXBE_SECTION_HEADER Section);
  *
- * On hardware a section marked non-preload is paged in from disc on demand,
- * and a title that keeps its video decoder in one -- Wreckless keeps WMVDEC
- * there -- calls this before touching it. Every section is already resident
- * here, so the work is the bookkeeping: hand back success and keep the
- * reference count the title can read.
+ * A non-preloaded section is paged in on demand on hardware. All sections
+ * are resident here, so only the guest-visible reference count changes.
  *
  * Done against guest memory rather than the PXBE_SECTION_HEADER struct: the
  * on-disc header is nine 32-bit fields and a digest, and the native struct

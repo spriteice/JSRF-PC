@@ -35,10 +35,10 @@
  * says how much of each thread's time was on the P cores: Linux's
  * handler notes the CPU each sample ran on, too.
  *
- * Linux and Windows only for now; elsewhere the switch says so. Off, nothing
- * is set up. RECOMP_CPU_PROFILE_SECS=<n> sets another window (the tests use 1).
+ * Samples use the x86-64 instruction pointer on Linux and Windows.
+ * RECOMP_CPU_PROFILE_SECS=<n> sets another window (the tests use 1).
  */
-#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+#if defined(__linux__) && defined(__x86_64__)
 #define _GNU_SOURCE        /* dl_iterate_phdr, dladdr, REG_RIP, sched_getcpu */
 #include <dirent.h>
 #include <dlfcn.h>
@@ -62,7 +62,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 #define CPUPROF_LINUX 1
-#elif defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64))
+#elif defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
 #include <windows.h>
 #include <tlhelp32.h>
 #include <stdint.h>
@@ -297,11 +297,7 @@ static void on_sample(int sig, siginfo_t *si, void *ctx)
     Sample *s = &s_ring[n & (CPUPROF_RING - 1)];
     (void)sig; (void)si;
     if (!t_tid) t_tid = (pid_t)syscall(SYS_gettid);
-#if defined(__x86_64__)
     s->pc = (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
-#else
-    s->pc = (uintptr_t)uc->uc_mcontext.pc;
-#endif
     s->tid = t_tid;
     /* glibc reads it from the thread's rseq area, or asks the vDSO: no lock,
      * nothing a signal could interrupt halfway. */
@@ -524,12 +520,6 @@ void cpuprof_stop(void)
 
 #else /* CPUPROF_WINDOWS */
 
-#if defined(__x86_64__) || defined(_M_X64)
-#define CONTEXT_PC(c) ((uintptr_t)(c).Rip)
-#else
-#define CONTEXT_PC(c) ((uintptr_t)(c).Pc)
-#endif
-
 /* A thread of the process, with the cycles it had used at the last look. */
 typedef struct {
     DWORD tid;
@@ -729,7 +719,7 @@ static void sample_threads(void)
         ctx.ContextFlags = CONTEXT_CONTROL;
         read = GetThreadContext(w->h, &ctx);
         ResumeThread(w->h);
-        if (read) file_sample(w->tid, CONTEXT_PC(ctx), used, -1);
+        if (read) file_sample(w->tid, (uintptr_t)ctx.Rip, used, -1);
     }
 }
 

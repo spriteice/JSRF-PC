@@ -336,14 +336,13 @@ VOID __stdcall xbox_AvSendTVEncoderOption(
          *
          * D3D keys its display-mode table on all three: the row flags carry
          * the pack in 0x000000FF, the standard in 0x0000FF00 and the refresh
-         * in 0x00C00000 (Half-Life 2's 640x480 60Hz row is 0x00480104).
+         * in 0x00C00000 (e.g. 0x00480104 for 640x480 at 60 Hz).
          * Returning the pack alone left the standard as 0, which matches no
          * row, so the mode scan ran off the end of the table and device
          * creation failed with E_FAIL.
          *
-         * HDTV pack keeps 480p/720p available to titles that offer them;
-         * NTSC-M and 60Hz are the North American retail default, and match
-         * the region reported by ExQueryNonVolatileSetting. */
+         * Report the HDTV pack, NTSC-M and 60 Hz here. XC_VIDEO is a
+         * separate EEPROM setting and does not select this pack. */
         *Result = AV_PACK_HDTV
                 | (AV_STANDARD_NTSC_M << AV_STANDARD_SHIFT)
                 | AV_REFRESH_60Hz;
@@ -563,9 +562,8 @@ ULONGLONG __stdcall xbox_KeQueryInterruptTime(void)
  * Time stamp counter
  *
  * Xbox's QueryPerformanceCounter is a bare `rdtsc`, and its
- * QueryPerformanceFrequency returns the CPU clock as a constant the title
- * compiles in: Half-Life 2's is 0x2BB5C755 (733,333,333 Hz) at 0x0059C6C7.
- * So a frame timer computes seconds as counter / 733333333.
+ * QueryPerformanceFrequency can return the compiled-in CPU frequency of
+ * 0x2BB5C755 (733,333,333 Hz). Frame timers divide by that value.
  *
  * Returning the host's own TSC would make that division wrong by the ratio of
  * the two clocks -- a 3.5 GHz host would have the guest believe nearly five
@@ -599,9 +597,8 @@ uint64_t xbox_ReadTimeStampCounter(void)
  * D3DDevice_GetDisplayFieldStatus reports D3DFIELD_ODD while that is set.
  * Interlaced output alternates fields every vblank, so the pin follows the
  * parity of the vblank count. A constant answer says "odd field" for ever,
- * and the XDK's XMV player only starts its clock on an even one: Burnout 3's
- * EA intro waited on its loading screen indefinitely. JSRF's ISR reads it at
- * 0x0018E500.
+ * and the XDK's XMV player only starts its clock on an even one. JSRF's ISR
+ * reads the pin at 0x0018E500.
  *
  * The count is g_vblank_count (nv2a_intr.c), bumped once per tick by the
  * timer thread. Two regimes follow from it:
@@ -929,10 +926,8 @@ void bridge_HalRegisterShutdownNotification(void)
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
- * Wrappers for the ordinals Halo 2276's thunk table binds but the bridge did
- * not route. Every one of these already had a working xbox_* implementation in
- * src/kernel/*.c; only the wrapper that moves arguments off the simulated stack
- * was missing, so each call was silently a no-op returning 0.
+ * These wrappers marshal arguments from the simulated stack into existing
+ * xbox_* implementations. An unrouted call used to return zero silently.
  *
  * Guest pointers go through XBOX_TO_NATIVE, which maps NULL to NULL. Scalars
  * pass straight through. Handles are tokens, not host HANDLEs, so they go

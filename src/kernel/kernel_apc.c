@@ -23,10 +23,8 @@
 void deliver_one_apc(uint32_t apc_routine, uint32_t apc_context,
                      uint32_t iostatus)
 {
-    /* The APC can be game code or a kernel export. Halo's XAPI passes the
-     * latter -- 0xFE0000FC, one of our own synthetic thunk VAs -- so the recomp
-     * dispatch correctly fails to find it and the kernel fallback is the one
-     * that matters. Checking only recomp_lookup left it undelivered. */
+    /* XAPI can pass guest code or a kernel export as the APC. Synthetic thunk
+     * VAs such as 0xFE0000FC need the kernel fallback. */
     recomp_func_t fn = recomp_lookup(apc_routine);
     if (!fn) fn = recomp_lookup_manual(apc_routine);
     int kernel_target = 0;

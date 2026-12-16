@@ -125,16 +125,15 @@ void xbox_nv2a_hurry(int on)
  *
  * D3D8 talks to the GPU through set-a-bit / wait-for-hardware-to-clear-it
  * handshakes. Against plain RAM the bit is set and nothing ever clears it, so
- * the title spins forever. Halo hangs in the push-buffer kick at 0x001EF930:
+ * the title spins forever. A typical push-buffer flush looks like this.
  *
  *     mov  [eax+0x100410], edx     ; set 0x10000
  *   L: test [eax+0x100410], 0x10000
  *     jne  L                       ; wait for the GPU
  *
- * Clearing those bits from a thread is not a hack around the handshake, it is
- * the handshake: on hardware the GPU clears them asynchronously, which is
- * exactly what this does. Work that would have been submitted is being done by
- * the renderer instead, so acknowledging immediately is honest.
+ * With the queue enabled, xbox_Nv2aRegisterWritten orders the guest's
+ * writes and clears the flush bit on the writing thread. Only the legacy
+ * queue-off path leaves this acknowledgement to the GPU thread.
  *
  * Only registers listed here are touched. Blanket-zeroing the aperture would
  * also wipe registers holding real state.
@@ -147,7 +146,7 @@ void xbox_nv2a_hurry(int on)
 #define NV2A_PFB_WBC_FLUSH 0x00010000u
 
 static const struct { uint32_t offset; uint32_t busy_mask; } NV2A_ACK[] = {
-    { NV2A_PFB_WBC, NV2A_PFB_WBC_FLUSH },  /* PFB flush kick, Halo 0x001EF930 */
+    { NV2A_PFB_WBC, NV2A_PFB_WBC_FLUSH },  /* PFB flush kick */
     /* The interrupt status registers aren't here: they clear at the title's
      * write, as the console's do (nv2a_intr.c). */
 };
@@ -157,9 +156,8 @@ static const struct { uint32_t offset; uint32_t busy_mask; } NV2A_ACK[] = {
  * where an interrupt-pending bit is false because nothing raises interrupts,
  * a queue-empty bit is true because nothing is queued.
  *
- * Halo's CMiniport::TilingUpdateIdle spins until the PFIFO caches report
- * empty (0x001F5CD1). Zeroed RAM says "not empty" forever, so tile setup
- * during CDevice::InitializeFrameBuffers never completes.
+ * CMiniport::TilingUpdateIdle waits for empty PFIFO caches. With both status
+ * words zero, tile setup in CDevice::InitializeFrameBuffers never completes.
  *
  * Note 0x003220 is deliberately absent -- that one exits on the bit being
  * CLEAR, which zeroed memory already gives.
@@ -172,7 +170,6 @@ static const struct { uint32_t offset; uint32_t idle_mask; } NV2A_IDLE[] = {
 /*
  * PFIFO channel DMA pointers. Software writes DMA_PUT and spins until the GPU
  * advances DMA_GET to match -- "you have consumed everything I submitted".
- * Halo's wait is at 0x001F3948:
  *
  *   L: call BusyLoop
  *      ecx = [[dev+0x2304] + 0x44]   ; DMA_GET
@@ -302,8 +299,7 @@ static void nv2a_queue_report(void)
  * Some hardware registers are clocks, not flags: software reads them and waits
  * until the value passes a target. Against zeroed RAM the value never moves and
  * the wait is forever. DirectSound's CMcpxCore::SetupVoiceProcessor spins on
- * the APU sample counter at 0xFE820010 exactly this way, which is where Halo
- * stopped once input initialisation started working.
+ * the APU sample counter at 0xFE820010 this way.
  *
  * Ticking it is the honest model: on hardware this counter advances on its own
  * whether or not anything is listening.
@@ -446,9 +442,7 @@ static void counter_mirrors_tick(void)
  *
  * D3D keeps a swap count inside the device and bumps it once per presented
  * frame; a title that wants to wait a frame reads it and spins until it moves.
- * Wreckless does exactly that at guest 0x000DC5E0 -- "loop while the counter
- * has advanced by less than 2" -- so a counter that never moves is not a
- * dropped frame, it is a hang with a full asset load behind it.
+ * A loop waiting for an advance of two counts hangs if this stays fixed.
  *
  * Nothing here presents, so nothing would ever move it. Advancing it on a
  * clock is what makes the wait terminate, and 60 Hz is the rate the title

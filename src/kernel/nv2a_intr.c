@@ -169,11 +169,8 @@ int xbox_nv2a_intr_write(uint32_t addr, uint32_t val, unsigned size)
 
 /* The GPU's vertical blank, delivered rather than merely enabled.
  *
- * The D3D8 library linked into a title installs an ISR for this and then waits
- * on it. Nothing ever raised it, so a title whose frame loop waits for vblank
- * rather than polling stops after its first clear -- which is exactly where
- * Half-Life 2's loader stops, with its videos open, its 23 MB of UI textures
- * loaded, and no second frame.
+ * The linked D3D8 library installs an ISR for vblank. A frame loop waiting on
+ * that interrupt can stop after the first clear if it never arrives.
  *
  * D3D's DPC reads PMC_INTR_0 to find out which unit interrupted, so the
  * vblank is raised in the registers before the routine is called:

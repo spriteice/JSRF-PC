@@ -22,9 +22,8 @@
 /* The buffer flip. A title double-buffers by telling the GPU which buffer
  * the CRTC reads and which it draws into, advancing the write index and
  * then stalling until the flip has happened. Ignoring these means the
- * stall never clears: Half-Life 2's loader submits its initialisation,
- * asks for a flip, and waits for it in a loop that makes no kernel calls
- * and burns no dispatch, which reads as a hang with no cause.
+ * stall never clears. A flip wait can spin without kernel calls or dispatch
+ * activity.
  *
  * ponytail: the flip completes the moment it is asked for, because there is
  * no scanout to be in the middle of. That makes every frame land instantly
@@ -414,9 +413,8 @@ static void clear_surface(uint32_t param)
      * vertex buffers are empty -- and they are indistinguishable from a black
      * window. RECOMP_RASTER_TEST draws one known triangle into the surface
      * just cleared, so a visible triangle rules out the first two and leaves
-     * only the third. On Wreckless it is the third: attribute 0 decodes
-     * correctly (float, size 2, stride 16) and the buffer it points at stays
-     * zero.
+     * only the third. Even a correctly decoded position attribute can point
+     * to a buffer full of zeros.
      *
      * ponytail: bring-up aid, not a feature. It costs one branch per clear. */
     if (sw_given(SW_RECOMP_RASTER_TEST)) {
@@ -786,11 +784,8 @@ static void raster_triangle(const float a[2], const float b[2],
  * bring-up. */
 /* Which attribute carries the colour.
  *
- * Slot 3 is diffuse by convention and titles that follow it are read straight
- * from there. Half-Life 2 does not: its vertex is position, colour, texcoord
- * at stride 24, and the colour arrives in slot 5. So fall back to the format
- * rather than the slot number -- D3DCOLOR is the one attribute type that is
- * only ever a colour, which makes it a stronger signal than the convention. */
+ * Slot 3 is diffuse by convention. If that slot is unused, look for D3DCOLOR
+ * by format. A 24-byte vertex can carry its colour in slot 5. */
 static const VertexAttr *color_attr(void)
 {
     uint32_t a;
@@ -807,13 +802,9 @@ static const VertexAttr *color_attr(void)
 /* Attribute 9 is texture coordinate 0 in the NV2A vertex layout, the same way
  * 0 is position and 3 is diffuse -- for a title that follows the convention.
  *
- * Half-Life 2 does not, in either place. Its menu and HUD vertex is position,
- * colour, texcoord at stride 24, with the colour in slot 5 and the texcoords
- * in slot 7, so reading slot 9 found nothing and every batch drew untextured.
- * That is invisible rather than wrong-looking: the menu paints a full-screen
- * quad and then draws its text over it, and with no sampling both come out
- * white, so the screen is blank white and nothing suggests the text was ever
- * drawn.
+ * A 24-byte position, colour and texcoord layout can use slots 5 and 7 for
+ * colour and texcoords. Sampling only slot 9 in that case leaves both a menu
+ * quad and its text untextured and potentially solid white.
  *
  * Falling back to the format works because the three attributes of such a
  * vertex are distinguishable: position is float3, colour is D3DCOLOR, and a
@@ -1087,11 +1078,7 @@ static void draw_primitive(void)
                             " off 0x%08X type %u size %u stride %u\n",
                     s_gpu.prim, s_gpu.idx_count, s_gpu.attr[0].offset,
                     s_gpu.attr[0].type, s_gpu.attr[0].size, s_gpu.attr[0].stride);
-            /* The texture stage, for either kind of batch. This used to print
-             * only for inline batches, which meant a title drawing through
-             * vertex arrays -- Half-Life 2's menu, for one -- showed no
-             * texture state at all, and the reason a quad sampled flat was
-             * invisible. */
+            /* Report the texture stage for both inline and array batches. */
             recomp_log_i(RL_INFO, GPU, "   tex: off 0x%08X %ux%u pitch %u"
                             " colour 0x%02X swizzled %d valid %d\n",
                     s_gpu.tex.offset, s_gpu.tex.width, s_gpu.tex.height,

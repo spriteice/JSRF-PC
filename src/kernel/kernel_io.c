@@ -422,12 +422,9 @@ NTSTATUS __stdcall xbox_IoDeleteSymbolicLink(PXBOX_ANSI_STRING SymbolicLinkName)
 
 /* IoCreateSymbolicLink (ordinal 67, 2 args)
  *
- * Was a bare "return STATUS_SUCCESS": the title was told its link existed and
- * nothing recorded it. Titles mount their own drive letters this way --
- * Wreckless links \??\Z: to \Device\Harddisk0\Partition1\ and then loads
- * every asset through z:\ -- so dropping the link left xbox_translate_path
- * applying the generic "Z: is the cache partition" rule, and every asset open
- * failed with ERROR_FILE_NOT_FOUND a whole boot later.
+ * Record the link so xbox_translate_path honours guest mounts. For example, a
+ * link from \??\Z: to \Device\Harddisk0\Partition1\ overrides the default
+ * cache partition. Ignoring it sends later file opens to the wrong place.
  *
  * Both arguments are guest ANSI_STRINGs whose Buffer field holds a guest VA,
  * so passing the structs straight through would have xbox_copy_ansi read a
@@ -478,9 +475,9 @@ void bridge_IoCreateSymbolicLink(void)
  *
  * Leaving the ordinal unbridged was not the safe option it looked like: the
  * unresolved thunk returns 0, which is STATUS_SUCCESS, so the title proceeds
- * with a NULL device. Wreckless reads DeviceExtension from it and `rep stosd`s
- * DeviceExtensionSize bytes through the NULL, erasing the fake TIB at guest
- * VA 0. The crash surfaced in SetLastError, thousands of calls later.
+ * with a NULL device. Clearing DeviceExtensionSize bytes through a NULL
+ * DeviceExtension can erase the TIB at guest VA 0. The crash can surface much
+ * later in SetLastError.
  *
  * Keep the existing reservation and extension address. The bridge writes
  * only a prefix of the console's DEVICE_OBJECT.

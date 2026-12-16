@@ -246,9 +246,8 @@ CASES = [
     Case("bswap", "byte swap", ["bswap eax"], _PAIRS),
 
 
-    # The dword string compares were emitted as a bare comment until the
-    # Wreckless bring-up: nothing compared, esi/edi never advanced, and the
-    # jcc reading the flags went wherever the previous instruction left them.
+    # When the dword string compares emitted only a comment, esi and edi
+    # never advanced and the next jcc used stale flags.
     # Buffers come off the stack so the case needs no external symbol.
     Case("repe_cmpsd_equal", "repe cmpsd over identical dwords sets ZF",
          ["push 0x11111111", "push 0x11111111",
@@ -263,11 +262,9 @@ CASES = [
           "mov edi, esp", "mov eax, 0x44444444", "mov ecx, 2", "repne scasd",
           "sub edi, esp", "mov eax, edi", "add esp, 8"], _PAIRS),
 
-    # bsf/bsr were emitted as TODO comments until the Wreckless bring-up.
-    # RtlAllocateHeap picks a free-list bucket by bsf-ing an in-use bitmap, so
-    # a bsf that does nothing returns its own argument and the allocator hands
-    # out the address of an empty list head. Both the value and the zero case
-    # (destination untouched, ZF set) are checked.
+    # RtlAllocateHeap uses bsf to find a free-list bucket in a bitmap.
+    # Skipping the scan leaves a stale index. Check the result for a set
+    # bit and the zero case (destination untouched, ZF set).
     Case("bsf", "bit scan forward: index of the lowest set bit",
          ["bsf eax, ecx"], _PAIRS),
     Case("bsr", "bit scan reverse: index of the highest set bit",

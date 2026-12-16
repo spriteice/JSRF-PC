@@ -32,9 +32,8 @@
  * interrupt service routine is expected to do almost nothing except mask the
  * source and queue a DPC, so with this missing every driver that follows the
  * normal pattern acknowledges its interrupt and then does none of the work.
- * Half-Life 2's USB stack does exactly that -- its ISR masks the master
- * interrupt enable and queues here, and the enumeration it should have started
- * lives entirely in the deferred routine.
+ * For example, a USB ISR can mask the master interrupt enable and queue the
+ * deferred routine that starts enumeration.
  *
  * Queued, and run after the ISR has returned: the pending DPC queue, below.
  */

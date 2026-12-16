@@ -142,13 +142,9 @@ ptrdiff_t g_xbox_mem_offset = 0;
 /* Bounds of the title's executable sections, from its own XBE section table.
  *
  * RECOMP_ICALL uses these to decide whether an indirect-call target is code
- * before dispatching it. This used to be a hardcoded "0x00400000..0xFE000000 is
- * not code" test, which is true for Burnout 3 -- its .text ends at 0x002CC200,
- * so everything above 0x400000 really is data -- and false for any title with
- * more code than that. Half-Life 2's .text runs to 0x005F4A6C, so the constant
- * silently discarded every indirect call into the top two thirds of the game,
- * including the one that enters its main. No log, no crash: eax = 0 and carry
- * on, which looks exactly like a function that returned early.
+ * before dispatching it. A fixed 0x00400000 cutoff silently discarded valid
+ * calls above that address. Returning zero in eax made the skipped calls look
+ * like early returns.
  *
  * Zero until the layout is initialised, which the macro treats as "allow" so
  * nothing breaks before the title is loaded. */
@@ -621,10 +617,6 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
     /*
      * Dynamically load ALL XBE sections by parsing the section headers.
      *
-     * This replaces the old approach of hardcoding section addresses for
-     * a specific game (Burnout 3). By reading the section table from the
-     * XBE header, any game's sections are loaded automatically.
-     *
      * Every section is copied to its original Xbox VA:
      * - .text: needed because memory walkers may scan code pages
      * - .rdata: constants, vtables, kernel thunk table
@@ -713,12 +705,8 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
      * The key differs between retail and debug XBEs, and there is no flag
      * saying which was used -- decode with both and keep whichever lands in
      * the mapped address range (this is what tools/xbe_parser does).
-     *
-     * Debug XBEs are not an edge case here: they are the builds most worth
-     * recompiling, since they still carry assert strings and symbols. Halo's
-     * cachebeta.xbe is one, and assuming the retail key decoded its thunk
-     * table to 0xB4F98174 instead of 0x00253090, which silently fell back to
-     * the compile-time default and resolved 0 of 378 kernel imports.
+     * Using the wrong key can leave the fallback address in place and every
+     * kernel import unresolved.
      */
     if (xbe_size >= 0x015C) {
         uint32_t thunk_raw = *(const uint32_t *)(xbe + 0x0158);
@@ -813,10 +801,9 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          * Xbox reaches thread-local data through NtTib.StackBase -- fs:[4] --
          * not Win32's fs:[0x2C], and the block sits BELOW that pointer: the
          * image's entry point computes its own index, negative, as
-         * -(blocksize/4). Wreckless does this at guest 0x000EB57E and arrives
-         * at -5 for its 20-byte block, so [fs:[4] + index*4] is the block's
-         * first dword. The rounding below mirrors that arithmetic exactly,
-         * because fs:[4] has to land where the title's own index says it is.
+         * -(blocksize/4). For a 20-byte block the index is -5, so [fs:[4] +
+         * index*4] is the first dword. The rounding below mirrors that
+         * arithmetic.
          *
          * The index itself is deliberately NOT written here: the title
          * computes and stores it. What the loader owes it is a block in the
@@ -878,9 +865,8 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
      * MmAllocateContiguousMemory hands back addresses in this window: physical
      * page P is visible at 0x80000000 + P. Titles that pin buffers at fixed
      * physical addresses then use the whole range, so it has to be backed for
-     * its full length - Halo pins 3.4 MB at 0x61000 and 22 MB at 0x3A6000, and
-     * with only the fake kernel page mapped here a write walked off the end of
-     * it a few pages in.
+     * its full length. Mapping just the fake kernel page leaves later writes
+     * to pinned buffers unbacked.
      *
      * Deliberately NOT a view of the 64 MB RAM mapping. On hardware this window
      * aliases physical RAM, but we load the XBE image into the low addresses of
@@ -915,17 +901,11 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
      * that only calls D3D never notices, but the D3D8 library is linked into
      * the XBE rather than provided by the kernel, so once execution is inside
      * it the register pokes are just loads and stores in recompiled code.
-     * Halo faults reading 0xFD001804 during rasterizer_preinitialize, a few
-     * instructions after Direct3DCreate8 returns.
+     * Even startup reads such as 0xFD001804 need a mapped aperture.
      *
-     * Backed as ordinary zeroed RAM. That is enough to get through
-     * initialisation, and reads returning zero are the benign answer for the
-     * status and capability registers touched here.
-     *
-     * ponytail: plain memory, no register semantics. A spin loop waiting for
-     * a bit to *set* would hang rather than fault -- if that shows up, the fix
-     * is to bridge the D3D8 entry point that owns the loop, not to start
-     * emulating NV2A. Nothing has needed that yet.
+     * This mapping provides zeroed storage. kernel_mmio.c routes accesses
+     * to the register models, including interrupt status in nv2a_intr.c
+     * and the write-combine flush in nv2a_device.c.
      */
     {
         uintptr_t nv2a_native = XBOX_NV2A_BASE + g_memory_offset;
@@ -962,15 +942,13 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
      *   0xFED00000  USB0 / USB1
      *   0xFEF00000  NIC
      *
-     * Halo faults reading 0xFED00000 during input initialisation -- the XDK's
-     * USB code talks to the host controller's registers rather than going
-     * through a driver. Back the whole span as plain RAM for the same reason
-     * the NV2A aperture is backed: a read of zero is survivable, a fault is
-     * not.
+     * XDK input initialisation accesses the USB host controller directly at
+     * 0xFED00000. Back the span so even unmodelled registers can be read
+     * without a fault.
      *
-     * ponytail: no register semantics anywhere in here. If something spins
-     * waiting for a bit to set, extend the NV2A ack thread's table rather than
-     * emulating the device.
+     * This is the backing store. kernel_mmio.c routes device accesses
+     * through the installed callbacks so DirectSound register writes can
+     * reach the APU.
      */
     {
         uintptr_t mcpx_native = XBOX_MCPX_BASE + g_memory_offset;
@@ -989,13 +967,8 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
              * the wait times out and DirectSoundCreate returns DSERR_NODRIVER
              * (0x88780078).
              *
-             * That failure is not confined to audio. Wreckless initialises its
-             * whole engine object behind `if (DirectSoundCreate() >= 0)`, so a
-             * failed create skips the initialisation, leaves the object's table
-             * pointer null, and the null propagates: a null-derived divisor
-             * produces a NaN transform matrix, which produces a garbage index,
-             * which crashes. Reporting the codec as present is what lets the
-             * engine initialise at all.
+             * A failed DirectSoundCreate can also skip later initialisation
+             * and leave unrelated engine state unset.
              *
              * The aperture is plain memory, so setting the bit once is enough:
              * nothing clears it, and the poll reads it on the first pass. */
@@ -1116,9 +1089,8 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          * these mirrors are a generic emulation of the address wrap. When the
          * mapped size is large enough that a mirror would cover 0xF0000000,
          * the mirror wins the address and the tiled mapping fails with
-         * ERROR_INVALID_ADDRESS; Half-Life 2 then faults on its first surface
-         * write. The specific alias is worth more than one wrap mirror, so
-         * skip any that would overlap it.
+         * ERROR_INVALID_ADDRESS. Skip overlapping mirrors so surface writes
+         * reach the tiled alias.
          *
          * Guest addresses, not host: mirror m covers guest
          * (m + 1) * g_memory_size. */
@@ -1160,9 +1132,8 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
      * Tiled / write-combined aperture at 0xF0000000.
      *
      * The NV2A exposes physical RAM a second time here and titles render
-     * through it. Wreckless's first surface write goes to guest 0xF1954000 --
-     * the tiled alias of physical 0x01954000, already inside our RAM -- and
-     * faulted because nothing was mapped there.
+     * through it. For example, guest 0xF1954000 is the tiled alias of
+     * physical 0x01954000.
      *
      * A view of the same section rather than fresh storage: the title writes a
      * surface through the tiled address and reads it back through the normal
@@ -1225,8 +1196,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
  * Xbox RAM is visible at 28 virtual addresses that alias the same pages, so a
  * store to 0x04000004 changes Xbox VA 4 without ever touching VA 4. Both a
  * page-protection watchpoint and a DR0 hardware watchpoint on VA 4 therefore
- * report nothing while the memory demonstrably changes -- which is exactly
- * what happened chasing Halo's fs:[4] corruption.
+ * miss writes to fs:[4] made through a mirror.
  *
  * Debug aid, not part of normal startup: a title that legitimately writes
  * through a mirror will fault here too, and the fault address names the alias
@@ -1336,9 +1306,8 @@ static int g_thread_stacks_used = 0;
  * per-thread data -- errno, the locale, and the bookkeeping _lock() uses to
  * decide who owns which lock.
  *
- * Half-Life 2 deadlocked on the last of those: two threads inside _lock(),
- * each holding the CRT lock the other was waiting for, because "which thread
- * am I" was a single shared answer.
+ * Sharing that bookkeeping can deadlock two threads in _lock(), each holding
+ * a CRT lock needed by the other.
  *
  * The new block is a copy of the template the loader built, so a thread starts
  * with the image's initialised thread-local data rather than zeros, and its
@@ -1409,13 +1378,8 @@ uint32_t xbox_AllocThreadStack(void)
 
     /* From the heap, not from XBOX_STACK_BASE.
      *
-     * The stack region begins at 0x00780000, which is fine only while the
-     * title's image ends below that. Half-Life 2's image runs to 0x009B68C0,
-     * so the first thread stack (0x00780000..0x00800000) landed inside its
-     * .rdata and .data: the worker spawned during engine init wrote its
-     * frames over the game's own static data. Nothing faults -- the pages are
-     * mapped and writable -- so it shows up later as globals that were
-     * correct when written and wrong when read.
+     * A fixed worker stack at 0x00780000 can overlap a large image. Its
+     * frames would silently overwrite writable static data.
      *
      * The heap already starts above the image and knows how big it is, so
      * taking slices from it is correct for any image size instead of only
@@ -1432,15 +1396,10 @@ uint32_t xbox_AllocThreadStack(void)
 
 /* Give a worker's stack back when the worker ends.
  *
- * The counter used to only ever go up, so a title that creates and destroys
- * threads ran the pool dry no matter how few were alive at once. The Xbox
- * Dashboard spawns one worker per ambient WAV and terminates it before loading
- * the next; after XBOX_MAX_THREAD_STACKS files the pool was empty and
- * PsCreateSystemThreadEx fell back to running the worker inline. That fallback
- * is a deadlock here rather than a slowdown: the worker ran to completion
- * before the caller reached its wait, so the main thread then waited forever on
- * events whose only signaller had already finished. It looked like an audio
- * hang, three layers away from the cause.
+ * Count live stacks. Counting every stack ever allocated exhausts the pool
+ * after XBOX_MAX_THREAD_STACKS sequential workers, even if they all exited.
+ * PsCreateSystemThreadEx then runs the next worker inline. If that worker
+ * waits for a request from its creator, neither thread can make progress.
  *
  * Takes the value AllocThreadStack returned, so callers never do the arithmetic.
  */

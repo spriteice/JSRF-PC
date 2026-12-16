@@ -101,12 +101,9 @@ BOOLEAN __stdcall xbox_RtlEqualString(
  * main thread now run at the same time on different host threads, and the
  * locks the title takes to keep them apart did nothing.
  *
- * The failure that produced is worth describing, because it looks like
- * anything but a lock. Half-Life 2's level load faulted intermittently -- four
- * runs, three different functions, one clean -- and any attempt to observe it
- * made it disappear, including two plain stores to globals. Registers held
- * fragments of strings where pointers belonged, which is what a half-updated
- * structure looks like from the other thread.
+ * Missing mutual exclusion can look like unrelated memory corruption. A
+ * reader can see string fragments where a pointer belongs in a half-updated
+ * structure. Even adding diagnostic stores can hide the race.
  *
  * The Xbox RTL_CRITICAL_SECTION is 20 bytes of 32-bit layout and a Win32
  * CRITICAL_SECTION is 40 bytes of 64-bit layout, so the guest's own structure
@@ -587,7 +584,7 @@ void bridge_RtlNtStatusToDosError(void)
  * Unbridged this returned 0 and wrote nothing, so every path a title built
  * this way arrived at NtCreateFile as a null Buffer and failed with
  * STATUS_OBJECT_PATH_NOT_FOUND -- which looks like a missing file rather than
- * a missing bridge. Halo builds its map paths exactly this way.
+ * a missing bridge.
  */
 /* -- RtlEqualString (ordinal 279, 3 args) ----------------
  * BOOLEAN RtlEqualString(PSTRING String1, PSTRING String2, BOOLEAN CaseInSens)
@@ -599,10 +596,8 @@ void bridge_RtlNtStatusToDosError(void)
  * VA as a host address. RtlInitAnsiString stores a guest VA in that field --
  * see the bridge below -- so it has to be translated, not passed through.
  *
- * Stubbed, this returned 0: "never equal". Wreckless initialises a string and
- * compares it in a critical-section-protected lookup, so every comparison
- * missing turned that lookup into unbounded recursion and the process died of
- * a host stack overflow 200 kernel calls in.
+ * The old stub returned zero even for equal strings. A recursive lookup can
+ * then miss its termination condition and overflow the host stack.
  */
 void bridge_RtlEqualString(void)
 {

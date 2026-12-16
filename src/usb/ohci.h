@@ -1,12 +1,9 @@
 /*
  * ohci.h -- the Xbox USB host controllers, enough of them to be found.
  *
- * A title reaches its gamepad through XAPI, which is statically linked into
- * the image and drives the OHCI controller registers directly rather than
- * going through anything this runtime can shim. Half-Life 2 registers a 4 KB
- * block at 0xFED00000 and takes an interrupt vector for it, then reads
- * HcRevision out of an aperture backed by zeroed RAM, concludes there is a
- * host controller with no root hub ports, and enumerates nothing.
+ * The statically linked XAPI drives the OHCI registers directly. Zeroed
+ * memory at 0xFED00000 reports neither a valid HcRevision nor any root hub
+ * ports, so enumeration finds no devices.
  *
  * This is the register half of the answer: a controller that reports a real
  * revision, a root hub with ports, and the handful of registers that have
@@ -17,7 +14,7 @@
  * polls HcInterruptStatus or waits on the IRQ, and that answers how much of
  * the rest is needed before any of it is written.
  *
- * Written from the OHCI 1.0a specification and this title's own code.
+ * Written from the OHCI 1.0a specification and guest USB driver code.
  */
 #ifndef XBOX_OHCI_H
 #define XBOX_OHCI_H

@@ -246,9 +246,7 @@ void bridge_MmAllocateContiguousMemory(void)
  * PVOID MmAllocateSystemMemory(ULONG NumberOfBytes, ULONG Protect)
  *
  * The kernel's own page allocator: whole pages, not the title's heap, and not
- * required to be physically contiguous. Titles use it for large buffers they
- * intend to keep -- Half-Life 2 takes one while loading a level, right after
- * it opens the .bsp.
+ * required to be physically contiguous. Used for large, long-lived buffers.
  *
  * Unbridged this returned 0, and a NULL from an allocator is not a failure the
  * caller checks for here; it carried the pointer into graphics setup and hung
@@ -303,11 +301,8 @@ void bridge_MmAllocateContiguousMemoryEx(void)
     /*
      * A caller that constrains the range to exactly one allocation's worth is
      * demanding a specific physical address, not expressing a preference.
-     * Halo does this for its two big pools and asserts on the result
-     * (physical_memory_map.c:46) - XPhysicalAlloc passes lowest = the address
-     * it wants and highest = lowest + size - 1, then requires
-     * 0x80000000 | lowest back. Satisfying that from the heap fails the assert
-     * and leaves its whole memory map wrong.
+     * XPhysicalAlloc can pass highest = lowest + size - 1 and expect
+     * 0x80000000 | lowest back. An arbitrary heap address breaks that map.
      */
     if (low && high >= low && (high - low + 1) <= size + 0x1000) {
         xbox_va = XBOX_PHYSICAL_MIRROR_BASE + low;
@@ -394,9 +389,9 @@ void bridge_NtAllocateVirtualMemory(void)
      * - MEM_COMMIT  (0x1000): Commit pages within a reserved region
      * - MEM_RESERVE|MEM_COMMIT (0x3000): Both in one call
      *
-     * Our Xbox heap (bump allocator) always commits memory immediately,
-     * so MEM_COMMIT on an already-reserved region is a no-op.
-     * Only allocate new memory when MEM_RESERVE is requested.
+     * The guest heap provides backing on allocation. A later commit at an
+     * existing address can restore access to decommitted pages without
+     * allocating another block.
      */
     /* An address above physical RAM is not free memory -- it aliases.
      *
@@ -404,9 +399,8 @@ void bridge_NtAllocateVirtualMemory(void)
      * because real Xbox RAM wraps on a 26-bit address bus. So a guest that
      * sub-allocates past the top of RAM does not get fresh pages, it gets
      * low memory that something else already owns, and the two quietly
-     * share storage. Half-Life 2 put a CUtlRBTree element array at
-     * 0x0CB80000, which aliases 0x00B80000; other regions it took land
-     * inside the live heap (0x05B80000 -> 0x01B80000).
+     * share storage. For example, 0x0CB80000 aliases 0x00B80000 in a mirrored
+     * 64 MB mapping.
      *
      * Real hardware wraps *physical* addresses while translating virtual
      * ones, so this never happens there. Modelling every guest address as
@@ -430,9 +424,7 @@ void bridge_NtAllocateVirtualMemory(void)
     }
 
     if (base_hint != 0 && (alloc_type & 0x2000) == 0) {
-        /* MEM_COMMIT only, on an already-reserved region.
-         * The memory is already committed by our bump allocator.
-         * Don't change the base address - just return success. */
+        /* A commit within a reservation reuses the existing allocation. */
         if (KERNEL_LOG_ON()) {
             recomp_log_i(RL_INFO, KERNEL, " → MEM_COMMIT on existing region 0x%08X, no-op\n", base_hint);
         }
@@ -455,40 +447,18 @@ void bridge_NtAllocateVirtualMemory(void)
 
     /* Allocate from Xbox heap (MEM_RESERVE or MEM_RESERVE|MEM_COMMIT).
      *
-     * A pure MEM_RESERVE costs no RAM on real hardware -- it takes address
-     * space out of a 4 GB range, not pages out of the 64 MB of memory -- so
-     * titles reserve far more than the console physically has and commit a
-     * fraction of it. Our heap is a bump allocator that commits everything it
-     * hands out, so a large reserve asks for RAM that does not exist.
-     *
-     * Half-Life 2's XBE header sets PeHeapReserve to 128 MB, and its CRT
-     * reserves exactly that during RtlCreateHeap. Failing it returned
-     * STATUS_NO_MEMORY, RtlCreateHeap returned 0, and CRT init aborted before
-     * main -- on a console with 64 MB, asking for 128 MB is normal, not an
-     * error.
-     *
-     * So a reserve that does not fit is clamped to what the heap can actually
-     * back, and the caller is told the real size through the IN/OUT RegionSize
-     * parameter, which is where the API already reports the rounded figure.
-     *
-     * ponytail: the honest fix is a reserve that costs nothing and a commit
-     * that backs pages on demand, which needs the allocator to separate the
-     * two. This clamp is enough for a title that reserves generously and
-     * commits little, and it fails loudly and later rather than silently and
-     * at startup if one does not. */
+     * A pure reserve takes address space without committing pages on the
+     * console. PeHeapReserve can exceed physical RAM, and refusing it can
+     * abort CRT startup. Our heap backs every allocation, so try the mapping
+     * above RAM before falling back to a smaller range. RegionSize reports
+     * the actual size to the caller. */
     uint32_t xbox_va = xbox_HeapAlloc(size, 4096, XBOX_HEAP_VIRTUAL);
     if (!xbox_va && (alloc_type & 0x2000) && !(alloc_type & 0x1000)) {
         /* A pure reservation too big for the heap. Take it from the mapped
          * space above RAM, where it costs no heap and the pages are distinct.
          *
-         * Clamping instead -- handing back a fraction of what was asked for --
-         * is what broke Half-Life 2. It reserves 128 MB and then 200 MB, got
-         * 32 MB and 12.5 MB, and then sub-allocated across the range it
-         * believed it owned. That walks past the top of RAM, where the mirrors
-         * alias low memory, so its containers quietly shared storage with the
-         * live heap. Granting the full range is both more honest and less
-         * damaging. Returns 0 unless the title asked for a mapping larger than
-         * RAM, so nothing changes for titles that did not. */
+         * A caller that sub-allocates the full requested range after a
+         * partial grant can walk past RAM and alias the live heap. */
         xbox_va = xbox_ReserveAlloc(size, 4096);
         if (xbox_va) {
             recomp_log_i(RL_INFO, KERNEL, " NtAllocateVirtualMemory: reserve of %u"
@@ -544,8 +514,7 @@ void bridge_NtAllocateVirtualMemory(void)
  *     cmp  mbi.BaseAddress, requested ; jne fail
  *     cmp  mbi.State, MEM_FREE        ; je  fail
  *
- * and returns 0 on any of those. On Half-Life 2 that null heap propagated
- * silently through the rest of CRT init.
+ * and returns 0 on any of those, leaving CRT startup with a null heap.
  *
  * The guest is one flat committed mapping, so that is what we report: any
  * address inside it is MEM_COMMIT / PAGE_READWRITE / MEM_PRIVATE, and anything
@@ -678,10 +647,8 @@ void bridge_NtProtectVirtualMemory(void)
 
 /* ── FscGetCacheSize (35) / FscSetCacheSize (37) ───────────
  *
- * The Xbox filesystem cache, sized in 4 KB pages. A title that streams from a
- * pack file resizes it around the work: Half-Life 2's pack scanner
- * (sub_0041E650) reads the current size, sets 1 MB for the scan, and puts the
- * old value back when it is done.
+ * The Xbox filesystem cache is sized in 4 KB pages. A streaming reader can
+ * save the current size, resize for a scan and restore it afterwards.
  *
  * There is no cache here -- reads go to the host filesystem, which has its
  * own -- so the size is only ever a number the title stores and restores.
@@ -754,9 +721,8 @@ void bridge_MmQueryStatistics(void)
 /* ── MmQueryAddressProtect (ordinal 179) ─────────────────── */
 /*
  * Takes an Xbox VA, so the native pointer has to be formed before the query --
- * an unbridged 0 return reads as PAGE_NOACCESS. Halo walks all 22 MB of its
- * physical memory map asserting every page is PAGE_READWRITE
- * (physical_memory_map.c:77), so a zero here stops startup on the first page.
+ * an unbridged 0 return reads as PAGE_NOACCESS and fails a caller's check for
+ * PAGE_READWRITE even on a live allocation.
  */
 void bridge_MmQueryAddressProtect(void)
 {

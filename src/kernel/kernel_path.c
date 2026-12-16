@@ -110,13 +110,9 @@ static int match_rule(int i, const char* path, int have_user_dir)
 /*
  * Rewrite a path through a drive letter the title mapped for itself.
  *
- * Titles do their own mounting. Wreckless calls IoCreateSymbolicLink at guest
- * 0x000E9B1D to link "\??\Z:" to "\Device\Harddisk0\Partition1\", then loads
- * every asset through z:\. kernel_io.c has recorded that link since it was
- * written, but nothing ever read the table back, so the static rule below --
- * Z: is the cache partition, which is true of the console in general and wrong
- * for this title -- sent every asset open to the save directory and it failed
- * with ERROR_FILE_NOT_FOUND.
+ * Consult the links recorded by IoCreateSymbolicLink before applying the
+ * static drive rules. A guest mount of Z: can override the default cache
+ * partition, sending asset reads to a different directory.
  *
  * Accepts "Z:\rest" and "\??\Z:\rest"; the table is keyed on the "\??\Z:" form
  * the kernel actually registers.
@@ -353,10 +349,7 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
 {
     WCHAR save_base[MAX_PATH];
 
-    /* The fallbacks used to name Burnout 3 specifically, so any other title
-     * that passed NULL silently pointed its game dir and its saves at another
-     * game's folders. Generic now -- a caller that wants a title-specific
-     * location should pass one. */
+    /* Keep the NULL fallbacks generic. Callers can supply explicit paths. */
     /* UTF-8 when the process runs with the UTF-8 code page (the engine's
      * manifest asks for it), the ANSI page where that is not honoured. */
     if (game_dir) {
@@ -406,11 +399,8 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
 
     /* Create the save-side directories. T:/U:/Z: map into subdirectories of
      * save_dir, and a title that opens a file there with a create disposition
-     * fails if the parent does not exist -- which reads as "cannot create save
-     * file" and sends the title down its init-failure path. Halo asserts
-     * exactly that at saved games/game_state_xbox.c:97 and then unwinds,
-     * clearing global_d3d_device on the way out, so a missing directory
-     * surfaces as a graphics failure.
+     * fails if the parent does not exist. Startup can then unwind graphics
+     * setup, making a missing directory look like a graphics failure.
      *
      * Cheap and idempotent: SHCreateDirectoryExW builds intermediates and is
      * happy if they already exist. */

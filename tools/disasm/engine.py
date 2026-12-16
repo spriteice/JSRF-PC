@@ -365,7 +365,7 @@ class DisasmEngine:
             # "Points into the section" is far too weak going down: the bytes
             # before a table are usually the function's last instruction, and
             # `ret N` (c2 NN 00) plus the byte before it reads as a small
-            # in-section address -- Wreckless lost three epilogues that way.
+            # in-section address. Consuming it as a slot loses the epilogue.
             # A real slot points at the same arms, so the walk only accepts
             # targets within ARM_WINDOW of the slot the displacement names --
             # the one entry known to be real. Not of the whole forward run:

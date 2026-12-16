@@ -36,12 +36,9 @@
 /* Bump allocator for pure address-space reservations, above RAM.
  *
  * A MEM_RESERVE costs no memory on real hardware -- it takes address space out
- * of a 4 GB range, not pages out of the 64 MB the console has -- so titles
- * reserve far more than exists and commit a fraction. Satisfying that out of
- * the RAM heap does not work: Half-Life 2 asks for 128 MB and then 200 MB, and
- * clamping those to what the heap can back left it sub-allocating across a
- * range it believed it owned, walking past the top of RAM and aliasing low
- * memory through the mirrors.
+ * of a 4 GB range, not pages out of the 64 MB the console has. Clamping a
+ * large reservation to the available heap risks aliasing low memory through
+ * the mirrors if the caller sub-allocates across the full requested range.
  *
  * So reservations come from the mapped space *above* RAM instead. Those pages
  * are already backed and distinct, nothing else hands them out, and a commit
@@ -76,20 +73,15 @@ uint32_t xbox_ReserveAlloc(uint32_t size, uint32_t align)
 
 /* ── Dynamic heap allocator ────────────────────────────────
  *
- * Simple bump allocator for MmAllocateContiguousMemory and similar.
- * Returns Xbox VAs within the mapped region so MEM32() works correctly.
- * No free support (bump-only for now).
+ * Reuse the best-fitting free range before advancing g_heap_next.
+ * xbox_HeapFree coalesces adjacent free blocks in the address-ordered table.
  */
 static uint32_t g_heap_next = XBOX_HEAP_BASE;
 uint32_t g_heap_next_for_check(void) { return g_heap_next; }
 
 static int g_heap_alloc_count = 0;
 
-/* Block table backing xbox_HeapFree. A bump pointer alone never reclaims,
- * which is fine for a title that allocates once and fatal for a debug build
- * that churns. Flat array rather than an intrusive list: allocations come back
- * in bump order, so index order is address order and coalescing is a
- * neighbour check. */
+/* One entry per live, free or guard-held range, in guest address order. */
 #define XBOX_HEAP_MAX_BLOCKS 65536
 /* A block's state. Held is the guard's: released, but not handed out again
  * yet (guard_hold). */
@@ -696,19 +688,10 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
     if (alignment < 4) alignment = 4;
     heap_check("alloc-entry");
 
-    /* Enforce minimum allocation size.
-     * The Xbox D3D8 code sometimes computes resource sizes from GPU
-     * capabilities that return 0 (since we don't have real NV2A hardware),
-     * resulting in zero-size allocations. With a bump allocator, these all
-     * return the same address, causing overlapping structures. Enforce a
-     * minimum of 4096 bytes so each allocation gets its own memory. */
+    /* D3D resource sizes can be zero when a capability query returns zero.
+     * Give even those requests distinct addresses so objects cannot overlap. */
     if (size < 16) size = 16;
 
-    /* Reuse a freed block first. Without this the heap only ever grows: Halo's
-     * debug build allocates and releases heavily through init, exhausted all
-     * 48 MB in 4,726 allocations, and its second D3D CreateDevice then failed
-     * with E_OUTOFMEMORY -- which the title reports by clearing
-     * global_d3d_device, so the rasterizer asserts and startup stops. */
     /* Best fit over the free list, splitting the remainder off as its own
      * free block. First-fit-whole-block was what ran before, and it handed a
      * 16-byte request the first free block that fit -- a released 4 MB file
