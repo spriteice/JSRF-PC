@@ -99,25 +99,22 @@ VOID __stdcall xbox_IoInitializeIrp(PVOID Irp, USHORT PacketSize, CCHAR StackSiz
         memset(Irp, 0, PacketSize);
 }
 
-VOID __stdcall xbox_IoStartNextPacket(PVOID DeviceObject, BOOLEAN Cancelable)
+VOID __stdcall xbox_IoStartNextPacket(PVOID DeviceObject)
 {
     (void)DeviceObject;
-    (void)Cancelable;
 }
 
-VOID __stdcall xbox_IoStartNextPacketByKey(PVOID DeviceObject, BOOLEAN Cancelable, ULONG Key)
+VOID __stdcall xbox_IoStartNextPacketByKey(PVOID DeviceObject, ULONG Key)
 {
     (void)DeviceObject;
-    (void)Cancelable;
     (void)Key;
 }
 
-VOID __stdcall xbox_IoStartPacket(PVOID DeviceObject, PVOID Irp, PULONG Key, PVOID CancelFunction)
+VOID __stdcall xbox_IoStartPacket(PVOID DeviceObject, PVOID Irp, PULONG Key)
 {
     (void)DeviceObject;
     (void)Irp;
     (void)Key;
-    (void)CancelFunction;
 }
 
 VOID __stdcall xbox_IoMarkIrpMustComplete(PVOID Irp)
@@ -612,23 +609,20 @@ void bridge_IoSetIoCompletion(void)
 
 void bridge_IoStartNextPacket(void)
 {
-    xbox_IoStartNextPacket(XBOX_TO_NATIVE(STACK_ARG(0)),
-        (BOOLEAN)STACK_ARG(1));
+    xbox_IoStartNextPacket(XBOX_TO_NATIVE(STACK_ARG(0)));
     g_eax = 0;
 }
 
 void bridge_IoStartNextPacketByKey(void)
 {
-    xbox_IoStartNextPacketByKey(XBOX_TO_NATIVE(STACK_ARG(0)),
-        (BOOLEAN)STACK_ARG(1), STACK_ARG(2));
+    xbox_IoStartNextPacketByKey(XBOX_TO_NATIVE(STACK_ARG(0)), STACK_ARG(1));
     g_eax = 0;
 }
 
 void bridge_IoStartPacket(void)
 {
     xbox_IoStartPacket(XBOX_TO_NATIVE(STACK_ARG(0)),
-        XBOX_TO_NATIVE(STACK_ARG(1)), (PULONG)XBOX_TO_NATIVE(STACK_ARG(2)),
-        XBOX_TO_NATIVE(STACK_ARG(3)));
+        XBOX_TO_NATIVE(STACK_ARG(1)), (PULONG)XBOX_TO_NATIVE(STACK_ARG(2)));
     g_eax = 0;
 }
 

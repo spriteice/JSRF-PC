@@ -685,8 +685,7 @@ static int stdcall_args_for_ordinal(ULONG ordinal)
     case  35: return  0;  /* FscGetCacheSize (void) */
     case  37: return  4;  /* FscSetCacheSize (1) */
     case  38: return  0;  /* HalClearSoftwareInterrupt (fastcall: arg in ecx) */
-    case  39: return  8;  /* HalDisableSystemInterrupt (2) */
-    case  42: return  0;  /* HalDiskSerialNumber - data export */
+    case  39: return  4;  /* HalDisableSystemInterrupt (1) */
     case  44: return  8;  /* HalGetInterruptVector (2) */
     case  47: return  8;  /* HalRegisterShutdownNotification (2) */
     case  46: return 24;  /* HalReadWritePCISpace (6) */
@@ -704,9 +703,9 @@ static int stdcall_args_for_ordinal(ULONG ordinal)
     case  73: return 12;  /* IoInitializeIrp (3) */
     case  74: return  8;  /* IoInvalidDeviceRequest (2) */
     case  79: return 20;  /* IoSetIoCompletion (5) */
-    case  81: return  8;  /* IoStartNextPacket (2) */
-    case  82: return 12;  /* IoStartNextPacketByKey (3) */
-    case  83: return 16;  /* IoStartPacket (4) */
+    case  81: return  4;  /* IoStartNextPacket (1) */
+    case  82: return  8;  /* IoStartNextPacketByKey (2) */
+    case  83: return 12;  /* IoStartPacket (3) */
     case  84: return 32;  /* IoSynchronousDeviceIoControlRequest (8) */
     case  85: return 20;  /* IoSynchronousFsdRequest (5) */
     case  86: return  0;  /* IofCallDriver (fastcall: args in ecx/edx) */
@@ -869,7 +868,152 @@ static int stdcall_args_for_ordinal(ULONG ordinal)
     case 358: return  0;  /* HalIsResetOrShutdownPending (void) */
     case 359: return  4;  /* IoMarkIrpMustComplete (1) */
 
-    /* ── Unknown stubs ── */
+    /* Unbridged calls still return to the guest. Fastcall excludes ECX/EDX. */
+    case   6: return  4;  /* DbgBreakPointWithStatus (stdcall) */
+    case   7: return 12;  /* DbgLoadImageSymbols (stdcall) */
+    case  10: return 12;  /* DbgPrompt (stdcall) */
+    case  11: return 12;  /* DbgUnLoadImageSymbols (stdcall) */
+    case  12: return  4;  /* ExAcquireReadWriteLockExclusive (stdcall) */
+    case  13: return  4;  /* ExAcquireReadWriteLockShared (stdcall) */
+    case  18: return  4;  /* ExInitializeReadWriteLock (stdcall) */
+    case  19: return 16;  /* ExInterlockedAddLargeInteger (stdcall) */
+    case  20: return  0;  /* ExInterlockedAddLargeStatistic (fastcall) */
+    case  21: return  4;  /* ExInterlockedCompareExchange64 (fastcall) */
+    case  25: return 12;  /* ExReadWriteRefurbInfo (stdcall) */
+    case  26: return  4;  /* ExRaiseException (stdcall) */
+    case  27: return  4;  /* ExRaiseStatus (stdcall) */
+    case  28: return  4;  /* ExReleaseReadWriteLock (stdcall) */
+    case  32: return  0;  /* ExfInterlockedInsertHeadList (fastcall) */
+    case  33: return  0;  /* ExfInterlockedInsertTailList (fastcall) */
+    case  34: return  0;  /* ExfInterlockedRemoveHeadList (fastcall) */
+    case  36: return  0;  /* FscInvalidateIdleBlocks (stdcall) */
+    case  43: return  8;  /* HalEnableSystemInterrupt (stdcall) */
+    case  51: return  4;  /* InterlockedCompareExchange (fastcall) */
+    case  52: return  0;  /* InterlockedDecrement (fastcall) */
+    case  53: return  0;  /* InterlockedIncrement (fastcall) */
+    case  54: return  0;  /* InterlockedExchange (fastcall) */
+    case  55: return  0;  /* InterlockedExchangeAdd (fastcall) */
+    case  56: return  0;  /* InterlockedFlushSList (fastcall) */
+    case  57: return  0;  /* InterlockedPopEntrySList (fastcall) */
+    case  58: return  0;  /* InterlockedPushEntrySList (fastcall) */
+    case  59: return  4;  /* IoAllocateIrp (stdcall) */
+    case  60: return 24;  /* IoBuildAsynchronousFsdRequest (stdcall) */
+    case  63: return 20;  /* IoCheckShareAccess (stdcall) */
+    case  72: return  4;  /* IoFreeIrp (stdcall) */
+    case  75: return 20;  /* IoQueryFileInformation (stdcall) */
+    case  76: return 20;  /* IoQueryVolumeInformation (stdcall) */
+    case  77: return  4;  /* IoQueueThreadIrp (stdcall) */
+    case  78: return  8;  /* IoRemoveShareAccess (stdcall) */
+    case  80: return 16;  /* IoSetShareAccess (stdcall) */
+    case  92: return  4;  /* KeAlertResumeThread (stdcall) */
+    case  94: return  8;  /* KeBoostPriorityThread (stdcall) */
+    case 101: return  0;  /* KeEnterCriticalRegion (stdcall) */
+    case 103: return  0;  /* KeGetCurrentIrql (stdcall) */
+    case 104: return  0;  /* KeGetCurrentThread (stdcall) */
+    case 105: return 28;  /* KeInitializeApc (stdcall) */
+    case 106: return  4;  /* KeInitializeDeviceQueue (stdcall) */
+    case 108: return 12;  /* KeInitializeEvent (stdcall) */
+    case 110: return  8;  /* KeInitializeMutant (stdcall) */
+    case 111: return  8;  /* KeInitializeQueue (stdcall) */
+    case 112: return 12;  /* KeInitializeSemaphore (stdcall) */
+    case 114: return 12;  /* KeInsertByKeyDeviceQueue (stdcall) */
+    case 115: return  8;  /* KeInsertDeviceQueue (stdcall) */
+    case 116: return  8;  /* KeInsertHeadQueue (stdcall) */
+    case 117: return  8;  /* KeInsertQueue (stdcall) */
+    case 118: return 16;  /* KeInsertQueueApc (stdcall) */
+    case 121: return  0;  /* KeIsExecutingDpc (stdcall) */
+    case 122: return  0;  /* KeLeaveCriticalRegion (stdcall) */
+    case 123: return 12;  /* KePulseEvent (stdcall) */
+    case 130: return  0;  /* KeRaiseIrqlToSynchLevel (stdcall) */
+    case 131: return 16;  /* KeReleaseMutant (stdcall) */
+    case 132: return 16;  /* KeReleaseSemaphore (stdcall) */
+    case 133: return  8;  /* KeRemoveByKeyDeviceQueue (stdcall) */
+    case 134: return  4;  /* KeRemoveDeviceQueue (stdcall) */
+    case 135: return  8;  /* KeRemoveEntryDeviceQueue (stdcall) */
+    case 136: return 12;  /* KeRemoveQueue (stdcall) */
+    case 138: return  4;  /* KeResetEvent (stdcall) */
+    case 140: return  4;  /* KeResumeThread (stdcall) */
+    case 141: return  4;  /* KeRundownQueue (stdcall) */
+    case 146: return  8;  /* KeSetEventBoostPriority (stdcall) */
+    case 147: return  8;  /* KeSetPriorityProcess (stdcall) */
+    case 148: return  8;  /* KeSetPriorityThread (stdcall) */
+    case 152: return  4;  /* KeSuspendThread (stdcall) */
+    case 155: return  4;  /* KeTestAlertThread (stdcall) */
+    case 163: return  0;  /* KiUnlockDispatcherDatabase (fastcall) */
+    case 174: return  4;  /* MmIsAddressValid (stdcall) */
+    case 201: return  8;  /* NtOpenDirectoryObject (stdcall) */
+    case 208: return 24;  /* NtQueryDirectoryObject (stdcall) */
+    case 209: return  8;  /* NtQueryEvent (stdcall) */
+    case 212: return  8;  /* NtQueryIoCompletion (stdcall) */
+    case 213: return  8;  /* NtQueryMutant (stdcall) */
+    case 214: return  8;  /* NtQuerySemaphore (stdcall) */
+    case 216: return  8;  /* NtQueryTimer (stdcall) */
+    case 239: return 16;  /* ObCreateObject (stdcall) */
+    case 241: return 16;  /* ObInsertObject (stdcall) */
+    case 242: return  4;  /* ObMakeTemporaryObject (stdcall) */
+    case 244: return 12;  /* ObOpenObjectByPointer (stdcall) */
+    case 248: return  8;  /* ObReferenceObjectByPointer (stdcall) */
+    case 254: return 20;  /* PsCreateSystemThread (stdcall) */
+    case 256: return  4;  /* PsQueryStatistics (stdcall) */
+    case 257: return  4;  /* PsSetCreateThreadNotifyRoutine (stdcall) */
+    case 261: return  8;  /* RtlAppendStringToString (stdcall) */
+    case 262: return  8;  /* RtlAppendUnicodeStringToString (stdcall) */
+    case 263: return  8;  /* RtlAppendUnicodeToString (stdcall) */
+    case 264: return 16;  /* RtlAssert (stdcall) */
+    case 265: return  4;  /* RtlCaptureContext (stdcall) */
+    case 266: return 16;  /* RtlCaptureStackBackTrace (stdcall) */
+    case 267: return 12;  /* RtlCharToInteger (stdcall) */
+    case 271: return 12;  /* RtlCompareUnicodeString (stdcall) */
+    case 272: return  8;  /* RtlCopyString (stdcall) */
+    case 273: return  8;  /* RtlCopyUnicodeString (stdcall) */
+    case 274: return  8;  /* RtlCreateUnicodeString (stdcall) */
+    case 275: return  4;  /* RtlDowncaseUnicodeChar (stdcall) */
+    case 276: return 12;  /* RtlDowncaseUnicodeString (stdcall) */
+    case 278: return  4;  /* RtlEnterCriticalSectionAndRegion (stdcall) */
+    case 280: return 12;  /* RtlEqualUnicodeString (stdcall) */
+    case 281: return 12;  /* RtlExtendedIntegerMultiply (stdcall) */
+    case 282: return 16;  /* RtlExtendedLargeIntegerDivide (stdcall) */
+    case 283: return 20;  /* RtlExtendedMagicDivide (stdcall) */
+    case 284: return 12;  /* RtlFillMemory (stdcall) */
+    case 287: return  4;  /* RtlFreeUnicodeString (stdcall) */
+    case 288: return  8;  /* RtlGetCallersAddress (stdcall) */
+    case 292: return 16;  /* RtlIntegerToChar (stdcall) */
+    case 293: return 12;  /* RtlIntegerToUnicodeString (stdcall) */
+    case 295: return  4;  /* RtlLeaveCriticalSectionAndRegion (stdcall) */
+    case 296: return  4;  /* RtlLowerChar (stdcall) */
+    case 297: return  8;  /* RtlMapGenericMask (stdcall) */
+    case 298: return 12;  /* RtlMoveMemory (stdcall) */
+    case 299: return 20;  /* RtlMultiByteToUnicodeN (stdcall) */
+    case 300: return 12;  /* RtlMultiByteToUnicodeSize (stdcall) */
+    case 303: return  4;  /* RtlRaiseStatus (stdcall) */
+    case 306: return  4;  /* RtlTryEnterCriticalSection (stdcall) */
+    case 307: return  0;  /* RtlUlongByteSwap (fastcall) */
+    case 309: return 12;  /* RtlUnicodeStringToInteger (stdcall) */
+    case 310: return 20;  /* RtlUnicodeToMultiByteN (stdcall) */
+    case 311: return 12;  /* RtlUnicodeToMultiByteSize (stdcall) */
+    case 313: return  4;  /* RtlUpcaseUnicodeChar (stdcall) */
+    case 314: return 12;  /* RtlUpcaseUnicodeString (stdcall) */
+    case 315: return 20;  /* RtlUpcaseUnicodeToMultiByteN (stdcall) */
+    case 316: return  4;  /* RtlUpperChar (stdcall) */
+    case 317: return  8;  /* RtlUpperString (stdcall) */
+    case 318: return  0;  /* RtlUshortByteSwap (fastcall) */
+    case 319: return 12;  /* RtlWalkFrameChain (stdcall) */
+    case 320: return  8;  /* RtlZeroMemory (stdcall) */
+    case 329: return 12;  /* READ_PORT_BUFFER_UCHAR (stdcall) */
+    case 330: return 12;  /* READ_PORT_BUFFER_USHORT (stdcall) */
+    case 331: return 12;  /* READ_PORT_BUFFER_ULONG (stdcall) */
+    case 332: return 12;  /* WRITE_PORT_BUFFER_UCHAR (stdcall) */
+    case 361: return  0;  /* RtlSnprintf (cdecl) */
+    case 362: return  0;  /* RtlSprintf (cdecl) */
+    case 363: return  0;  /* RtlVsnprintf (cdecl) */
+    case 364: return  0;  /* RtlVsprintf (cdecl) */
+    case 365: return  0;  /* HalEnableSecureTrayEject (stdcall) */
+    case 366: return  4;  /* HalWriteSMCScratchRegister (stdcall) */
+    case 374: return  8;  /* MmDbgAllocateMemory (stdcall) */
+    case 375: return  8;  /* MmDbgFreeMemory (stdcall) */
+    case 376: return  0;  /* MmDbgQueryAvailablePages (stdcall) */
+    case 377: return  8;  /* MmDbgReleaseAddress (stdcall) */
+    case 378: return  8;  /* MmDbgWriteCheck (stdcall) */
 
     /* ── Pool Allocator ── */
     /* ordinal 16 is the ExEventObjectType data export; see
@@ -1405,8 +1549,8 @@ static void kernel_thunk_dispatch(void)
                     { 219, "NtReadFile" },   { 226, "NtSetInformationFile" },
                     { 233, "NtWaitForSingleObject" },
                     { 234, "NtWaitForSingleObjectEx" },
-                    { 128, "KeDelayExecutionThread" },
-                    { 129, "KeQueryPerformanceCounter" },
+                    {  99, "KeDelayExecutionThread" },
+                    { 126, "KeQueryPerformanceCounter" },
                     { 0, 0 } };
                 int q;
                 for (q = 0; io[q].nm; q++)

@@ -1,6 +1,6 @@
 """
 Run kernel bridge bodies, compiled verbatim from the kernel files that hold
-them: kernel_handle.c, kernel_memory.c and kernel_thread.c.
+them: kernel_handle.c, kernel_memory.c, kernel_thread.c, kernel_hal.c and kernel_io.c.
 
 Run: python3 -m pytest tools/kernel_audit/test_bridge_bodies.py
 
@@ -116,3 +116,72 @@ def test_protect_and_boost_bridges(tmp_path):
     assert built.returncode == 0, built.stdout + built.stderr
     code = subprocess.run([str(exe)], capture_output=True, timeout=10).returncode
     assert code == 0, _FAILURES.get(code, f"exit {code}")
+
+
+def test_xbox_packet_and_interrupt_arguments(tmp_path):
+    """Run the actual bridges against receivers with the Xbox signatures.
+
+    Use distinct words even past the last argument. In particular the key
+    for 82 used to come from the slot after it.
+    """
+    cc = c_fixture.compiler()
+    if not cc:
+        pytest.skip("C compiler unavailable")
+    hal = os.path.join(KERNEL, "kernel_hal.c")
+    io = os.path.join(KERNEL, "kernel_io.c")
+    source = "\n".join([
+        _PRELUDE,
+        _cut(BRIDGE_H, r"^#define BRIDGE_MEM32\(.*$"),
+        _cut(BRIDGE_H, r"^#define STACK_ARG\(.*$"),
+        _cut(BRIDGE_H, r"^#define XBOX_TO_NATIVE\(.*$"),
+        r"""
+typedef uint32_t *PULONG;
+static int called;
+static void xbox_HalDisableSystemInterrupt(uint32_t level)
+{
+    called = level == 0x200 ? 39 : -1;
+}
+static void xbox_IoStartNextPacket(void *device)
+{
+    called = device == XBOX_TO_NATIVE(0x200) ? 81 : -1;
+}
+static void xbox_IoStartNextPacketByKey(void *device, uint32_t key)
+{
+    called = device == XBOX_TO_NATIVE(0x200) && key == 0x300 ? 82 : -1;
+}
+static void xbox_IoStartPacket(void *device, void *irp, PULONG key)
+{
+    called = device == XBOX_TO_NATIVE(0x200) && irp == XBOX_TO_NATIVE(0x300)
+             && key == XBOX_TO_NATIVE(0x400) ? 83 : -1;
+}
+""",
+        _function(hal, "bridge_HalDisableSystemInterrupt"),
+        _function(io, "bridge_IoStartNextPacket"),
+        _function(io, "bridge_IoStartNextPacketByKey"),
+        _function(io, "bridge_IoStartPacket"),
+        r"""
+int main(void)
+{
+    g_xbox_mem_offset = (ptrdiff_t)(uintptr_t)guest;
+    g_esp = 0x100;
+    BRIDGE_MEM32(0x100) = 0x200;
+    BRIDGE_MEM32(0x104) = 0x300;
+    BRIDGE_MEM32(0x108) = 0x400;
+    BRIDGE_MEM32(0x10c) = 0x500;
+    bridge_HalDisableSystemInterrupt();
+    if (called != 39) return 39;
+    bridge_IoStartNextPacket();
+    if (called != 81) return 81;
+    bridge_IoStartNextPacketByKey();
+    if (called != 82) return 82;
+    bridge_IoStartPacket();
+    if (called != 83) return 83;
+    return 0;
+}
+""",
+    ])
+    c, exe = tmp_path / "arguments.c", tmp_path / "arguments.exe"
+    c.write_text(source, encoding="utf-8")
+    subprocess.run(c_fixture.command(cc, [c], exe, include_dirs=[os.path.abspath(SRC)]),
+                   cwd=tmp_path, check=True)
+    subprocess.run([str(exe)], check=True, timeout=10)

@@ -205,6 +205,16 @@ The tools the player's PC builds the engine with
                           beside each in ziglang/lib
 
 
+CC0 1.0 — nxdk Xbox kernel exports
+----------------------------------
+
+  tools/kernel_audit/xboxkrnl.exe.def is the unmodified export definition
+  from XboxDev/nxdk, © 2017 Stefan Schmidt. The kernel export metadata
+  uses its names, ordinals, calling conventions and argument sizes.
+  https://github.com/XboxDev/nxdk/blob/fafbe41/lib/xboxkrnl/xboxkrnl.exe.def
+  The dedication is in LICENSES/CC0-1.0.txt.
+
+
 CC0 1.0 — Juliocacko's Free Input Prompts and Xelu's Free Controller & Key Prompts
 -----------------------------------------------------------------------------------
 

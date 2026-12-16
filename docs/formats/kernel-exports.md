@@ -59,6 +59,15 @@ Each entry shows: **ordinal**, function prototype and description, and each grou
 
 ## File I/O
 
+The packet queue calls use the Xbox signatures. Their bridges currently
+return without queuing any work.
+
+| Ord | Function | Description |
+|-----|----------|-------------|
+| 81 | `VOID IoStartNextPacket(PVOID DeviceObject)` | Advance the device queue. |
+| 82 | `VOID IoStartNextPacketByKey(PVOID DeviceObject, ULONG Key)` | Advance by key. |
+| 83 | `VOID IoStartPacket(PVOID DeviceObject, PVOID Irp, PULONG Key)` | Start a request with an optional key. |
+
 | Ord | Function | Description |
 |-----|----------|-------------|
 | 190 | `NTSTATUS NtCreateFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, PIO_STATUS_BLOCK IoStatusBlock, PLARGE_INTEGER AllocationSize, ULONG FileAttributes, ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions)` | Open or create a file. Primary file open API. |
@@ -166,7 +175,7 @@ Each entry shows: **ordinal**, function prototype and description, and each grou
 |-----|----------|-------------|
 | 48 | `VOID HalRequestSoftwareInterrupt(KIRQL RequestIrql)` | Request a software interrupt. |
 | 38 | `VOID HalClearSoftwareInterrupt(KIRQL RequestIrql)` | Clear a software interrupt. |
-| 39 | `VOID HalDisableSystemInterrupt(ULONG BusInterruptLevel, KIRQL Irql)` | Disable a hardware interrupt. |
+| 39 | `VOID HalDisableSystemInterrupt(ULONG BusInterruptLevel)` | Disable a hardware interrupt. |
 | 44 | `ULONG HalGetInterruptVector(ULONG BusInterruptLevel, PKIRQL Irql)` | Get interrupt vector for a bus IRQ. |
 | 9 | `ULONG HalReadSMCTrayState(PULONG TrayState, PULONG ChangeCount)` | Read DVD tray state from SMC. |
 | 46 | `VOID HalReadWritePCISpace(ULONG BusNumber, ULONG SlotNumber, ULONG RegisterNumber, PVOID Buffer, ULONG Length, BOOLEAN Write)` | Read/write PCI configuration space. |

@@ -266,10 +266,9 @@ VOID __fastcall xbox_HalRequestSoftwareInterrupt(KIRQL RequestIrql)
     (void)RequestIrql;
 }
 
-VOID __stdcall xbox_HalDisableSystemInterrupt(ULONG BusInterruptLevel, KIRQL Irql)
+VOID __stdcall xbox_HalDisableSystemInterrupt(ULONG BusInterruptLevel)
 {
     (void)BusInterruptLevel;
-    (void)Irql;
 }
 
 /* ============================================================================
@@ -1100,10 +1099,10 @@ void bridge_AvSetSavedDataAddress(void)
     g_eax = 0;
 }
 
-/* ── HalDisableSystemInterrupt (ordinal 39, 2 args) */
+/* ── HalDisableSystemInterrupt (ordinal 39, 1 arg) */
 void bridge_HalDisableSystemInterrupt(void)
 {
-    xbox_HalDisableSystemInterrupt(STACK_ARG(0), (KIRQL)STACK_ARG(1));
+    xbox_HalDisableSystemInterrupt(STACK_ARG(0));
     g_eax = 0;
 }
 
