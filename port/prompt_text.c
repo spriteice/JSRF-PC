@@ -3,6 +3,7 @@
  * a test links it (tests/prompt_text). */
 #include "kernel/xbox_guest_span.h"
 #include "prompt_text.h"
+#include "platform/hash.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -266,8 +267,7 @@ const int prompt_text_nnames = (int)(sizeof prompt_text_names / sizeof prompt_te
 
 uint16_t prompt_text_check(const uint8_t *bytes, uint32_t n)
 {
-    uint32_t h = 0x811C9DC5u, i;
-    for (i = 0; i < n; i++) h = (h ^ bytes[i]) * 0x01000193u;
+    uint32_t h = fnv1a32(FNV32_OFFSET, bytes, n);
     return (uint16_t)((h >> 16) ^ h);
 }
 

@@ -43,6 +43,52 @@ jobs:
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           launcher/images.sh publish "$IMAGE_GROUPS"
 
+  # A push can include other changes on either side of the hash refactor.
+  # Select the introducing commit, then compare just that commit to its parent.
+  engine-pair:
+    name: Select engine comparison
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/b3' && !github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      revision: ${{ steps.select.outputs.revision }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          revision=$(git log --first-parent --no-renames --diff-filter=A --format=%H "$BEFORE..$GITHUB_SHA" -- src/platform/hash.h)
+          if [[ -z "$revision" ]]; then
+            echo "This push did not introduce the shared hash header."
+          else
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            echo "Comparing $(git rev-parse "$revision^") to $revision"
+            echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          fi
+
+  engine-bytes:
+    name: Engine bytes (${{ matrix.build }})
+    needs: [images, engine-pair]
+    if: needs.engine-pair.outputs.revision != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [gcc, clang, windows]
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
+        with:
+          ref: ${{ needs.engine-pair.outputs.revision }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compare complete engine objects and libraries
+        run: bash .github/ci/engine_pair.sh "${{ matrix.build }}"
+
   linux-gcc:
     name: Linux, GCC
     needs: images

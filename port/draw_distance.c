@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "draw_distance.h"
+#include "platform/hash.h"
 #include "platform/recomp_log.h"
 #if defined(XBOXRECOMP_MENU)
 #  include "menu.h"
@@ -235,7 +236,6 @@ void draw_distance_drawn(int gate, int past, double now, unsigned frame)
  * ratio, mixed into the model, then the pair times Knuth's prime near it,
  * whose top MISC_BITS bits are the slot. */
 #define MISC_HASH_AREA 0x9E3779B9u
-#define MISC_HASH_PAIR 2654435761u
 static struct { uint32_t area, model, places; int used; } s_misc[MISC_SLOTS];
 static unsigned s_misc_lines;   /* written on this map; one more once it has stopped */
 /* Far buildings has read the map since it was last turned on or off: until
@@ -250,7 +250,7 @@ static void misc_forget(void)
 
 void draw_misc_drawn(uint32_t object, uint32_t model, uint32_t area, uint32_t places)
 {
-    uint32_t i = ((model ^ area * MISC_HASH_AREA) * MISC_HASH_PAIR) >> (32 - MISC_BITS);
+    uint32_t i = hash_mul32(model ^ area * MISC_HASH_AREA) >> (32 - MISC_BITS);
     if (!s_far || !s_misc_map || s_misc_lines > DRAW_MISC_LINES) return;
     while (s_misc[i].used && (s_misc[i].area != area || s_misc[i].model != model))
         i = (i + 1) & (MISC_SLOTS - 1);
@@ -550,13 +550,13 @@ void draw_buildings_scene(uint32_t scene)
     s_scene = scene;
 }
 
-/* The map, told from another: FNV-1a over its areas' volumes and lists. */
+/* One FNV step per whole word of the areas' volumes and lists. */
 static uint32_t map_key(const DrawArea *a, int n)
 {
-    uint32_t h = 2166136261u, w;
+    uint32_t h = FNV32_OFFSET, w;
     int i;
     unsigned k;
-#define MIX(v) (h = (h ^ (uint32_t)(v)) * 16777619u)
+#define MIX(v) (h = fnv1a32_step(h, (uint32_t)(v)))
     MIX(n);
     for (i = 0; i < n; i++) {
         if (a[i].volume)

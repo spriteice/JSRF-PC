@@ -33,6 +33,7 @@ sys.path.insert(0, str(here))
 import fetch  # noqa: E402
 import llvm_mingw  # noqa: E402
 import count_warnings  # noqa: E402
+import engine_bytes  # noqa: E402
 import coverage  # noqa: E402
 import push_gate  # noqa: E402
 
@@ -416,6 +417,34 @@ def test_linux_sh_refuses_an_option_its_job_doesnt_take(args):
                          capture_output=True, text=True)
     assert run.returncode == 2
     assert "linux.sh" in run.stderr and not run.stdout
+
+
+def test_engine_bytes(tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    for root in (old, new):
+        (root / "kernel").mkdir(parents=True)
+        (root / "kernel" / "a.o").write_bytes(b"elf")
+        (root / "a.obj").write_bytes(b"coff")
+        (root / "lib.a").write_bytes(b"archive")
+    (new / "jsrf_recomp.exe").write_bytes(b"linked output")
+    assert engine_bytes.identical(old, new)
+    (new / "lib.a").write_bytes(b"Archive")
+    assert not engine_bytes.identical(old, new)
+    (new / "lib.a").write_bytes(b"archive")
+    (new / "kernel" / "a.o").rename(new / "a.o")
+    assert not engine_bytes.identical(old, new)
+    (new / "a.o").rename(new / "kernel" / "a.o")
+    (new / "a.obj").unlink()
+    assert not engine_bytes.identical(old, new)
+    assert not engine_bytes.identical(new, old)
+
+
+@pytest.mark.parametrize("only", [None, "a.obj", "lib.a"])
+def test_engine_bytes_rejects_incomplete_builds(tmp_path, only):
+    if only:
+        (tmp_path / only).write_bytes(b"partial")
+    with pytest.raises(ValueError):
+        engine_bytes.identical(tmp_path, tmp_path)
 
 
 def test_each_tsan_group_names_its_release_or_design():

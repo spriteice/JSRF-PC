@@ -29,6 +29,10 @@ Where code goes 2).
 | `menu/` | `xbox_menu` | The in-game menu | The menu (F1, or Back on a pad), with Dear ImGui over the renderer's window. Any part of the engine adds rows to it (`menu.h`). | `xbox_nv2a_gl` |
 | `d3d/` | `xbox_d3d8`, headers only | The renderer | The Xbox's D3D8 types, and the NV2A's texture swizzling. | `xboxrecomp` |
 
+The engine and JSRF-PC Tools share [platform/hash.h](platform/hash.h).
+See [Shared hashes](../docs/pipeline/05-runtime.md#shared-hashes) for the
+input order used by recordings and shader caches.
+
 ## Outside src/
 
 - **`port/`:** the game's own logic, in the engine: its entry point, the

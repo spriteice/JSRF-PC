@@ -17,6 +17,7 @@
  */
 
 #include "kernel.h"
+#include "platform/hash.h"
 #include "platform/recomp_log.h"
 #include "platform/switches.h"
 #include <stdio.h>
@@ -78,7 +79,7 @@ static struct xbox_log_place g_places[XBOX_LOG_PLACES];
 
 static struct xbox_log_place *xbox_log_place_of(const char *fmt, int level, const char *subsystem)
 {
-    size_t h = (size_t)((uintptr_t)fmt >> 3) * 2654435761u;
+    size_t h = hash_mul_ptr((uintptr_t)fmt >> 3);
     unsigned i;
     for (i = 0; i < XBOX_LOG_PLACES; i++) {
         struct xbox_log_place *p = &g_places[(h + i) % XBOX_LOG_PLACES];

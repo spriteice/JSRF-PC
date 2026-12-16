@@ -30,3 +30,9 @@ with tempfile.TemporaryDirectory(prefix="shader-cache-") as directory:
     (work / "states").mkdir()
     for phase in ("record", "keep", "reload", "damaged", "purge"):
         subprocess.run([exe, str(work / "states"), phase], check=True, timeout=30)
+        if phase == "record":
+            # The first JSN1 record hashes layout 1, kind 0 and the byte 'a'.
+            # Pin the on-disk digest independently of the reader.
+            data = (work / "states" / "states.dat").read_bytes()
+            if data[16:24] != bytes.fromhex("bf 6b f5 8f dc 4d 9a 52"):
+                raise SystemExit(f"unexpected state hash {data[16:24].hex()}")

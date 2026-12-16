@@ -17,6 +17,7 @@
 #include "nv2a_upscale.h"
 #include "nv2a_vc.h"
 #include "nv2a_wide.h"
+#include "platform/hash.h"
 
 static struct Nv2aTexEntry nv2a_gl_tcache[TEX_CACHE];
 static struct Nv2aTexMade nv2a_gl_tmake;
@@ -433,7 +434,7 @@ static uint32_t tex_sample(uint32_t color, const uint8_t *src, uint32_t bytes, i
      * whether a texture the CPU rewrote in place is being served stale). */
     { const int full = sw_given(SW_RECOMP_GL_TEXHASH_FULL);
       if (full) step = 1; }
-    hash = color * KNUTH_HASH;
+    hash = hash_mul32(color);
     for (i = 0; i < bytes && step; i += step)
         hash = hash * 31u + src[i];
     hash = hash * 31u + bytes;

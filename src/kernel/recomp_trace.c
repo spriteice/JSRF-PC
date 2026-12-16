@@ -21,6 +21,7 @@
 #include "kernel_guest.h"
 #include "xbox_memory_layout.h"
 #include "platform/switches.h"
+#include "platform/hash.h"
 #include "platform/recomp_log.h"
 
 extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
@@ -129,7 +130,7 @@ static int prof_enabled(void)
 
 static void prof_count(const char *name, uint32_t va)
 {
-    unsigned i = (va * 2654435761u) & (PROF_SLOTS - 1);
+    unsigned i = hash_mul32(va) & (PROF_SLOTS - 1);
     unsigned n;
 
     /* A title being profiled for a hang or a slowdown is a title that gets

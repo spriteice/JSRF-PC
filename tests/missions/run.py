@@ -526,7 +526,8 @@ with tempfile.TemporaryDirectory(prefix="missions-") as directory:
     # What each start would note for a recording.
     problems = []
     full = {started[c][1] for c in FULL_CASES if c in started}
-    if len(full) != 1 or len([c for c in FULL_CASES if c in started]) != len(FULL_CASES) or "00000000" in full:
+    # Recordings store FULL_STATE as 58 little-endian words hashed in field order.
+    if full != {"799DA2F6"} or not all(c in started for c in FULL_CASES):
         problems.append(f"the full line's progress: {[(c, started.get(c)) for c in FULL_CASES]}")
     for c in NEW_GAME_CASES:
         if started.get(c, (0, ""))[1] != "00000000":

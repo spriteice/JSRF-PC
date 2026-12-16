@@ -20,6 +20,7 @@
 #include "nv2a_vsh.h"
 #include "nv2a_wide.h"
 #include "nv2a_widescreen.h"
+#include "platform/hash.h"
 
 /* RECOMP_GL_STICKYLOG=1: every lit fixed-function draw with no normal
  * array, and the normal it inherits; and the fixed-function draws with
@@ -395,7 +396,7 @@ static void probe_depth_ranges(void)
     { static uint32_t seenz[24]; static int nseenz;
       uint32_t kz = nv2a_gl_fnv(&regs->u.z_clip[0], sizeof regs->u.z_clip)
                   ^ (uint32_t)(regs->u.vp_scale[2] * 7.0f)
-                  ^ ((uint32_t)(regs->u.vp_off[2] * 13.0f) * KNUTH_HASH);
+                  ^ hash_mul32((uint32_t)(regs->u.vp_off[2] * 13.0f));
       int iz, freshz = 1;
       for (iz = 0; iz < nseenz; iz++) if (seenz[iz] == kz) { freshz = 0; break; }
       if (freshz && nseenz < 24) {
@@ -435,7 +436,7 @@ static void probe_viewports(void)
     { static uint32_t seen[16]; static int nseen;
       uint32_t k = nv2a_gl_fnv(&regs->u.vp_scale[0], sizeof regs->u.vp_scale)
                  ^ (nv2a_gl_fnv(&regs->u.vp_off[0], sizeof regs->u.vp_off) * FNV32_PRIME)
-                 ^ (uint32_t)(regs->xf_mode * KNUTH_HASH);
+                 ^ hash_mul32(regs->xf_mode);
       int i, fresh = 1;
       for (i = 0; i < nseen; i++) if (seen[i] == k) { fresh = 0; break; }
       if (fresh && nseen < 16) {
@@ -1273,7 +1274,7 @@ static void probe_char_log(const float *vbuf, uint32_t out_n, int slot, uint32_t
           && pcache[slot].uses_a0 && out_n >= 30 && !vc_vb) {
           uint32_t ph = psh_hash(), key, i;
           int q, found = 0, k;
-          key = regs->prog_start * KNUTH_HASH ^ ph;
+          key = hash_mul32(regs->prog_start) ^ ph;
           for (i = 0; i < 4; i++) key = key * 31u + (regs->psh.tex_bound[i] ? regs->tex[i].offset : 0u);
           for (q = 0; q < nseen; q++) if (seen[q] == key) { found = 1; break; }
           if (!found) {

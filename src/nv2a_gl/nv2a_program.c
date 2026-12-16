@@ -13,6 +13,7 @@
 #include "nv2a_surface.h"
 #include "nv2a_tex_decode.h"
 #include "nv2a_vsh.h"
+#include "platform/hash.h"
 
 static struct Nv2aProgSlot nv2a_gl_pcache[PROG_CACHE];
 static struct Nv2aLastSet nv2a_gl_last;

@@ -35,6 +35,7 @@
 #include <stdlib.h>
 
 #include "recomp_icall_feedback.h"
+#include "platform/hash.h"
 
 /* One byte per guest VA in the image window. Zero-initialised in BSS; the OS
  * only commits the pages actually touched, so a title that reaches 4k distinct
@@ -67,7 +68,7 @@ void recomp_icall_observe_site(uint32_t site, uint32_t va)
 {
     if (!site)
         return;
-    uint32_t h = (site * 2654435761u) >> 17;
+    uint32_t h = hash_mul32(site) >> 17;
     for (unsigned probe = 0; probe < SITE_SLOTS; probe++) {
         icall_site_rec *r = &s_sites[(h + probe) & (SITE_SLOTS - 1u)];
         if (r->site == 0) {

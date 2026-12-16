@@ -61,6 +61,7 @@
 #include "mission_walk.h"
 #include "setup.h"
 #include "setup_job.h"
+#include "platform/hash.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -564,7 +565,7 @@ static int est_grow_keys(estimate *e)
     for (i = 0; i < slots; i++) ids[i] = -1;
     for (i = 0; i < e->slots; i++)
         if (e->ids[i] >= 0) {
-            size_t s = (size_t)(e->keys[i] * 0x9E3779B97F4A7C15ull >> 20) & (slots - 1);
+            size_t s = (size_t)(hash_mul64(e->keys[i]) >> 20) & (slots - 1);
             while (ids[s] >= 0) s = (s + 1) & (slots - 1);
             keys[s] = e->keys[i];
             ids[s] = e->ids[i];
@@ -583,7 +584,7 @@ static int est_fact(estimate *e, const fact *x, int add)
     uint64_t k = fact_key(x);
     size_t s;
     if (!e->slots && (!add || est_grow_keys(e))) return -1;
-    s = (size_t)(k * 0x9E3779B97F4A7C15ull >> 20) & (e->slots - 1);
+    s = (size_t)(hash_mul64(k) >> 20) & (e->slots - 1);
     while (e->ids[s] >= 0) {
         if (e->keys[s] == k) return e->ids[s];
         s = (s + 1) & (e->slots - 1);
@@ -939,9 +940,11 @@ typedef struct {
 
 static uint64_t state_hash(int mid, const fset *on)
 {
+    /* The walk uses its own seed and folds the previous hash into each
+     * whole-word step. The standard FNV-1a byte stream would change slots. */
     uint64_t h = 1469598103934665603ull ^ (uint64_t)mid;
     unsigned i;
-    for (i = 0; i < WORDS; i++) h = (h ^ on->w[i]) * 1099511628211ull ^ (h >> 29);
+    for (i = 0; i < WORDS; i++) h = fnv1a64_step(h, on->w[i]) ^ (h >> 29);
     return h;
 }
 

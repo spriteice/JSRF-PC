@@ -106,6 +106,7 @@
  * after the pieces with its depth, would hide them; not done.
  */
 #include "nv2a_seethru.h"
+#include "platform/hash.h"
 #include "platform/switches.h"
 
 #include <stdio.h>
@@ -388,9 +389,6 @@ static int over_at(uint32_t surf, uint32_t frame)
 #define OL_KEYS 4096            /* a power of two */
 #define OL_WHOLE (-1)
 #define OL_LOST  (-2)
-/* A key's slot, by Fibonacci hashing: the key times 2^64 over the golden
- * ratio, whose high bits (from bit 40) are the slot. */
-#define OL_HASH 0x9E3779B97F4A7C15ull
 static struct { uint64_t key; uint32_t verts; int held; } g_ol_ring[OL_RING];
 static int      g_ol_n;
 static uint64_t g_ol_keys[OL_KEYS];
@@ -404,7 +402,7 @@ static int      g_ol_pend = -1;
 
 static uint32_t ol_hash(uint64_t key)
 {
-    return (uint32_t)(key * OL_HASH >> 40) & (OL_KEYS - 1);
+    return (uint32_t)(hash_mul64(key) >> 40) & (OL_KEYS - 1);
 }
 
 /* A learnt key's slot, or -1. */

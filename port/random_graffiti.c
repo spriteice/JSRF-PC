@@ -11,6 +11,7 @@
 #include <string.h>
 #include <time.h>
 #include "platform/host_clock.h"
+#include "platform/hash.h"
 #include "platform/recomp_log.h"
 
 /* Where the builder's calls return to: sub_0003A820's two (the first sheet's
@@ -914,7 +915,7 @@ void random_graffiti_play(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, doubl
  * in common, and it changes with the deal. */
 static uint32_t mix(uint32_t spot, uint32_t deal)
 {
-    uint32_t h = (spot ^ (deal * 0x9E3779B1u)) + 0x7F4A7C15u;
+    uint32_t h = (spot ^ hash_mul32(deal)) + 0x7F4A7C15u;
     h ^= h >> 16; h *= 0x7FEB352Du;
     h ^= h >> 15; h *= 0x846CA68Bu;
     h ^= h >> 16;

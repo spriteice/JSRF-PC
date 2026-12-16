@@ -47,7 +47,8 @@ sys.dont_write_bytecode = True      # nothing left in the checkout
 import made_up  # noqa: E402
 
 cc = shlex.split(os.environ.get("CC", "gcc"))
-ours = ["tests/mission_walk/test_main.c", "launcher/tools/mission_walk.c", "launcher/setup/setup_core.c",
+# test_hash.c includes the full mission walk to reach its private tables.
+ours = ["tests/mission_walk/test_main.c", "tests/mission_walk/test_hash.c", "launcher/setup/setup_core.c",
         "port/xiso.c", "port/xbe_check.c"]
 libs = ["-lwinhttp", "-lshell32", "-lole32"] if os.name == "nt" else ["-ldl"]
 failed = []
@@ -96,10 +97,12 @@ with tempfile.TemporaryDirectory(prefix="mission_walk-") as directory:
     for i, src in enumerate(ours):
         obj = str(out / f"{i}.o")
         subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-DJSRF_WALK_TRACE", "-Ilauncher/tools",
-                             "-Ilauncher/setup", "-Iport", "-c", src, "-o", obj], cwd=root, check=True)
+                             "-Ilauncher/setup", "-Iport", "-Isrc", "-c", src, "-o", obj], cwd=root, check=True)
         objs.append(obj)
     subprocess.run(cc + [*objs, str(miniz), *libs, "-lm", "-o", exe], cwd=root, check=True)
 
+    code, text, err = run(exe, "hash")
+    check("walk state and fact hashes", code == 0, text + err)
     code, text, err = run(exe, "ids")
     check("jsrf_mission_id", code == 0, text + err)
     code, text, err = run(exe, "range")

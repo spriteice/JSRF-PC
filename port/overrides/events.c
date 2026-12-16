@@ -6,6 +6,7 @@
 #include "overrides.h"
 #include "missions.h"
 #include "pad.h"
+#include "platform/hash.h"
 
 /* ---- talk events: which one starts, when, and from where --------------------
  *
@@ -49,15 +50,14 @@ static int ev_log_on(void)
 {
     return sw_given(SW_JSRF_TALK_LOG);
 }
-#define HASH_GOLDEN32    2654435761u  /* 2^32 over the golden ratio: Knuth's multiplicative hash */
-#define HASH_GOLDEN16    40503u       /* 2^16 over it */
+#define HASH_GOLDEN16    40503u       /* 2^16 over the golden ratio */
 #define HASH_PRIME       97u
 #define EV_SEEN          512u         /* the calls remembered, a power of two */
 #define EV_COMMAND       0x80000000u  /* a command's, not a question's */
 static int ev_changed(uint32_t from, uint32_t cmd, uint32_t arg, uint32_t res)
 {
     static struct { uint32_t from, cmd, arg, res; int used; } t[EV_SEEN];
-    uint32_t h = (from * HASH_GOLDEN32 ^ cmd * HASH_GOLDEN16 ^ arg * HASH_PRIME) & (EV_SEEN - 1);
+    uint32_t h = (hash_mul32(from) ^ cmd * HASH_GOLDEN16 ^ arg * HASH_PRIME) & (EV_SEEN - 1);
     int i;
     for (i = 0; i < (int)EV_SEEN; i++) {
         uint32_t k = (h + (uint32_t)i) & (EV_SEEN - 1);
@@ -219,7 +219,7 @@ OVERRIDE(000585E0)
         uint32_t k, h, ok = 1;
         for (k = 0; k < e[1] && k < TRIGGER_TESTS_MOST; k++)
             if (!xbox_guest_span(e[0], (k + 1) * 4u) || flag_holds(MEM32(e[0] + k * 4u)) != 1) { ok = 0; break; }
-        h = (list * HASH_GOLDEN32 ^ idx * HASH_PRIME) & (TRIGGER_SEEN - 1);
+        h = (hash_mul32(list) ^ idx * HASH_PRIME) & (TRIGGER_SEEN - 1);
         for (k = 0; k < TRIGGER_SEEN; k++) {
             uint32_t j = (h + k) & (TRIGGER_SEEN - 1);
             if (!seen[j].list) { seen[j].list = list; seen[j].idx = idx; seen[j].held = 0; h = j; break; }

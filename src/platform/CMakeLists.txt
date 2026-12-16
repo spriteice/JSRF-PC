@@ -5,6 +5,7 @@ project(platform C)
 #   xbox_winnt.h   - Win32 / NT type vocabulary (header only)
 #   win32_compat.* - POSIX implementation of generic Win32 host primitives
 #   host_clock.h   - monotonic host timestamps and elapsed time (header only)
+#   hash.h         - FNV-1a and multiplicative hashes (header only)
 #   host_info.*    - what the host says about a run, for the log
 #   switches.*     - every switch the engine reads, read once (switch_list.h)
 #   recomp_log.*   - the log: one call for each piece of it

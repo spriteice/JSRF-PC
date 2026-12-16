@@ -60,6 +60,7 @@
 #include "nv2a_wide.h"
 #include "nv2a_widescreen.h"
 #include "nv2a_window.h"
+#include "platform/hash.h"
 
 static struct Nv2aDisplayOptions s_display_options = { .res_want = -1, .msaa_want = 1, .hud_tenths = NV2A_HUD_TENTHS_DEFAULT };
 
@@ -342,16 +343,9 @@ const uint8_t *nv2a_gl_guest(uint32_t va)
     return (const uint8_t *)xbox_GetMemoryOffset() + va;
 }
 
-/* FNV-1a, 32 bits: its offset basis and its prime. The prime also joins one
- * hash to the next in the programs' keys and the viewport line's. */
-#define FNV32_OFFSET 2166136261u
-
 uint32_t nv2a_gl_fnv(const void *p, size_t n)
 {
-    const uint8_t *b = (const uint8_t *)p;
-    uint32_t h = FNV32_OFFSET;
-    while (n--) { h ^= *b++; h *= FNV32_PRIME; }
-    return h;
+    return fnv1a32(FNV32_OFFSET, p, n);
 }
 
 /* ---- context ------------------------------------------------------------ */

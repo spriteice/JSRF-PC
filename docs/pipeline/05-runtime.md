@@ -245,6 +245,27 @@ Keep UTC for calendar timestamps and save metadata. Realtime waits retain
 their OS clock. Random graffiti uses elapsed milliseconds for loading and
 keeps its existing random seed. The reverb cost uses elapsed nanoseconds.
 
+## Shared hashes
+
+The engine, port and JSRF-PC Tools use [platform/hash.h](../../src/platform/hash.h).
+Start `fnv1a32` or `fnv1a64` with the matching offset basis. To continue over
+another byte span, pass the previous result unchanged. Each skater trace
+part starts fresh. The heap guard continues across the two exposed edges.
+
+The input order is part of the recording and shader cache formats.
+
+| Caller | Input to the hash |
+|---|---|
+| Mission progress | `fnv1a32_le32` consumes four bytes per field, low byte first, including presence flags. Zero remains reserved for New Game progress. |
+| Shader program | Hash each source separately, then hash the two 64-bit digests in vertex and fragment order. |
+| Shader state | Hash the 32-bit layout, the 32-bit kind and then the payload. Both shader keys use the existing little-endian host representation. |
+| Draw distance | `fnv1a32_step` mixes each whole word once. |
+| Tools mission walk | Start with `1469598103934665603` XOR the mission number. For each 64-bit flag word, XOR the result of `fnv1a64_step` with the previous hash shifted right by 29. |
+
+`hash_mul32` and `hash_mul64` return the wrapped product before the caller
+selects table bits. `hash_mul_ptr` uses the 32-bit multiplier at pointer width.
+The vertex cache keeps its own vector scramble and additive key combination.
+
 ## Graphics
 
 JSRF links its own Direct3D 8, from the XDK, so it runs recompiled like the rest of the game's code: it builds NV2A commands in a push buffer in guest memory, as on the console. The runtime consumes that push buffer (src/kernel/nv2a_pb_exec.c, with the NV2A's interrupt registers modelled in src/kernel/nv2a_intr.c), and [src/nv2a_gl](../../src/nv2a_gl) draws it with OpenGL: the register combiners become GLSL fragment shaders, and the vertex programs GLSL vertex shaders ([technical/nv2a-shaders.md](../technical/nv2a-shaders.md)). src/d3d holds only the D3D8 types and the NV2A's texture swizzling.

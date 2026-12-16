@@ -46,12 +46,6 @@ uint32_t res_lines(int choice);
  * vertices are not. RECOMP_GL_HEAP_FIRST=1 sends heap VAs to the heap. */
 #define GL_HEAP_BASE 0x00F80000u
 
-#define FNV32_PRIME  16777619u
-/* Knuth's multiplicative hash: the prime nearest 2^32 over the golden ratio,
- * which spreads a small value over all 32 bits (a texture sample's start, and
- * the depth, viewport and character lines' keys). */
-#define KNUTH_HASH   2654435761u
-
 unsigned nv2a_gfx_gl_fbo(uint32_t rt);
 int dump_slot(void);
 long dump_big(void);

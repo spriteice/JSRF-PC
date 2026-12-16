@@ -39,7 +39,7 @@ imgui=("$repo/third_party/imgui/imgui.cpp" "$repo/third_party/imgui/imgui_draw.c
 # Dear ImGui's item hooks, for the script mode (tools_script.cpp): the same
 # for every C++ file, as they change ImGui's own structures.
 cxxflags=(-std=c++11 -fno-exceptions -fno-rtti -fno-threadsafe-statics -O2 -DIMGUI_ENABLE_TEST_ENGINE)
-inc_tools=(-I "$repo/launcher/tools" -I "$repo/launcher/setup" -I "$repo/port")
+inc_tools=(-I "$repo/launcher/tools" -I "$repo/launcher/setup" -I "$repo/port" -I "$repo/src")
 # The headers graffiti_image.c reads the picture libraries through.
 inc_pictures=(-I "$repo/third_party/stb" -I "$repo/third_party/nanosvg" -I "$repo/third_party/libwebp/src"
               -I "$repo/third_party/libavif/include" -I "$repo/third_party/libtiff/libtiff"

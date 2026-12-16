@@ -32,6 +32,8 @@
 
 #ifdef RECOMP_ICALL_FEEDBACK
 
+#include "platform/hash.h"
+
 extern volatile unsigned char g_icall_seen[RECOMP_ICALL_FB_SIZE];
 
 /**
@@ -60,7 +62,7 @@ extern uint32_t g_icall_site_hl[65536];
 void recomp_icall_observe_site(uint32_t site, uint32_t va);
 #define RECOMP_ICALL_OBSERVE_SITE(site, va) do { \
     uint32_t _os = (uint32_t)(site), _ot = (uint32_t)(va); \
-    uint32_t _oh = (_os * 2654435761u) >> 16; \
+    uint32_t _oh = hash_mul32(_os) >> 16; \
     if (g_icall_site_hs[_oh] != _os || g_icall_site_hl[_oh] != _ot) { \
         g_icall_site_hs[_oh] = _os; g_icall_site_hl[_oh] = _ot; \
         recomp_icall_observe_site(_os, _ot); \

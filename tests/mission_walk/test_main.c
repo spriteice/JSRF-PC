@@ -4,6 +4,7 @@
  * data: the mission files are made up (made_up.py), and the known answers
  * are mission-select/tools/walk3.py's and starts.py's on the same files.
  *
+ *   test_main hash                search state and fact table keys
  *   test_main ids                 jsrf_mission_id's cases
  *   test_main story <folder>      the walk over <folder>/Media/Mission: the
  *                                 file on stdout, or "fail: <why>"; each
@@ -23,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+int walk_hash_test(void);
 static int failures;
 
 #define CHECK(cond, ...)                                              \
@@ -204,13 +206,14 @@ static int put(const char *folder)
 
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && !strcmp(argv[1], "hash")) return walk_hash_test();
     if (argc >= 2 && !strcmp(argv[1], "ids")) ids();
     else if (argc >= 3 && !strcmp(argv[1], "story")) story(argv[2]);
     else if (argc >= 3 && !strcmp(argv[1], "order")) order(argv[2]);
     else if (argc >= 2 && !strcmp(argv[1], "range")) range();
     else if (argc >= 3 && !strcmp(argv[1], "put")) put(argv[2]);
     else {
-        fprintf(stderr, "usage: test_main ids | story <folder> | order <folder> | range | put <folder>\n");
+        fprintf(stderr, "usage: test_main hash | ids | story <folder> | order <folder> | range | put <folder>\n");
         return 2;
     }
     if (failures) printf("mission_walk: %d failed\n", failures);

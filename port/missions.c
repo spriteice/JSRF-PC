@@ -55,6 +55,7 @@
 #include "kernel.h"
 #include "missions.h"
 #include "game_layout.h"
+#include "platform/hash.h"
 #include "platform/switches.h"
 #include "platform/recomp_log.h"
 
@@ -286,34 +287,24 @@ static int read_state(const char *line, int mission, StartLine *st, char *why, s
  * little-endian word each, with whether it was given. 0 is New Game's
  * progress: no line, or one that gives nothing (its mission alone, souls=0,
  * tanks=0, story=1); any other is never 0. */
-static uint32_t hash_word(uint32_t h, uint32_t w)
-{
-    int i;
-    for (i = 0; i < 4; i++) {
-        h ^= (w >> (8 * i)) & 0xFFu;
-        h *= 16777619u;
-    }
-    return h;
-}
-
 static uint32_t progress_hash(const StartLine *st)
 {
-    uint32_t h = 2166136261u;
+    uint32_t h = FNV32_OFFSET;
     unsigned b, i;
     if (!st->have_entrance && !st->have_bank[BANK_CHAPTER] && !st->have_bank[BANK_GLOBAL]
         && !st->have_bank[BANK_3] && !st->have_skaters && !st->souls && !st->tanks && !st->off_story)
         return 0u;
-    h = hash_word(h, (uint32_t)st->have_entrance);
-    h = hash_word(h, st->have_entrance ? st->entrance : 0u);
+    h = fnv1a32_le32(h, (uint32_t)st->have_entrance);
+    h = fnv1a32_le32(h, st->have_entrance ? st->entrance : 0u);
     for (b = 0; b < BANKS; b++) {
-        h = hash_word(h, (uint32_t)st->have_bank[b]);
-        for (i = 0; i < FLAG_DWORDS; i++) h = hash_word(h, st->have_bank[b] ? st->bank[b][i] : 0u);
+        h = fnv1a32_le32(h, (uint32_t)st->have_bank[b]);
+        for (i = 0; i < FLAG_DWORDS; i++) h = fnv1a32_le32(h, st->have_bank[b] ? st->bank[b][i] : 0u);
     }
-    h = hash_word(h, (uint32_t)st->have_skaters);
-    h = hash_word(h, st->have_skaters ? st->skaters : 0u);
-    h = hash_word(h, st->souls);
-    h = hash_word(h, st->tanks);
-    h = hash_word(h, (uint32_t)st->off_story);
+    h = fnv1a32_le32(h, (uint32_t)st->have_skaters);
+    h = fnv1a32_le32(h, st->have_skaters ? st->skaters : 0u);
+    h = fnv1a32_le32(h, st->souls);
+    h = fnv1a32_le32(h, st->tanks);
+    h = fnv1a32_le32(h, (uint32_t)st->off_story);
     return h ? h : 1u;
 }
 

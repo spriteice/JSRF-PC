@@ -21,6 +21,7 @@
 
 #include "apu_state.h"
 #include "platform/switches.h"
+#include "platform/hash.h"
 #include <string.h>
 #include "fpconv.h"
 #include "apu_channels.h"
@@ -30,7 +31,6 @@
 #include "platform/recomp_log.h"
 
 /* #define DEBUG_MCPX */
-
 #ifdef DEBUG_MCPX
 #define DPRINTF(fmt, ...) recomp_log_text(RL_WARN, APU, fmt, ## __VA_ARGS__)
 #else
@@ -445,7 +445,7 @@ static void watch_words(MCPXAPUState *d, uint16_t v, uint32_t w[4])
 static void watch_after_line_b(MCPXAPUState *d, uint16_t v, uint32_t ba, uint32_t ebo,
                                const char *when)
 {
-    uint32_t end = (ebo / ADPCM_SAMPLES_PER_BLOCK + 1) * 36u, off, hash = 2166136261u;
+    uint32_t end = (ebo / ADPCM_SAMPLES_PER_BLOCK + 1) * 36u, off, hash = FNV32_OFFSET;
     uint32_t block[9], blocks = 0, decoded = 0;
     int16_t pcm[65 * 2];
     double sum = 0.0;
@@ -457,7 +457,7 @@ static void watch_after_line_b(MCPXAPUState *d, uint16_t v, uint32_t ba, uint32_
         }
         for (i = 0; i < 36; i++) {
             uint8_t b = ((const uint8_t *)block)[i];
-            hash = (hash ^ b) * 16777619u;
+            hash = fnv1a32_step(hash, b);
             any |= b;
         }
         blocks++;

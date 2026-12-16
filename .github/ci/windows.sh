@@ -10,11 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 work=/work
-gen="$work/gen/recomp/gen"
-mkdir -p "$gen"
-cp templates/runtime/recomp_types.h "$gen/"
-python3 .github/ci/link_check.py --log "$work/build.log" "$gen" launcher/windows/build.sh "$work" ci \
-    -DJSRF_GEN_DIR="$gen" -DCMAKE_EXE_LINKER_FLAGS=-Wl,--error-limit=0
+bash .github/ci/engine.sh windows
 # launcher/windows/fetch.sh's lines, from the first build (link_check.py),
 # which made the downloads and is printed only if it fails.
 grep '^fetch\.sh: ' "$work/build.log" || true

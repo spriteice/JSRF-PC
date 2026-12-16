@@ -15,6 +15,7 @@
 
 #include "win32_compat.h"
 #include "host_clock.h"
+#include "hash.h"
 #include "switches.h"
 
 #include <pthread.h>
@@ -312,7 +313,7 @@ static pthread_mutex_t g_obj_set_lock = PTHREAD_MUTEX_INITIALIZER;
 static size_t obj_hash(const void *p)
 {
     uintptr_t v = (uintptr_t)p >> 4;
-    v ^= v >> 17; v *= 0x9E3779B1u; v ^= v >> 13;
+    v ^= v >> 17; v = hash_mul_ptr(v); v ^= v >> 13;
     return (size_t)(v & (W32_OBJ_SET - 1));
 }
 

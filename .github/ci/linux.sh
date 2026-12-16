@@ -45,22 +45,10 @@ for option in "$@"; do
 done
 
 work=/work
-gen="$work/gen/recomp/gen"
-mkdir -p "$gen"
-cp templates/runtime/recomp_types.h "$gen/"
-# SDL's source, checked by the SHA-256 launcher/linux/sdl.sh checks it by.
-python3 .github/ci/fetch.py \
-    https://github.com/libsdl-org/SDL/releases/download/release-2.30.12/SDL2-2.30.12.tar.gz \
-    "$work/SDL2-2.30.12.tar.gz" "$(sed -n 's/^sha256=//p' launcher/linux/sdl.sh)"
+bash .github/ci/engine.sh "$job"
 
 case "$job" in
 gcc)
-    launcher/linux/sdl.sh "$work/SDL2-2.30.12.tar.gz" "$work/sdl"
-    CC=gcc CXX=g++ cmake -S port -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DNV2A_GL_CONTEXT=sdl -DOpenGL_GL_PREFERENCE=LEGACY -DCMAKE_PREFIX_PATH="$work/sdl" \
-        -DJSRF_GEN_DIR="$gen" -DJSRF_VERSION=ci > "$work/cmake.log" \
-        || { cat "$work/cmake.log"; exit 1; }
-    python3 .github/ci/link_check.py --log "$work/build.log" "$gen" cmake --build "$work/build"
     # The Debug build, with the recompiler's register check and indirect-call
     # records (port/CMakeLists.txt), so it can't stop compiling unnoticed:
     # as far as the link, as the release build is, with its own folder for
@@ -90,8 +78,6 @@ gcc)
     fi
     ;;
 clang)
-    python3 .github/ci/link_check.py --log "$work/build.log" "$gen" \
-        launcher/linux/build.sh "$work" -DJSRF_GEN_DIR="$gen" -DJSRF_VERSION=ci
     CC=clang python3 tests/run_all.py --no-skips "${beside[@]}"
     python3 .github/ci/count_warnings.py clang "$work/build.log"
     ;;

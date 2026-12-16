@@ -814,6 +814,22 @@ free (When the PC is busy). The review pack gives both counts.
 
 ### The same engine
 
+On a push to `codex/b3`, [hosted CI](../.github/workflows/ci.yml) finds
+the commit that adds `src/platform/hash.h` in the pushed range. Only that
+push starts the three engine comparisons. Each job checks the selected
+commit against its first parent, even when another commit ends the push.
+The job summary records both revisions, the image ID, file counts and
+the SHA-256 of each sorted manifest.
+
+[engine_pair.sh](../.github/ci/engine_pair.sh) exports each revision into
+a fresh container at `/src`. Both builds use the same image and the
+[regular release commands](../.github/ci/engine.sh), version `ci` and the
+link check's stubs. [engine_bytes.py](../.github/ci/engine_bytes.py) checks
+every `.o`, `.obj` and complete `.a` under `/work/build` or `/work/build-win`.
+Missing files and changed digests fail the job. On failure,
+`tools/compare_engines.py` gives a separate diagnostic report. A skipped
+comparison or an explained difference leaves byte equality unverified.
+
 A change to what the game runs that leaves the engine the same, byte for
 byte, needs no test build (project rules, What the game runs). Its review
 pack shows that with the engine built from the base tree and from the

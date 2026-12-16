@@ -22,6 +22,7 @@
  */
 
 #include "kernel.h"
+#include "platform/hash.h"
 #include "platform/switches.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -200,8 +201,6 @@ static CRITICAL_SECTION g_heap_lock;
 #define HEAP_GUARD_COUNT_EVERY  4096         /* releases between count lines */
 #define HEAP_GUARD_SAID         512          /* places remembered as said */
 #define HEAP_GUARD_SAY          4096         /* bytes of lines one call can make */
-#define FNV64_OFFSET            0xCBF29CE484222325ull
-#define FNV64_PRIME             0x00000100000001B3ull
 
 #define HEAP_HOST(va)     ((uint8_t *)((uintptr_t)(va) + g_xbox_mem_offset))
 #define PAGE_UP(va)       (((va) + HEAP_PAGE - 1) & ~(HEAP_PAGE - 1))
@@ -280,12 +279,6 @@ static void guard_flush(void)
     t_said = 0;
 }
 
-static uint64_t fnv_bytes(uint64_t h, const uint8_t *p, size_t n)
-{
-    while (n--) { h ^= *p++; h *= FNV64_PRIME; }
-    return h;
-}
-
 /* The bytes of a block that share a page with something else: from its
  * start to the first page boundary, and from the last one to its end; the
  * whole block when it has no whole page. */
@@ -294,9 +287,9 @@ static uint64_t guard_edge_sum(uint32_t addr, uint32_t size)
     uint32_t end = addr + size, lo = PAGE_UP(addr), hi = PAGE_DOWN(end);
     uint64_t h = FNV64_OFFSET;
 
-    if (lo >= hi) return fnv_bytes(h, HEAP_HOST(addr), size);
-    h = fnv_bytes(h, HEAP_HOST(addr), lo - addr);
-    return fnv_bytes(h, HEAP_HOST(hi), end - hi);
+    if (lo >= hi) return fnv1a64(h, HEAP_HOST(addr), size);
+    h = fnv1a64(h, HEAP_HOST(addr), lo - addr);
+    return fnv1a64(h, HEAP_HOST(hi), end - hi);
 }
 
 /* The whole pages inside a block, which nothing else shares. */
@@ -358,7 +351,7 @@ static int guard_first(int kind, const uint32_t *before, const uint32_t *now)
     key[2] = before ? before[1] : 0;
     key[3] = now ? now[0] : 0;
     key[4] = now ? now[1] : 0;
-    h = fnv_bytes(FNV64_OFFSET, (const uint8_t *)key, sizeof key);
+    h = fnv1a64(FNV64_OFFSET, key, sizeof key);
     for (k = 0; k < g_guard_said_n; k++)
         if (g_guard_said[k] == h) return 0;
     if (g_guard_said_n == HEAP_GUARD_SAID) {

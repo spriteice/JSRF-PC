@@ -180,6 +180,9 @@ static void files_open(int *open, int *handed)
 static void record(const char *dir)
 {
     int open, handed;
+    /* Existing cache keys hash the vertex digest before the fragment digest. */
+    CHECK(nv2a_sc_key("v1", "f1") == 0xF2FA0452E5C193AFull);
+    CHECK(nv2a_sc_key(NULL, NULL) == 0x64B9BC1DAFC8C0A5ull);
     CHECK(nv2a_sc_state_count() == -1);                  /* not open: no states file */
     CHECK(nv2a_sc_open(dir, TAG));
     CHECK(nv2a_sc_state_count() == 0);

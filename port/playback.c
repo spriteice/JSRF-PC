@@ -21,6 +21,7 @@
 #endif
 
 #include "camera_walls.h"
+#include "platform/hash.h"
 #include "platform/switches.h"
 #include "cutscene_skip.h"
 #include "draw_distance.h"
@@ -1741,12 +1742,8 @@ static void fingerprint(const uint8_t *skater, uint32_t part[PLAYBACK_SKATER_PAR
 {
     const uint32_t size = PLAYBACK_SKATER_BYTES / PLAYBACK_SKATER_PARTS;
     int k;
-    uint32_t i;
-    for (k = 0; k < PLAYBACK_SKATER_PARTS; k++) {
-        uint32_t h = 2166136261u;
-        for (i = 0; i < size; i++) h = (h ^ skater[k * size + i]) * 16777619u;
-        part[k] = h;
-    }
+    for (k = 0; k < PLAYBACK_SKATER_PARTS; k++)
+        part[k] = fnv1a32(FNV32_OFFSET, skater + k * size, size);
 }
 
 /* What trace said of one thing not as recorded: added to said, and the
