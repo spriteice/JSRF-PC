@@ -13,13 +13,14 @@
 #include <string.h>
 #if defined(_WIN32)
 #  include <windows.h>
+#  include <wchar.h>
 #else
 #  include <fcntl.h>
 #  include <unistd.h>
 #endif
 #include "restart.h"
+#include "platform/switches.h"
 
-/* What recomp_restart_self calls before it restarts: here they do nothing. */
 void developer_restart(void) { }
 void playback_restart(void) { }
 
@@ -34,6 +35,37 @@ int close_range(unsigned int first, unsigned int last, int flags)
     return -1;
 }
 #endif
+
+static int matches(const char *name, const char *value)
+{
+    const char *v = getenv(name);
+    return v && !strcmp(v, value);
+}
+
+static int child_switches(void)
+{
+    if (!matches("JSRF_PLAY_EXTRA", "keep=me")
+        || !matches("RECOMP_FULLSCREEN", "0") || !matches("RECOMP_MINIMIZED", "1")
+        || getenv("JSRF_RECORD") || getenv("JSRF_START_PHOTO") || getenv("RECOMP_GL_PROFILE")) return 0;
+#if defined(_WIN32)
+    wchar_t text[32];
+    if (!GetEnvironmentVariableW(L"JSRF_PLAY", text, 32) || wcscmp(text, L"new path=\u96ea")) return 0;
+    return GetEnvironmentVariableW(L"RESTART_TEST_TEXT", text, 32) == 3
+        && !wcscmp(text, L"\u96ea=\u00e9") && matches("Recomp_Fullscreen", "0");
+#else
+    return matches("JSRF_PLAY", "new path=\u96ea") && matches("Recomp_Fullscreen", "mixed")
+        && matches("RESTART_TEST_TEXT", "\u96ea=\u00e9");
+#endif
+}
+
+static int parent_switches(void)
+{
+    const char *record = switch_restart_change(SW_JSRF_RECORD);
+    return matches("JSRF_PLAY", "old") && matches("JSRF_RECORD", "1")
+        && matches("RECOMP_GL_PROFILE", "1") && !getenv("RECOMP_MINIMIZED")
+        && matches("JSRF_START_PHOTO", "1") && !switch_restart_change(SW_JSRF_START_PHOTO)
+        && !switch_restart_change(SW_JSRF_PLAY) && record && !*record;
+}
 
 #if defined(_WIN32)
 
@@ -117,6 +149,7 @@ static int first(const char *dir, int fail)
             printf("FAIL first run: descriptor %d closed by a restart that failed\n", fds[i]);
             return 1;
         }
+    if (!parent_switches()) return 1;
     printf("first run: all still open\n");
     return 0;
 }
@@ -141,12 +174,26 @@ int main(int argc, char **argv)
 {
     const char *dir = getenv("RESTART_TEST_DIR"), *run = getenv("RESTART_TEST_RUN");
     const char *c = argc > 1 ? argv[1] : "";
-    restart_init(argv);
     if (!dir) {
         fprintf(stderr, "no RESTART_TEST_DIR\n");
         return 2;
     }
-    if (run && !strcmp(run, "2")) return second(dir);
+    if (run && !strcmp(run, "2"))
+        return child_switches() && !strcmp(c, "restart") ? second(dir) : 1;
+    switches_restart(SW_RECOMP_GL_PROFILE, NULL);
+    switches_seal();
+    switches_restart(SW_JSRF_RECORD, NULL);
+    switches_restart(SW_JSRF_RECORD, "2");
+    switches_restart(SW_JSRF_PLAY, "discard");
+    recomp_restart_self();    /* before restart_init: cancel only this attempt */
+    if (!parent_switches()) return 1;
+    restart_init(argv);
+    switches_restart(SW_JSRF_PLAY, "new path=\u96ea");
+    switches_restart(SW_JSRF_START_PHOTO, "");
+    switches_restart(SW_RECOMP_FULLSCREEN, "0");
+    switches_restart(SW_RECOMP_MINIMIZED, "1");
+    if (!matches("JSRF_PLAY", "old") || getenv("RECOMP_MINIMIZED")
+        || strcmp(sw_text(SW_JSRF_PLAY), "old")) return 1;
 #if defined(_WIN32)
     if (!strcmp(c, "restart")) return first(dir);
 #else

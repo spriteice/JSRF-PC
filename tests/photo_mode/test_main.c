@@ -19,6 +19,7 @@
 #include "freecam.h"
 #include "pad.h"
 #include "photo_mode.h"
+#include "platform/switches.h"
 
 #define CAM       0x00401000u   /* the player's camera */
 #define OTHER_CAM 0x00402000u
@@ -177,7 +178,9 @@ static void into_photo_mode(void)
 static void start(int want)
 {
     CHECK(photo_mode_ticked() == want, "ticked %d at start, not %d", photo_mode_ticked(), want);
-    CHECK(!getenv(PHOTO_START_VAR), "%s left in the environment", PHOTO_START_VAR);
+    const char *next = switch_restart_change(SW_JSRF_START_PHOTO);
+    CHECK(!sw_given(SW_JSRF_START_PHOTO) || (getenv(PHOTO_START_VAR) && next && !*next),
+          "%s carried over to restart", PHOTO_START_VAR);
 }
 
 /* Waits for control: the follow camera following for PHOTO_SETTLE_FRAMES

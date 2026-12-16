@@ -4,8 +4,8 @@
  * settings code (taken from src/nv2a_gl/nv2a_settings.c by run.py). run.py
  * writes the settings file and developer.cfg beside it, and checks the log
  * this writes: what developer_start put in the environment, that nothing
- * reached the log while Log to file was off, and that developer_restart takes
- * out what it put in and gives the log back.
+ * reached the log while Log to file was off, and that startup excludes its
+ * own switches from the next process and developer_restart restores the log.
  *
  * Built with the in-game menu too, where xbox_MenuAdd is stood in for: each
  * page of switches is a line in the log, its label then its rows in order,
@@ -60,13 +60,16 @@ void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count)
  * not set. */
 static void show(const char *when)
 {
-    static const char *const name[] = { "RECOMP_GL_PROFILE", "RECOMP_LOCK_WATCH",
-                                        "RECOMP_GL_STENCILVIS", "RECOMP_GL_VCACHE",
-                                        "RECOMP_APU_MIX", "JSRF_SUN_FIX" };
+    static const RecompSwitch ids[] = { SW_RECOMP_GL_PROFILE, SW_RECOMP_LOCK_WATCH,
+                                        SW_RECOMP_GL_STENCILVIS, SW_RECOMP_GL_VCACHE,
+                                        SW_RECOMP_APU_MIX, SW_JSRF_SUN_FIX };
     size_t i;
-    for (i = 0; i < sizeof name / sizeof name[0]; i++) {
-        const char *v = getenv(name[i]);
-        fprintf(stderr, "%s: %s=%s\n", when, name[i], v ? v : "-");
+    for (i = 0; i < sizeof ids / sizeof ids[0]; i++) {
+        const char *name = switch_name(ids[i]), *v = getenv(name);
+        const char *next = switch_restart_change(ids[i]);
+        if (!!v != sw_given(ids[i]) || (v && strcmp(v, switch_value(ids[i])->text))) exit(1);
+        if (next && !strcmp(when, "restarting")) v = *next ? next : NULL;
+        fprintf(stderr, "%s: %s=%s\n", when, name, v ? v : "-");
     }
 }
 

@@ -21,7 +21,7 @@
  * ticked are put in place at the start of the run (switches_put), in the
  * environment too -- unless it already has them: the environment wins, as it
  * does over the settings file. */
-#define _POSIX_C_SOURCE 200112L    /* setenv, unsetenv */
+#define _POSIX_C_SOURCE 200112L
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -182,22 +182,9 @@ _Static_assert(sizeof k_tries_row / sizeof k_tries_row[0] == DEV_TRIES + 1,
                "a row for each experiment");
 #endif
 
-/* Each switch ticked in developer.cfg, and each this run put in the
- * environment: a page has as many rows as it has switches (menu.h, ticked). */
-static unsigned char s_on[DEV_SWITCHES], s_ours[DEV_SWITCHES];
+static unsigned char s_on[DEV_SWITCHES];
 static int s_log = 1;
 static int s_out = -1, s_err = -1;     /* the log, kept while it is not written to */
-
-/* The environment alone: the next run's, at a restart. */
-static void set_env(const char *name, const char *val)
-{
-#if defined(_WIN32)
-    _putenv_s(name, val);               /* "" takes it out */
-#else
-    if (*val) setenv(name, val, 1);
-    else      unsetenv(name);
-#endif
-}
 
 /* Standard output and error to the null device, or back to the log: each
  * once the log's own thread has written every line before it
@@ -275,7 +262,7 @@ void developer_start(void)
         s_on[i] = 1;
         if (sw_given(sw->id)) continue;
         switches_put(sw->id, sw->on);
-        s_ours[i] = 1;
+        switches_restart(sw->id, NULL);  /* read developer.cfg afresh on restart */
         recomp_log(RL_INFO, DEV, " %s=%s from " DEV_FILE "\n", name, sw->on);
     }
 #if defined(XBOXRECOMP_MENU)
@@ -329,18 +316,13 @@ void developer_start(void)
     pcores_start();
 }
 
-/* Before the game starts itself again: what this run put in the environment
- * comes out, and the log comes back, so the next run starts from developer.cfg
- * and the settings file afresh -- and with the log to write to. */
+/* Give the next process the launcher log even if logging is currently off. */
 void developer_restart(void);
 void developer_restart(void)
 {
     cpuprof_stop();
     pcores_stop();
 #if defined(NV2A_GL_USE_SDL)
-    int i;
-    for (i = 0; i < DEV_SWITCHES; i++)
-        if (s_ours[i]) set_env(switch_name(dev_switch(i)->id), "");
     log_output(1);
 #endif
 }

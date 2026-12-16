@@ -47,7 +47,7 @@
  * 89). So in the first mission the start plays, player 1's empty place is
  * written as that mission's level start, and in a scene with no player in it
  * as where its script gives the rival its start (missions_script). */
-#define _POSIX_C_SOURCE 200112L    /* setenv, unsetenv */
+#define _POSIX_C_SOURCE 200112L
 #include "kernel/xbox_guest_span.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -160,18 +160,6 @@ static struct {
     uint32_t slot;                      /* the character whose start to take; 0 none */
     uint32_t wrote[SPOT_WORDS];         /* the level start, as written to player 1's place */
 } s_place;
-
-/* Taking a variable out of the environment, as developer.c's set_env does
- * (Windows' _putenv_s also takes it out of what a restart's new process
- * gets); a function of its own, as developer.c's is static to it. */
-static void env_remove(const char *name)
-{
-#if defined(_WIN32)
-    _putenv_s(name, "");
-#else
-    unsetenv(name);
-#endif
-}
 
 /* A comma-separated list of numbers below `below`, as bits in `bits`
  * (`words` dwords). Returns 0 for anything else. */
@@ -438,10 +426,10 @@ void missions_start(void)
         int at_load = !strcmp(load, "1");
         if (!at_load)
             recomp_log(RL_ERROR, MISSION, " JSRF_START_LOAD=%.16s refused: not 1; left alone\n", load);
-        env_remove("JSRF_START_LOAD");
+        switches_restart(SW_JSRF_START_LOAD, NULL);
         if (at_load) {
-            if (mission) env_remove("JSRF_START_MISSION");
-            for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) env_remove(switch_name(k_env[i]));
+            if (mission) switches_restart(SW_JSRF_START_MISSION, NULL);
+            for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) switches_restart(k_env[i], NULL);
             s.load = 1;
             s.step = STEP_TITLE;
             recomp_log(RL_INFO, MISSION, " starting at Load Game, with the mission runs' saves%s\n",
@@ -453,7 +441,7 @@ void missions_start(void)
         for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) {
             if (!sw_given(k_env[i])) continue;
             recomp_log(RL_INFO, MISSION, " %s without JSRF_START_MISSION: left alone\n", switch_name(k_env[i]));
-            env_remove(switch_name(k_env[i]));
+            switches_restart(k_env[i], NULL);
         }
         return;
     }
@@ -461,8 +449,8 @@ void missions_start(void)
     snprintf(kbuf, sizeof kbuf, "%s", skater ? skater : "");
     snprintf(line, sizeof line, "%s", have_line ? state : "");
     /* Taken out at once, so the restart that follows a run starts as normal. */
-    env_remove("JSRF_START_MISSION");
-    for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) env_remove(switch_name(k_env[i]));
+    switches_restart(SW_JSRF_START_MISSION, NULL);
+    for (i = 0; i < sizeof k_env / sizeof k_env[0]; i++) switches_restart(k_env[i], NULL);
     s.mission = read_mission(mbuf);
     s.chapter = s.mission / 100;
     s.number = s.mission % 100;

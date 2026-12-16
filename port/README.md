@@ -9,7 +9,12 @@ Future* and nothing else, and these two files are its core.
   maps the Xbox address space, starts the kernel and the hardware models, and
   calls the recompiled entry point. It knows the game's entry-point address
   and where to find its files. Starting itself again, for File > Restart, is
-  `restart.c`, apart from it so that tests/restart links it.
+  `restart.c`, linked directly by tests/restart. `restart_init(argv)` keeps
+  the original arguments. Startup marks one-shot switches as consumed and
+  the menu stages overrides for one synchronous launch. The restart passes
+  a private environment to `execve` on Linux (including SteamOS) or a sorted
+  Unicode block to `CreateProcessW` on Windows. A failed launch discards the
+  menu choices while keeping consumed switches out of later attempts.
 
 - **`overrides/`** — hand-written overrides for individual recompiled
   functions, by guest address, a file for each subsystem (`camera.c`,

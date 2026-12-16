@@ -204,10 +204,17 @@ void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count)
 
 void nv_window_restart(void)
 {
-    const char *m = getenv("JSRF_START_MISSION"), *k = getenv("JSRF_START_SKATER"),
-               *l = getenv("JSRF_START_LOAD"), *p = getenv("JSRF_START_PHOTO"), *r = getenv(PLAYBACK_RECORD_VAR);
+    const char *m = switch_restart_change(SW_JSRF_START_MISSION);
+    const char *k = switch_restart_change(SW_JSRF_START_SKATER);
+    const char *l = switch_restart_change(SW_JSRF_START_LOAD);
+    const char *p = switch_restart_change(SW_JSRF_START_PHOTO);
+    const char *r = switch_restart_change(SW_JSRF_RECORD);
+    check("menu leaves environment alone", !getenv("JSRF_START_MISSION") && !getenv("JSRF_START_SKATER")
+          && !getenv("JSRF_START_LOAD") && !getenv("JSRF_START_PHOTO") && !getenv("JSRF_RECORD"));
     printf("restart: JSRF_START_MISSION=%s JSRF_START_SKATER=%s JSRF_START_LOAD=%s JSRF_START_PHOTO=%s"
-           " JSRF_RECORD=%s\n", m ? m : "-", k ? k : "-", l ? l : "-", p ? p : "-", r ? r : "-");
+           " JSRF_RECORD=%s\n", m && *m ? m : "-", k && *k ? k : "-", l && *l ? l : "-",
+           p && *p ? p : "-", r && *r ? r : "-");
+    switches_restart_cancel();
     fflush(stdout);
     if (strcmp(s_case, "pick_fails") && strcmp(s_case, "load_fails") && strcmp(s_case, "photo_fails")
         && strcmp(s_case, "record_fails"))

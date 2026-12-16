@@ -174,9 +174,11 @@ const char *menu_path_why(int result) { return result == MENU_PATH_OK ? "done" :
 void nv_window_close(void) { g_closed++; }
 void nv_window_restart(void)
 {
-    const char *r = getenv("JSRF_RECORD"), *p = getenv("JSRF_PLAY_MENU");
+    const char *r = switch_restart_change(SW_JSRF_RECORD);
+    const char *p = switch_restart_change(SW_JSRF_PLAY_MENU);
     g_restarts++;
-    snprintf(g_restart_env, sizeof g_restart_env, "%s", r ? "JSRF_RECORD" : p ? p : "");
+    snprintf(g_restart_env, sizeof g_restart_env, "%s", r && *r ? "JSRF_RECORD" : p ? p : "");
+    switches_restart_cancel();
 }
 
 /* ---- the stand-in game ------------------------------------------------- */
@@ -1779,7 +1781,13 @@ static void next_run(void)
     switches_put(SW_JSRF_PLAY_MENU, NULL);
 }
 
-/* As the engine starts: the environment read and taken out; JSRF_RECORD
+static int consumed(RecompSwitch id)
+{
+    const char *next = switch_restart_change(id);
+    return getenv(switch_name(id)) && next && !*next;
+}
+
+/* As the engine starts: switches read and consumed; JSRF_RECORD
  * makes a recording beside the settings file; Developer > Playback's rows,
  * Play's choices the recordings there, newest first. */
 static void start(void)
@@ -1793,8 +1801,8 @@ static void start(void)
     switches_put(SW_JSRF_PLAY_MENU, g_run);
     switches_put(SW_JSRF_RECORD, "1");
     playback_start();
-    CHECK(playback_state() == PLAYBACK_PLAYING && !getenv("JSRF_PLAY_MENU") && !getenv("JSRF_RECORD"),
-          "JSRF_PLAY_MENU: state %d, left in the environment", playback_state());
+    CHECK(playback_state() == PLAYBACK_PLAYING && consumed(SW_JSRF_PLAY_MENU) && consumed(SW_JSRF_RECORD),
+          "JSRF_PLAY_MENU: state %d, left for restart", playback_state());
     CHECK(g_nrows == 3 && !strcmp(g_rows[0].label, "Record (Restart)") && !strcmp(g_rows[1].label, "Stop recording")
           && !strcmp(g_rows[2].label, "Play (Restart)") && g_rows[2].nchoices == 3
           && !strcmp(g_rows[2].choices[0], "2026-11-20-020000") && !strcmp(g_rows[2].choices[1], "2026-11-19-090000")
@@ -1810,22 +1818,22 @@ static void start(void)
     }
     g_restarts = 0;
     g_rows[0].run();
-    CHECK(g_restarts == 1 && !strcmp(g_restart_env, "JSRF_RECORD") && !getenv("JSRF_RECORD"),
+    CHECK(g_restarts == 1 && !strcmp(g_restart_env, "JSRF_RECORD") && consumed(SW_JSRF_RECORD),
           "Record: restarted %d with %s, then left", g_restarts, g_restart_env);
     g_rows[2].pick(2);
-    CHECK(g_restarts == 2 && !strcmp(g_restart_env, older) && !getenv("JSRF_PLAY_MENU"),
+    CHECK(g_restarts == 2 && !strcmp(g_restart_env, older) && consumed(SW_JSRF_PLAY_MENU),
           "Play: restarted %d with %s", g_restarts, g_restart_env);
 
     next_run();
     switches_put(SW_JSRF_RECORD, "1");
     playback_start();
-    CHECK(playback_state() == PLAYBACK_RECORDING && !getenv("JSRF_RECORD"), "JSRF_RECORD: state %d",
+    CHECK(playback_state() == PLAYBACK_RECORDING && consumed(SW_JSRF_RECORD), "JSRF_RECORD: state %d",
           playback_state());
     playback_stop();
     next_run();
     switches_put(SW_JSRF_PLAY, g_run);
     playback_start();
-    CHECK(playback_state() == PLAYBACK_PLAYING && !getenv("JSRF_PLAY"), "JSRF_PLAY: state %d", playback_state());
+    CHECK(playback_state() == PLAYBACK_PLAYING && consumed(SW_JSRF_PLAY), "JSRF_PLAY: state %d", playback_state());
 }
 
 

@@ -144,10 +144,7 @@ cases["adx_err_log"] = (None, "JSRF_ADX_ERR_LOG=1\n", {},
 # longer goes into the environment.
 cases["timeline_retired"] = (None, "RECOMP_GL_TIMELINE=1\n", {}, ["started:"], ["[DEV]"])
 
-# The sun flare's log, read by port/sun_flare.c, and the fix, Experimental's
-# last row: the last switch, at an int's last bit on Linux (the 32nd there,
-# since Random graffiti left for Gameplay), so developer_restart taking it
-# out checks s_on and s_ours have room for it.
+# The last experiment must be omitted from the next process too.
 cases["sun_log"] = (None, "JSRF_SUN_LOG=1\n", {},
                     ["[DEV] JSRF_SUN_LOG=1 from developer.cfg", "started:"], [])
 cases["sun_fix"] = (None, "JSRF_SUN_FIX=1\n", {},

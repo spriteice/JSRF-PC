@@ -4,7 +4,7 @@
  * thread at a time, but for the menu's rows and playback_stop, on the
  * window's thread, and the end of a recording when the game closes: a lock
  * keeps them apart. */
-#define _POSIX_C_SOURCE 200112L    /* setenv, unsetenv */
+#define _POSIX_C_SOURCE 200112L
 #include "playback.h"
 
 #include <ctype.h>
@@ -289,17 +289,6 @@ extern void nv_window_file_path(const char *file, char *buf, size_t n);
 extern void nv_window_restart(void);
 extern void nv_window_close(void);
 #endif
-
-/* The environment alone, for the next run (a restart's). */
-static void set_env(const char *name, const char *val)
-{
-#if defined(_WIN32)
-    _putenv_s(name, val);               /* "" takes it out */
-#else
-    if (*val) setenv(name, val, 1);
-    else      unsetenv(name);
-#endif
-}
 
 static int make_folder(const char *path)
 {
@@ -2315,10 +2304,9 @@ static void list_recordings(const char *folder)
 
 static void record_pick(void)
 {
-    set_env(PLAYBACK_RECORD_VAR, "1");
+    switches_restart(SW_JSRF_RECORD, "1");
     recomp_log(RL_INFO, PLAYBACK, " Record picked in Developer > Playback: restarting\n");
     nv_window_restart();                /* does not return when it restarts */
-    set_env(PLAYBACK_RECORD_VAR, "");
     recomp_log(RL_ERROR, PLAYBACK, " Record: the game couldn't restart; nothing is recorded\n");
 }
 
@@ -2329,10 +2317,9 @@ static void play_pick(int i)
     if (i < 0 || i >= s_nlist) return;
     recordings_folder(folder, sizeof folder);
     snprintf(path, sizeof path, "%s/%s", folder, s_list[i]);
-    set_env("JSRF_PLAY_MENU", path);
+    switches_restart(SW_JSRF_PLAY_MENU, path);
     recomp_log(RL_INFO, PLAYBACK, " Play %s picked in Developer > Playback: restarting\n", s_list[i]);
     nv_window_restart();                /* does not return when it restarts */
-    set_env("JSRF_PLAY_MENU", "");
     recomp_log(RL_ERROR, PLAYBACK, " Play: the game couldn't restart; nothing is played\n");
 }
 
@@ -2446,14 +2433,14 @@ void playback_first(void)
             " Missions starts it\n", said);
 }
 
-/* A switch read and taken out of the environment, so the game's own
+/* A switch read and omitted from the next run, so the game's own
  * restart (File > Restart) starts afresh: its value, kept, or NULL. */
 static const char *take_env(RecompSwitch s, char *buf, size_t n)
 {
     const char *v = sw_text(s);
     if (!v || !*v) return NULL;
     snprintf(buf, n, "%s", v);
-    set_env(switch_name(s), "");
+    switches_restart(s, NULL);
     return buf;
 }
 

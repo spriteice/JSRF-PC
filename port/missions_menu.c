@@ -49,7 +49,7 @@
  * and ticks Record again there (port/playback.c). The
  * kinds' names are ours, as the game has none: what each rests on is in
  * mission-select/FINDINGS-3.md, section 11, in the project's shared folder. */
-#define _POSIX_C_SOURCE 200112L    /* setenv, unsetenv */
+#define _POSIX_C_SOURCE 200112L
 #include "kernel/xbox_guest_span.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -57,6 +57,7 @@
 #include <string.h>
 #include "kernel.h"
 #include "missions.h"
+#include "platform/switches.h"
 #include "photo_mode.h"
 #include "playback.h"
 #include "platform/recomp_log.h"
@@ -172,16 +173,6 @@ static char    s_character[CHARACTER_NAMES][NAME_LONGEST + 1];
 static int     s_order[CHARACTER_NAMES];         /* Character's choices: the characters, in the game's order */
 static const char *s_skater_choice[CHARACTER_NAMES];
 static int     s_skater = MISSIONS_SKATER_YOYO;
-
-static void set_env(const char *name, const char *val)
-{
-#if defined(_WIN32)
-    _putenv_s(name, val);               /* "" takes it out */
-#else
-    if (*val) setenv(name, val, 1);
-    else      unsetenv(name);
-#endif
-}
 
 /* Entry i of a table of pointers to names in guest memory, into `out`: 0
  * when it isn't a name (a pointer outside memory, or no printable text
@@ -484,17 +475,13 @@ static void level_pick(const void *data, int i)
     if (i < 0 || i >= lv->n) return;
     snprintf(mission, sizeof mission, "%04d", s_mission[lv->at + i]);
     snprintf(skater, sizeof skater, "%d", s_skater);
-    set_env("JSRF_START_MISSION", mission);
-    set_env("JSRF_START_SKATER", skater);
-    set_env(PHOTO_START_VAR, photo_mode_ticked() ? "1" : "");
-    set_env(PLAYBACK_RECORD_VAR, playback_missions_ticked() ? "1" : "");
+    switches_restart(SW_JSRF_START_MISSION, mission);
+    switches_restart(SW_JSRF_START_SKATER, skater);
+    switches_restart(SW_JSRF_START_PHOTO, photo_mode_ticked() ? "1" : "");
+    switches_restart(SW_JSRF_RECORD, playback_missions_ticked() ? "1" : "");
     recomp_log(RL_INFO, MISSION, " %s picked in Developer > Missions, skater %s%s%s: restarting\n", mission, skater,
             photo_mode_ticked() ? ", in photo mode" : "", playback_missions_ticked() ? ", recording" : "");
     nv_window_restart();                /* does not return when it restarts */
-    set_env("JSRF_START_MISSION", "");
-    set_env("JSRF_START_SKATER", "");
-    set_env(PHOTO_START_VAR, "");
-    set_env(PLAYBACK_RECORD_VAR, "");
     recomp_log(RL_ERROR, MISSION, " %s: the game couldn't restart; nothing started\n", mission);
 }
 
@@ -502,17 +489,14 @@ static void level_pick(const void *data, int i)
  * saves. */
 static void load_pick(void)
 {
-    set_env("JSRF_START_MISSION", "");
-    set_env("JSRF_START_SKATER", "");
-    set_env("JSRF_START_LOAD", "1");
-    set_env(PHOTO_START_VAR, photo_mode_ticked() ? "1" : "");
-    set_env(PLAYBACK_RECORD_VAR, playback_missions_ticked() ? "1" : "");
+    switches_restart(SW_JSRF_START_MISSION, "");
+    switches_restart(SW_JSRF_START_SKATER, "");
+    switches_restart(SW_JSRF_START_LOAD, "1");
+    switches_restart(SW_JSRF_START_PHOTO, photo_mode_ticked() ? "1" : "");
+    switches_restart(SW_JSRF_RECORD, playback_missions_ticked() ? "1" : "");
     recomp_log(RL_INFO, MISSION, " Load game picked in Developer > Missions%s%s: restarting\n",
             photo_mode_ticked() ? ", in photo mode" : "", playback_missions_ticked() ? ", recording" : "");
     nv_window_restart();                /* does not return when it restarts */
-    set_env("JSRF_START_LOAD", "");
-    set_env(PHOTO_START_VAR, "");
-    set_env(PLAYBACK_RECORD_VAR, "");
     recomp_log(RL_ERROR, MISSION, " Load game: the game couldn't restart; nothing started\n");
 }
 

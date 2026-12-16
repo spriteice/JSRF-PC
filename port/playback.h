@@ -311,7 +311,7 @@ typedef struct {
 void playback_first(void);
 
 /* As the engine starts (port/main.c), before the game: a recording or a
- * playback asked for by the environment, which is then taken out of it, so
+ * playback asked for by the environment, omitted on restart, so
  * File > Restart starts afresh: JSRF_RECORD=1 (Developer > Playback >
  * Record, or a mission picked with Developer > Missions > Record ticked),
  * JSRF_PLAY=<folder> (the launcher's --play, which closes the game at the
@@ -453,7 +453,7 @@ void playback_flip(int (*shot)(const char *path));
  * that says so, for whoever chose Stop recording. */
 void playback_stop(void);
 
-/* The game restarting (port/main.c's restart, File > Restart and every
+/* The game restarting (port/restart.c, File > Restart and every
  * (Restart) row), which doesn't run this run's exit: a recording ends, its
  * reason "the game restarted", and a play stops, with its summary. Nothing,
  * and nothing said, while neither runs. */

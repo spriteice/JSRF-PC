@@ -14,8 +14,8 @@ writes:
     the switch (a RecompSwitch parameter) is the read the helper makes
   - each switch in the table is named somewhere (SW_<name>), so none is left
     over from code gone; Win32's own SW_ macros (ShowWindow's) aren't ours
-  - nothing reads the environment but switches.c: no getenv() outside it,
-    nor outside src/nv2a_gl/test_*.c, the renderer's own test programs
+  - only switches.c may call getenv or change the process environment,
+    apart from src/nv2a_gl/test_*.c, the renderer's own test programs
 
 Requires GCC on PATH, including MinGW on Windows. CC, when set, is the
 compiler instead of gcc.
@@ -111,9 +111,9 @@ for path, text in texts.items():
     named |= {n for n in re.findall(r"\bSW_([A-Z][A-Z0-9_]*)", text) if "SW_" + n not in WIN32}
     if rel.startswith("src/nv2a_gl/test_"):
         continue
-    for m in re.finditer(r"\bgetenv\s*\(", text):
+    for m in re.finditer(r"\b(getenv|setenv|unsetenv|putenv|_putenv_s)\s*\(", text):
         line = text.count("\n", 0, m.start()) + 1
-        failures.append(f"{rel}:{line}: getenv(), not the registry (src/platform/switches.h)")
+        failures.append(f"{rel}:{line}: {m[1]}(), not the registry (src/platform/switches.h)")
 for name in sorted(set(table) - named):
     failures.append(f"{name}: in the table, and named nowhere")
 for name in sorted(named - set(table) - {"COUNT", "KIND_FLAG", "KIND_NUM", "KIND_TEXT"}):

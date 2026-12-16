@@ -1,11 +1,7 @@
 """Compile File > Presets > Reset's start, and drive it without the game.
 
-Cut by text: the start that calls nv_window_settings_reset (sdl_reset_env
-and nv_window_reset_at_start, src/nv2a_gl/nv2a_window.c), unchanged.
-nv2a_window.c doesn't link on its own: the renderer's header it takes needs
-SDL's and GL's. The settings file, src/nv2a_gl/nv2a_settings.c, with
-nv_window_settings_reset in it, is linked as it is, with the widescreen
-shapes it reads (nv2a_wide.c, nv2a_scale.c).
+Link nv_window_reset_at_start in nv2a_settings.c with its widescreen
+shapes (nv2a_wide.c, nv2a_scale.c) and the switch registry.
 
 Each case gets its own folder with a settings file, passed as
 JSRF_SETTINGS_FILE, and files beside it, and its own run, told to reset
@@ -36,24 +32,12 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 settings_c = (root / "src/nv2a_gl/nv2a_settings.c").read_text(encoding="utf-8")
-window_c = (root / "src/nv2a_gl/nv2a_window.c").read_text(encoding="utf-8")
 
 
 def cut(text, start, end):
     at = text.index(start)
     return text[at:text.index(end, at)]
 
-
-start = (cut(window_c, "#define SDL_RESET_ENV", "void nv_window_reset(void);")
-         + cut(window_c, "void nv_window_reset_at_start(void);", "\n}\n") + "\n}\n")
-source = """
-#include <stdio.h>
-#include "platform/recomp_log.h"
-#include <stdlib.h>
-#include <string.h>
-#include "platform/switches.h"
-#include "nv2a_gl/nv2a_settings.h"
-""" + start + (root / "tests/settings_reset/test_main.c").read_text(encoding="utf-8")
 
 # By text: port/main.c resets first in host_main, before the Developer
 # menu's switches and everything else it starts.
@@ -115,14 +99,13 @@ cases = {
 with tempfile.TemporaryDirectory(prefix="settings_reset-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
-    # setenv is POSIX's.
     command = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror",
-                    "-DNV2A_GL_USE_SDL=1", "-pthread", "-Isrc", "-x", "c", "-",
+                    "-DNV2A_GL_USE_SDL=1", "-pthread", "-Isrc", "tests/settings_reset/test_main.c",
                     "src/nv2a_gl/nv2a_settings.c", "src/nv2a_gl/nv2a_wide.c", "src/nv2a_gl/nv2a_scale.c",
                     "src/platform/recomp_log.c", "src/platform/switches.c", "-lm", "-o", exe]
     if sys.platform != "win32":
         command.insert(1, "-D_POSIX_C_SOURCE=200809L")
-    subprocess.run(command, cwd=root, input=source, text=True, check=True)
+    subprocess.run(command, cwd=root, check=True)
     for name, (before, env_value, after, files_after, says) in cases.items():
         folder = work / name
         folder.mkdir()

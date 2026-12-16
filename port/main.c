@@ -559,7 +559,7 @@ static int host_main(void)
     switches_load();
 #if defined(NV2A_GL_USE_SDL)
     /* File > Presets > Reset's start: every setting back to its default
-     * before anything reads one (src/nv2a_gl/nv2a_gl.c). */
+     * before anything reads one (src/nv2a_gl/nv2a_settings.c). */
     { extern void nv_window_reset_at_start(void); nv_window_reset_at_start(); }
 #endif
     /* A recording about to be played that starts at a mission puts that
@@ -621,15 +621,15 @@ static int host_main(void)
      * Graffiti souls (port/soul_indicator.c). */
     { extern void soul_indicator_start(void); soul_indicator_start(); }
     /* Whether the game starts at a mission (JSRF_START_MISSION), read once
-     * and taken out of the environment (port/missions.c). */
+     * and omitted on restart (port/missions.c). */
     { extern void missions_start(void); missions_start(); }
     /* Whether Developer > Missions > Photo mode is ticked (JSRF_START_PHOTO,
-     * from a pick there), read once and taken out of the environment
+     * from a pick there), read once and omitted on restart
      * (port/photo_mode.c). */
     { extern void photo_mode_start(void); photo_mode_start(); }
     /* Whether this run records the pad or plays a recording (JSRF_RECORD,
-     * JSRF_PLAY, JSRF_PLAY_MENU), read once and taken out of the
-     * environment, and Developer > Playback's rows (port/playback.c). */
+     * JSRF_PLAY, JSRF_PLAY_MENU), read once and omitted on restart, and
+     * Developer > Playback's rows (port/playback.c). */
     { extern void playback_start(void); playback_start(); }
     /* Whether the pause menus show the song playing, and its row in
      * Display > Enhancements (port/music_info.c). */

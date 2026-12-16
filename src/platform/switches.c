@@ -95,6 +95,26 @@ void switches_seal(void)
     s_sealed = 1;
 }
 
+static unsigned char s_consumed[SW_COUNT];
+static const char *s_restart[SW_COUNT];
+
+void switches_restart(RecompSwitch s, const char *value)
+{
+    if (!value) s_consumed[s] = 1;
+    s_restart[s] = value;
+}
+
+const char *switch_restart_change(RecompSwitch s)
+{
+    if (s_restart[s]) return s_restart[s];
+    return s_consumed[s] ? "" : NULL;
+}
+
+void switches_restart_cancel(void)
+{
+    memset(s_restart, 0, sizeof s_restart);
+}
+
 const char *switch_name(RecompSwitch s)    { return k_switches[s].name; }
 SwitchKind  switch_kind(RecompSwitch s)    { return k_switches[s].kind; }
 const char *switch_default(RecompSwitch s) { return k_switches[s].def; }

@@ -22,8 +22,8 @@
  * game's own Load Game screen, with the saves of the runs started at a
  * mission (MISSIONS_SAVES), and nothing written.
  *
- * All four are read once, as the engine starts, and taken out of the
- * environment, so File > Restart afterwards is a normal start. A value the
+ * All four are read once, as the engine starts, and omitted on
+ * restart, so File > Restart afterwards is a normal start. A value the
  * engine can't use is refused with a [MISSION] line, and the game starts
  * normally. Developer > Missions (missions_menu.c) sets them and restarts.
  *
@@ -56,7 +56,7 @@
 
 /* At start, before the game runs: reads JSRF_START_MISSION,
  * JSRF_START_STATE (or start-states.txt's line), JSRF_START_SKATER and
- * JSRF_START_LOAD, and takes them out of the environment. */
+ * JSRF_START_LOAD, and omits them on restart. */
 void missions_start(void);
 
 /* Whether start-states.txt's line for mission CCNN marks it off the story's

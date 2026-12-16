@@ -2,9 +2,9 @@
 
 port/restart.c as it is, with test_main.c, which stands in for what
 recomp_restart_self calls before it restarts (developer_restart and
-playback_restart, which do nothing here). The first run opens files as the
-engine does and restarts; the second checks that none of them came across,
-and that standard output -- the launchers' log -- did. Off Windows it runs
+playback_restart). Check replacements, removals, unrelated entries,
+Unicode and platform name matching across a real restart, along with
+standard output and descriptor inheritance. Off Windows it runs
 twice more: with descriptors marked one at a time, as where close_range is
 missing (test_main.c's close_range fails as the kernel's does there), and
 with a restart that fails, which must leave the files open.
@@ -36,9 +36,14 @@ with tempfile.TemporaryDirectory(prefix="restart-") as directory:
         exe = str(work / (name + ".exe"))
         command = cc + ["-std=c11", "-Wall", "-Wextra", *flags, f"-I{root / 'src'}", f"-I{root / 'port'}",
                         str(root / "port/restart.c"), str(root / "tests/restart/test_main.c"),
-                        str(root / "src/platform/recomp_log.c"), "-o", exe]
+                        str(root / "src/platform/recomp_log.c"), str(root / "src/platform/switches.c"),
+                        "-pthread", "-o", exe]
         subprocess.run(command, cwd=root, check=True)
-        env = dict(os.environ, RESTART_TEST_DIR=directory)
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("JSRF_", "RECOMP_"))}
+        env.update(RESTART_TEST_DIR=directory, JSRF_PLAY="old", JSRF_PLAY_EXTRA="keep=me",
+                   JSRF_RECORD="1", JSRF_START_PHOTO="1", RECOMP_GL_PROFILE="1",
+                   RESTART_TEST_TEXT="\u96ea=\u00e9")
+        env["Recomp_Fullscreen"] = "mixed"
         env.pop("RESTART_TEST_RUN", None)
         run = subprocess.run([exe, case], env=env, capture_output=True, text=True, timeout=60)
         if run.returncode != 0:

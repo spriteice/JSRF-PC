@@ -51,8 +51,8 @@
  *
  * The tick is the player's for as long as the game runs, not kept in the
  * settings: Developer > Missions' picks carry it over the restart they make
- * in JSRF_START_PHOTO=1, read once as the engine starts and taken out of
- * the environment, so File > Restart, or a fresh start, has it off. */
+ * in JSRF_START_PHOTO=1, read once as the engine starts and omitted on
+ * restart, so File > Restart, or a fresh start, has it off. */
 #ifndef JSRF_PHOTO_MODE_H
 #define JSRF_PHOTO_MODE_H
 
@@ -117,8 +117,8 @@ enum {
     PHOTO_ASK_LET_GO    /* and off; then the camera's view put back (photo_mode_game_view) */
 };
 
-/* At start, before the game runs: the tick, from PHOTO_START_VAR, taken out
- * of the environment; and the mouse's look asked of the window while photo
+/* At start, before the game runs: the tick, from PHOTO_START_VAR, omitted
+ * on restart; and the mouse's look asked of the window while photo
  * mode holds the world. */
 void photo_mode_start(void);
 

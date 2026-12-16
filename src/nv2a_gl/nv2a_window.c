@@ -266,7 +266,7 @@ static void sdl_wide_window(void)
             on ? nv2a_wide_shape_names[nv2a_wide_shape()] : "4:3", (double)a);
 }
 
-/* The engine started again (port/main.c's recomp_restart_self), in full
+/* The engine started again (port/restart.c's recomp_restart_self), in full
  * screen again if that is where it was, and minimized again if the window is
  * now (RECOMP_MINIMIZED, gl_init): for Graphics > Shader cache, Audio
  * effects and File > Restart. */
@@ -274,13 +274,8 @@ extern void recomp_restart_self(void) __attribute__((weak));
 void sdl_restart(int fs)
 {
     int minimized = (SDL_GetWindowFlags(nv2a_window()) & SDL_WINDOW_MINIMIZED) != 0;
-#if defined(_WIN32)
-    _putenv_s("RECOMP_FULLSCREEN", fs ? "1" : "0");
-    _putenv_s("RECOMP_MINIMIZED", minimized ? "1" : "0");
-#else
-    setenv("RECOMP_FULLSCREEN", fs ? "1" : "0", 1);
-    setenv("RECOMP_MINIMIZED", minimized ? "1" : "0", 1);
-#endif
+    switches_restart(SW_RECOMP_FULLSCREEN, fs ? "1" : "0");
+    switches_restart(SW_RECOMP_MINIMIZED, minimized ? "1" : "0");
     recomp_restart_self();      /* does not return when it works */
 }
 
@@ -406,42 +401,27 @@ void sdl_toggle_widescreen(void)
 void nv_window_restart(void);
 void nv_window_restart(void)
 {
-    if (!recomp_restart_self) return;
+    if (!recomp_restart_self) {
+        switches_restart_cancel();
+        return;
+    }
     recomp_log(RL_INFO, WIN, " restart chosen; restarting\n");
     sdl_restart(sdl_is_fullscreen());
 }
 
 /* File > Presets > Reset (src/menu/menu_window.cpp): the game started again at
  * every setting's default, full screen as a new install starts. The new
- * start is told by SDL_RESET_ENV, as it is told full screen, and clears the
+ * start is told by RECOMP_RESET_SETTINGS, as it is told full screen, and clears the
  * settings before anything reads one (nv_window_reset_at_start, which
  * port/main.c calls first). Not offered where the game can't start itself
  * again. */
-#define SDL_RESET_ENV "RECOMP_RESET_SETTINGS"
-static void sdl_reset_env(const char *v)
-{
-#if defined(_WIN32)
-    _putenv_s(SDL_RESET_ENV, v);
-#else
-    setenv(SDL_RESET_ENV, v, 1);
-#endif
-}
 void nv_window_reset(void);
 void nv_window_reset(void)
 {
     if (!recomp_restart_self) return;
     recomp_log(RL_INFO, WIN, " reset chosen; restarting at the defaults\n");
-    sdl_reset_env("1");
+    switches_restart(SW_RECOMP_RESET_SETTINGS, "1");
     sdl_restart(SDL_CFG_FULLSCREEN_DEFAULT);
-    sdl_reset_env("");          /* it couldn't: no reset at a later restart */
-}
-void nv_window_reset_at_start(void);
-void nv_window_reset_at_start(void)
-{
-    const char *e = sw_text(SW_RECOMP_RESET_SETTINGS);   /* SDL_RESET_ENV */
-    if (!e || strcmp(e, "1")) return;
-    sdl_reset_env("");          /* this start's alone, not File > Restart's after it */
-    nv_window_settings_reset();
 }
 
 /* Display > HUD (nv2a_hud_scale.h), a submenu right under Aspect ratio

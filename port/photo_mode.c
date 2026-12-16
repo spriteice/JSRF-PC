@@ -29,7 +29,7 @@
  * photo mode apart from the free camera's, which photo mode takes once a game
  * frame; a move made before the hold is dropped as it starts, so the view
  * doesn't jump. */
-#define _POSIX_C_SOURCE 200112L    /* unsetenv */
+#define _POSIX_C_SOURCE 200112L
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,15 +92,6 @@ static int s_area_known;
 static unsigned long s_said_retake; /* the frame the log may say it again */
 static unsigned long s_frames;
 
-static void take_env(const char *name)
-{
-#if defined(_WIN32)
-    _putenv_s(name, "");                /* "" takes it out */
-#else
-    unsetenv(name);
-#endif
-}
-
 #if defined(NV2A_GL_USE_SDL)
 /* Asked by the window as it pumps its events (it adds: and the in-game menu
  * is shut, and it has focus). */
@@ -118,7 +109,7 @@ void photo_mode_start(void)
         recomp_log(RL_INFO, PHOTO, " %s=%s isn't 1; photo mode off\n", PHOTO_START_VAR, e);
     recomp_log(RL_INFO, PHOTO, " photo mode %s at start%s\n", s_ticked ? "ticked" : "off",
             s_ticked ? ", carried over a pick in Developer > Missions" : "");
-    if (e) take_env(PHOTO_START_VAR);
+    if (e) switches_restart(SW_JSRF_START_PHOTO, NULL);
 #if defined(NV2A_GL_USE_SDL)
     s_mouse_asker = nv_window_mouse_look(photo_mouse_wanted);
 #endif

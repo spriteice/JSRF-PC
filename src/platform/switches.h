@@ -7,8 +7,7 @@
  * table, switch_list.h, with its kind, its default and what it does, and the
  * engine reads every one from the environment once, before any of its
  * threads starts (switches_load), so that no thread reads a switch while
- * another changes it, and none reads the environment while the menu changes
- * it for the next run (a restart's).
+ * another changes it. Restarts build a private environment for the new run.
  *
  * Read one by its name in the table, SW_ before it:
  *
@@ -32,8 +31,7 @@
  * port/developer.c) do it with switches_put, which sets the environment as
  * well, as they used to; host_main ends that with switches_seal, before the
  * game starts its threads. What the menu sets for a restart (Missions,
- * Playback, File > Restart) goes only into the environment, which is the
- * next run's.
+ * Playback, File > Restart) goes only into the new process's environment.
  *
  * Linux and Windows; GCC and clang, in C and C++.
  */
@@ -83,6 +81,16 @@ void switches_put(RecompSwitch s, const char *value);
 
 /* The start is over: nothing changes a switch from here (switches_put). */
 void switches_seal(void);
+
+/* Startup stages changes before the window takes over. Only the window
+ * thread stages menu changes and relaunches. NULL consumes a one-shot
+ * switch for all future attempts. Menu values (including "" to remove)
+ * are borrowed until the synchronous restart returns. Cancel drops them
+ * but keeps consumed switches.
+ * A change is NULL to inherit, "" to omit, or the replacement text. */
+void switches_restart(RecompSwitch s, const char *value);
+const char *switch_restart_change(RecompSwitch s);
+void switches_restart_cancel(void);
 
 /* A switch's name, kind, default and what it does, from the table. */
 const char *switch_name(RecompSwitch s);

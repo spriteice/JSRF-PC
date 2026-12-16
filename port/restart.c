@@ -8,12 +8,14 @@
 #include <string.h>
 #if defined(_WIN32)
 #include <windows.h>
+#include <wchar.h>
 #else
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 #endif
 #include "platform/recomp_log.h"
+#include "platform/switches.h"
 #include "restart.h"
 
 /* Kept so the process can relaunch itself. Changing the render resolution
@@ -67,8 +69,8 @@ static int restart_handle_list(STARTUPINFOEXW *si, HANDLE keep[RESTART_STD_HANDL
     return -1;
 }
 #else
-/* Every descriptor above the standard three closed by execv. Marked rather
- * than closed, so that a failed execv leaves this run as it was: glibc's
+/* Every descriptor above the standard three closed by execve. Marked rather
+ * than closed, so that a failed execve leaves this run as it was: glibc's
  * close_range (2.34, on Linux 5.11 and later) marks them in one call, and
  * otherwise each open one is marked in turn. */
 static void restart_close_on_exec(void)
@@ -85,14 +87,132 @@ static void restart_close_on_exec(void)
 }
 #endif
 
-void recomp_restart_self(void);
+/* Keep the native environment intact, including entries unknown to the
+ * engine. Only a switch with a pending change replaces inherited entries. */
+#if defined(_WIN32)
+static int name_length(const wchar_t *entry)
+{
+    /* A drive's current directory has a name like "=C:". */
+    const wchar_t *eq = wcschr(entry + (*entry == L'='), L'=');
+    return eq ? (int)(eq - entry) : (int)wcslen(entry);
+}
+
+static int by_name(const void *left, const void *right)
+{
+    const wchar_t *a = *(const wchar_t *const *)left;
+    const wchar_t *b = *(const wchar_t *const *)right;
+    return CompareStringOrdinal(a, name_length(a), b, name_length(b), TRUE) - CSTR_EQUAL;
+}
+
+static wchar_t *restart_environment(void)
+{
+    wchar_t *base = GetEnvironmentStringsW(), *p, *block = NULL;
+    const wchar_t **entries;
+    size_t count = 0, i, j, size = 1;
+    wchar_t *changes[SW_COUNT] = { NULL };
+    int s;
+    if (!base) return NULL;
+    for (p = base; *p; p += wcslen(p) + 1) count++;
+    entries = malloc((count + SW_COUNT) * sizeof *entries);
+    if (!entries) goto done;
+    count = 0;
+    for (p = base; *p; p += wcslen(p) + 1) entries[count++] = p;
+    for (s = 0; s < SW_COUNT; s++) {
+        const char *value = switch_restart_change(s);
+        const char *name = switch_name(s);
+        int n, v;
+        if (!value) continue;
+        n = MultiByteToWideChar(CP_UTF8, 0, name, -1, NULL, 0);
+        v = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value, -1, NULL, 0);
+        if (!n || !v) goto done;
+        p = changes[s] = malloc(((size_t)n + v) * sizeof *p);
+        if (!p) goto done;
+        if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, p, n)) goto done;
+        p[n - 1] = L'=';
+        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value, -1, p + n, v)) goto done;
+        for (i = j = 0; i < count; i++)
+            if (CompareStringOrdinal(entries[i], name_length(entries[i]), p, n - 1, TRUE) != CSTR_EQUAL)
+                entries[j++] = entries[i];
+        count = j;
+        if (*value) entries[count++] = p;
+    }
+    qsort(entries, count, sizeof *entries, by_name);
+    for (i = 0; i < count; i++) size += wcslen(entries[i]) + 1;
+    block = calloc(size + 1, sizeof *block);
+    if (!block) goto done;
+    p = block;
+    for (i = 0; i < count; i++) {
+        size_t len = wcslen(entries[i]) + 1;
+        memcpy(p, entries[i], len * sizeof *p);
+        p += len;
+    }
+done:
+    for (s = 0; s < SW_COUNT; s++) free(changes[s]);
+    free(entries);
+    FreeEnvironmentStringsW(base);
+    return block;
+}
+#else
+static char **restart_environment(void)
+{
+    size_t count = 0, bytes = 0, i, j;
+    char **entries, *p;
+    int s;
+    while (environ && environ[count]) count++;
+    for (s = 0; s < SW_COUNT; s++) {
+        const char *value = switch_restart_change(s);
+        if (value && *value) bytes += strlen(switch_name(s)) + strlen(value) + 2;
+    }
+    /* One allocation for the vector and new strings. execve only reads
+     * the unchanged strings, which stay in the original environment. */
+    entries = malloc((count + SW_COUNT + 1) * sizeof *entries + bytes);
+    if (!entries) return NULL;
+    p = (char *)(entries + count + SW_COUNT + 1);
+    for (i = 0; i < count; i++) entries[i] = environ[i];
+    for (s = 0; s < SW_COUNT; s++) {
+        const char *value = switch_restart_change(s);
+        const char *name = switch_name(s);
+        size_t n = strlen(name);
+        if (!value) continue;
+        for (i = j = 0; i < count; i++)
+            if (strncmp(entries[i], name, n) || entries[i][n] != '=')
+                entries[j++] = entries[i];
+        count = j;
+        if (*value) {
+            size_t len = strlen(value) + 1;
+            entries[count++] = p;
+            memcpy(p, name, n);
+            p[n] = '=';
+            memcpy(p + n + 1, value, len);
+            p += n + 1 + len;
+        }
+    }
+    entries[count] = NULL;
+    return entries;
+}
+#endif
+
 void recomp_restart_self(void)
 {
-    if (!restart_argv || !restart_argv[0]) return;
+#if defined(_WIN32)
+    wchar_t *env;
+#else
+    char **env;
+#endif
+    if (!restart_argv || !restart_argv[0]) {
+        switches_restart_cancel();
+        return;
+    }
     /* A recording or a play ends here, as the new run doesn't run this one's
      * exit (port/playback.c). */
     { extern void playback_restart(void); playback_restart(); }
     { extern void developer_restart(void); developer_restart(); }
+    env = restart_environment();
+    switches_restart_cancel();
+    if (!env) {
+        recomp_log_i(RL_ERROR, WIN, " could not prepare the restart environment\n");
+        return;
+    }
     fflush(stdout);
     /* What the rings hold, written before the next run starts on the same
      * log; if it can't start, this run's lines go on, each at once. */
@@ -116,7 +236,8 @@ void recomp_restart_self(void)
         if ((n = restart_handle_list(&si, keep)) >= 0
             && GetModuleFileNameW(NULL, exe, MAX_PATH)
             && CreateProcessW(exe, GetCommandLineW(), NULL, NULL, n > 0,
-                              n > 0 ? EXTENDED_STARTUPINFO_PRESENT : 0, NULL, NULL,
+                              CREATE_UNICODE_ENVIRONMENT | (n > 0 ? EXTENDED_STARTUPINFO_PRESENT : 0),
+                              env, NULL,
                               &si.StartupInfo, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
@@ -130,7 +251,8 @@ void recomp_restart_self(void)
     }
 #else
     restart_close_on_exec();
-    execv(restart_argv[0], restart_argv);  /* only returns on failure */
+    execve(restart_argv[0], restart_argv, env);  /* only returns on failure */
     recomp_log_i(RL_ERROR, WIN, " could not relaunch: %s\n", strerror(errno));
 #endif
+    free(env);
 }

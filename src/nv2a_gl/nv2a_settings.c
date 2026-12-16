@@ -208,7 +208,7 @@ void nv_window_file_path(const char *file, char *buf, size_t n)
     sdl_cfg_beside(buf, n, file);
 }
 
-/* File > Presets > Reset (nv_window_reset, below): every setting back to its
+/* File > Presets > Reset (nv_window_reset in nv2a_window.c): every setting back to its
  * default. The settings file keeps only the launchers' record of where the
  * game is (SDL_CFG_KEEP: launcher/linux/jsrf_launcher.c's and
  * launcher/windows/jsrf_launcher.c's game_dir=), without which the next start
@@ -220,11 +220,14 @@ void nv_window_file_path(const char *file, char *buf, size_t n)
  * so nothing the run before held can write one back. */
 #define SDL_CFG_KEEP "game_dir"
 static const char *const k_cfg_side[] = { "remap.cfg", "developer.cfg" };
-void nv_window_settings_reset(void)
+void nv_window_reset_at_start(void)
 {
+    const char *reset = sw_text(SW_RECOMP_RESET_SETTINGS);
     char path[1024], tmp[1100], line[1200];
     size_t kl = strlen(SDL_CFG_KEEP), i;
     FILE *in, *out;
+    if (!reset || strcmp(reset, "1")) return;
+    switches_restart(SW_RECOMP_RESET_SETTINGS, NULL);
     sdl_cfg_path(path, sizeof path);
     if (!path[0]) return;
     snprintf(tmp, sizeof tmp, "%s.tmp", path);

@@ -292,10 +292,13 @@ int main(int argc, char **argv)
     const char *load_var = getenv("JSRF_START_LOAD");
     int asked_load = load_var && !strcmp(load_var, "1");
     missions_start();
-    check("JSRF_START_MISSION taken out", getenv("JSRF_START_MISSION") == NULL);
-    check("JSRF_START_STATE taken out", getenv("JSRF_START_STATE") == NULL);
-    check("JSRF_START_SKATER taken out", getenv("JSRF_START_SKATER") == NULL);
-    check("JSRF_START_LOAD taken out", getenv("JSRF_START_LOAD") == NULL);
+    static const RecompSwitch ids[] = { SW_JSRF_START_MISSION, SW_JSRF_START_STATE,
+                                        SW_JSRF_START_SKATER, SW_JSRF_START_LOAD };
+    for (size_t i = 0; i < sizeof ids / sizeof ids[0]; i++) {
+        const char *next = switch_restart_change(ids[i]);
+        if (sw_given(ids[i]))
+            check("one-shot switch omitted only on restart", getenv(switch_name(ids[i])) && next && !*next);
+    }
     missions_paths("save");
     /* What a recording made now would note (port/playback.c): run.py
      * compares each case's progress with the others'. */

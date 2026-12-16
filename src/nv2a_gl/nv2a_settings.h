@@ -38,7 +38,7 @@ void nv_window_file_set(const char *file, const char *key, int val);
 void nv_window_file_path(const char *file, char *buf, size_t n);
 
 /* File > Presets > Reset: every setting back to its default. */
-void nv_window_settings_reset(void);
+void nv_window_reset_at_start(void);
 
 /* nv2a_widescreen() asks this when RECOMP_WIDESCREEN is not set. */
 int nv_window_pref_widescreen(void);

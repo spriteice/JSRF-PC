@@ -123,7 +123,7 @@ in a submenu of its own.
   unsaved progress?", as in "Apply selection and restart, losing unsaved
   progress?" or Purge shaders' "Delete the shader cache, losing unsaved
   progress?"
-- OK saves the change and restarts the game (`sdl_restart` in nv2a_gl.c).
+- OK saves the change and restarts the game (`sdl_restart` in `nv2a_window.c`).
   Cancel and B change nothing; the pad starts on Cancel.
 - **Developer's switches are the exception.** The rows under Developer >
   Logging, Engine switches, Performance, and Experimental are marked
@@ -366,7 +366,7 @@ in a submenu of its own.
   unsaved progress?"), as Restart asks first (spriteice, 23 November 2026:
   "reset ALL settings to engine defaults after a restart"). The new start
   clears the settings before anything reads one
-  (`nv_window_reset_at_start` in `nv2a_gl.c`, the first thing
+  (`nv_window_reset_at_start` in `nv2a_settings.c`, the first thing
   `port/main.c` starts), so nothing the run before held can write one
   back. The settings file keeps only the launchers' `game_dir=`, so the
   game isn't asked for again, and the files beside it that hold settings
