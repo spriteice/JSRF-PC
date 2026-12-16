@@ -729,7 +729,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                     /* Periodic, because what the title submits at init is not
                      * what it submits once it is drawing a menu, and the
                      * question the survey answers is about the latter. */
-                    if (recomp_report_due(&gpu, recomp_report_at(now_ms))) {
+                    if (recomp_report_due(&gpu, recomp_report_at32(&gpu, now_ms))) {
                         nv2a_pb_scan_report();
                         if (queued) nv2a_queue_report();
                         reported = 1;

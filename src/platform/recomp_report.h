@@ -25,6 +25,13 @@ static inline long long recomp_report_at(long long fallback)
     long long tick = recomp_report_tick();
     return tick ? tick : fallback;
 }
+/* Only the GPU's fallback is a wrapping GetTickCount. Extend it relative
+ * to the last sample. A backwards timestamp on other clocks is not due. */
+static inline long long recomp_report_at32(const struct report_window *w, unsigned fallback)
+{
+    long long tick = recomp_report_tick();
+    return tick ? tick : w->last + (fallback - (unsigned)w->last);
+}
 int recomp_report_due(struct report_window *w, long long tick);
 
 struct report_counter {

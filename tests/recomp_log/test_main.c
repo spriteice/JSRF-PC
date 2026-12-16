@@ -414,11 +414,17 @@ static int report_case(void)
     unsigned count = 9;
     struct report_window five = REPORT_WINDOW(REPORT_SHORT_MS, REPORT_DELAY);
     struct report_window ten = REPORT_WINDOW(REPORT_NORMAL_MS, REPORT_UPTIME);
+    struct report_window gpu = REPORT_WINDOW(REPORT_NORMAL_MS, REPORT_UPTIME);
     struct report_window minute = REPORT_WINDOW(REPORT_MINUTE_MS, REPORT_FIXED);
     if (recomp_report_due(&five, 0) || recomp_report_due(&five, 4999)
         || !recomp_report_due(&five, 5000) || recomp_report_due(&five, 5000)
         || !recomp_report_due(&ten, 12000) || recomp_report_due(&ten, 21999)
-        || !recomp_report_due(&ten, 22000) || !recomp_report_due(&ten, 1)
+        || recomp_report_due(&five, 0) || recomp_report_due(&five, 9999)
+        || !recomp_report_due(&five, 10000)
+        || !recomp_report_due(&ten, 22000) || recomp_report_due(&ten, 1)
+        || !recomp_report_due(&gpu, recomp_report_at32(&gpu, 0xfffffff0u))
+        || recomp_report_due(&gpu, recomp_report_at32(&gpu, 9983))
+        || !recomp_report_due(&gpu, recomp_report_at32(&gpu, 9984))
         || recomp_report_due(&minute, 10) || !recomp_report_due(&minute, 60020)
         || !recomp_report_due(&minute, 120010) || !recomp_report_due(&minute, 300100)
         || recomp_report_due(&minute, 300101))

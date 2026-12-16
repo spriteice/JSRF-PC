@@ -516,9 +516,6 @@ int recomp_report_due(struct report_window *w, long long tick)
         w->last = w->start == REPORT_UPTIME ? 0 : tick;
         w->next = w->last + w->period;
     }
-    if (tick < w->last) {  /* wrapped caller clock */
-        w->next = tick;
-    }
     if (tick < w->next)
         return 0;
     w->last = tick;
