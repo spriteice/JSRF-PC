@@ -95,19 +95,16 @@ with tempfile.TemporaryDirectory(prefix="menu-") as tmp:
     # (menu.cpp's take_queued) once a check, as a row without a hint is: the
     # first that says nothing (Last row, the first of the rows standing in
     # for the other menus', which say nothing), and the first a preset can't
-    # set (the button and the row of too many ticks after it aren't said, but
-    # are left alone too, or the test would have failed setting them). And a
+    # set (the button and malformed tick rows are also left alone). And a
     # preset's lines, one a row it changes: a row of ticks' by the ticks'
-    # names, or none. And a bind row with no bind, told as it arrives, as is
-    # the row of too many ticks for state()'s int without ticked() (menu.h),
-    # but not the row of 40 that gives it.
+    # names, or none. Missing bind and tick callbacks are reported on arrival.
     for line in ["Last row: nothing said about presets",
                  "Asks, keeps nothing: asks first, and keeps nothing for a preset",
                  "Left by all: every preset leaves it, so no preset sets it",
                  "[MENU] preset: Scale (Restart) to 1x, from the next start",
                  "[MENU] preset: Cleanup to none\n",
                  "Broken: a bind row without what it takes, its bind or its text",
-                 "Too many ticks: 32 ticks, more than state()'s bits, and no ticked()"]:
+                 "Missing reader: a row of ticks needs ticked() and a pick function"]:
         if run.stderr.count(line) != 1:
             sys.exit(f"menu: {line!r} is in the log {run.stderr.count(line)} times, not once")
     # Twice each: the filtering at this device's most, 4x, Quality's, and
@@ -140,16 +137,18 @@ with tempfile.TemporaryDirectory(prefix="menu-") as tmp:
     sys.stderr.write(run.stderr)
     if run.returncode:
         sys.exit(run.returncode)
-    # Each preset said as it is chosen: Performance, Balanced and Quality
-    # twice (chosen again, ticked), Xbox and Modern once (each its OK); and nothing the
-    # menu's own checks find in File's rows (menu.cpp's RECOMP_CHECK lines:
-    # a hint too long, or none).
+    # Each level is chosen twice. Quality restores a manual change on its
+    # second pass. Xbox and Modern each run once after confirmation.
     for name, times in (("Xbox", 1), ("Modern", 1), ("Performance", 2), ("Balanced", 2), ("Quality", 2)):
         line = f"[MENU] preset {name} chosen\n"
         if run.stderr.count(line) != times:
             sys.exit(f"menu: {line!r} is in File's log {run.stderr.count(line)} times, not {times}")
     if "[CHECK]" in run.stderr:
         sys.exit("menu: the menu's checks found something in File's rows")
+    targets = [line.split("Options to ")[1] for line in run.stderr.splitlines()
+               if "[MENU] preset: Options to " in line]
+    if targets != ["Tick 31, Tick 32, Tick 33, Tick 70"] * 2 + ["Tick 32, Tick 70", "none"]:
+        sys.exit(f"menu: unexpected preset tick names {targets}")
 
     gate_exe = pathlib.Path(tmp) / "gate_test"
     subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-I" + str(root / "src"),

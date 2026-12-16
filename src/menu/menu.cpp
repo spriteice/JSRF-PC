@@ -85,8 +85,7 @@ static void take_queued(void)
      * Every row of Display, Graphics, Audio, Input and Gameplay gives its
      * value in each of File > Presets' presets (menu.h, presets). One the
      * presets set is a TOGGLE, a CHOICE with choices, a NUMBER or a row of
-     * ticks (TOGGLES) with no more than a bit of an int each and no
-     * ticked(), and one that
+     * ticks (TOGGLES) with a target per choice. One that
      * asks first (for a restart) is a TOGGLE or a CHOICE that keeps its
      * value instead (keep), so a preset restarts the game once, at the end.
      * Any other is told once, and no preset sets it; as is one every preset
@@ -95,6 +94,9 @@ static void take_queued(void)
     for (int i = from; i < g_items.Size; i++) {
         const XBOX_MENU_ITEM &it = g_items[i];
         const char *name = it.label ? it.label : "a row";
+        if (!RECOMP_CHECK(it.kind != XBOX_ITEM_TOGGLES || (it.ticked && (it.pick || it.pick_with)),
+                          "%s: a row of ticks needs ticked() and a pick function", name))
+            g_items[i].nchoices = 0;
         int hinted = it.kind == XBOX_ITEM_SEPARATOR || (it.hint && strlen(it.hint) <= MENU_HINT_LONGEST);
         int choices_hinted = 1;
         if (it.choice_hints && (it.kind == XBOX_ITEM_CHOICE || it.kind == XBOX_ITEM_TOGGLES))
@@ -108,16 +110,11 @@ static void take_queued(void)
         int settable = it.presets != XBOX_PRESETS_SET
                     || ((it.kind == XBOX_ITEM_TOGGLE || (it.kind == XBOX_ITEM_CHOICE && it.nchoices > 0)
                          || it.kind == XBOX_ITEM_NUMBER
-                         || (it.kind == XBOX_ITEM_TOGGLES && !it.ticked && it.nchoices > 0
-                             && it.nchoices <= MENU_PRESET_TICKS))
+                         || (it.kind == XBOX_ITEM_TOGGLES && it.nchoices > 0 && it.tick_presets && !it.keep))
                         && (!it.confirm || (it.keep && (it.kind == XBOX_ITEM_TOGGLE || it.kind == XBOX_ITEM_CHOICE))));
         RECOMP_CHECK(hinted, "%s: %s", name, it.hint ? "its hint is too long" : "no hint");
         RECOMP_CHECK(choices_hinted, "%s: a choice's hint is too long", name);
         RECOMP_CHECK(said, "%s: nothing said about presets", name);
-        /* A row of more ticks than state()'s int has bits gives ticked()
-         * (menu.h); without it, those past the last bit show unticked. */
-        RECOMP_CHECK(it.kind != XBOX_ITEM_TOGGLES || it.ticked || it.nchoices <= MENU_PRESET_TICKS,
-                     "%s: %d ticks, more than state()'s bits, and no ticked()", name, it.nchoices);
         if (!RECOMP_CHECK(settable, "%s: %s", name,
                           it.confirm ? "asks first, and keeps nothing for a preset" : "not a setting a preset can set"))
             g_items[i].presets = XBOX_PRESETS_UNSAID;
@@ -201,54 +198,43 @@ static void chosen(const XBOX_MENU_ITEM *it, int pick)
  * the next one either way. Within min and max. */
 #define MENU_STEP_SLACK 1e-6    /* of a step: what floating point leaves over */
 
-/* Whether a row of ticks has choice i ticked: ticked(i), or its bit in the
- * state() given, which is read once for all of a row's (menu.h). */
-static int tick_on(const XBOX_MENU_ITEM &it, int state, int i)
-{
-    if (it.ticked) return it.ticked(i) != 0;
-    return i < MENU_PRESET_TICKS && ((state >> i) & 1);
-}
-
 /* ---- File > Presets (menu.h) ---------------------------------------------- */
 
-/* A row of ticks' every tick, as state() gives them (bit i for choice i). */
-static int row_ticks(const XBOX_MENU_ITEM &it)
+static bool preset_tick(const XBOX_MENU_ITEM &it, int p, int i)
 {
-    return (int)((1u << it.nchoices) - 1);
+    return (it.tick_presets[i] & XBOX_PRESET_BIT(p)) != 0;
 }
 
-/* A row's value now, as preset[] gives it: a row of ticks' those it has. */
+/* Current value of a single setting. */
 static double row_now(const XBOX_MENU_ITEM &it)
 {
     switch (it.kind) {
     case XBOX_ITEM_TOGGLE:  return it.state() != 0;
     case XBOX_ITEM_CHOICE:  return it.state();
-    case XBOX_ITEM_TOGGLES: return it.state() & row_ticks(it);
     default:                return it.value();
     }
 }
 
 /* Preset p's value for a row, within the row's own: a choice it has, a
- * number from min to max, ticks it has. */
+ * number from min to max. */
 static double row_preset(const XBOX_MENU_ITEM &it, int p)
 {
     double v = it.preset[p];
     switch (it.kind) {
     case XBOX_ITEM_TOGGLE:  return v != 0;
     case XBOX_ITEM_CHOICE:  return v < 0 ? 0 : v > it.nchoices - 1 ? it.nchoices - 1 : floor(v);
-    case XBOX_ITEM_TOGGLES: return v < 0 ? 0 : v > row_ticks(it) ? row_ticks(it) : floor(v);
     default:                return v < it.min ? it.min : v > it.max ? it.max : v;
     }
 }
 
 /* What a preset's line in the log says a row of ticks goes to: the ticks it
  * has, by name, or none. */
-static void ticks_shown(const XBOX_MENU_ITEM &it, int ticks, char *shown, size_t n)
+static void ticks_shown(const XBOX_MENU_ITEM &it, int p, char *shown, size_t n)
 {
     size_t at = 0;
     shown[0] = 0;
     for (int i = 0; i < it.nchoices && at < n; i++)
-        if ((ticks >> i) & 1)
+        if (preset_tick(it, p, i))
             at += (size_t)snprintf(shown + at, n - at, "%s%s", at ? ", " : "", it.choices[i]);
     if (!shown[0]) snprintf(shown, n, "none");
 }
@@ -257,6 +243,11 @@ static void ticks_shown(const XBOX_MENU_ITEM &it, int ticks, char *shown, size_t
  * leaves over of a step, as 15% kept as 0.15. */
 static int row_at(const XBOX_MENU_ITEM &it, int p)
 {
+    if (it.kind == XBOX_ITEM_TOGGLES) {
+        for (int i = 0; i < it.nchoices; i++)
+            if ((it.ticked(i) != 0) != preset_tick(it, p, i)) return 0;
+        return 1;
+    }
     double now = row_now(it), want = row_preset(it, p);
     return it.kind == XBOX_ITEM_NUMBER ? fabs(now - want) <= MENU_STEP_SLACK * it.step : now == want;
 }
@@ -284,12 +275,17 @@ extern "C" int menu_preset_apply(int p)
     /* By index: no row's own function adds rows, but nothing is assumed. */
     for (int i = 0; i < g_items.Size; i++) {
         const XBOX_MENU_ITEM it = g_items[i];
-        double v;
         if (it.presets != XBOX_PRESETS_SET || (it.leave & XBOX_PRESET_BIT(p)) || row_at(it, p)) continue;
-        v = row_preset(it, p);
+        if (it.kind == XBOX_ITEM_TOGGLES) {
+            ticks_shown(it, p, shown, sizeof shown);
+            recomp_log(RL_INFO, MENU, " preset: %s to %s\n", it.label, shown);
+            for (int k = 0; k < it.nchoices; k++)
+                if ((it.ticked(k) != 0) != preset_tick(it, p, k)) row_pick(it, k);
+            continue;
+        }
+        double v = row_preset(it, p);
         if (it.kind == XBOX_ITEM_CHOICE) snprintf(shown, sizeof shown, "%s", it.choices[(int)v]);
         else if (it.kind == XBOX_ITEM_TOGGLE) snprintf(shown, sizeof shown, "%s", v != 0 ? "on" : "off");
-        else if (it.kind == XBOX_ITEM_TOGGLES) ticks_shown(it, (int)v, shown, sizeof shown);
         else snprintf(shown, sizeof shown, it.format, v);
         recomp_log(RL_INFO, MENU, " preset: %s to %s%s\n", it.label, shown, it.keep ? ", from the next start" : "");
         if (it.keep) {
@@ -297,13 +293,7 @@ extern "C" int menu_preset_apply(int p)
             restart = 1;
         } else if (it.kind == XBOX_ITEM_TOGGLE) it.run();
         else if (it.kind == XBOX_ITEM_CHOICE)   row_pick(it, (int)v);
-        else if (it.kind == XBOX_ITEM_TOGGLES) {
-            /* Each tick that differs, through the row's own pick, as
-             * choosing it would. */
-            int differ = (int)row_now(it) ^ (int)v;
-            for (int i = 0; i < it.nchoices; i++)
-                if ((differ >> i) & 1) row_pick(it, i);
-        } else                                  it.set(v);
+        else                                   it.set(v);
     }
     return restart;
 }
@@ -412,7 +402,7 @@ static int path_do(const char *path, int run)
         i = path_choice(it, part[at]);
         if (i < 0) return MENU_PATH_NO_CHOICE;
         if (at + 2 == n && (want = path_on(part[at + 1])) < 0) return MENU_PATH_NO_CHOICE;
-        if (run && (want < 0 || tick_on(*it, it->ticked ? 0 : it->state(), i) != want)) row_pick(*it, i);
+        if (run && (want < 0 || (it->ticked(i) != 0) != want)) row_pick(*it, i);
         return MENU_PATH_OK;
     }
     case XBOX_ITEM_NUMBER: {
@@ -547,9 +537,8 @@ static void draw_item(const XBOX_MENU_ITEM *it, const number_cols *cols)
         bool open = ImGui::BeginMenu(it->label);
         take_hint(it);
         if (open) {
-            int on = it->ticked ? 0 : it->state(), i;
-            for (i = 0; i < it->nchoices; i++) {
-                if (ImGui::MenuItem(it->choices[i], NULL, tick_on(*it, on, i) != 0)) chosen(it, i);
+            for (int i = 0; i < it->nchoices; i++) {
+                if (ImGui::MenuItem(it->choices[i], NULL, it->ticked(i) != 0)) chosen(it, i);
                 take_choice_hint(it, i);
             }
             ImGui::EndMenu();

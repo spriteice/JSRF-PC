@@ -853,15 +853,15 @@ void sdl_menu_up_edge(void)
  * or off, for the three rows' copies, taken at the next flip and kept as
  * upscale_deblock= and upscale_dedither= (0 or 1). Added after Edge strength
  * (gfx_init), so it is the submenu's last row. */
-static int  sdl_up_clean_now(void)
+static unsigned sdl_up_clean_bit(int i) { return i == 0 ? NV2A_UP_DEBLOCK : NV2A_UP_DEDITHER; }
+static int sdl_up_clean_ticked(int i)
 {
-    struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
-    return (int)tex_opts->up_clean_want;
+    return (nv2a_texture_options()->up_clean_want & sdl_up_clean_bit(i)) != 0;
 }
 static void sdl_up_clean_pick(int i)
 {
     struct Nv2aTextureOptions *tex_opts = nv2a_texture_options();
-    unsigned bit = i == 0 ? NV2A_UP_DEBLOCK : NV2A_UP_DEDITHER;
+    unsigned bit = sdl_up_clean_bit(i);
     unsigned want = tex_opts->up_clean_want ^ bit;
     tex_opts->up_clean_want = want;
     sdl_cfg_set(i == 0 ? "upscale_deblock" : "upscale_dedither", (want & bit) != 0);
@@ -871,12 +871,15 @@ void sdl_menu_up_clean(void)
     const Nv2aGfx *gfx = nv2a_gl_device();
     /* The presets (File > Presets): both off in Xbox, which has no copies
      * to clean, both on in Modern, and left by the others. */
+    static const unsigned presets[NV2A_UP_CLEANS] = {
+        XBOX_PRESET_BIT(XBOX_PRESET_MODERN), XBOX_PRESET_BIT(XBOX_PRESET_MODERN)
+    };
     const XBOX_MENU_ITEM row = {
         .menu = XBOX_MENU_GRAPHICS, .kind = XBOX_ITEM_TOGGLES, .label = "Cleanup",
-        .state = sdl_up_clean_now, .pick = sdl_up_clean_pick, .choices = nv2a_up_clean_names,
+        .ticked = sdl_up_clean_ticked, .pick = sdl_up_clean_pick, .choices = nv2a_up_clean_names,
         .nchoices = NV2A_UP_CLEANS,
         .presets = XBOX_PRESETS_SET,
-        .preset = { 0, NV2A_UP_DEBLOCK | NV2A_UP_DEDITHER, 0, 0, 0 }, .leave = XBOX_PRESETS_LEVELS,
+        .tick_presets = presets, .leave = XBOX_PRESETS_LEVELS,
         .group = XBOX_GROUP_UPSCALING,
         .hint = "Cleans upscaled textures slightly." };
     if (gfx->tex_upscale) xbox_MenuAdd(&row, 1);

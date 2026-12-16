@@ -25,6 +25,18 @@ void developer_start(void);
 void developer_restart(void);
 
 #if defined(XBOXRECOMP_MENU)
+/* For the long-page case only, expose otherwise hidden engine flags at
+ * the top of Logging. Link the actual registry and Developer callbacks. */
+const SwitchMenu *__real_switch_menu(RecompSwitch id);
+const SwitchMenu *__wrap_switch_menu(RecompSwitch id)
+{
+    static const SwitchMenu extra = { DEV_LOGGING, "1", -1, NULL };
+    const SwitchMenu *row = __real_switch_menu(id);
+    if (!row->page && switch_kind(id) == SW_KIND_FLAG && !strncmp(switch_name(id), "RECOMP_", 7)
+        && getenv("JSRF_TEST_LONG_PAGE")) return &extra;
+    return row;
+}
+
 /* Match by the displayed choice, then exercise the actual page callbacks.
  * A bad offset can still give a correct list of labels and default ticks. */
 static void check_choices(const XBOX_MENU_ITEM *item, int seen[SW_COUNT])
@@ -81,6 +93,11 @@ void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count)
             exit(1);
         }
         if (items[i].kind != XBOX_ITEM_TOGGLES) continue;
+        if (!items[i].ticked || !items[i].pick || items[i].state ||
+            items[i].presets != XBOX_PRESETS_UNSAID || items[i].tick_presets) {
+            fprintf(stderr, "FAIL %s: expected independent ticks outside File > Presets\n", items[i].label);
+            exit(1);
+        }
         fprintf(stderr, "[MENU] %s:", items[i].label);
         for (k = 0; k < items[i].nchoices; k++)
             fprintf(stderr, "%s%s", k ? " | " : " ", items[i].choices[k]);

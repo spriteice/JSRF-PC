@@ -4,7 +4,8 @@ Every row, box, and line of text in the in-game menu (Dear ImGui, F1 or Back
 on a controller) follows these rules, and so does anything added to it later.
 The rows are declared in `src/menu/menu.h` and drawn by `src/menu/menu.cpp`;
 each menu's rows live with the setting they change (File in
-`src/menu/menu_window.cpp`, Display, Graphics and Purge shaders in
+`src/menu/menu_window.cpp`, Display and Graphics in
+`src/nv2a_gl/nv2a_window.c`, Shader cache and Purge shaders in
 `src/nv2a_gl/nv2a_gl.c`, Display's Draw distance and Building distance, with
 Far buildings and Far shadows, in `port/draw_distance.c` and Music info in
 pause in `port/music_info.c`, Audio in `port/audio.c`, Input's Controller
@@ -15,7 +16,8 @@ first two ticks, Default cam fix and No skater fade, `port/camera_walls.c`
 keeps), Keyboard moves in `port/keyboard_move.c` and Stick
 shape in `src/input/stick_shape.c`, Gameplay's Skip intro in
 `port/intro.c`, Skip cutscenes in `port/cutscene_skip.c` and Visual indicator
-in `port/soul_indicator.c`, Developer in `port/developer.c`, with Missions'
+in `port/soul_indicator.c`, Graffiti in `port/random_graffiti_menu.c`,
+Developer in `port/developer.c`, with Missions'
 rows in `port/missions_menu.c` (its Photo mode's tick in `port/photo_mode.c`
 and its Record's in `port/playback.c`),
 Playback's in `port/playback.c` and its Far
@@ -326,18 +328,23 @@ in a submenu of its own.
   default, as the layouts' rows are (Layouts, above), and the free camera's
   tuning, with its Reset to default (spriteice's card, 22 November 2026),
   its Deadzone too (spriteice's card, 23 November 2026).
-  Every other row of Display,
-  Graphics, Audio, Input and Gameplay, in a submenu or not, gives its value in
-  each preset where it's added (`presets` and `preset` in `menu.h`): a
-  value a preset shares with a new install from the constant the row's own
-  default comes from, so the preset moves with the default. That takes in
+  Each remaining setting in Display, Graphics, Audio, Input and Gameplay
+  declares its preset values where the row is added (`presets` and either
+  `preset` or `tick_presets` in `menu.h`). When a preset uses the default
+  for a new install, use the same constant so both change together. That takes in
   Fullscreen, full screen in each, Disable HUD, the HUD shown in each, and
-  HUD scale, the HUD at its own size in each but Modern. A row of
-  ticks (`XBOX_ITEM_TOGGLES`), as
-  Upscaling's Cleanup, gives the ticks it has in each, and a preset changes
-  each tick that differs, as choosing it would. A (Restart) row the presets
-  set also has `keep`, which keeps a value for the next start without
-  restarting. A row that says nothing, or that asks first with no `keep`,
+  HUD scale, the HUD at its own size in each but Modern.
+- Every row of ticks (`XBOX_ITEM_TOGGLES`) supplies `ticked(i)` for drawing,
+  named paths and preset matching. Any nonzero result means on. Rows set by
+  presets, such as Camera and Upscaling's Cleanup, also supply `tick_presets`,
+  one entry per choice in label order. Set `XBOX_PRESET_BIT(p)` in entry
+  `i` when preset `p` wants that choice on. A clear bit means off unless
+  `leave` skips the whole row. This keeps the choice count independent of
+  integer width. Applying a preset calls the row's pick function once for
+  each tick that differs. Shuffle and Developer's pages have no targets.
+- A (Restart) row the presets set also has `keep`, which saves a value for
+  the next start without restarting. A row that says nothing, or that asks
+  first with no `keep`,
   is told once in the log and left alone, as a row with no hint is told.
   File's and Developer's rows are never set, and a submenu
   (`XBOX_ITEM_GROUP`) is no setting, so says nothing.

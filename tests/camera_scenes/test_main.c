@@ -66,9 +66,12 @@ void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count)
 
 /* The row's state: Default cam fix's and No skater fade's ticks, then the
  * shots'. */
-static int row_state(unsigned ticks)
+static void check_ticks(const XBOX_MENU_ITEM *row, unsigned ticks)
 {
-    return s_fix << CAMROW_FIX | s_fade << CAMROW_FADE | (int)(ticks << CAMROW_SHOTS);
+    CHECK(row->ticked(CAMROW_FIX) == s_fix);
+    CHECK(row->ticked(CAMROW_FADE) == s_fade);
+    for (int i = 0; i < CAMSCENES; i++)
+        CHECK(row->ticked(CAMROW_SHOTS + i) == !!(ticks & CAMSCENE_BIT(i)));
 }
 
 #define GRAFFITI  CAMSCENE_BIT(CAMSCENE_GRAFFITI)
@@ -100,8 +103,8 @@ static void check_row(void)
     CHECK(row->nchoices == CAMROW_TICKS && CAMROW_TICKS == 5 && CAMSCENES == 3);
     CHECK(CAMROW_FIX == 0 && CAMROW_FADE == 1 && CAMROW_SHOTS == 2);
     for (i = 0; i < CAMROW_TICKS; i++) CHECK(!strcmp(row->choices[i], names[i]));
-    CHECK(row->state && row->pick && !row->run);
-    CHECK(row->state() == row_state(camscene_ticks()));
+    CHECK(row->ticked && !row->state && row->pick && !row->run);
+    check_ticks(row, camscene_ticks());
     /* Sentences short enough for the strip: the row's, and each tick's,
      * Default cam fix and No skater fade keeping the lines their rows had
      * (the card "A line for each tick"). */
@@ -126,12 +129,15 @@ static void check_row(void)
      * has every shot on (spriteice, 22 November 2026: "all on by
      * default"). */
     CHECK(row->presets == XBOX_PRESETS_SET);
-    CHECK(row->preset[XBOX_PRESET_XBOX] == CAMROW_XBOX && CAMROW_XBOX == 28);
-    CHECK(row->preset[XBOX_PRESET_MODERN] == CAMROW_MODERN && CAMROW_MODERN == 9);   /* Default cam fix, Half pipe cam */
+    CHECK(row->tick_presets);
+    for (i = 0; i < CAMROW_TICKS; i++) {
+        CHECK(!!(row->tick_presets[i] & XBOX_PRESET_BIT(XBOX_PRESET_XBOX)) == (i >= CAMROW_SHOTS));
+        CHECK(!!(row->tick_presets[i] & XBOX_PRESET_BIT(XBOX_PRESET_MODERN))
+              == (i == CAMROW_FIX || i == CAMROW_SHOTS + CAMSCENE_HALF_PIPE));
+    }
     CHECK(row->leave == XBOX_PRESETS_LEVELS && !(row->leave & XBOX_PRESET_BIT(XBOX_PRESET_XBOX))
           && !(row->leave & XBOX_PRESET_BIT(XBOX_PRESET_MODERN)));
     CHECK(CAMSCENE_DEFAULT == 7);
-    CHECK(MENU_PRESET_TICKS >= CAMROW_TICKS);
 }
 
 int main(int argc, char **argv)
@@ -255,14 +261,15 @@ int main(int argc, char **argv)
         unsigned now = want;
         row->pick(CAMROW_FIX);
         CHECK(s_fix == 0 && s_fix_flips == 1 && s_fade_flips == 0 && camscene_ticks() == now);
-        CHECK(row->state() == row_state(now));
+        check_ticks(row, now);
         row->pick(CAMROW_FADE);
         CHECK(s_fade == 1 && s_fade_flips == 1 && s_fix_flips == 1 && camscene_ticks() == now);
-        CHECK(row->state() == row_state(now));
+        check_ticks(row, now);
         for (i = 0; i < CAMSCENES; i++) {
             row->pick(CAMROW_SHOTS + i);
             now ^= 1u << i;
-            CHECK(camscene_ticks() == now && row->state() == row_state(now));
+            CHECK(camscene_ticks() == now);
+            check_ticks(row, now);
             CHECK(s_kept[i] == ((now >> i) & 1u));
             CHECK(camscene_hidden(CAMSCENE_ALL, camscene_ticks()) == (CAMSCENE_ALL & ~now));
         }

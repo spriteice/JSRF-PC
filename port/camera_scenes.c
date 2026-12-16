@@ -52,10 +52,21 @@ static const char *const k_row_hints[CAMROW_TICKS] = {
     "Lets the game place its fixed shots, as on a loop.",
 };
 
-static int menu_ticks(void)
+/* Xbox uses every console shot. Modern keeps Half pipe cam on because the
+ * free camera can pass through a half pipe wall without it (bug 83). */
+static const unsigned k_row_presets[CAMROW_TICKS] = {
+    [CAMROW_FIX] = XBOX_PRESET_BIT(XBOX_PRESET_MODERN),
+    [CAMROW_FADE] = 0,
+    [CAMROW_SHOTS + CAMSCENE_GRAFFITI] = XBOX_PRESET_BIT(XBOX_PRESET_XBOX),
+    [CAMROW_SHOTS + CAMSCENE_HALF_PIPE] = XBOX_PRESET_BIT(XBOX_PRESET_XBOX) | XBOX_PRESET_BIT(XBOX_PRESET_MODERN),
+    [CAMROW_SHOTS + CAMSCENE_FIXED] = XBOX_PRESET_BIT(XBOX_PRESET_XBOX),
+};
+
+static int menu_ticked(int i)
 {
-    return (camwall_on() != 0) << CAMROW_FIX | (camwall_whole() != 0) << CAMROW_FADE
-         | (int)(s_ticks << CAMROW_SHOTS);
+    if (i == CAMROW_FIX) return camwall_on();
+    if (i == CAMROW_FADE) return camwall_whole();
+    return i >= CAMROW_SHOTS && i < CAMROW_TICKS && (s_ticks & CAMSCENE_BIT(i - CAMROW_SHOTS));
 }
 static void menu_pick(int i)
 {
@@ -99,17 +110,14 @@ void camscene_start(void)
     {
         /* Input > Behaviour's first row, before Keyboard moves: it adds the
          * submenu too, which adds nothing once that has (menu.h). Each tick
-         * has its own line at the bottom. File > Presets: Xbox's
-         * (CAMROW_XBOX); Modern's, the walls' fix and Half pipe cam
-         * (CAMROW_MODERN); and
-         * left by the others. */
+         * has its own line at the bottom. Only Xbox and Modern set this row. */
         const XBOX_MENU_ITEM rows[] = {
             { .menu = XBOX_MENU_INPUT, .kind = XBOX_ITEM_GROUP, .label = XBOX_GROUP_BEHAVIOUR,
               .hint = XBOX_GROUP_BEHAVIOUR_HINT },
             { .menu = XBOX_MENU_INPUT, .kind = XBOX_ITEM_TOGGLES, .label = "Camera",
-              .group = XBOX_GROUP_BEHAVIOUR, .state = menu_ticks, .pick = menu_pick,
+              .group = XBOX_GROUP_BEHAVIOUR, .ticked = menu_ticked, .pick = menu_pick,
               .choices = k_row_names, .nchoices = CAMROW_TICKS, .choice_hints = k_row_hints,
-              .presets = XBOX_PRESETS_SET, .preset = { CAMROW_XBOX, CAMROW_MODERN, 0, 0, 0 },
+              .presets = XBOX_PRESETS_SET, .tick_presets = k_row_presets,
               .leave = XBOX_PRESETS_LEVELS,
               .hint = "Sets how the camera handles walls and the game's own shots." },
         };

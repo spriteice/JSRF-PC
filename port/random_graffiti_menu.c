@@ -124,13 +124,15 @@ static int  designs_now(void) { return random_graffiti_option_now(RG_OPT_DESIGNS
 static void designs_pick(int i) { if (i >= 0 && i <= RG_DESIGNS_BOTH) set(RG_OPT_DESIGNS, i, "the menu"); }
 static int  keep_now(void) { return random_graffiti_option_now(RG_OPT_KEEP); }
 static void keep_flip(void) { set(RG_OPT_KEEP, !random_graffiti_option_now(RG_OPT_KEEP), "the menu"); }
-static int  shuffle_now(void)
+static int shuffle_option(int i) { return i == 0 ? RG_OPT_AREA : i == 1 ? RG_OPT_SOUL : -1; }
+static int shuffle_ticked(int i)
 {
-    return (random_graffiti_option_now(RG_OPT_AREA) ? 1 : 0) | (random_graffiti_option_now(RG_OPT_SOUL) ? 2 : 0);
+    int which = shuffle_option(i);
+    return which >= 0 && random_graffiti_option_now(which);
 }
 static void shuffle_flip(int i)
 {
-    const int which = i == 0 ? RG_OPT_AREA : i == 1 ? RG_OPT_SOUL : -1;
+    int which = shuffle_option(i);
     if (which >= 0) set(which, !random_graffiti_option_now(which), "the menu");
 }
 
@@ -203,7 +205,7 @@ void random_graffiti_start(void)
               .presets = XBOX_PRESETS_LEFT,
               .hint = "Picks which designs random graffiti draws from." },
             { .menu = XBOX_MENU_GAMEPLAY, .kind = XBOX_ITEM_TOGGLES, .label = "Shuffle",
-              .state = shuffle_now, .pick = shuffle_flip, .choices = k_shuffle, .nchoices = 2,
+              .ticked = shuffle_ticked, .pick = shuffle_flip, .choices = k_shuffle, .nchoices = 2,
               .choice_hints = k_shuffle_hint, .group = XBOX_GROUP_GRAFFITI,
               .presets = XBOX_PRESETS_LEFT,
               .hint = "Picks when the designs for new tags are drawn again." },

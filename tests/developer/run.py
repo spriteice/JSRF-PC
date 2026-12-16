@@ -174,7 +174,7 @@ with tempfile.TemporaryDirectory(prefix="developer-") as directory:
                "src/platform/recomp_log.c", "port/developer.c", "-x", "none",
                "port/cpuprof.c", "port/pcores.c", "src/platform/switches.c", "-lm"]
     subprocess.run([*command, "-o", exe], cwd=root, input=source, text=True, check=True)
-    subprocess.run([*command, "-DXBOXRECOMP_MENU=1", "-Isrc/menu", "-o", menu_exe],
+    subprocess.run([*command, "-DXBOXRECOMP_MENU=1", "-Isrc/menu", "-Wl,--wrap=switch_menu", "-o", menu_exe],
                    cwd=root, input=source, text=True, check=True)
     for name, (settings_text, dev_text, extra, want, unwanted) in cases.items():
         folder = work / name
@@ -210,13 +210,15 @@ with tempfile.TemporaryDirectory(prefix="developer-") as directory:
     # Experimental, the last, shown while it has an experiment. Performance's
     # rows are what the engine does by default, all ticked with nothing in
     # developer.cfg; the GPU queue's 0 there unticks its row alone.
-    def menu(dev_text):
-        folder = work / f"menu-{len(dev_text)}"
+    def menu(dev_text, large=False):
+        folder = work / f"menu-{large}-{len(dev_text)}"
         folder.mkdir()
         if dev_text:
             (folder / "developer.cfg").write_text(dev_text)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("RECOMP_", "JSRF_"))}
         env.update(JSRF_SETTINGS_FILE=str(folder / "menu.cfg"))
+        if large:
+            env["JSRF_TEST_LONG_PAGE"] = "1"
         run = subprocess.run([menu_exe], env=env, capture_output=True, text=True, timeout=10)
         pages, ticks, shown = {}, {}, []
         for line in run.stderr.splitlines():
@@ -284,4 +286,15 @@ with tempfile.TemporaryDirectory(prefix="developer-") as directory:
         want = sum(1 << pages[page].index(row) for row in rows)
         if ticks[page] != want:
             raise SystemExit(f"menu: {page}'s ticks are {ticks[page]}, not {want} for {rows}")
+
+    # The test-only extended page puts plain flag names first. Check their
+    # startup ticks together, as well as each pick and save in check_choices.
+    pages, _ = menu("", large=True)
+    names = [label.partition(" ")[0] for label in pages["Logging"]]
+    selected = (0, 30, 31, 32, 39)
+    if len(names) <= max(selected):
+        raise SystemExit("menu: extended Logging page too short")
+    pages, ticks = menu("".join(f"{names[i]}=1\n" for i in selected), large=True)
+    if ticks["Logging"] != sum(1 << i for i in selected):
+        raise SystemExit(f"menu: wrong long Logging page or ticks: {pages['Logging']}, {ticks}")
 print("developer: all", len(cases), "cases and the menu's pages pass")

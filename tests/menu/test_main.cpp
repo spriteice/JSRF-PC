@@ -306,7 +306,7 @@ static void   dead_set(double v)  { s_dead = v; s_sets++; }
 static int s_log = 1, s_log_runs, s_switches, s_flips, s_asked, s_asked_runs;
 static int  log_state(void)       { return s_log; }
 static void log_run(void)         { s_log = !s_log; s_log_runs++; }
-static int  switches_state(void)  { return s_switches; }
+static int  switch_ticked(int i)  { return s_switches & (1 << i); }
 static void switch_pick(int i)    { s_switches ^= 1 << i; s_flips++; }
 static int  asked_state(void)     { return s_asked; }
 static void asked_run(void)       { s_asked = !s_asked; s_asked_runs++; }
@@ -350,7 +350,7 @@ static void   p_effects_run(void)      { p_effects_runs++; }
 static void   p_effects_keep(int on)   { p_effects = on; p_effects_keeps++; }
 static int    p_glass_state(void)      { return p_glass; }
 static void   p_glass_run(void)        { p_glass = !p_glass; p_glass_runs++; }
-static int    p_ticks_state(void)      { return p_ticks; }
+static int    p_ticked(int i)          { return p_ticks & (1 << i); }
 static void   p_ticks_pick(int i)      { p_ticks ^= 1 << i; p_tick_picks++; }
 static int    p_feel_state(void)       { return p_feel; }
 static void   p_feel_run(void)         { p_feel = !p_feel; p_feel_runs++; }
@@ -360,9 +360,10 @@ static void   p_bad_pick(int i)        { (void)i; p_bad_runs++; }
 static const char *const k_p_aniso[] = { "Off", "2x", "4x" };     /* 8x and 16x not on this device */
 static const char *const k_p_scales[] = { "1x", "2x", "3x", "4x", "5x", "6x" };
 static const char *const k_p_ticks[] = { "Deblock", "Dedither" };
-/* A row of more ticks than File > Presets can set (MENU_PRESET_TICKS), each
- * named in main. */
-static const char *k_p_many[MENU_PRESET_TICKS + 1];
+static const unsigned k_cleanup_presets[] = {
+    XBOX_PRESET_BIT(XBOX_PRESET_MODERN) | XBOX_PRESETS_LEVELS,
+    XBOX_PRESET_BIT(XBOX_PRESET_MODERN) | XBOX_PRESET_BIT(XBOX_PRESET_QUALITY)
+};
 #define P_ASK "Apply selection and restart, losing unsaved progress?"
 static const XBOX_MENU_ITEM k_presets[] = {
     { XBOX_MENU_GRAPHICS, XBOX_ITEM_TOGGLE, "SMAA", p_smaa_state, p_smaa_run, NULL, NULL, 0, NULL, NULL,
@@ -380,27 +381,27 @@ static const XBOX_MENU_ITEM k_presets[] = {
     { XBOX_MENU_AUDIO, XBOX_ITEM_TOGGLE, "Glass", p_glass_state, p_glass_run, NULL, NULL, 0, NULL, NULL,
       NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Tints what is behind.", XBOX_PRESETS_SET, { 0, 1, 1, 1, 1 }, NULL,
       "Enhancements", NULL, NULL, NO_BIND },
-    { XBOX_MENU_GRAPHICS, XBOX_ITEM_TOGGLES, "Cleanup", p_ticks_state, NULL, p_ticks_pick, k_p_ticks, 2, NULL,
+    { XBOX_MENU_GRAPHICS, XBOX_ITEM_TOGGLES, "Cleanup", NULL, NULL, p_ticks_pick, k_p_ticks, 2, NULL,
       NULL, NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Cleans the copies.", XBOX_PRESETS_SET,
-      { 0, 3, 1, 1, XBOX_PRESET_MOST }, NULL, NULL, NULL, NULL, NO_BIND },
+      { 0 }, NULL, NULL, NULL, NULL, NO_BIND, NULL, NULL, 0, p_ticked, k_cleanup_presets },
     /* A toggle Xbox sets, off, and Modern, on, and the others leave, as
      * Input's rows (menu.h, leave): their values, which would differ from
      * the row's, are never read. */
     { XBOX_MENU_INPUT, XBOX_ITEM_TOGGLE, "Feel", p_feel_state, p_feel_run, NULL, NULL, 0, NULL, NULL,
       NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Sets the feel.", XBOX_PRESETS_SET, { 0, 1, 0, 0, 0 }, NULL, NULL, NULL,
       NULL, NO_BIND, NULL, NULL, XBOX_PRESETS_LEVELS },
-    /* Three that say the wrong thing, which no preset can set, and are left
-     * alone: one that asks first but keeps nothing, told once in the log,
-     * then a button and a row of more ticks than an int has bits for, which
-     * the same check has told of already (the rows standing in for the
-     * other menus', which say nothing, are told too, run.py). */
+    /* Invalid preset rows must be left alone, including rows that lack
+     * either the tick reader or the targets. */
     { XBOX_MENU_GRAPHICS, XBOX_ITEM_TOGGLE, "Asks, keeps nothing", p_bad_state, p_bad_run, NULL, NULL, 0, NULL,
       P_ASK, NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Asks first.", XBOX_PRESETS_SET, { 1, 1, 1, 1, 1 }, NULL, NULL, NULL, NULL, NO_BIND },
     { XBOX_MENU_GRAPHICS, XBOX_ITEM_ACTION, "A button", NULL, p_bad_run, NULL, NULL, 0, NULL, NULL,
       NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Does a thing.", XBOX_PRESETS_SET, { 1, 1, 1, 1, 1 }, NULL, NULL, NULL, NULL, NO_BIND },
-    { XBOX_MENU_GRAPHICS, XBOX_ITEM_TOGGLES, "Too many ticks", p_bad_state, NULL, p_bad_pick,
-      k_p_many, MENU_PRESET_TICKS + 1, NULL, NULL, NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Has too many.",
-      XBOX_PRESETS_SET, { 1, 1, 1, 1, 1 }, NULL, NULL, NULL, NULL, NO_BIND },
+    { XBOX_MENU_GRAPHICS, XBOX_ITEM_TOGGLES, "Missing reader", NULL, NULL, p_bad_pick,
+      k_p_ticks, 2, NULL, NULL, NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Lacks a reader.",
+      XBOX_PRESETS_SET, { 0 }, NULL, NULL, NULL, NULL, NO_BIND, NULL, NULL, 0, NULL, k_cleanup_presets },
+    { XBOX_MENU_GRAPHICS, XBOX_ITEM_TOGGLES, "Missing targets", NULL, NULL, p_bad_pick,
+      k_p_ticks, 2, NULL, NULL, NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Lacks targets.",
+      XBOX_PRESETS_SET, { 0 }, NULL, NULL, NULL, NULL, NO_BIND, NULL, NULL, 0, p_ticked, NULL },
     /* And one every preset leaves, which is told once and set by none. */
     { XBOX_MENU_GRAPHICS, XBOX_ITEM_TOGGLE, "Left by all", p_bad_state, p_bad_run, NULL, NULL, 0, NULL, NULL,
       NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Is left.", XBOX_PRESETS_SET, { 1, 1, 1, 1, 1 }, NULL, NULL, NULL,
@@ -648,8 +649,9 @@ int main(void)
     const XBOX_MENU_ITEM developer[] = {
         { XBOX_MENU_DEVELOPER, XBOX_ITEM_TOGGLE, "Log to file", log_state, log_run, NULL, NULL, 0, NULL, NULL, NULL, NULL, 0, 0, 0, NULL, 0, NULL,
           "Writes the log to a file.", NO_PRESETS, NULL, NULL, NULL, NO_BIND },
-        { XBOX_MENU_DEVELOPER, XBOX_ITEM_TOGGLES, "Logging", switches_state, NULL, switch_pick, k_switches, 3, NULL, NULL,
-          NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Adds lines to the log.", NO_PRESETS, NULL, NULL, NULL, NO_BIND },
+        { XBOX_MENU_DEVELOPER, XBOX_ITEM_TOGGLES, "Logging", NULL, NULL, switch_pick, k_switches, 3, NULL, NULL,
+          NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Adds lines to the log.", NO_PRESETS, NULL, NULL, NULL,
+          NO_BIND, NULL, NULL, 0, switch_ticked, NULL },
         { XBOX_MENU_DEVELOPER, XBOX_ITEM_TOGGLE, "Asks (Restart)", asked_state, asked_run, NULL, NULL, 0, NULL,
           "The game restarts to apply it.", NULL, NULL, 0, 0, 0, NULL, 0, NULL, "Asks first.", NO_PRESETS, NULL, NULL, NULL, NO_BIND },
     };
@@ -1320,9 +1322,9 @@ int main(void)
      * choice's 8x is the most this device has, 4x; and Feel, on, which
      * Balanced leaves, not read for it. */
     CHECK(menu_preset_now() == -1);
-    for (int i = 0; i < MENU_PRESET_TICKS + 1; i++) k_p_many[i] = "A tick";
     xbox_MenuAdd(k_presets, (int)(sizeof k_presets / sizeof k_presets[0]));
     frame();
+    CHECK(menu_path_run("Graphics > Missing reader > Deblock") == MENU_PATH_NO_CHOICE);
     fprintf(stderr, "presets: %d now\n", menu_preset_now());
     CHECK(menu_preset_now() == XBOX_PRESET_BALANCED);
     CHECK(menu_preset_apply(-1) == 0 && menu_preset_apply(XBOX_PRESETS) == 0);
@@ -1353,8 +1355,7 @@ int main(void)
      * on, and are ticked with it on (below). */
     p_feel_run();
     CHECK(p_feel == 1 && menu_preset_now() == -1);
-    /* Quality: the choice and the scale at their last, and every tick, past
-     * what the presets name: both ticks, each picked. */
+    /* Quality takes the last choice and scale, and picks both ticks. */
     CHECK(menu_preset_apply(XBOX_PRESET_QUALITY) == 1);
     p_scale = p_scale_kept;
     CHECK(p_smaa == 1 && p_aniso == 2 && fabs(p_dz - 0.15) < 1e-9 && p_scale == 5 && p_glass == 1);
@@ -1432,9 +1433,8 @@ int main(void)
         CHECK(p_feel == 1 && p_feel_runs == 4 && p_scale == 2 && p_ticks == 1 && p_tick_picks == 8);
         CHECK(menu_preset_now() == XBOX_PRESET_BALANCED);
     }
-    /* The three that said the wrong thing were never set (run.py finds
-     * their lines in the log). */
-    CHECK(p_bad_runs == 0);
+    /* Invalid rows and Developer's switches stayed untouched. */
+    CHECK(p_bad_runs == 0 && s_switches == 2 && s_flips == 3);
 
     /* Long lists (above), at 1920 x 1080 and at 640 x 480: every menu and
      * list of choices stays between the bar and the strip, and scrolls

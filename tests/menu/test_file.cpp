@@ -10,8 +10,8 @@
  * (Restart) and Modern (Restart), a line, Performance, Balanced and
  * Quality, a line, and Reset (Restart) (spriteice, 23 November 2026). Where
  * the game can't start itself again, no Restart, no Reset and no line above
- * it, but the line after Modern. Then, added to the menu beside a row each
- * preset sets to its own value: Performance, Balanced and Quality by their
+ * it, but the line after Modern. Then, added beside a row of 70 ticks and
+ * a choice each preset sets to its own value: Performance, Balanced and Quality by their
  * paths, as input playback chooses them, each set that row to its value,
  * and is the one row ticked, with no restart; with the row at none of
  * theirs, none is ticked. Xbox (Restart) and Modern (Restart) ask first, as
@@ -49,6 +49,40 @@ static const char *const k_levels[] = { "Xbox's", "Modern's", "Least", "Between"
 #define LEVEL_NONE 5
 static int  level_state(void) { return s_level; }
 static void level_pick(int i) { s_level = i; }
+
+/* Cross both the old 31-choice limit and the width of a 64-bit mask.
+ * Return a non-unit true value to exercise the callback contract. */
+enum { TICKS = 70 };
+static bool s_ticks[TICKS];
+static int s_picks;
+static int ticked(int i) { return s_ticks[i] ? 7 : 0; }
+static void flip(int i) { s_ticks[i] = !s_ticks[i]; s_picks++; }
+
+static void add_ticks(void)
+{
+    static char names[TICKS][16];
+    static const char *choices[TICKS];
+    static unsigned targets[TICKS];
+    for (int i = 0; i < TICKS; i++) {
+        snprintf(names[i], sizeof names[i], "Tick %d", i + 1);
+        choices[i] = names[i];
+    }
+    targets[30] = targets[32] = XBOX_PRESET_BIT(XBOX_PRESET_QUALITY);
+    targets[31] = targets[69] = XBOX_PRESET_BIT(XBOX_PRESET_QUALITY) | XBOX_PRESET_BIT(XBOX_PRESET_PERFORMANCE);
+    XBOX_MENU_ITEM row = {};
+    row.menu = XBOX_MENU_GRAPHICS;
+    row.kind = XBOX_ITEM_TOGGLES;
+    row.label = "Options";
+    row.hint = "Sets individual options.";
+    row.choices = choices;
+    row.nchoices = TICKS;
+    row.ticked = ticked;
+    row.pick = flip;
+    row.presets = XBOX_PRESETS_SET;
+    row.tick_presets = targets;
+    row.leave = XBOX_PRESET_BIT(XBOX_PRESET_BALANCED);
+    xbox_MenuAdd(&row, 1);
+}
 
 /* Preset p's row in File's rows: Xbox's and Modern's, then the line, then
  * the others'. */
@@ -107,8 +141,9 @@ int main(void)
     XBOX_MENU_ITEM level = { XBOX_MENU_DISPLAY, XBOX_ITEM_CHOICE, "Level", level_state, NULL, level_pick,
                              k_levels, 6, NULL, NULL, NULL, NULL, 0, 0, 0, NULL, 0, NULL,
                              "Sets the level.", XBOX_PRESETS_SET, { 0, 1, 2, 3, 4 }, NULL, NULL, NULL, NULL,
-                             XBOX_BIND_NONE, NULL, NULL, NULL, 0, NULL };
+                             XBOX_BIND_NONE, NULL, NULL, NULL, 0, NULL, NULL };
     xbox_MenuAdd(&level, 1);
+    add_ticks();
     xbox_MenuAdd(rows, n);
 
     ImGui::CreateContext();
@@ -129,14 +164,23 @@ int main(void)
     }
 
     /* Performance, Balanced and Quality by their paths: the row at its
-     * value, and its row alone ticked, with no restart; chosen again,
-     * ticked already, nothing changes. */
+     * value, and its row alone ticked, with no restart. Balanced leaves
+     * the ticks alone. Only Quality needs to restore a manual change. */
     for (int p = XBOX_PRESETS - 1; p >= XBOX_PRESET_PERFORMANCE; p--) {
         char path[64];
         snprintf(path, sizeof path, "File > Presets > %s", presets[p]);
         CHECK(menu_path_run(path) == MENU_PATH_OK && s_level == p && menu_preset_now() == p);
         for (int q = 0; q < XBOX_PRESETS; q++) CHECK(rows[preset_row(q)].state() == (q == p));
+        CHECK(s_ticks[31] && s_ticks[69]);
+        CHECK(s_ticks[30] == (p != XBOX_PRESET_PERFORMANCE) && s_ticks[32] == s_ticks[30]);
+        if (p == XBOX_PRESET_QUALITY) {
+            CHECK(s_picks == 4);
+            CHECK(menu_path_run("Graphics > Options > Tick 70 > On") == MENU_PATH_OK && s_picks == 4);
+            CHECK(menu_path_run("Graphics > Options > Tick 70 > Off") == MENU_PATH_OK && s_picks == 5);
+            CHECK(!s_ticks[69] && menu_preset_now() == -1);
+        }
         CHECK(menu_path_run(path) == MENU_PATH_OK && s_level == p && rows[preset_row(p)].state());
+        CHECK(s_ticks[69] && s_picks == (p == XBOX_PRESET_PERFORMANCE ? 8 : 6));
     }
     CHECK(s_restarts == 0);
     /* Modern (Restart) and Xbox (Restart) ask first, so their paths change
@@ -145,9 +189,11 @@ int main(void)
     CHECK(menu_path_run("File > Presets > Modern (Restart)") == MENU_PATH_ASKS && s_level == 2);
     CHECK(menu_path_run("File > Presets > Xbox (Restart)") == MENU_PATH_ASKS && s_level == 2);
     rows[4].run();
+    CHECK(s_picks == 10 && !s_ticks[31] && !s_ticks[69]);
     CHECK(s_level == 1 && menu_preset_now() == XBOX_PRESET_MODERN && s_restarts == 1);
     for (int q = 0; q < XBOX_PRESETS; q++) CHECK(rows[preset_row(q)].state() == (q == XBOX_PRESET_MODERN));
     rows[3].run();
+    CHECK(s_picks == 10);
     CHECK(s_level == 0 && menu_preset_now() == XBOX_PRESET_XBOX && s_restarts == 2);
     for (int q = 0; q < XBOX_PRESETS; q++) CHECK(rows[preset_row(q)].state() == (q == XBOX_PRESET_XBOX));
     /* None of theirs: none ticked. */

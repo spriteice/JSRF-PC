@@ -4,9 +4,9 @@
  * The menu is a bar of menus, each a list of rows, and any part of the game
  * can add rows to it. Whoever owns a setting adds them: a row carries the
  * owner's own functions, so the setting keeps living where it always did
- * (nv2a_gl.c for the window's) and the menu holds no copy of it. Nor does
+ * (nv2a_window.c for the window's) and the menu holds no copy of it. Nor does
  * the menu touch the settings file: the owner saves what it changes, as its
- * hotkey does, through the engine's one settings file (nv2a_gl.c's, which
+ * hotkey does, through the engine's one settings file (nv2a_settings.c's, which
  * the launchers keep in their data folder).
  *
  * The menu is built where the window can show it (NV2A_GL_MENU, in
@@ -59,9 +59,8 @@ typedef enum {
     XBOX_ITEM_SEPARATOR,
     XBOX_ITEM_NUMBER,       /* value() in a box, with - and + either side: a
                              * step down or up, from min to max; set(v)       */
-    XBOX_ITEM_TOGGLES,      /* a submenu of choices[], each ticked while its
-                             * bit in state() is set, or while ticked(i) is
-                             * nonzero (below); pick(i) flips it              */
+    XBOX_ITEM_TOGGLES,      /* a submenu of choices[], each ticked while
+                             * ticked(i) is nonzero. pick(i) flips it         */
     XBOX_ITEM_GROUP,        /* a submenu of the rows of its menu whose group
                              * is its label (below, group)                    */
     XBOX_ITEM_BIND          /* a control, with text() beside it: the input that
@@ -83,7 +82,7 @@ typedef enum {
     XBOX_PRESETS
 } XBOX_PRESET;
 
-/* A preset's bit, for a row's leave (XBOX_MENU_ITEM, below). */
+/* A preset's bit, for a row's leave and tick_presets (XBOX_MENU_ITEM, below). */
 #define XBOX_PRESET_BIT(p) (1u << (p))
 
 /* Performance, Balanced and Quality, the levels, which change only visuals:
@@ -103,7 +102,7 @@ typedef enum {
 typedef enum {
     XBOX_PRESETS_UNSAID,    /* nothing said: File's and Developer's rows, which
                              * no preset sets                                 */
-    XBOX_PRESETS_SET,       /* each preset sets it, to its value in preset[]   */
+    XBOX_PRESETS_SET,       /* targets in preset[] or tick_presets[]           */
     XBOX_PRESETS_LEFT       /* no preset sets it: a player's own, not a quality
                              * setting, with a way of its own back to its
                              * default (docs/menu-format.md, File > Presets)  */
@@ -127,19 +126,18 @@ typedef enum {
 #define XBOX_BIND_NO_INPUT (-1)
 
 /* A preset's value for a row that has no fixed most, as Quality's
- * anisotropic filtering: past a choice's last, a number's max, or a row of
- * ticks' every tick, it is the last, the max or every tick -- the most the
- * device has, which can stop short of the names a row could show. */
+ * anisotropic filtering. Use the last choice or the number's maximum on
+ * this device. */
 #define XBOX_PRESET_MOST 1e9
 
-/* state, run, pick, text, value, set, keep and bind are called on the
+/* state, ticked, run, pick, text, value, set, keep and bind are called on the
  * window's thread while the game runs on: keep them to what the owner's
  * hotkey would do. */
 typedef struct XBOX_MENU_ITEM {
     XBOX_MENU_ID    menu;
     XBOX_ITEM_KIND  kind;
     const char     *label;
-    int           (*state)(void);
+    int           (*state)(void);    /* TOGGLE and CHOICE only */
     void          (*run)(void);
     void          (*pick)(int index);
     const char *const *choices;
@@ -173,9 +171,8 @@ typedef struct XBOX_MENU_ITEM {
     const char     *hint;
     /* File > Presets (docs/menu-format.md): whether the presets set the
      * row, and its value in each, in XBOX_PRESET's order -- a TOGGLE's 0 or
-     * 1, a CHOICE's index, a NUMBER's value, a TOGGLES' ticks as state()
-     * gives them (bit i for choice i, at most MENU_PRESET_TICKS of them),
-     * each within the row's own (XBOX_PRESET_MOST). The owner gives them
+     * 1, a CHOICE's index or a NUMBER's value, within the row's own
+     * (XBOX_PRESET_MOST). TOGGLES uses tick_presets below. The owner gives them
      * beside the row, from the same constants its setting uses: a value a
      * preset shares with a new install from the constant the default comes
      * from, so it moves with the default. */
@@ -218,23 +215,25 @@ typedef struct XBOX_MENU_ITEM {
      * one, the row's. */
     const char *const *choice_hints;
     /* XBOX_PRESETS_SET: the presets that leave the row as the player has
-     * it, a bit each (XBOX_PRESET_BIT), whose preset[] is not read, as
+     * it, a bit each (XBOX_PRESET_BIT), whose targets are ignored, as
      * Performance, Balanced and Quality leave Input's rows
      * (XBOX_PRESETS_LEVELS). A row every preset leaves is
      * XBOX_PRESETS_LEFT instead (docs/menu-format.md, File > Presets). */
     unsigned        leave;
-    /* XBOX_ITEM_TOGGLES, set: whether choice i is ticked, nonzero when it
-     * is, asked in place of state()'s bits, so a row can have more ticks
-     * than an int has bits, as Developer > Logging can (port/developer.c).
-     * File > Presets never sets a row that gives it. */
+    /* Required for XBOX_ITEM_TOGGLES. Nonzero when choice i is ticked. */
     int           (*ticked)(int index);
+    /* XBOX_ITEM_TOGGLES with XBOX_PRESETS_SET only. One entry per choice
+     * in choices[] order, kept alive with the labels. XBOX_PRESET_BIT(p)
+     * in entry i means preset p wants choice i on. A clear bit means off.
+     * leave still applies to the whole row. */
+    const unsigned *tick_presets;
 } XBOX_MENU_ITEM;
 
-/* Display's submenu, at its foot (nv2a_gl.c adds it): Enhancements, for
+/* Display's submenu, at its foot (nv2a_window.c adds it): Enhancements, for
  * what goes beyond the console. */
 #define XBOX_GROUP_ENHANCEMENTS "Enhancements"
 
-/* Gameplay's submenus, in its order (nv2a_gl.c adds them, so they keep it
+/* Gameplay's submenus, in its order (nv2a_window.c adds them, so they keep it
  * whichever module adds its rows first): Skips, for the parts of the game
  * a player can leave out, then Graffiti, random graffiti and its options
  * (port/random_graffiti_menu.c), then Graffiti souls, for help with the
@@ -243,7 +242,7 @@ typedef struct XBOX_MENU_ITEM {
 #define XBOX_GROUP_SOULS        "Graffiti souls"
 #define XBOX_GROUP_GRAFFITI     "Graffiti"
 
-/* Graphics' submenu, at its foot (nv2a_gl.c adds it): Upscaling, for the
+/* Graphics' submenu, at its foot (nv2a_window.c adds it): Upscaling, for the
  * rows that draw the game from sharper copies -- Menus and HUD, Buttons,
  * Textures and Graffiti (2D, the button prompts' pictures', 3D and graffiti
  * upscaling), then Sharpness, Edge strength and Cleanup. */
@@ -279,11 +278,6 @@ typedef struct XBOX_MENU_ITEM {
 /* Two lines at 640 x 480, beside the pad's buttons. */
 #define MENU_HINT_LONGEST 70
 
-/* The most ticks a row of them (XBOX_ITEM_TOGGLES) can have for File >
- * Presets to set it, or at all without ticked(): a bit of state()'s int
- * each. */
-#define MENU_PRESET_TICKS 31
-
 /* Adds rows to the end of their menus (above any `last` row), or under the
  * row each names, copied: the table can be on the caller's stack. Any
  * thread, at any time, before the window opens or after; they are drawn
@@ -317,8 +311,9 @@ int menu_preset_apply(int p);
  *   "Graphics > Anti-aliasing (SMAA)"       a toggle, flipped; with " > On"
  *                                           or " > Off", put so
  *   "Graphics > Anti-aliasing (MSAA) > 4x"  a choice, by its name
- *   "Graphics > Cleanup > <a tick's name>"  a tick, flipped; with " > On" or
- *                                           " > Off", put so
+ *   "Graphics > Upscaling > Cleanup > DXT deblock"
+ *                                           a tick, flipped or set with
+ *                                           " > On" or " > Off"
  *   "Display > HUD > HUD scale > 1.5"       a number, within its min and max
  *   an ACTION row's path                    run
  *
