@@ -2,10 +2,19 @@
 
 ## Branch and scope
 
+- Jet Set Radio Future (JSRF) is the only supported game. Base implementation, tests, backlog items and release criteria on JSRF and its tools. A gap that affects only other Xbox titles needs no fix, follow-up item or release gate.
+- Keep shared code and reference data where they help JSRF. Fix underlying problems in the layer that owns them. This scope does not justify hardcoded exceptions or removing existing functionality.
 - Work on `codex/b3`. Check the branch and working tree before editing. Preserve unrelated changes. Leave `main` and `upstream` untouched.
 - This workflow supersedes the older main-only, cloud-only editing, device, scheduling and thread procedures in the project docs. Use the technical guidance in [project rules](docs/project-rules.md) and the [build reference](docs/build-and-test-reference.md) where it applies.
 - Work through the requested change directly. No device claim, push queue, review pack or separate thread is needed for routine branch work. Use the current request for scope and authorization. Previous approvals expire with their task.
 - Keep commits focused. Commit and push only when authorized. For an approved branch push, target `origin/codex/b3` explicitly. Never force-push or disable signing. Merging, tagging and publishing require explicit approval.
+
+## Thread cleanup
+
+- Track the temporary files, worktrees and branches you create. Before finishing, remove your own scratch scripts, intermediate output, redundant logs, temporary builds and disposable copies. Keep the requested deliverables and the evidence needed for follow-up, review, reproduction or release.
+- Check ownership, paths, working tree status and outstanding reviews or CI before deleting anything. Preserve uncommitted changes, unique commits and anything another task depends on. Never use blanket cleanup or forced deletion.
+- Remove your clean temporary worktrees, then delete your temporary local and remote branches once their work is integrated or confirmed disposable. Verify the remote tip has not changed. Never delete shared or protected branches, including `codex/b3`, `main` and `upstream`.
+- If cleanup must wait, record the exact path or branch, why it remains and when to remove it. The thread completing the outstanding work should recheck and finish that cleanup. Verify the resulting status and briefly report what was removed or retained.
 
 ## Verification
 
