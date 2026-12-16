@@ -43,6 +43,10 @@
 #else
 #include <fcntl.h>
 #include <pthread.h>
+#if defined(__linux__)
+#include <poll.h>
+#include <sys/eventfd.h>
+#endif
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -53,7 +57,7 @@
 #define FILES_MAX   4                 /* stderr, and the files recomp_log_file makes */
 #define PIECE_STACK 1024              /* a piece this long is formatted on the stack */
 #define PIECE_MAX   (RING / 4)        /* a longer piece goes in as several */
-#define DRAIN_MS    5                 /* the logger drains every ring this often */
+#define DRAIN_MS    5                 /* idle wait between drains */
 #define GAP_MS      50                /* the longest it waits for a piece still being put */
 #define END_WAIT_MS 200               /* the longest recomp_log_end waits for the logger */
 #define PUT_WAIT_MS 100               /* and for the threads halfway through a piece, all told */
@@ -79,7 +83,7 @@ struct ring {
     int putting;                      /* 1 while the thread puts a piece (recomp_log_end) */
     int logger;                       /* the logger's own ring: not in the [LOG] line's counts */
     unsigned long tid;                /* the owner's thread, for the [LOG] line */
-    uint64_t dropped;                 /* pieces that found the ring full, all run: its threads' */
+    uint64_t dropped[FILES_MAX];      /* pieces lost per destination, across ring reuse */
     unsigned long long longest_ns;    /* the longest piece on its thread since the last [LOG] line */
     unsigned char *buf;
 };
@@ -102,6 +106,7 @@ static uint64_t s_next;               /* the logger's: the number it writes next
 static struct ring *s_rings[RINGS_MAX];
 static int s_rings_made;
 static int s_fd[FILES_MAX] = { 2, -1, -1, -1 };
+static char s_name[FILES_MAX][256] = { "last-run.log" };  /* published with s_fd */
 static int s_files = 1;
 static int s_drainer;                 /* 1 while the logger or recomp_log_sync drains */
 static unsigned long s_drainer_tid;
@@ -113,7 +118,7 @@ static struct drain s_drain, s_end_drain;
  * the direct mode's, which every thread adds to. */
 static unsigned long long s_lines, s_bytes, s_direct_longest_ns;
 static unsigned long long s_write_longest_ns, s_dropped_window;
-static unsigned long long s_dropped_said[RINGS_MAX];
+static uint64_t s_dropped_said[RINGS_MAX][FILES_MAX];
 static int s_wrote_from[RINGS_MAX];
 static long long s_report_at_ms, s_report_from_ms;
 static void (*s_reporters[REPORTERS])(void);
@@ -167,6 +172,54 @@ static void sleep_ms(int ms)
     struct timespec t = { ms / 1000, (long)(ms % 1000) * 1000000L };
     while (nanosleep(&t, &t) != 0 && errno == EINTR) {}
 #endif
+}
+
+/* One process-lifetime notification for the detached logger. A crossing
+ * during a drain stays pending until the next wait. Multiple rings can
+ * share a wake because the logger looks at all of them. Never close it
+ * under a producer or the logger on the crash path. */
+#if defined(_WIN32)
+static HANDLE s_wake;
+#elif defined(__linux__)
+static int s_wake = -1;
+#endif
+
+static void wake_logger(void)
+{
+#if defined(_WIN32)
+    if (s_wake)
+        SetEvent(s_wake);
+#elif defined(__linux__)
+    if (s_wake >= 0) {
+        while (eventfd_write(s_wake, 1) < 0 && errno == EINTR) {}
+    }
+#endif
+}
+
+/* Return 1 for a notification, 0 for the periodic drain. Keep the timer
+ * even if the host couldn't create the event. */
+static int logger_wait(void)
+{
+#if defined(_WIN32)
+    if (s_wake) {
+        DWORD result = WaitForSingleObject(s_wake, DRAIN_MS);
+        if (result != WAIT_FAILED)
+            return result == WAIT_OBJECT_0;
+    }
+#elif defined(__linux__)
+    if (s_wake >= 0) {
+        struct pollfd p = { s_wake, POLLIN, 0 };
+        int result = poll(&p, 1, DRAIN_MS);
+        if (result == 0 || (result < 0 && errno == EINTR))
+            return 0;
+        if (result > 0 && (p.revents & POLLIN)) {
+            eventfd_t count;
+            return eventfd_read(s_wake, &count) == 0;
+        }
+    }
+#endif
+    sleep_ms(DRAIN_MS);
+    return 0;
 }
 
 /* All of it, or as much as the file takes. On Windows through the C
@@ -343,7 +396,9 @@ static int put(struct ring *r, int file, const char *text, uint32_t len)
     head = r->head;
     tail = __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE);
     if (RING - (head - tail) < SPAN(len)) {
-        __atomic_fetch_add(&r->dropped, 1, __ATOMIC_RELAXED);
+        /* Publish this owner's tid even if the drain saw the ring free
+         * before we claimed it and hasn't looked at our head yet. */
+        __atomic_fetch_add(&r->dropped[file], 1, __ATOMIC_RELEASE);
         __atomic_store_n(&r->putting, 0, __ATOMIC_RELEASE);
         return 1;
     }
@@ -354,6 +409,14 @@ static int put(struct ring *r, int file, const char *text, uint32_t len)
     copy_in(r, head + HEADER, text, len);
     __atomic_store_n(&r->head, head + SPAN(len), __ATOMIC_RELEASE);
     __atomic_store_n(&r->putting, 0, __ATOMIC_RELEASE);
+    /* A concurrent drain can move the ring back below half while we
+     * copy. Recheck after publishing, but only if half is reachable.
+     * Use one tail for both sides of the crossing. */
+    if (head - tail + SPAN(len) >= RING / 2) {
+        tail = __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE);
+        if (head - tail < RING / 2 && head + SPAN(len) - tail >= RING / 2)
+            wake_logger();
+    }
     return 1;
 }
 
@@ -478,6 +541,12 @@ int recomp_log_file(const char *path)
 #endif
         return -1;
     }
+    /* The caller's path may be temporary. Keep only the destination name. */
+    const char *base = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '/' || *p == '\\')
+            base = p + 1;
+    snprintf(s_name[i], sizeof s_name[i], "%s", base);
     __atomic_store_n(&s_fd[i], fd, __ATOMIC_RELEASE);
     return i;
 }
@@ -595,27 +664,31 @@ static void drain(struct drain *d, int force, int logger)
     }
     for (f = 0; f < FILES_MAX; f++)
         out_flush(d, f);
-    /* Pieces dropped since the last drain, said where they were dropped. */
-    for (i = 0; logger && i < n && __atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) == MODE_RING; i++) {
-        struct ring *r = d->ring[i];
-        unsigned long long gone;
-        if (!r)
-            continue;
-        gone = __atomic_load_n(&r->dropped, __ATOMIC_RELAXED) - s_dropped_said[i];
-        if (gone) {
-            s_dropped_said[i] += gone;
-            __atomic_fetch_add(&s_dropped_window, gone, __ATOMIC_RELAXED);
-            recomp_log("[LOG] thread %lu's ring was full: %llu of its pieces dropped\n",
-                       __atomic_load_n(&r->tid, __ATOMIC_RELAXED), gone);
-        }
-    }
-    /* A ring whose thread has ended, all of it written, is free again. */
+    /* Observe thread exit before reading its final counts. If it exits
+     * during this scan, wait for the next drain before giving its ring
+     * (and hence its thread ID) to another producer. */
     for (i = 0; i < n; i++) {
         struct ring *r = d->ring[i];
-        int ended = RING_ENDED;
-        if (r && __atomic_load_n(&r->state, __ATOMIC_ACQUIRE) == RING_ENDED
+        int state;
+        if (!r)
+            continue;
+        state = __atomic_load_n(&r->state, __ATOMIC_ACQUIRE);
+        if (logger && __atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) == MODE_RING) {
+            for (f = 0; f < FILES_MAX; f++) {
+                uint64_t total = __atomic_load_n(&r->dropped[f], __ATOMIC_ACQUIRE);
+                unsigned long long gone = total - s_dropped_said[i][f];
+                if (!gone)
+                    continue;
+                s_dropped_said[i][f] = total;
+                __atomic_fetch_add(&s_dropped_window, gone, __ATOMIC_RELAXED);
+                recomp_log("[LOG] thread %lu's ring was full: %llu of its pieces dropped for %s\n",
+                           __atomic_load_n(&r->tid, __ATOMIC_RELAXED), gone,
+                           __atomic_load_n(&s_fd[f], __ATOMIC_ACQUIRE) >= 0 ? s_name[f] : "unopened file");
+            }
+        }
+        if (state == RING_ENDED
             && __atomic_load_n(&r->head, __ATOMIC_ACQUIRE) == __atomic_load_n(&r->tail, __ATOMIC_RELAXED)) {
-            __atomic_compare_exchange_n(&r->state, &ended, RING_FREE, 0,
+            __atomic_compare_exchange_n(&r->state, &state, RING_FREE, 0,
                                         __ATOMIC_RELEASE, __ATOMIC_RELAXED);
         }
     }
@@ -731,7 +804,7 @@ static void *logger_main(void *arg)
     mine = ring_mine(1);
     (void)mine;
     for (;;) {
-        sleep_ms(DRAIN_MS);
+        int woke = logger_wait();
         if (__atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) == MODE_ENDED)
             break;
         if (!__atomic_load_n(&s_hold, __ATOMIC_RELAXED) && drainer_take(0)) {
@@ -739,6 +812,11 @@ static void *logger_main(void *arg)
                 drain(&s_drain, 0, 1);
             drainer_give();
         }
+#ifdef RECOMP_LOG_TEST
+        recomp_log_test_drained(woke);
+#else
+        (void)woke;
+#endif
         if (now_ms() >= s_report_at_ms) {
             s_report_at_ms += REPORT_MS;
             report_all();
@@ -755,8 +833,14 @@ void recomp_log_start(int direct)
 #if defined(_WIN32)
     QueryPerformanceFrequency(&s_qpf);
     s_fls = FlsAlloc(ring_thread_end_fls);
+    if (!direct && !s_wake)
+        s_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
 #else
     s_key_made = pthread_key_create(&s_key, ring_thread_end) == 0;
+#if defined(__linux__)
+    if (!direct && s_wake < 0)
+        s_wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+#endif
 #endif
     s_report_from_ms = now_ms();
     s_report_at_ms = s_report_from_ms + REPORT_MS;
@@ -788,7 +872,7 @@ void recomp_log_start(int direct)
     if (want == MODE_DIRECT)
         recomp_log("[LOG] each line written at once by the thread that logs it (RECOMP_LOG_DIRECT)\n");
     else
-        recomp_log("[LOG] each line goes into its thread's ring; the log's own thread writes them every %d ms\n",
+        recomp_log("[LOG] each line goes into its thread's ring; the logger drains every %d ms or at half full\n",
                    DRAIN_MS);
 }
 
@@ -866,8 +950,10 @@ unsigned long long recomp_log_dropped(void)
     int n = __atomic_load_n(&s_rings_made, __ATOMIC_ACQUIRE), i;
     for (i = 0; i < n && i < RINGS_MAX; i++) {
         struct ring *r = __atomic_load_n(&s_rings[i], __ATOMIC_ACQUIRE);
-        if (r)
-            all += __atomic_load_n(&r->dropped, __ATOMIC_RELAXED);
+        if (r) {
+            for (int f = 0; f < FILES_MAX; f++)
+                all += __atomic_load_n(&r->dropped[f], __ATOMIC_RELAXED);
+        }
     }
     return all;
 }

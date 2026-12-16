@@ -8,7 +8,10 @@ stderr a file, which is the log this reads afterwards:
   order they took them, so the order by the clock holds across threads.
 - full: one thread's ring filled while the logger is held: the lines it
   kept are whole and in order, those it dropped are as many as it counted,
-  and the log says how many on which thread.
+  and the log says how many on which thread and for which destination.
+- wake: distinguish an actual notification from the ordinary timer drain,
+  at the threshold, above it and after draining.
+- destinations: mixed drops followed by kernel-only drops on a reused ring.
 - sync: with the logger held, no line is in the file before
   recomp_log_sync() and all 4,000 are once it returns.
 - crash and crash_busy: a fault, the handler calling recomp_log_end() as the
@@ -81,7 +84,7 @@ def lines_of(text):
 with tempfile.TemporaryDirectory(prefix="recomp_log-") as directory:
     work = pathlib.Path(directory)
     exe = str(work / "test.exe")
-    command = cc + ["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-Isrc",
+    command = cc + ["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-Isrc", "-DRECOMP_LOG_TEST",
                     "tests/recomp_log/test_main.c", "src/platform/recomp_log.c", "-o", exe]
     if os.name != "nt":
         command.append("-pthread")
@@ -119,8 +122,32 @@ with tempfile.TemporaryDirectory(prefix="recomp_log-") as directory:
     check("full: kept and dropped are all it logged", len(kept) + dropped == logged,
           f"{len(kept)} kept, {dropped} dropped, {logged} logged")
     check("full: kept in order", numbers == sorted(numbers))
-    said = re.findall(r"\[LOG\] thread \d+'s ring was full: (\d+) of its pieces dropped", text)
-    check("full: the log says how many were dropped", said and sum(map(int, said)) == dropped, repr(said))
+    said = re.findall(r"\[LOG\] thread \d+'s ring was full: (\d+) of its pieces dropped for last-run\.log", text)
+    check("full: the log says how many last-run.log pieces were dropped",
+          said and sum(map(int, said)) == dropped, repr(said))
+
+    # wake
+    out, text, _ = run(exe, work, "wake", "{log}")
+    check("wake: timer and both bursts drained intact",
+          text.count("[QUIET] one line") == 1 and text.count("[AWAKE]") == 1
+          and lines_of(text).count(" " * 1000) == 256)
+
+    # destinations
+    kernel = work / "xbox_kernel.log"
+    out, text, _ = run(exe, work, "destinations", str(kernel))
+    owners = re.findall(r"owner (\d+)", out)
+    reports = [line for line in lines_of(text) if "ring was full" in line]
+    check("destinations: exact losses per owner and file, no repeats",
+          len(owners) == 2 and reports == [
+              f"[LOG] thread {owners[0]}'s ring was full: 2 of its pieces dropped for last-run.log",
+              f"[LOG] thread {owners[0]}'s ring was full: 3 of its pieces dropped for xbox_kernel.log",
+              f"[LOG] thread {owners[1]}'s ring was full: 4 of its pieces dropped for xbox_kernel.log",
+          ], repr(reports))
+    check("destinations: total and reporting window count every drop once",
+          "dropped 9" in out and "; 9 dropped;" in text, out)
+    check("destinations: only the overflow pieces are missing",
+          kernel.is_file() and kernel.stat().st_size == 0 and "lost stderr" not in text
+          and lines_of(text).count(" " * 1000) == 512)
 
     # sync
     out, text, _ = run(exe, work, "sync", "{log}")

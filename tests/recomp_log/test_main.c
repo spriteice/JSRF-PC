@@ -5,6 +5,8 @@
  *
  *   test order               8 threads' lines, and two threads taking turns
  *   test full                one thread's ring filled while the logger is held
+ *   test wake <log>          timeout, half-full crossing and rearming
+ *   test destinations <file> mixed drops and ring reuse
  *   test sync <log>          recomp_log_sync, the logger held: the lines in <log> when it returns
  *   test crash               a fault, the logger held: the handler's recomp_log_end
  *   test crash_busy          a fault while 4 threads log
@@ -41,6 +43,7 @@ static long long clock_ms(void) { return (long long)GetTickCount64(); }
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 typedef pthread_t thread_t;
@@ -114,15 +117,95 @@ static int full(void)
 {
     int n = 0;
     unsigned long long dropped;
-    recomp_log_start(0);
     recomp_log_hold(1);
+    recomp_log_start(0);
     while (recomp_log_dropped() < 100)
         recomp_log("[F] %06d %s\n", n++, "................................................................................");
     dropped = recomp_log_dropped();
-    recomp_log_hold(0);
     recomp_log_sync();
     recomp_log_sync();   /* the logger's line saying so, logged by the first */
     printf("logged %d dropped %llu\n", n, dropped);
+    return 0;
+}
+
+/* Park the real logger between waits. hold keeps the ring contents in
+ * place while the logger consumes notifications. No elapsed-time checks. */
+enum { STEP_OFF, STEP_RUN, STEP_TIMER, STEP_SIGNAL };
+static int step;
+
+void recomp_log_test_drained(int woke)
+{
+    if (__atomic_load_n(&step, __ATOMIC_ACQUIRE) == STEP_OFF)
+        return;
+    __atomic_store_n(&step, woke ? STEP_SIGNAL : STEP_TIMER, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&step, __ATOMIC_ACQUIRE) >= STEP_TIMER) {}
+}
+
+static void start_parked(void)
+{
+    step = STEP_RUN;
+    recomp_log_start(0);
+    while (__atomic_load_n(&step, __ATOMIC_ACQUIRE) == STEP_RUN) {}
+}
+
+static int next_wait(void)
+{
+    int result;
+    __atomic_store_n(&step, STEP_RUN, __ATOMIC_RELEASE);
+    while ((result = __atomic_load_n(&step, __ATOMIC_ACQUIRE)) == STEP_RUN) {}
+    return result;
+}
+
+/* With a 16-byte header, 1001 bytes of text round up to a 1024-byte
+ * piece. 128 pieces reach half capacity exactly, 256 fill the ring. */
+static void fill(int pieces)
+{
+    for (int i = 0; i < pieces; i++)
+        recomp_log("%1000s\n", "");
+}
+
+static int kernel_file;
+THREAD_FN(overflow_thread)
+{
+    int mixed = arg != NULL;
+#if defined(_WIN32)
+    unsigned long tid = GetCurrentThreadId();
+#else
+    unsigned long tid = (unsigned long)syscall(SYS_gettid);
+#endif
+    printf("owner %lu\n", tid);
+    fill(256);
+    for (int i = 0; i < (mixed ? 3 : 4); i++) {
+        recomp_log_to(kernel_file, "lost kernel piece\n");
+        if (mixed && i < 2)
+            recomp_log("lost stderr piece\n");
+    }
+    THREAD_END;
+}
+
+static int destinations(const char *path)
+{
+    thread_t t;
+    recomp_log_hold(1);
+    start_parked();
+    kernel_file = recomp_log_file(path);
+    if (kernel_file < 0)
+        return 1;
+    thread_start(&t, overflow_thread, &kernel_file);
+    thread_join(t);
+    if (next_wait() != STEP_SIGNAL)
+        return 2;
+    recomp_log_sync();   /* record both counts and free the worker's ring */
+    thread_start(&t, overflow_thread, NULL);
+    thread_join(t);
+    if (next_wait() != STEP_SIGNAL || recomp_log_rings() != 3)
+        return 3;
+    recomp_log_sync();
+    recomp_log_sync();   /* flush the second report and check for repeats */
+    recomp_log_report_now();
+    recomp_log_sync();
+    printf("dropped %llu\n", recomp_log_dropped());
+    __atomic_store_n(&step, STEP_OFF, __ATOMIC_RELEASE);
     return 0;
 }
 
@@ -148,6 +231,33 @@ static int count_in(const char *path, const char *tag)
             n++;
     fclose(f);
     return n;
+}
+
+static int wake_case(const char *log)
+{
+    start_parked();
+    recomp_log("[QUIET] one line\n");
+    if (next_wait() != STEP_TIMER || count_in(log, "[QUIET]") != 1)
+        return 1;
+
+    recomp_log_hold(1);
+    fill(127);
+    if (next_wait() != STEP_TIMER)
+        return 2;
+    fill(1);
+    if (next_wait() != STEP_SIGNAL)
+        return 3;
+    fill(1);
+    if (next_wait() != STEP_TIMER)
+        return 4;
+    recomp_log_sync();
+    recomp_log_hold(0);
+    fill(127);   /* wrap past the physical end, then overshoot half */
+    recomp_log("[AWAKE] %1000s\n", "");
+    if (next_wait() != STEP_SIGNAL || count_in(log, "[AWAKE]") != 1 || recomp_log_dropped())
+        return 5;
+    __atomic_store_n(&step, STEP_OFF, __ATOMIC_RELEASE);
+    return 0;
 }
 
 static int sync_case(const char *log)
@@ -378,6 +488,8 @@ int main(int argc, char **argv)
     setvbuf(stderr, NULL, _IONBF, 0);   /* as port/main.c has it */
     if (!strcmp(c, "order")) return order();
     if (!strcmp(c, "full")) return full();
+    if (!strcmp(c, "wake") && argc == 3) return wake_case(argv[2]);
+    if (!strcmp(c, "destinations") && argc == 3) return destinations(argv[2]);
     if (!strcmp(c, "sync") && argc == 3) return sync_case(argv[2]);
     if (!strcmp(c, "crash")) return crash(0);
     if (!strcmp(c, "crash_busy")) return crash(1);

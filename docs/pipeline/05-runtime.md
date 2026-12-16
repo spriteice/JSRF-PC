@@ -287,19 +287,29 @@ one call, `recomp_log()` (src/platform/recomp_log.h), as
 each call. The kernel's own log, `xbox_log()` into `xbox_kernel.log`, goes
 the same way, into a file of its own (`recomp_log_file()`).
 
-A thread that logs doesn't write. Its piece is formatted on its own stack
-and copied into a ring of the thread's own, 256 KB, with a number from the
-one counter the threads share, and the call returns: no system call and no
-lock, so a line logged with the guest lock held, or from the renderer's
-thread, never makes the thread wait for the file. A thread of the log's own
-drains every ring each 5 ms, puts the pieces back in their numbers' order,
-which is the order they were logged in, and writes them in as few writes as
-it can: through the C library's `_write` on Windows, so each LF is written
-as CR LF there, as before. A piece still being put when the logger comes to
-its number is waited for 50 ms at most (the game suspends its threads); a
-piece that finds its thread's ring full is dropped, never waited for, and
-the log says how many on which thread. A thread's ring is made the first
-time it logs and given back when it ends, to the next thread that logs.
+A thread formats its text and copies each numbered piece into its own
+256 KiB ring without waiting for file I/O. A piece that takes the ring
+from below 128 KiB to that mark or higher signals the logger after the
+thread publishes the piece. The header and padding count toward the mark.
+Further pieces above the mark send no signal. Draining below it lets the
+next crossing wake the logger again.
+
+An auto-reset event on Windows and a nonblocking `eventfd` on Linux keep
+the signal pending even if the logger is busy. One wake covers all rings.
+The 5 ms timeout drains quiet rings and also works if event creation
+fails. The logger merges pieces in sequence order and batches writes by
+file. On Windows, `_write` converts LF to CR LF. The logger waits up to
+50 ms for a missing sequence number because the game can suspend a thread
+partway through a piece.
+
+A piece that won't fit is dropped. The next ordinary drain reports each
+affected destination separately in `last-run.log`. For example, if one
+thread loses two pieces for `last-run.log` and three for `xbox_kernel.log`,
+the two warnings name their respective files and the ten-second summary
+counts five drops. The counts refer to pieces, which can be fragments of
+a line. The logger checks the final counts before recycling an exited
+thread's empty ring.
+
 What other code writes to stderr itself (SDL, the drivers) goes straight to
 the file, between the logger's writes.
 
@@ -315,8 +325,8 @@ The log is written at once, as before:
   the engine's `_exit()`, `abort()` and `ExitProcess()` calls. From a crash
   it uses only `write()`, the clock and a short sleep, and a thread that
   logs while it runs waits for it, so each thread's lines keep their order.
-  A run killed outright (SIGKILL, or Windows' TerminateProcess) loses at
-  most the last 5 ms of lines;
+  A run killed outright (SIGKILL, or Windows' TerminateProcess) can lose
+  anything still buffered.
 - with `RECOMP_LOG_DIRECT` (a Developer > Logging row): each line written
   by the thread that logs it, the old way, timed, to compare the two on one
   build.
@@ -326,14 +336,18 @@ swaps the log for the null device, and before it swaps it back.
 
 Every ten seconds the logger's own `[LOG]` line says what the log cost: the
 lines and kilobytes, from how many threads, the longest a thread spent on a
-piece (formatting and copying it, in microseconds), the pieces dropped, and
-the logger's longest write, which is the wait no game thread has now. A
-"longest a thread spent" in milliseconds means a write is on a game thread
-again.
+piece (including any wake signal), the pieces dropped, and the logger's
+longest write. Compare the producer time with the write time to distinguish
+the cost of queuing pieces from file I/O.
 
 `RECOMP_LOG_FIRST(n, ...)` logs at most n lines from its place in the code,
 and `RECOMP_LOG_EVERY(ms, ...)` at most one each ms milliseconds, the next
-after some were held back led by a line saying how many.
+after some were held back led by a line saying how many. Use these limits
+at sites that emit complete lines. Plain `recomp_log()` stays unlimited.
+For example, `nv2a_pb_exec.c` prints a GPU address, eight individual words
+and a newline in separate calls. Limiting each site independently could
+omit words or join unrelated lines. To limit such a dump, gate the whole
+group before printing its first fragment.
 
 The kernel's log limits every place in the code that writes to it, without
 being asked: an ERROR, WARN or INFO line from one place (its format string)

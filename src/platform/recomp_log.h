@@ -12,14 +12,12 @@
  *
  * What a thread logs isn't written by that thread. It is formatted on the
  * thread's own stack and copied into a ring of the thread's own, and the
- * call returns: no system call, no lock, and nothing shared with another
- * thread but the counter that numbers the pieces. A thread of the log's
- * own drains every ring each 5 ms, puts the pieces back in their order, and
- * writes them in as few writes as it can. So a line logged with the guest
- * lock held, or from the renderer's thread, costs that thread a format and a
- * copy, never a wait for the file. The rings are 256 KB a thread; a piece
- * that finds its thread's ring full is dropped, never waited for, and the
- * log says how many and on which thread.
+ * call returns without taking a lock or waiting for the file. When a
+ * piece brings a 256 KiB ring from below half to half full or more, its
+ * thread signals the logger. The logger also wakes on a 5 ms timeout.
+ * It drains every ring, puts the pieces back in order and batches writes
+ * by file. A piece that won't fit is dropped. The log reports how many
+ * pieces each thread lost for each destination.
  *
  * Before recomp_log_start(), and in a program that never calls it (the
  * engine's command-line checks, the tests), each piece is written at once,
@@ -105,6 +103,10 @@ int recomp_log_rings(void);
  * once, on the calling thread: the recomp_log_on_report functions, then the
  * [LOG] line. */
 void recomp_log_report_now(void);
+#ifdef RECOMP_LOG_TEST
+/* Test barrier between drains. woke distinguishes a signal from a timeout. */
+void recomp_log_test_drained(int woke);
+#endif
 
 #ifdef __cplusplus
 }
