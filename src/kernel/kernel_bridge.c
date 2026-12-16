@@ -37,6 +37,7 @@
 #include <string.h>
 #include "xbox_memory_layout.h"
 #include "kernel_bridge.h"
+#include "kernel_exports.h"
 #include "recomp_icall_feedback.h"
 #include "platform/host_info.h"
 #include <stdio.h>
@@ -61,54 +62,6 @@
  * We allocate a "kernel data area" at XBOX_KERNEL_DATA_BASE and populate
  * it with the expected structures.
  */
-
-/**
- * Get the Xbox VA of data for a kernel DATA export ordinal.
- * Returns 0 if the ordinal is not a data export (i.e., it's a function).
- */
-static uint32_t kernel_data_va_for_ordinal(ULONG ordinal)
-{
-    /* Ordinals here are checked BEFORE function routing (see the thunk build
-     * loop), so an ordinal listed by mistake turns a real kernel function into
-     * a data address -- the title then calls it and jumps into kernel data.
-     *
-     * This table had a whole block shifted. 17 (ExFreePool), 65
-     * (IoCreateDevice), 327 (XeLoadSection) and 328 (XeUnloadSection) are all
-     * functions and were all being handed data addresses; Crimson Skies imports
-     * every one of them. In the other direction, the genuine exports at 16, 353,
-     * 354, 355, 356 and 357 got no thunk at all, so a title reading
-     * XboxLANKey or KeTimeIncrement read whatever the function fallback left.
-     *
-     * test_bridge_ordinals.py now checks every entry below against the export
-     * table, which is why the block cannot drift again unnoticed. */
-    switch (ordinal) {
-    case  16: return XBOX_KERNEL_DATA_BASE + KDATA_EVENT_OBJ_TYPE;
-    case  22: return XBOX_KERNEL_DATA_BASE + KDATA_MUTANT_OBJ_TYPE;
-    case  30: return XBOX_KERNEL_DATA_BASE + KDATA_SEMAPHORE_OBJ_TYPE;
-    case  31: return XBOX_KERNEL_DATA_BASE + KDATA_TIMER_OBJ_TYPE;
-    case  40: return XBOX_KERNEL_DATA_BASE + KDATA_DISK_CACHE_PARTS;
-    case  41: return XBOX_KERNEL_DATA_BASE + KDATA_DISK_MODEL_STR;
-    case  42: return XBOX_KERNEL_DATA_BASE + KDATA_DISK_SERIAL_STR;
-    case  64: return XBOX_KERNEL_DATA_BASE + KDATA_IO_COMPLETION_TYPE;
-    case  70: return XBOX_KERNEL_DATA_BASE + KDATA_IO_DEVICE_TYPE;
-    case  71: return XBOX_KERNEL_DATA_BASE + KDATA_FILE_OBJ_TYPE;
-    case 156: return XBOX_KERNEL_DATA_BASE + KDATA_TICK_COUNT;
-    case 157: return XBOX_KERNEL_DATA_BASE + KDATA_TIME_INCREMENT;
-    case 164: return XBOX_KERNEL_DATA_BASE + KDATA_LAUNCH_DATA_PAGE;
-    case 259: return XBOX_KERNEL_DATA_BASE + KDATA_THREAD_OBJ_TYPE;
-    case 322: return XBOX_KERNEL_DATA_BASE + KDATA_HARDWARE_INFO;
-    case 323: return XBOX_KERNEL_DATA_BASE + KDATA_HD_KEY;
-    case 324: return XBOX_KERNEL_DATA_BASE + KDATA_KRNL_VERSION;
-    case 325: return XBOX_KERNEL_DATA_BASE + KDATA_SIGNATURE_KEY;
-    case 326: return XBOX_KERNEL_DATA_BASE + KDATA_XE_IMAGE_FILENAME;
-    case 353: return XBOX_KERNEL_DATA_BASE + KDATA_LAN_KEY;
-    case 354: return XBOX_KERNEL_DATA_BASE + KDATA_ALT_SIGNATURE_KEYS;
-    case 355: return XBOX_KERNEL_DATA_BASE + KDATA_XE_PUBLIC_KEY;
-    case 356: return XBOX_KERNEL_DATA_BASE + KDATA_BOOT_SMC_VIDEO;
-    case 357: return XBOX_KERNEL_DATA_BASE + KDATA_IDEX_CHANNEL;
-    default:  return 0;  /* Not a data export */
-    }
-}
 
 /**
  * Initialize kernel data export values at the kernel data area.
@@ -223,7 +176,7 @@ static void kernel_data_init(void)
     /* IoCompletionObjectType (ordinal 64) - type object */
     BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_IO_COMPLETION_TYPE) = 0;
 
-    /* IoDeviceObjectType (ordinal 71) - type object (stub: 0) */
+    /* IoDeviceObjectType (ordinal 70) - type object (stub: 0) */
     BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_IO_DEVICE_TYPE) = 0;
 
     /* XboxHDKey (ordinal 323) - 16 bytes of zeros (no key) */
@@ -232,13 +185,13 @@ static void kernel_data_init(void)
     /* XboxSignatureKey (ordinal 325) - 16 bytes of zeros */
     memset((void*)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_SIGNATURE_KEY) + g_xbox_mem_offset), 0, 16);
 
-    /* XboxLANKey (ordinals 326, 355) - 16 bytes of zeros */
+    /* XboxLANKey (ordinal 353) - 16 bytes of zeros */
     memset((void*)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_LAN_KEY) + g_xbox_mem_offset), 0, 16);
 
-    /* XboxAlternateSignatureKeys (ordinals 327, 356) - 256 bytes of zeros */
+    /* XboxAlternateSignatureKeys (ordinal 354) - 256 bytes of zeros */
     memset((void*)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_ALT_SIGNATURE_KEYS) + g_xbox_mem_offset), 0, 256);
 
-    /* XePublicKeyData (ordinal 357) - 284 bytes of zeros */
+    /* XePublicKeyData (ordinal 355) - 284 bytes of zeros */
     memset((void*)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_XE_PUBLIC_KEY) + g_xbox_mem_offset), 0, 284);
 
     /* HAL disk identity strings (ordinals 41/42). The exported symbol is an
@@ -326,9 +279,9 @@ RECOMP_TLS uint32_t g_xbox_kernel_caller;
  *
  * Xbox cdecl: args pushed right-to-left, caller cleans stack.
  * Xbox stdcall: args pushed right-to-left, callee cleans stack.
- * In our case the caller (translated code) does "PUSH32" for each arg
- * before calling, and the kernel function's ret-N is handled by the
- * translated code's own stack adjustment.
+ * Xbox fastcall: up to two register arguments, callee cleans the rest.
+ * kernel_thunk_dispatch consumes the return address before the bridge
+ * runs and pops the cached number of stack bytes afterward.
  */
 
 /* The audio processor's interrupt, delivered.
@@ -508,16 +461,6 @@ void kernel_cvfs_watch(void)
 }
 
 
-/* ── Generic fallback for simple value-only functions ────── */
-static void bridge_generic_stub(void)
-{
-    /* Success-returning stub for functions whose callers only check for 0.
-     * Deliberately silent: the caller (kernel_thunk_dispatch) warns for
-     * ordinals with no bridge at all, which is the case worth hearing about. */
-    g_eax = 0;
-}
-
-
 /* ── XcSHAInit / XcSHAUpdate / XcSHAFinal (ordinals 335-337) */
 static void bridge_XcSHAInit(void)
 {
@@ -652,756 +595,11 @@ static void bridge_XcUpdateCrypto(void)
     g_eax = 0;
 }
 
-/* ── Dispatch table: ordinal → bridge function + stack arg bytes ── */
-
-typedef void (*bridge_func_t)(void);
-
-/**
- * stdcall arg byte count for each kernel ordinal.
- * On x86 stdcall, the callee cleans (ret N). Our bridges must do the same
- * via g_esp += N after execution so the simulated stack stays balanced.
- *
- * Special cases:
- *   - KfRaiseIrql/KfLowerIrql: fastcall (arg in ecx), 0 stack bytes
- *   - KeSetTimer: DueTime is LARGE_INTEGER (8 bytes on stack) + Timer + Dpc
- */
-static int stdcall_args_for_ordinal(ULONG ordinal)
-{
-    switch (ordinal) {
-    /* ── Display / AV ── */
-    case   1: return  0;  /* AvGetSavedDataAddress (void) */
-    case   2: return 16;  /* AvSendTVEncoderOption (4) */
-    case   3: return 24;  /* AvSetDisplayMode (6) */
-    case   4: return  4;  /* AvSetSavedDataAddress (1) */
-    case   5: return  0;  /* DbgBreakPoint (void) */
-    case   8: return  0;  /* DbgPrint - __cdecl varargs, caller cleans */
-    case   9: return  8;  /* HalReadSMCTrayState (2) */
-    case  14: return  4;  /* ExAllocatePool (1) */
-    case  15: return  8;  /* ExAllocatePoolWithTag (2) */
-    case  17: return  4;  /* ExFreePool (1) */
-    case  23: return  4;  /* ExQueryPoolBlockSize (1) */
-    case  24: return 20;  /* ExQueryNonVolatileSetting (5) */
-    case  29: return 16;  /* ExSaveNonVolatileSetting (4) */
-    case  35: return  0;  /* FscGetCacheSize (void) */
-    case  37: return  4;  /* FscSetCacheSize (1) */
-    case  38: return  0;  /* HalClearSoftwareInterrupt (fastcall: arg in ecx) */
-    case  39: return  4;  /* HalDisableSystemInterrupt (1) */
-    case  44: return  8;  /* HalGetInterruptVector (2) */
-    case  47: return  8;  /* HalRegisterShutdownNotification (2) */
-    case  46: return 24;  /* HalReadWritePCISpace (6) */
-    case  45: return 16;  /* HalReadSMBusValue (4) */
-    case  50: return 16;  /* HalWriteSMBusValue (4) */
-    case  48: return  0;  /* HalRequestSoftwareInterrupt (fastcall: arg in ecx) */
-    case  49: return  4;  /* HalReturnToFirmware (1) */
-    case  61: return 36;  /* IoBuildDeviceIoControlRequest (9) */
-    case  62: return 28;  /* IoBuildSynchronousFsdRequest (7) */
-    case  65: return 24;  /* IoCreateDevice (6) */
-    case  66: return 40;  /* IoCreateFile (10) */
-    case  67: return  8;  /* IoCreateSymbolicLink (2) */
-    case  68: return  4;  /* IoDeleteDevice (1) */
-    case  69: return  4;  /* IoDeleteSymbolicLink (1) */
-    case  73: return 12;  /* IoInitializeIrp (3) */
-    case  74: return  8;  /* IoInvalidDeviceRequest (2) */
-    case  79: return 20;  /* IoSetIoCompletion (5) */
-    case  81: return  4;  /* IoStartNextPacket (1) */
-    case  82: return  8;  /* IoStartNextPacketByKey (2) */
-    case  83: return 12;  /* IoStartPacket (3) */
-    case  84: return 32;  /* IoSynchronousDeviceIoControlRequest (8) */
-    case  85: return 20;  /* IoSynchronousFsdRequest (5) */
-    case  86: return  0;  /* IofCallDriver (fastcall: args in ecx/edx) */
-    case  87: return  0;  /* IofCompleteRequest (fastcall: args in ecx/edx) */
-    /* Missing this entry cost the Xbox Dashboard its whole boot. Ordinal 91 has
-     * no bridge, so the generic stub ran -- and with no arg count it left the
-     * one pushed argument on the guest stack. The caller (sub_00032859) then
-     * ran `pop edi; pop esi; pop ebx` four bytes low and came back with its
-     * registers rotated, which destroyed the XApp `this` pointer two frames up.
-     * Its scene manager was never created, its scene never loaded, and it
-     * returned to firmware -- reported as nothing more than "returning 0". */
-    case  90: return  4;  /* IoDismountVolume (1) */
-    case  91: return  4;  /* IoDismountVolumeByName (1) */
-    case  93: return  8;  /* KeAlertThread (2) */
-    case  95: return  4;  /* KeBugCheck (1) */
-    case  96: return 20;  /* KeBugCheckEx (5) */
-    case  97: return  4;  /* KeCancelTimer (1) */
-    case  98: return  4;  /* KeConnectInterrupt (1) */
-    case  99: return 12;  /* KeDelayExecutionThread (3) */
-    case 100: return  4;  /* KeDisconnectInterrupt (1) */
-    case 107: return 12;  /* KeInitializeDpc (3) */
-    case 109: return 28;  /* KeInitializeInterrupt (7) */
-    case 113: return  8;  /* KeInitializeTimerEx (2) */
-    case 119: return 12;  /* KeInsertQueueDpc (3) */
-    case 124: return  4;  /* KeQueryBasePriorityThread (1) */
-    case 125: return  0;  /* KeQueryInterruptTime (void) */
-    case 126: return  0;  /* KeQueryPerformanceCounter (void) */
-    case 127: return  0;  /* KeQueryPerformanceFrequency (void) */
-    case 128: return  4;  /* KeQuerySystemTime (1) */
-    case 129: return  0;  /* KeRaiseIrqlToDpcLevel (void) */
-    case 137: return  4;  /* KeRemoveQueueDpc (1) */
-    case 139: return  4;  /* KeRestoreFloatingPointState (1) */
-    case 142: return  4;  /* KeSaveFloatingPointState (1) */
-    case 143: return  8;  /* KeSetBasePriorityThread (2) */
-    case 144: return  8;  /* KeSetDisableBoostThread (2) */
-    case 145: return 12;  /* KeSetEvent (3) */
-    case 149: return 16;  /* KeSetTimer (Timer+DueTime[8]+Dpc) */
-    case 150: return 20;  /* KeSetTimerEx (Timer+DueTime[8]+Period+Dpc) */
-    case 151: return  4;  /* KeStallExecutionProcessor (1) */
-    case 153: return 12;  /* KeSynchronizeExecution (3) */
-    case 158: return 32;  /* KeWaitForMultipleObjects (8) */
-    case 159: return 20;  /* KeWaitForSingleObject (5) */
-    case 160: return  0;  /* KfRaiseIrql (fastcall: arg in ecx) */
-    case 161: return  0;  /* KfLowerIrql (fastcall: arg in ecx) */
-    case 165: return  4;  /* MmAllocateContiguousMemory (1) */
-    case 166: return 20;  /* MmAllocateContiguousMemoryEx (5) */
-    case 167: return  8;  /* MmAllocateSystemMemory (2) */
-    case 168: return  8;  /* MmClaimGpuInstanceMemory (2) */
-    case 169: return  8;  /* MmCreateKernelStack (2) */
-    case 170: return  8;  /* MmDeleteKernelStack (2) */
-    case 171: return  4;  /* MmFreeContiguousMemory (1) */
-    case 172: return  8;  /* MmFreeSystemMemory (2) */
-    case 173: return  4;  /* MmGetPhysicalAddress (1) */
-    case 175: return 12;  /* MmLockUnlockBufferPages (3) */
-    case 176: return  8;  /* MmLockUnlockPhysicalPage (2) */
-    case 177: return 12;  /* MmMapIoSpace (3) */
-    case 178: return 12;  /* MmPersistContiguousMemory (3) */
-    case 179: return  4;  /* MmQueryAddressProtect (1) */
-    case 180: return  4;  /* MmQueryAllocationSize (1) */
-    case 181: return  4;  /* MmQueryStatistics (1) */
-    case 182: return 12;  /* MmSetAddressProtect (3) */
-    case 183: return  8;  /* MmUnmapIoSpace (2) */
-    case 184: return 20;  /* NtAllocateVirtualMemory (5) */
-    case 185: return  8;  /* NtCancelTimer (2) */
-    case 186: return  4;  /* NtClearEvent (1) */
-    case 187: return  4;  /* NtClose (1) */
-    case 188: return  8;  /* NtCreateDirectoryObject (2) */
-    case 189: return 16;  /* NtCreateEvent (4) */
-    case 190: return 36;  /* NtCreateFile (9) */
-    case 191: return 16;  /* NtCreateIoCompletion (4) */
-    case 192: return 12;  /* NtCreateMutant (3) */
-    case 193: return 16;  /* NtCreateSemaphore (4) */
-    case 194: return 12;  /* NtCreateTimer (3) */
-    case 195: return  4;  /* NtDeleteFile (1) */
-    case 196: return 40;  /* NtDeviceIoControlFile (10) */
-    case 197: return 12;  /* NtDuplicateObject (3) */
-    case 198: return  8;  /* NtFlushBuffersFile (2) */
-    case 199: return 12;  /* NtFreeVirtualMemory (3) */
-    case 200: return 40;  /* NtFsControlFile (10) */
-    case 202: return 24;  /* NtOpenFile (6) */
-    case 203: return  8;  /* NtOpenSymbolicLinkObject (2) */
-    case 204: return 16;  /* NtProtectVirtualMemory (4) */
-    case 205: return  8;  /* NtPulseEvent (2) */
-    case 206: return 20;  /* NtQueueApcThread (5) */
-    case 207: return 40;  /* NtQueryDirectoryFile (10: ..., Length, FileInformationClass, FileName, RestartScan) */
-    case 210: return  8;  /* NtQueryFullAttributesFile (2) */
-    case 211: return 20;  /* NtQueryInformationFile (5) */
-    case 215: return 12;  /* NtQuerySymbolicLinkObject (3) */
-    case 217: return 8;   /* NtQueryVirtualMemory (2) -- Xbox takes
-                             BaseAddress and Info only, not NT's four */
-    case 218: return 20;  /* NtQueryVolumeInformationFile (5) */
-    case 219: return 32;  /* NtReadFile (8) */
-    case 220: return 32;  /* NtReadFileScatter (8) */
-    case 221: return  8;  /* NtReleaseMutant (2) */
-    case 222: return 12;  /* NtReleaseSemaphore (3) */
-    case 223: return 20;  /* NtRemoveIoCompletion (5) */
-    case 224: return  8;  /* NtResumeThread (2) */
-    case 225: return  8;  /* NtSetEvent (2) */
-    case 226: return 20;  /* NtSetInformationFile (5) */
-    case 227: return 20;  /* NtSetIoCompletion (5) */
-    case 228: return  8;  /* NtSetSystemTime (2) */
-    case 229: return 32;  /* NtSetTimerEx (8) */
-    case 230: return 20;  /* NtSignalAndWaitForSingleObjectEx (5) */
-    case 231: return  8;  /* NtSuspendThread (2) */
-    case 232: return 12;  /* NtUserIoApcDispatcher (3) */
-    case 233: return 12;  /* NtWaitForSingleObject (3) */
-    case 234: return 16;  /* NtWaitForSingleObjectEx (4) */
-    case 235: return 24;  /* NtWaitForMultipleObjectsEx (6) */
-    case 236: return 32;  /* NtWriteFile (8) */
-    case 237: return 32;  /* NtWriteFileGather (8) */
-    case 238: return  0;  /* NtYieldExecution (void) */
-    case 243: return 16;  /* ObOpenObjectByName (4) */
-    case 247: return 20;  /* ObReferenceObjectByName (5) */
-    case 250: return  0;  /* ObfDereferenceObject (fastcall: arg in ecx) */
-    case 251: return  0;  /* ObfReferenceObject (fastcall: arg in ecx) */
-    case 252: return  4;  /* PhyGetLinkState (1) */
-    case 253: return  8;  /* PhyInitialize (2) */
-    case 255: return 40;  /* PsCreateSystemThreadEx (10) */
-    case 258: return  4;  /* PsTerminateSystemThread (1) */
-    case 260: return 12;  /* RtlAnsiStringToUnicodeString (3) */
-    case 268: return 12;  /* RtlCompareMemory (3) */
-    case 269: return 12;  /* RtlCompareMemoryUlong (3) */
-    case 270: return 12;  /* RtlCompareString (3) */
-    case 277: return  4;  /* RtlEnterCriticalSection (1) */
-    case 279: return 12;  /* RtlEqualString (3) */
-    case 285: return 12;  /* RtlFillMemoryUlong (3) */
-    case 286: return  4;  /* RtlFreeAnsiString (1) */
-    case 289: return  8;  /* RtlInitAnsiString (2) */
-    case 290: return  8;  /* RtlInitUnicodeString (2) */
-    case 291: return  4;  /* RtlInitializeCriticalSection (1) */
-    case 294: return  4;  /* RtlLeaveCriticalSection (1) */
-    case 301: return  4;  /* RtlNtStatusToDosError (1) */
-    case 302: return  4;  /* RtlRaiseException (1) */
-    case 304: return  8;  /* RtlTimeFieldsToTime (2) */
-    case 305: return  8;  /* RtlTimeToTimeFields (2) */
-    case 308: return 12;  /* RtlUnicodeStringToAnsiString (3) */
-    case 312: return 16;  /* RtlUnwind (4) */
-    case 327: return  4;  /* XeLoadSection (1) */
-    case 328: return  4;  /* XeUnloadSection (1) */
-    case 333: return 12;  /* WRITE_PORT_BUFFER_USHORT (3) */
-    case 334: return 12;  /* WRITE_PORT_BUFFER_ULONG (3) */
-    case 335: return  4;  /* XcSHAInit (1) */
-    case 336: return 12;  /* XcSHAUpdate (3) */
-    case 337: return  8;  /* XcSHAFinal (2) */
-    case 338: return 12;  /* XcRC4Key (3) */
-    case 339: return 12;  /* XcRC4Crypt (3) */
-    case 340: return 28;  /* XcHMAC (7) */
-    case 341: return 12;  /* XcPKEncPublic (3) */
-    case 342: return 12;  /* XcPKDecPrivate (3) */
-    case 343: return  4;  /* XcPKGetKeyLen (1) */
-    case 344: return 12;  /* XcVerifyPKCS1Signature (3) */
-    case 345: return 20;  /* XcModExp (5) */
-    case 346: return  8;  /* XcDESKeyParity (2) */
-    case 347: return 12;  /* XcKeyTable (3) */
-    case 348: return 20;  /* XcBlockCrypt (5) */
-    case 349: return 28;  /* XcBlockCryptCBC (7) */
-    case 350: return  8;  /* XcCryptService (2) */
-    case 351: return  8;  /* XcUpdateCrypto (2) */
-    case 352: return 12;  /* RtlRip (3) */
-    case 358: return  0;  /* HalIsResetOrShutdownPending (void) */
-    case 359: return  4;  /* IoMarkIrpMustComplete (1) */
-
-    /* Unbridged calls still return to the guest. Fastcall excludes ECX/EDX. */
-    case   6: return  4;  /* DbgBreakPointWithStatus (stdcall) */
-    case   7: return 12;  /* DbgLoadImageSymbols (stdcall) */
-    case  10: return 12;  /* DbgPrompt (stdcall) */
-    case  11: return 12;  /* DbgUnLoadImageSymbols (stdcall) */
-    case  12: return  4;  /* ExAcquireReadWriteLockExclusive (stdcall) */
-    case  13: return  4;  /* ExAcquireReadWriteLockShared (stdcall) */
-    case  18: return  4;  /* ExInitializeReadWriteLock (stdcall) */
-    case  19: return 16;  /* ExInterlockedAddLargeInteger (stdcall) */
-    case  20: return  0;  /* ExInterlockedAddLargeStatistic (fastcall) */
-    case  21: return  4;  /* ExInterlockedCompareExchange64 (fastcall) */
-    case  25: return 12;  /* ExReadWriteRefurbInfo (stdcall) */
-    case  26: return  4;  /* ExRaiseException (stdcall) */
-    case  27: return  4;  /* ExRaiseStatus (stdcall) */
-    case  28: return  4;  /* ExReleaseReadWriteLock (stdcall) */
-    case  32: return  0;  /* ExfInterlockedInsertHeadList (fastcall) */
-    case  33: return  0;  /* ExfInterlockedInsertTailList (fastcall) */
-    case  34: return  0;  /* ExfInterlockedRemoveHeadList (fastcall) */
-    case  36: return  0;  /* FscInvalidateIdleBlocks (stdcall) */
-    case  43: return  8;  /* HalEnableSystemInterrupt (stdcall) */
-    case  51: return  4;  /* InterlockedCompareExchange (fastcall) */
-    case  52: return  0;  /* InterlockedDecrement (fastcall) */
-    case  53: return  0;  /* InterlockedIncrement (fastcall) */
-    case  54: return  0;  /* InterlockedExchange (fastcall) */
-    case  55: return  0;  /* InterlockedExchangeAdd (fastcall) */
-    case  56: return  0;  /* InterlockedFlushSList (fastcall) */
-    case  57: return  0;  /* InterlockedPopEntrySList (fastcall) */
-    case  58: return  0;  /* InterlockedPushEntrySList (fastcall) */
-    case  59: return  4;  /* IoAllocateIrp (stdcall) */
-    case  60: return 24;  /* IoBuildAsynchronousFsdRequest (stdcall) */
-    case  63: return 20;  /* IoCheckShareAccess (stdcall) */
-    case  72: return  4;  /* IoFreeIrp (stdcall) */
-    case  75: return 20;  /* IoQueryFileInformation (stdcall) */
-    case  76: return 20;  /* IoQueryVolumeInformation (stdcall) */
-    case  77: return  4;  /* IoQueueThreadIrp (stdcall) */
-    case  78: return  8;  /* IoRemoveShareAccess (stdcall) */
-    case  80: return 16;  /* IoSetShareAccess (stdcall) */
-    case  92: return  4;  /* KeAlertResumeThread (stdcall) */
-    case  94: return  8;  /* KeBoostPriorityThread (stdcall) */
-    case 101: return  0;  /* KeEnterCriticalRegion (stdcall) */
-    case 103: return  0;  /* KeGetCurrentIrql (stdcall) */
-    case 104: return  0;  /* KeGetCurrentThread (stdcall) */
-    case 105: return 28;  /* KeInitializeApc (stdcall) */
-    case 106: return  4;  /* KeInitializeDeviceQueue (stdcall) */
-    case 108: return 12;  /* KeInitializeEvent (stdcall) */
-    case 110: return  8;  /* KeInitializeMutant (stdcall) */
-    case 111: return  8;  /* KeInitializeQueue (stdcall) */
-    case 112: return 12;  /* KeInitializeSemaphore (stdcall) */
-    case 114: return 12;  /* KeInsertByKeyDeviceQueue (stdcall) */
-    case 115: return  8;  /* KeInsertDeviceQueue (stdcall) */
-    case 116: return  8;  /* KeInsertHeadQueue (stdcall) */
-    case 117: return  8;  /* KeInsertQueue (stdcall) */
-    case 118: return 16;  /* KeInsertQueueApc (stdcall) */
-    case 121: return  0;  /* KeIsExecutingDpc (stdcall) */
-    case 122: return  0;  /* KeLeaveCriticalRegion (stdcall) */
-    case 123: return 12;  /* KePulseEvent (stdcall) */
-    case 130: return  0;  /* KeRaiseIrqlToSynchLevel (stdcall) */
-    case 131: return 16;  /* KeReleaseMutant (stdcall) */
-    case 132: return 16;  /* KeReleaseSemaphore (stdcall) */
-    case 133: return  8;  /* KeRemoveByKeyDeviceQueue (stdcall) */
-    case 134: return  4;  /* KeRemoveDeviceQueue (stdcall) */
-    case 135: return  8;  /* KeRemoveEntryDeviceQueue (stdcall) */
-    case 136: return 12;  /* KeRemoveQueue (stdcall) */
-    case 138: return  4;  /* KeResetEvent (stdcall) */
-    case 140: return  4;  /* KeResumeThread (stdcall) */
-    case 141: return  4;  /* KeRundownQueue (stdcall) */
-    case 146: return  8;  /* KeSetEventBoostPriority (stdcall) */
-    case 147: return  8;  /* KeSetPriorityProcess (stdcall) */
-    case 148: return  8;  /* KeSetPriorityThread (stdcall) */
-    case 152: return  4;  /* KeSuspendThread (stdcall) */
-    case 155: return  4;  /* KeTestAlertThread (stdcall) */
-    case 163: return  0;  /* KiUnlockDispatcherDatabase (fastcall) */
-    case 174: return  4;  /* MmIsAddressValid (stdcall) */
-    case 201: return  8;  /* NtOpenDirectoryObject (stdcall) */
-    case 208: return 24;  /* NtQueryDirectoryObject (stdcall) */
-    case 209: return  8;  /* NtQueryEvent (stdcall) */
-    case 212: return  8;  /* NtQueryIoCompletion (stdcall) */
-    case 213: return  8;  /* NtQueryMutant (stdcall) */
-    case 214: return  8;  /* NtQuerySemaphore (stdcall) */
-    case 216: return  8;  /* NtQueryTimer (stdcall) */
-    case 239: return 16;  /* ObCreateObject (stdcall) */
-    case 241: return 16;  /* ObInsertObject (stdcall) */
-    case 242: return  4;  /* ObMakeTemporaryObject (stdcall) */
-    case 244: return 12;  /* ObOpenObjectByPointer (stdcall) */
-    case 248: return  8;  /* ObReferenceObjectByPointer (stdcall) */
-    case 254: return 20;  /* PsCreateSystemThread (stdcall) */
-    case 256: return  4;  /* PsQueryStatistics (stdcall) */
-    case 257: return  4;  /* PsSetCreateThreadNotifyRoutine (stdcall) */
-    case 261: return  8;  /* RtlAppendStringToString (stdcall) */
-    case 262: return  8;  /* RtlAppendUnicodeStringToString (stdcall) */
-    case 263: return  8;  /* RtlAppendUnicodeToString (stdcall) */
-    case 264: return 16;  /* RtlAssert (stdcall) */
-    case 265: return  4;  /* RtlCaptureContext (stdcall) */
-    case 266: return 16;  /* RtlCaptureStackBackTrace (stdcall) */
-    case 267: return 12;  /* RtlCharToInteger (stdcall) */
-    case 271: return 12;  /* RtlCompareUnicodeString (stdcall) */
-    case 272: return  8;  /* RtlCopyString (stdcall) */
-    case 273: return  8;  /* RtlCopyUnicodeString (stdcall) */
-    case 274: return  8;  /* RtlCreateUnicodeString (stdcall) */
-    case 275: return  4;  /* RtlDowncaseUnicodeChar (stdcall) */
-    case 276: return 12;  /* RtlDowncaseUnicodeString (stdcall) */
-    case 278: return  4;  /* RtlEnterCriticalSectionAndRegion (stdcall) */
-    case 280: return 12;  /* RtlEqualUnicodeString (stdcall) */
-    case 281: return 12;  /* RtlExtendedIntegerMultiply (stdcall) */
-    case 282: return 16;  /* RtlExtendedLargeIntegerDivide (stdcall) */
-    case 283: return 20;  /* RtlExtendedMagicDivide (stdcall) */
-    case 284: return 12;  /* RtlFillMemory (stdcall) */
-    case 287: return  4;  /* RtlFreeUnicodeString (stdcall) */
-    case 288: return  8;  /* RtlGetCallersAddress (stdcall) */
-    case 292: return 16;  /* RtlIntegerToChar (stdcall) */
-    case 293: return 12;  /* RtlIntegerToUnicodeString (stdcall) */
-    case 295: return  4;  /* RtlLeaveCriticalSectionAndRegion (stdcall) */
-    case 296: return  4;  /* RtlLowerChar (stdcall) */
-    case 297: return  8;  /* RtlMapGenericMask (stdcall) */
-    case 298: return 12;  /* RtlMoveMemory (stdcall) */
-    case 299: return 20;  /* RtlMultiByteToUnicodeN (stdcall) */
-    case 300: return 12;  /* RtlMultiByteToUnicodeSize (stdcall) */
-    case 303: return  4;  /* RtlRaiseStatus (stdcall) */
-    case 306: return  4;  /* RtlTryEnterCriticalSection (stdcall) */
-    case 307: return  0;  /* RtlUlongByteSwap (fastcall) */
-    case 309: return 12;  /* RtlUnicodeStringToInteger (stdcall) */
-    case 310: return 20;  /* RtlUnicodeToMultiByteN (stdcall) */
-    case 311: return 12;  /* RtlUnicodeToMultiByteSize (stdcall) */
-    case 313: return  4;  /* RtlUpcaseUnicodeChar (stdcall) */
-    case 314: return 12;  /* RtlUpcaseUnicodeString (stdcall) */
-    case 315: return 20;  /* RtlUpcaseUnicodeToMultiByteN (stdcall) */
-    case 316: return  4;  /* RtlUpperChar (stdcall) */
-    case 317: return  8;  /* RtlUpperString (stdcall) */
-    case 318: return  0;  /* RtlUshortByteSwap (fastcall) */
-    case 319: return 12;  /* RtlWalkFrameChain (stdcall) */
-    case 320: return  8;  /* RtlZeroMemory (stdcall) */
-    case 329: return 12;  /* READ_PORT_BUFFER_UCHAR (stdcall) */
-    case 330: return 12;  /* READ_PORT_BUFFER_USHORT (stdcall) */
-    case 331: return 12;  /* READ_PORT_BUFFER_ULONG (stdcall) */
-    case 332: return 12;  /* WRITE_PORT_BUFFER_UCHAR (stdcall) */
-    case 361: return  0;  /* RtlSnprintf (cdecl) */
-    case 362: return  0;  /* RtlSprintf (cdecl) */
-    case 363: return  0;  /* RtlVsnprintf (cdecl) */
-    case 364: return  0;  /* RtlVsprintf (cdecl) */
-    case 365: return  0;  /* HalEnableSecureTrayEject (stdcall) */
-    case 366: return  4;  /* HalWriteSMCScratchRegister (stdcall) */
-    case 374: return  8;  /* MmDbgAllocateMemory (stdcall) */
-    case 375: return  8;  /* MmDbgFreeMemory (stdcall) */
-    case 376: return  0;  /* MmDbgQueryAvailablePages (stdcall) */
-    case 377: return  8;  /* MmDbgReleaseAddress (stdcall) */
-    case 378: return  8;  /* MmDbgWriteCheck (stdcall) */
-
-    /* ── Pool Allocator ── */
-    /* ordinal 16 is the ExEventObjectType data export; see
-     * kernel_data_va_for_ordinal, which points its thunk at kernel data.
-     * 17 is ExFreePool and is a real function. */
-
-    /* ── HAL ── */
-
-    /* ── I/O Manager ── */
-    /* ordinal 64 is the IoCompletionObjectType data export; see
-     * kernel_data_va_for_ordinal. 65 is IoCreateDevice, a real function. */
-    /* case  71: DATA export - IoDeviceObjectType */
-
-    /* ── Kernel Synchronization ── */
-    /* case 156: DATA export - KeTickCount */
-
-    /* ── Launch Data ── */
-    /* case 164: DATA export - LaunchDataPage */
-
-    /* ── Memory Management ── */
-
-    /* ── NT Virtual Memory ── */
-
-    /* ── NT File I/O & Handle ── */
-
-    /* ── Object Manager ── */
-    case 246: return 12;  /* ObReferenceObjectByHandle(3) - Xbox: Handle,Type,Object* */
-    case 360: return  0;  /* HalInitiateShutdown (void) */
-
-    /* ── Network / PHY ── */
-
-    /* ── Threading ── */
-    /* case 259: DATA export - PsThreadObjectType */
-
-    /* ── Runtime Library ── */
-
-    /* ── Xbox Identity (data exports) ── */
-    /* cases 322-328, 355-357: DATA exports */
-
-    /* ── Port I/O ── */
-
-    /* ── Crypto ── */
-
-    /* Not 0: a genuine zero-argument function and an ordinal nobody has
-     * written down are both "pop nothing", but only one of them is a
-     * problem, and the warning below could not tell them apart -- it
-     * accused FscGetCacheSize, which really does take no arguments. */
-    default:  return -1;  /* DATA exports or truly unknown */
-    }
-}
-
-static bridge_func_t bridge_for_ordinal(ULONG ordinal)
-{
-    switch (ordinal) {
-    /* Threading */
-    case 255: return bridge_PsCreateSystemThreadEx;
-    case 258: return bridge_PsTerminateSystemThread;
-
-    /* File/Handle */
-    case 187: return bridge_NtClose;
-    case 190: return bridge_NtCreateFile;
-    case 279: return bridge_RtlEqualString;
-    case 289: return bridge_RtlInitAnsiString;
-    case 195: return bridge_NtDeleteFile;
-    case 196: return bridge_NtDeviceIoControlFile;
-    case 198: return bridge_NtFlushBuffersFile;
-    case 200: return bridge_NtFsControlFile;
-    case 202: return bridge_NtOpenFile;
-    case 203: return bridge_NtOpenSymbolicLinkObject;
-    case 207: return bridge_NtQueryDirectoryFile;
-    case 210: return bridge_NtQueryFullAttributesFile;
-    case 211: return bridge_NtQueryInformationFile;
-    case 218: return bridge_NtQueryVolumeInformationFile;
-    case 219: return bridge_NtReadFile;
-    case 312: return bridge_RtlUnwind;
-    case 327: return bridge_XeLoadSection;
-    case 328: return bridge_XeUnloadSection;
-    case 226: return bridge_NtSetInformationFile;
-    case 236: return bridge_NtWriteFile;
-
-    /* Memory - contiguous */
-    case 165: return bridge_MmAllocateContiguousMemory;
-    case 166: return bridge_MmAllocateContiguousMemoryEx;
-    case 171: return bridge_MmFreeContiguousMemory;
-    case 173: return bridge_MmGetPhysicalAddress;
-    case 182: return bridge_MmSetAddressProtect;
-    case 181: return bridge_MmQueryStatistics;
-
-    /* Memory - virtual */
-    case 184: return bridge_NtAllocateVirtualMemory;
-    case 199: return bridge_NtFreeVirtualMemory;
-    case 204: return bridge_NtProtectVirtualMemory;
-    case 215: return bridge_NtQuerySymbolicLinkObject;
-    case 217: return bridge_NtQueryVirtualMemory;
-
-    /* Pool */
-    case  14: return bridge_ExAllocatePool;
-    case  15: return bridge_ExAllocatePoolWithTag;
-    case  23: return bridge_ExQueryPoolBlockSize;
-    case 268: return bridge_RtlCompareMemory;
-    case 269: return bridge_RtlCompareMemoryUlong;
-    case  35: return bridge_FscGetCacheSize;
-    case  37: return bridge_FscSetCacheSize;
-    case  24: return bridge_ExQueryNonVolatileSetting;
-
-    /* IRQL */
-    case 160: return bridge_KfRaiseIrql;
-    case 161: return bridge_KfLowerIrql;
-    case 129: return bridge_KeRaiseIrqlToDpcLevel;
-
-    /* Critical sections */
-    case 291: return bridge_RtlInitializeCriticalSection;
-    /* Wreckless asks for the AV pack during D3D device creation; unbridged it
-     * read 0, which is "no pack connected". Writes one ULONG through a guest
-     * pointer it is given and nothing else, and XBOX_TO_NATIVE turns a guest
-     * NULL into a host NULL so xbox_AvSendTVEncoderOption's own !Result guard
-     * still fires. */
-    case   2: return bridge_AvSendTVEncoderOption;
-    /* Reads a LARGE_INTEGER and fills a TIME_FIELDS, both at caller-supplied
-     * guest addresses -- the case the NOT ROUTED note below names as fine. */
-    case 305: return bridge_RtlTimeToTimeFields;
-    case 277: return bridge_RtlEnterCriticalSection;
-    case 294: return bridge_RtlLeaveCriticalSection;
-
-    /* Timing */
-    case 126: return bridge_KeQueryPerformanceCounter;
-    case 127: return bridge_KeQueryPerformanceFrequency;
-    case 128: return bridge_KeQuerySystemTime;
-    case 149: return bridge_KeSetTimer;
-    case 150: return bridge_KeSetTimerEx;
-
-    /* DPC / Timer init */
-    case 107: return bridge_KeInitializeDpc;
-    case 119: return bridge_KeInsertQueueDpc;
-    case 137: return bridge_KeRemoveQueueDpc;
-    case 153: return bridge_KeSynchronizeExecution;
-    case 113: return bridge_KeInitializeTimerEx;
-
-    /* NV2A interrupt plumbing */
-    case  44: return bridge_HalGetInterruptVector;
-    case  98: return bridge_KeConnectInterrupt;
-    case 109: return bridge_KeInitializeInterrupt;
-    case  47: return bridge_HalRegisterShutdownNotification;
-    case 168: return bridge_MmClaimGpuInstanceMemory;
-
-    /* Synchronization */
-    case 189: return bridge_NtCreateEvent;
-    case 145: return bridge_KeSetEvent;
-    case 159: return bridge_KeWaitForSingleObject;
-    case  99: return bridge_KeDelayExecutionThread;
-    case 179: return bridge_MmQueryAddressProtect;
-    case 232: return bridge_NtUserIoApcDispatcher;
-    case  95: return bridge_KeBugCheck;
-    case  96: return bridge_KeBugCheckEx;
-    case 186: return bridge_NtClearEvent;
-    case 205: return bridge_NtPulseEvent;
-    case 225: return bridge_NtSetEvent;
-    case 233: return bridge_NtWaitForSingleObject;
-    case 234: return bridge_NtWaitForSingleObjectEx;
-    case 235: return bridge_NtWaitForMultipleObjectsEx;
-    case 238: return bridge_NtYieldExecution;
-
-    /* Hardware */
-    case   9: return bridge_HalReadSMCTrayState;
-    case  49: return bridge_HalReturnToFirmware;
-
-    /* Display */
-    case   3: return bridge_AvSetDisplayMode;
-
-    /* I/O */
-    case  66: return bridge_IoCreateFile;
-    case  65: return bridge_IoCreateDevice;
-    case  67: return bridge_IoCreateSymbolicLink;
-    case 188: return bridge_NtCreateDirectoryObject;
-    case 246: return bridge_ObReferenceObjectByHandle;
-
-    /* Memory - I/O mapping */
-    case 177: return bridge_MmMapIoSpace;
-    case 178: return bridge_MmPersistContiguousMemory;
-
-    /* RTL */
-    case 301: return bridge_RtlNtStatusToDosError;
-    case 302: return bridge_RtlRaiseException;
-
-
-    /* Routed. The XcRC4 pair was turned OFF mid-bisect and never turned back
-     * on. Both pass the memory-model bar: a guest RC4_CONTEXT and a guest data
-     * buffer, every access translated through XBOX_TO_NATIVE, no allocation
-     * and no host pointer returned. Unrouted, savegame/EEPROM code that used
-     * RC4 silently did nothing. */
-    case 338: return bridge_XcRC4Key;
-    case 339: return bridge_XcRC4Crypt;
-
-    /* Routed. The lesson of the block that used to sit here was that an
-     * xbox_* existence does not make a wrapper mechanical: each candidate has
-     * to be checked for which side owns the allocation and whether an
-     * out-pointer must carry a guest VA. IoCreateDevice was fixed by
-     * allocating the device object in guest memory; ExFreePool below answers
-     * through the guest heap; MmUnmapIoSpace/IoDeleteDevice do the same.
-     *
-     * The three beside them were parked, never broken: AvGetSavedDataAddress
-     * returns a ULONG value, KeCancelTimer drops a guest KTIMER from
-     * kernel_timer.c's table, KeDisconnectInterrupt a guest KINTERRUPT from
-     * kernel_interrupt.c's. None of them allocates, frees, or hands back a
-     * host pointer. */
-    case   1: return bridge_AvGetSavedDataAddress;
-    case  17: return bridge_ExFreePool;
-    case  97: return bridge_KeCancelTimer;
-    case 100: return bridge_KeDisconnectInterrupt;
-    /* Routed: thread base priority, queried and set. Neither allocates,
-     * frees, nor returns a pointer -- each takes a thread handle and a
-     * LONG. Half-Life 2 calls both while starting its worker threads,
-     * and unbridged they returned 0, so every thread read its own base
-     * priority as 0 and any priority the title set was discarded. */
-    case 124: return bridge_KeQueryBasePriorityThread;
-    case 143: return bridge_KeSetBasePriorityThread;
-    /* Routed beside them: the boost switch takes a thread object and a
-     * LOGICAL and returns one, with nothing to marshal. */
-    case 144: return bridge_KeSetDisableBoostThread;
-    /* Routed. Both clear the memory-model bar above: neither allocates,
-     * frees, nor hands back a host pointer. KeStallExecutionProcessor takes a
-     * microsecond count and busy-waits -- no pointers at all.
-     * MmLockUnlockBufferPages takes (BaseAddress, Length, UnlockPages) and
-     * pins physical pages, which is a no-op on the host; XBOX_TO_NATIVE is the
-     * correct marshalling for its one address argument, and it writes nothing
-     * through it.
-     *
-     * Half-Life 2 calls both during C++ static initialisation. Unbridged they
-     * returned 0 without stalling or locking anything -- harmless in isolation,
-     * but they are exactly the kind of silent no-op that makes a later failure
-     * unattributable. */
-    case 151: return bridge_KeStallExecutionProcessor;
-    case 175: return bridge_MmLockUnlockBufferPages;
-    /* Routed, both checked against the memory-model bar above.
-     *
-     * MmQueryAllocationSize now answers from the guest heap's block table
-     * instead of the host's VirtualQuery, so nothing crosses the two worlds.
-     *
-     * NtCreateMutant creates a host mutex and hands it back through
-     * bridge_write_handle, which is a guest token -- the same shape as
-     * NtCreateEvent, which has been routed all along. It allocates no guest
-     * memory and returns no host pointer.
-     *
-     * The Xbox Dashboard needs the mutant: its audio thread creates one during
-     * the first tick, and unbridged the call returned STATUS_SUCCESS without
-     * writing a handle, so the main thread waited on five events that nothing
-     * would ever signal. */
-    case 180: return bridge_MmQueryAllocationSize;
-    case 192: return bridge_NtCreateMutant;
-    case 221: return bridge_NtReleaseMutant;
-    /* Routed. Checked against the memory-model warning above rather than
-     * assumed mechanical: NtResumeThread takes a handle token and writes a
-     * 4-byte suspend count through an optional out-parameter. Guest ULONG and
-     * host ULONG are both 4 bytes, XBOX_TO_NATIVE already maps NULL to NULL,
-     * and xbox_NtResumeThread checks the pointer before writing. Nothing
-     * allocates, frees, or hands back a host pointer -- which is what
-     * disqualified IoCreateDevice and ExFreePool.
-     *
-     * Halo 2276 calls this immediately before its first camera frustum build;
-     * unbridged it returned 0 (STATUS_SUCCESS) without resuming anything, so a
-     * thread the title had created suspended never started. */
-    case 224: return bridge_NtResumeThread;
-    case 231: return bridge_NtSuspendThread;
-    /* Routed. ObfDereferenceObject is the fastcall partner of 251 (see its
-     * wrapper) and only touches the object's reference count; PhyGetLinkState
-     * reports link-up and PhyInitialize is a successful no-op. None of the
-     * three allocates, frees, or hands back a host pointer; PhyGetLinkState is
-     * what titles poll for Ethernet presence before selecting their network
-     * path. */
-    case 250: return bridge_ObfDereferenceObject;
-    case 252: return bridge_PhyGetLinkState;
-    case 253: return bridge_PhyInitialize;
-    /* Routed. The memory-model note above already names this group as the
-     * safe kind: each one reads or writes bytes at an address the caller
-     * supplied, and none allocates, frees, or hands back a host pointer.
-     *
-     * Unbridged they returned 0 without hashing anything, which is invisible
-     * until something checks a digest. The Xbox Dashboard verifies each XIP
-     * archive it loads against a 20-byte digest in its own table
-     * (sub_00034924) and calls HalReturnToFirmware(4) when the compare fails
-     * -- so a no-op SHA does not corrupt anything, it reboots the console. */
-    case 335: return bridge_XcSHAInit;
-    case 336: return bridge_XcSHAUpdate;
-    case 337: return bridge_XcSHAFinal;
-    case 340: return bridge_XcHMAC;
-    case 346: return bridge_XcDESKeyParity;
-
-    /* Routed. Each of these was checked against the memory-model bar
-     * described above before being added: reads or writes only happen at
-     * caller-supplied guest addresses, and nothing allocates, frees, or hands
-     * back a host pointer. Two of them (MmUnmapIoSpace, IoDeleteDevice) free
-     * guest memory, so they deliberately answer through the guest heap rather
-     * than calling the xbox_* host-heap version -- see the wrappers. */
-    case  29: return bridge_ExSaveNonVolatileSetting;
-    case  38: return bridge_HalClearSoftwareInterrupt;
-    case  45: return bridge_HalReadSMBusValue;
-    case  46: return bridge_HalReadWritePCISpace;
-    case  48: return bridge_HalRequestSoftwareInterrupt;
-    case  50: return bridge_HalWriteSMBusValue;
-    case  68: return bridge_IoDeleteDevice;
-    case  93: return bridge_KeAlertThread;
-    case 125: return bridge_KeQueryInterruptTime;
-    case 139: return bridge_KeRestoreFloatingPointState;
-    case 142: return bridge_KeSaveFloatingPointState;
-    case 158: return bridge_KeWaitForMultipleObjects;
-    case 183: return bridge_MmUnmapIoSpace;
-    case 193: return bridge_NtCreateSemaphore;
-    case 222: return bridge_NtReleaseSemaphore;
-    case 228: return bridge_NtSetSystemTime;
-    case 247: return bridge_ObReferenceObjectByName;
-    case 251: return bridge_ObfReferenceObject;
-    case 290: return bridge_RtlInitUnicodeString;
-    case 304: return bridge_RtlTimeFieldsToTime;
-
-    /* Routed. The next batch is every remaining xbox_* implementation that
-     * clears the memory-model bar, split by category:
-     *
-     *  - HAL/AV/port-I/O and the I/O Manager stubs all take or produce value
-     *    arguments and caller-supplied guest structures; none of them returns
-     *    a pointer the title dereferences. IofCallDriver/IofCompleteRequest
-     *    are __fastcall (ns in ecx/edx).
-     *  - The Xc* entries are documented stubs (no Xbox Live, no on-console key
-     *    derivation); pointers are translated but never dereferenced.
-     *  - MmAllocateSystemMemory/MmCreateKernelStack answer through the guest
-     *    heap rather than VirtualAlloc so the title sees a 32-bit guest VA;
-     *    their frees pair with them.
-     *  - NtDuplicateObject dups a real native handle and hands it back as a
-     *    fresh guest token; RtlRip logs guest strings; the ANSI<->Unicode
-     *    conversion bridges do the whole conversion in guest memory (their
-     *    xbox_* versions write host pointers into 4-byte guest slots).
-     */
-    case   4: return bridge_AvSetSavedDataAddress;
-    case   5: return bridge_DbgBreakPoint;
-    case  39: return bridge_HalDisableSystemInterrupt;
-    case 360: return bridge_HalInitiateShutdown;
-    case 358: return bridge_HalIsResetOrShutdownPending;
-    case 333: return bridge_WRITE_PORT_BUFFER_USHORT;
-    case 334: return bridge_WRITE_PORT_BUFFER_ULONG;
-
-    case  61: return bridge_IoBuildDeviceIoControlRequest;
-    case  62: return bridge_IoBuildSynchronousFsdRequest;
-    case  69: return bridge_IoDeleteSymbolicLink;
-    case  73: return bridge_IoInitializeIrp;
-    case  74: return bridge_IoInvalidDeviceRequest;
-    case  79: return bridge_IoSetIoCompletion;
-    case  81: return bridge_IoStartNextPacket;
-    case  82: return bridge_IoStartNextPacketByKey;
-    case  83: return bridge_IoStartPacket;
-    case  84: return bridge_IoSynchronousDeviceIoControlRequest;
-    case  85: return bridge_IoSynchronousFsdRequest;
-    case  86: return bridge_IofCallDriver;
-    case  87: return bridge_IofCompleteRequest;
-    case 359: return bridge_IoMarkIrpMustComplete;
-
-    case 176: return bridge_MmLockUnlockPhysicalPage;
-    /* Allocator and free together: both answer from the guest heap, and the
-     * allocator page-aligns and zeroes because that is what the console's
-     * page allocator returns and callers assume it. */
-    case 167: return bridge_MmAllocateSystemMemory;
-    case 172: return bridge_MmFreeSystemMemory;
-    case 169: return bridge_MmCreateKernelStack;
-    case 170: return bridge_MmDeleteKernelStack;
-
-    case 341: return bridge_XcPKEncPublic;
-    case 342: return bridge_XcPKDecPrivate;
-    case 343: return bridge_XcPKGetKeyLen;
-    case 344: return bridge_XcVerifyPKCS1Signature;
-    case 345: return bridge_XcModExp;
-    case 347: return bridge_XcKeyTable;
-    case 348: return bridge_XcBlockCrypt;
-    case 349: return bridge_XcBlockCryptCBC;
-    case 350: return bridge_XcCryptService;
-    case 351: return bridge_XcUpdateCrypto;
-
-    case 352: return bridge_RtlRip;
-    case 260: return bridge_RtlAnsiStringToUnicodeString;
-    case 308: return bridge_RtlUnicodeStringToAnsiString;
-    case 197: return bridge_NtDuplicateObject;
-
-    default:  return NULL;
-    }
-}
+#include "kernel_routes.h"
 
 /* ── Per-slot bridge functions (resolved at init) ────────── */
 
-static bridge_func_t g_slot_bridges[XBOX_KERNEL_THUNK_TABLE_SIZE];
-static int g_slot_arg_bytes[XBOX_KERNEL_THUNK_TABLE_SIZE];
-static uint8_t g_slot_arg_unknown[XBOX_KERNEL_THUNK_TABLE_SIZE];
+static KernelFunctionSlot g_slot_functions[XBOX_KERNEL_THUNK_TABLE_SIZE];
 
 /* Xbox VA to sample around each bridge call; 0 = off. See dispatch. */
 uint32_t g_kernel_watch_va = 0;
@@ -1454,7 +652,7 @@ static void kernel_thunk_dispatch(void)
     }
 
     ordinal = g_slot_ordinals[slot];
-    bridge = g_slot_bridges[slot];
+    bridge = g_slot_functions[slot].bridge;
 
     g_kernel_call_count++;
     if (ordinal < XBOX_KERNEL_THUNK_TABLE_SIZE) {
@@ -1462,7 +660,7 @@ static void kernel_thunk_dispatch(void)
         /* A line for each ordinal's first call, always on: at most one an
          * ordinal the title imports, and it answers "does the game ever call
          * this" in every log, a killed run's too, as a count printed at exit
-         * can't. By number: the names come with row 10's one table. */
+         * can't. */
         if (!__atomic_load_n(&g_ordinal_seen[ordinal], __ATOMIC_RELAXED)
          && !__atomic_exchange_n(&g_ordinal_seen[ordinal], 1, __ATOMIC_RELAXED)) {
             recomp_log("  [KERNEL] first call of ordinal %lu (slot %d), from guest "
@@ -1542,15 +740,20 @@ static void kernel_thunk_dispatch(void)
             }
             if (kernel_io_on()) {
                 static const struct { int ord; const char *nm; } io[] = {
-                    { 158, "KeWaitForMultipleObjects" },
-                    { 159, "KeWaitForSingleObject" },
-                    { 190, "NtCreateFile" }, { 196, "NtDeviceIoControlFile" },
-                    { 202, "NtOpenFile" },   { 211, "NtQueryInformationFile" },
-                    { 219, "NtReadFile" },   { 226, "NtSetInformationFile" },
-                    { 233, "NtWaitForSingleObject" },
-                    { 234, "NtWaitForSingleObjectEx" },
-                    {  99, "KeDelayExecutionThread" },
-                    { 126, "KeQueryPerformanceCounter" },
+#define IO_CALL(name) { KORD_##name, #name }
+                    IO_CALL(KeWaitForMultipleObjects),
+                    IO_CALL(KeWaitForSingleObject),
+                    IO_CALL(NtCreateFile),
+                    IO_CALL(NtDeviceIoControlFile),
+                    IO_CALL(NtOpenFile),
+                    IO_CALL(NtQueryInformationFile),
+                    IO_CALL(NtReadFile),
+                    IO_CALL(NtSetInformationFile),
+                    IO_CALL(NtWaitForSingleObject),
+                    IO_CALL(NtWaitForSingleObjectEx),
+                    IO_CALL(KeDelayExecutionThread),
+                    IO_CALL(KeQueryPerformanceCounter),
+#undef IO_CALL
                     { 0, 0 } };
                 int q;
                 for (q = 0; io[q].nm; q++)
@@ -1629,7 +832,7 @@ static void kernel_thunk_dispatch(void)
         long long wl_t0 = 0, wl_asked = -1;
         uint32_t wl_obj = 0, wl_caller = 0, wl_caller2 = 0;
         if (wl && (waitlog_is_wait(ordinal) || waitlog_is_signal(ordinal))) {
-            wl_obj = (ordinal == 99) ? 0u : STACK_ARG(0);
+            wl_obj = (ordinal == KORD_KeDelayExecutionThread) ? 0u : STACK_ARG(0);
             wl_caller = g_xbox_kernel_caller;
             wl_caller2 = waitlog_grandparent(ordinal);
             if (waitlog_is_wait(ordinal)) {
@@ -1670,28 +873,20 @@ static void kernel_thunk_dispatch(void)
             warned[slot] = 1;
             recomp_log("  [KERNEL] WARNING: no bridge for ordinal %u (slot %d), returning 0\n",
                     ordinal, slot);
-            /* "Returning 0" is the harmless half. The damaging half is the
-             * stack: the Xbox kernel is stdcall, so the callee owes the caller
-             * its arguments back, and an ordinal missing from
-             * stdcall_args_for_ordinal() returns 0 bytes and leaves them
-             * there. The caller's own `pop`s then run low by that much and it
-             * returns with its callee-saved registers rotated -- silently,
-             * frames away from here. Say so, because a title that dies of this
-             * looks nothing like a title that is missing a kernel function. */
-            if (g_slot_arg_unknown[slot])
+            /* An unknown size leaves any callee-cleaned arguments on the
+             * stack. The caller can then restore registers from the wrong
+             * slots and crash several frames away. */
+            if (g_slot_functions[slot].unknown)
                 recomp_log("  [KERNEL]   ordinal %u has no entry in "
                         "stdcall_args_for_ordinal(). If it takes arguments, "
                         "this call is corrupting the caller's stack -- add its "
-                        "argument size there before anything else.\n", ordinal);
+                        "entry in kernel_exports.inc before anything else.\n", ordinal);
         }
         g_eax = 0;
     }
 
-    /* Clean stdcall args from the simulated stack.
-     * On real x86, stdcall callee does "ret N" to pop the return address
-     * and N bytes of arguments. We already popped the dummy return address
-     * above; now pop the args. */
-    g_esp += g_slot_arg_bytes[slot];
+    /* The dummy return address was already consumed above. */
+    g_esp += g_slot_functions[slot].pop_bytes;
 
     if (g_kernel_watch_va) {
         uint32_t _after = BRIDGE_MEM32(g_kernel_watch_va);
@@ -1833,11 +1028,8 @@ void xbox_kernel_bridge_init(void)
             }
 
             /* FUNCTION export: use synthetic VA for dispatch */
-            g_slot_bridges[i] = bridge_for_ordinal(ordinal);
-            { int _n = stdcall_args_for_ordinal(ordinal);
-              g_slot_arg_unknown[i] = (uint8_t)(_n < 0);
-              g_slot_arg_bytes[i] = (_n < 0) ? 0 : _n; }
-            if (g_slot_bridges[i]) {
+            g_slot_functions[i] = resolve_function_slot(ordinal);
+            if (g_slot_functions[i].bridge) {
                 bridged++;
             } else {
                 unbridged++;
@@ -1890,13 +1082,10 @@ void xbox_kernel_bridge_init(void)
             }
 
             g_slot_ordinals[slot] = current & 0x7FFFFFFF;
-            g_slot_bridges[slot] = bridge_for_ordinal(g_slot_ordinals[slot]);
-            { int _n = stdcall_args_for_ordinal(g_slot_ordinals[slot]);
-              g_slot_arg_unknown[slot] = (uint8_t)(_n < 0);
-              g_slot_arg_bytes[slot] = (_n < 0) ? 0 : _n; }
+            g_slot_functions[slot] = resolve_function_slot(g_slot_ordinals[slot]);
             BRIDGE_MEM32(va) = KERNEL_VA_BASE + slot * 4;
             resolved++;
-            if (g_slot_bridges[slot]) bridged++; else unbridged++;
+            if (g_slot_functions[slot].bridge) bridged++; else unbridged++;
 
             recomp_log("  [KERNEL] extra thunk at 0x%08X: ordinal %u (slot %d)\n",
                     va, g_slot_ordinals[slot], slot);

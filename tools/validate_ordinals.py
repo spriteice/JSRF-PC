@@ -24,14 +24,14 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PARSER = os.path.join(ROOT, 'tools/xbe_parser/xbe_parser.py')
+sys.path.insert(0, ROOT)
+from tools.xbe_parser.kernel_exports import KERNEL_EXPORTS
+
 DOCS = os.path.join(ROOT, 'docs/formats/kernel-exports.md')
 
 
 def canonical():
-    src = open(PARSER, encoding='utf-8').read()
-    return {int(o): n for o, n in
-            re.findall(r'^\s*(\d+)\s*:\s*"(\w+)"\s*,', src, re.M)}
+    return KERNEL_EXPORTS.copy()
 
 
 def doc_rows():
@@ -50,7 +50,7 @@ def main():
 
     for ordinal, name in sorted(doc_rows().items()):
         want = table.get(ordinal)
-        if want and name != want:
+        if name != want:
             errors.append(f"docs:   ordinal {ordinal} is {want}, but documented as {name}")
 
     if errors:

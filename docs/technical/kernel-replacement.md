@@ -73,7 +73,7 @@ Some kernel ordinals export data, not functions. For example:
 
 | Ordinal | Export | Type |
 |---------|--------|------|
-| 17 | ExEventObjectType | Data (type object) |
+| 16 | ExEventObjectType | Data (type object) |
 | 156 | KeTickCount | Data (counter) |
 | 322 | XboxHardwareInfo | Data (hardware info struct) |
 | 324 | XboxKrnlVersion | Data (version struct) |
@@ -104,7 +104,11 @@ BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_TICK_COUNT) = GetTickCount();
 
 ## Per-Ordinal Bridge Functions
 
-Each kernel function needs a bridge that reads arguments from the Xbox simulated stack, translates Xbox virtual addresses to native pointers, calls the Win32 implementation, and stores the result in g_eax.
+The [shared export table](../../tools/xbe_parser/kernel_exports.inc) selects
+bridges and specifies the guest calling convention. A bridge reads guest
+arguments, translates addresses and returns results in guest registers.
+The [kernel guide](../../src/kernel/README.md#kernel-thunk-table) describes
+the cleanup rules for implemented and stubbed calls.
 
 ### Stack Argument Access
 
@@ -315,6 +319,9 @@ All kernel bridge functions must set `g_eax` before returning. For NTSTATUS func
 
 Some arguments are pointers (Xbox VAs that need translation), others are plain values. Translating a value as a pointer or vice versa causes crashes. Each bridge function must know its parameter types from the Xbox kernel documentation.
 
-### Stdcall Stack Cleanup
+### Guest Stack Cleanup
 
-Xbox kernel functions use stdcall convention (callee cleans stack). The translated code handles this -- after the ICALL returns, the generated code adjusts esp by the expected amount. The bridge function does NOT need to manipulate g_esp for argument cleanup.
+`kernel_thunk_dispatch` consumes the guest return address before the
+bridge runs. After the bridge or fallback returns, it advances `g_esp` by
+the cached callee cleanup size. A bridge must leave that adjustment to
+dispatch. Cdecl callers remove their own arguments.

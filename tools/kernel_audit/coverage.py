@@ -15,7 +15,7 @@ work each piece is:
 The headline "N imports missing" number on its own is misleading in both
 directions. An XBE imports whatever its statically-linked XDK references, so
 much of the list is never called; and an unrouted ordinal is not necessarily
-fatal, because kernel_bridge.c's argument-size table lets the generic stub clean
+fatal, because the export table lets the generic stub clean
 the right number of bytes off the simulated stack and return 0. A missing size entry is the dangerous case: the stub then pops
 nothing and leaks the arguments.
 
@@ -50,58 +50,23 @@ import re
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-BRIDGE_C = os.path.join(ROOT, "src", "kernel", "kernel_bridge.c")
+sys.path.insert(0, ROOT)
+from tools.xbe_parser.kernel_exports import EXPORTS
 
-# Kernel exports whose thunk holds a variable rather than a function.
-# Routing these to a bridge wrapper would call through a data address.
-DATA_EXPORTS = {
-    "ExEventObjectType", "ExMutantObjectType", "ExSemaphoreObjectType",
-    "ExTimerObjectType", "IoCompletionObjectType", "IoDeviceObjectType",
-    "IoFileObjectType", "PsThreadObjectType", "ObDirectoryObjectType",
-    "ObSymbolicLinkObjectType",
-    "HalDiskCachePartitionCount", "HalDiskModelNumber", "HalDiskSerialNumber",
-    "HalBootSMCVideoMode", "IdexChannelObject",
-    "KeTickCount", "KeTimeIncrement", "KeInterruptTime", "KeSystemTime",
-    "LaunchDataPage", "XboxHardwareInfo", "XboxKrnlVersion", "XboxHDKey",
-    "XboxSignatureKey", "XboxLANKey", "XboxAlternateSignatureKeys",
-    "XePublicKeyData", "XeImageFileName",
-    # NOT here: XcKeyTable (347) looks like a table but is a function --
-    # VOID XcKeyTable(ULONG CipherSelect, PUCHAR KeyTable, PUCHAR Key) --
-    # and kernel_bridge.c already sizes it as 3 args.
-}
+DATA_EXPORTS = {e.name for e in EXPORTS.values() if e.is_data}
 
 
 def bridge_routes():
-    src = open(BRIDGE_C, encoding="utf-8", errors="replace").read()
-    return {int(o) for o in re.findall(
-        r"case\s+(\d+):\s*return\s+bridge_[A-Za-z_]", src)}
+    return {o for o, export in EXPORTS.items() if export.bridged}
 
 
 def bridge_arg_sizes():
-    src = open(BRIDGE_C, encoding="utf-8", errors="replace").read()
-    return {int(o) for o in re.findall(
-        r"case\s+(\d+):\s*return\s+\d+;\s*/\*", src)}
+    """All functions have cleanup metadata, including caller-cleaned calls."""
+    return {o for o, export in EXPORTS.items() if not export.is_data}
 
 
 def thunk_routes():
-    """Ordinals resolved as data exports, from kernel_data_va_for_ordinal.
-
-    Data exports are not functions: their thunk holds a pointer into emulated
-    kernel data, so there is nothing to wrap and no stack arguments to size.
-    Counting them as gaps overstates the work, which is why they are separated
-    out here.
-
-    Read from kernel_bridge.c's kernel_data_va_for_ordinal specifically. The
-    host thunk table in kernel_thunks.c (since removed, as nothing read it)
-    had its own ordinal switch, and matching against it happened to give the
-    right answer for one title and the wrong one for the next.
-    """
-    src = open(BRIDGE_C, encoding="utf-8", errors="replace").read()
-    m = re.search(r"kernel_data_va_for_ordinal.*?\n\}", src, re.S)
-    if not m:
-        return set()
-    return {int(o) for o in re.findall(
-        r"case\s+(\d+):\s*return\s+XBOX_KERNEL_DATA_BASE", m.group(0))}
+    return {o for o, export in EXPORTS.items() if export.storage is not None}
 
 
 def kernel_impls():
@@ -117,20 +82,20 @@ def kernel_impls():
 
 
 def classify(imports):
-    routed, sizes, impls = bridge_routes(), bridge_arg_sizes(), kernel_impls()
+    routed, impls = bridge_routes(), kernel_impls()
     thunks = thunk_routes()
     covered, wrap, data, todo = [], [], [], []
     for imp in sorted(imports, key=lambda i: i["ordinal"]):
         o, n = imp["ordinal"], imp["name"]
-        if o in routed or (n in DATA_EXPORTS and o in thunks):
+        if o in routed or o in thunks:
             covered.append(imp)
-        elif n in DATA_EXPORTS:
+        elif o in EXPORTS and EXPORTS[o].is_data:
             data.append(imp)
         elif n in impls:
             wrap.append((imp, impls[n]))
         else:
             todo.append(imp)
-    return covered, wrap, data, todo, sizes
+    return covered, wrap, data, todo, bridge_arg_sizes()
 
 
 def main(argv=None):
@@ -156,24 +121,13 @@ def main(argv=None):
     print("  no implementation           %4d  real work" % len(todo))
     print()
 
-    _routed, _thunks = bridge_routes(), thunk_routes()
     unsafe = [i for i in imports
-              if i["ordinal"] not in _routed and i["ordinal"] not in sizes
-              and not (i["name"] in DATA_EXPORTS and i["ordinal"] in _thunks)]
-    print("  of the %d unhandled, %d have no argument-size entry either --" %
-          (n - len(covered), len(unsafe)))
-    # stdcall_args_for_ordinal defaults to 0, so a missing entry makes the stub
-    # pop nothing and LEAK the caller's arguments -- 4 bytes per argument, every
-    # call. That accumulates rather than failing immediately, which is why it
-    # shows up far from the cause. (The repo has been here before: a 2-argument
-    # CRT handler leaking 0x24 bytes a call turned a 6-iteration init loop into
-    # 21,938 allocations and exhausted the heap.)
-    print("  so the stub pops nothing and leaks 4 bytes per argument per call,")
-    print("  which accumulates until something far away runs out of stack:")
+              if i["ordinal"] not in sizes and i["name"] not in DATA_EXPORTS]
+    print("  unknown ordinals with no argument size (possible stack leaks):")
     for i in unsafe:
         print("      %3d  %s" % (i["ordinal"], i["name"]))
     if not unsafe:
-        print("      (none -- every unrouted import can be stubbed safely)")
+        print("      (none)")
     print()
 
     if wrap:

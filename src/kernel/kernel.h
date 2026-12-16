@@ -442,8 +442,8 @@ typedef VOID (*PIO_APC_ROUTINE)(
  * importing more than 366 kernel functions would have overrun them.
  *
  * Note the kernel exports by ordinal only -- its export directory carries no
- * name table -- which is why ordinal->name mappings are reverse-engineered
- * (see KERNEL_EXPORTS in tools/xbe_parser). We have no names for 374-378.
+ * name table. tools/xbe_parser/kernel_exports.inc supplies the names,
+ * including the five MmDbg exports at 374-378.
  */
 #define XBOX_KERNEL_THUNK_TABLE_SIZE  378  /* export slots in xboxkrnl.exe */
 

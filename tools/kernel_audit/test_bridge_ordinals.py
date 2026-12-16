@@ -1,230 +1,81 @@
-"""
-Cross-check the kernel bridge's ordinal routing against the export table.
+"""Compare the shared export records with nxdk and the production bridges."""
 
-Run: py -3 tools/kernel_audit/test_bridge_ordinals.py
-
-src/kernel/kernel_bridge.c maps ordinals to bridge_<Name> wrappers by hand,
-and the wrappers are in the kernel files of their subsystems.
-Nothing tied those numbers to the real kernel export list, and a block of them
-had drifted by one -- so ordinal 24 (ExQueryNonVolatileSetting) dispatched to
-ExQueryPoolBlockSize, and 67 (IoCreateSymbolicLink) to IoCreateFile. Both
-"worked" in that they returned a plausible value, which is what made it hard
-to see: the game got a pool size where it wanted EEPROM settings, and a
-file-not-found where it wanted a drive mount.
-
-KERNEL_EXPORTS in tools/xbe_parser is the reference. It is ordinal-indexed and
-matches the published Xbox kernel export table.
-"""
-
-import glob
-import os
+from pathlib import Path
 import re
 import sys
 
-ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-sys.path.insert(0, ROOT)
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 
-BRIDGE_C = os.path.join(ROOT, "src", "kernel", "kernel_bridge.c")
-# The bridges themselves, each in the kernel file of its subsystem.
-KERNEL_C = os.path.join(ROOT, "src", "kernel", "*.c")
-PARSER_PY = os.path.join(ROOT, "tools", "xbe_parser", "xbe_parser.py")
-
-
-def load_exports():
-    with open(PARSER_PY, encoding="utf-8", errors="replace") as fh:
-        src = fh.read()
-    m = re.search(r"KERNEL_EXPORTS\s*[:=][^{]*\{(.*?)\n\}", src, re.S)
-    assert m, "could not locate KERNEL_EXPORTS in tools/xbe_parser"
-    pairs = re.findall(r"(\d+)\s*:\s*[\"']([A-Za-z_][A-Za-z0-9_]*)", m.group(1))
-    exports = {int(o): n for o, n in pairs}
-    assert len(exports) > 300, f"only parsed {len(exports)} exports"
-    return exports
+from tools import validate_ordinals
+from tools.kernel_audit import coverage, gen_ordinal_remap
+from tools.xbe_parser.kernel_exports import EXPORTS
+from tools.xbe_parser.xbe_parser import KERNEL_EXPORTS
 
 
-def load_routes():
-    with open(BRIDGE_C, encoding="utf-8", errors="replace") as fh:
-        src = fh.read()
-    routes = re.findall(
-        r"case\s+(\d+):\s*return\s+bridge_([A-Za-z_][A-Za-z0-9_]*)\s*;", src)
-    assert routes, "no bridge routes found"
-    return [(int(o), n) for o, n in routes]
-
-
-def test_every_route_matches_its_ordinal():
-    exports = load_exports()
-    bad = []
-    for ordinal, name in load_routes():
-        expected = exports.get(ordinal)
-        if expected is None:
-            bad.append(f"ordinal {ordinal} -> bridge_{name}, but no such export")
-        elif expected != name:
-            bad.append(
-                f"ordinal {ordinal} -> bridge_{name}, but ordinal {ordinal} "
-                f"is {expected}")
-
-    assert not bad, "misrouted kernel ordinals:\n  " + "\n  ".join(bad)
-    print(f"ok  every_route_matches_its_ordinal ({len(load_routes())} routes)")
-
-
-def test_no_duplicate_ordinals():
-    seen, dupes = set(), []
-    for ordinal, name in load_routes():
-        if ordinal in seen:
-            dupes.append(f"ordinal {ordinal} routed twice (last: bridge_{name})")
-        seen.add(ordinal)
-    assert not dupes, "\n  ".join(dupes)
-    print("ok  no_duplicate_ordinals")
-
-
-def test_no_duplicate_arg_sizes():
-    """The same ordinal twice in the arg-size table is a compile error.
-
-    test_no_duplicate_ordinals covers the routing switch only. Argument sizes
-    are a second switch over the same values, and a duplicate there is a C2196
-    that surfaces only when something rebuilds the kernel library -- which is
-    not necessarily the build you are running when you add the entry.
-    """
-    with open(BRIDGE_C, encoding="utf-8", errors="replace") as fh:
-        src = fh.read()
-    match = re.search(r"stdcall_args_for_ordinal.*?\n\}", src, re.S)
-    assert match, "could not locate stdcall_args_for_ordinal"
-    seen, dupes = set(), []
-    for ordinal in re.findall(r"case\s+(\d+):\s*return\s+-?\d+;", match.group(0)):
-        ordinal = int(ordinal)
-        if ordinal in seen:
-            dupes.append("ordinal %d has two arg-size entries" % ordinal)
-        seen.add(ordinal)
-    assert not dupes, "\n  ".join(dupes)
-    print("ok  no_duplicate_arg_sizes (%d sized)" % len(seen))
-
-
-def test_arg_size_comments_match_their_ordinal():
-    """The stdcall arg table names each function in a comment; check it.
-
-    Routing and argument sizes are two separate tables, and fixing one does not
-    fix the other. Ordinal 67 was routed correctly to IoCreateSymbolicLink while
-    its arg entry still said `40; /* IoCreateFile(10) */` - so every call popped
-    40 bytes instead of 8 and walked esp 32 bytes off. That does not fail where
-    it happens: it surfaces later as a function returning with ebx/esi/edi
-    restored from the wrong stack slots, which is about as far from "wrong
-    stdcall size" as a symptom can look.
-    """
-    exports = load_exports()
-    with open(BRIDGE_C, encoding="utf-8", errors="replace") as fh:
-        src = fh.read()
-    m = re.search(r"static int stdcall_args_for_ordinal.*?\n\}", src, re.S)
-    assert m, "could not locate stdcall_args_for_ordinal"
-
-    bad = []
-    for ordinal, _bytes, named in re.findall(
-            r"case\s+(\d+):\s*return\s+(\d+);\s*/\*\s*([A-Za-z_][A-Za-z0-9_]*)",
-            m.group(0)):
-        ordinal = int(ordinal)
-        expected = exports.get(ordinal)
-        if expected and expected != named:
-            bad.append(f"ordinal {ordinal} arg entry is commented {named}, "
-                       f"but ordinal {ordinal} is {expected}")
-
-    assert not bad, "arg-size table disagrees with the export table:\n  " + \
-                    "\n  ".join(bad)
-    print("ok  arg_size_comments_match_their_ordinal")
-
-
-def test_every_routed_ordinal_has_an_arg_size():
-    """A bridged ordinal with no arg entry falls through to `default: return 0`.
-
-    The comment-matching test above cannot see this: there is no entry, so
-    there is no comment to disagree with. Adding a bridge and forgetting the
-    arg size is one edit, and it leaks the whole argument list on every call.
-
-    Ordinal 47 (HalRegisterShutdownNotification, 2 args) was added this way.
-    D3D's CMiniport::InitHardware calls it once, so esp came back 8 bytes low
-    and the epilogue's pop edi/esi/ebx each read one slot too far down: `this`
-    for the next call became 1, the DMA channel was initialised against
-    garbage, and the title hung in a push-buffer wait several calls later with
-    nothing to connect it back to a missing stdcall size.
-
-    An ordinal that genuinely takes no arguments needs an explicit `return 0;`
-    entry, so that "zero" is a decision on the record rather than a fallthrough.
-    """
-    exports = load_exports()
-    with open(BRIDGE_C, encoding="utf-8", errors="replace") as fh:
-        src = fh.read()
-    m = re.search(r"static int stdcall_args_for_ordinal.*?\n\}", src, re.S)
-    assert m, "could not locate stdcall_args_for_ordinal"
-    sized = {int(o) for o in
-             re.findall(r"case\s+(\d+):\s*return\s+\d+;", m.group(0))}
-
-    missing = [
-        f"ordinal {o} routes to bridge_{n} but has no arg-size entry "
-        f"({exports.get(o, '?')})"
-        for o, n in load_routes() if o not in sized
-    ]
-    assert not missing, ("bridged ordinals fall through to `default: return 0` "
-                         "and leak their args:\n  " + "\n  ".join(missing))
-    print(f"ok  every_routed_ordinal_has_an_arg_size ({len(sized)} sized)")
-
-
-def test_arg_sizes_are_dword_multiples():
-    """stdcall cleanup pops whole dwords; an odd size corrupts the stack."""
-    with open(BRIDGE_C, encoding="utf-8", errors="replace") as fh:
-        src = fh.read()
-    m = re.search(r"static int stdcall_args_for_ordinal.*?\n\}", src, re.S)
-    assert m, "could not locate stdcall_args_for_ordinal"
-    bad = [
-        f"ordinal {o} pops {b} bytes"
-        for o, b in re.findall(r"case\s+(\d+):\s*return\s+(\d+);", m.group(0))
-        if int(b) % 4
-    ]
-    assert not bad, "\n  ".join(bad)
-    print("ok  arg_sizes_are_dword_multiples")
-
-
-def test_fastcall_bridges_read_registers():
-    """A fastcall export takes its arguments in ecx and edx, not on the stack.
-
-    The arg-size table says which ones are fastcall, and nothing tied the
-    bridge bodies to it. KfRaiseIrql and KfLowerIrql read STACK_ARG(0), the
-    caller's last push, so every thread's IRQL was a stray byte -- nearly
-    always DISPATCH_LEVEL or above -- and a loop back edge never handed the
-    guest lock to the timer thread, which delivers the vblank and the APU
-    interrupt. In game it queued for that lock most of every second.
-    """
-    with open(BRIDGE_C, encoding="utf-8", errors="replace") as fh:
-        src = fh.read()
-    m = re.search(r"static int stdcall_args_for_ordinal.*?\n\}", src, re.S)
-    assert m, "could not locate stdcall_args_for_ordinal"
-    fastcall = sorted({int(o) for o in re.findall(
-        r"case\s+(\d+):\s*return\s+0;\s*/\*[^*]*fastcall", m.group(0))})
-    assert fastcall, "no fastcall entries in the arg-size table"
-    routes = dict(load_routes())
-    bridges = ""
-    for path in sorted(glob.glob(KERNEL_C)):
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            bridges += fh.read()
-    bad = []
-    for ordinal in fastcall:
-        name = routes.get(ordinal)
-        if name is None:
+def test_abi_matches_nxdk():
+    # Read the independent CC0 import library definition, never a dump of our table.
+    reference = Path(__file__).with_name("xboxkrnl.exe.def")
+    expected = {}
+    for line in reference.read_text(encoding="utf-8").splitlines():
+        if "NONAME" not in line:
             continue
-        body = re.search(r"^(?:static )?void bridge_%s\(void\)\s*\{(.*?)\n\}" % name,
-                         bridges, re.S | re.M)
-        assert body, f"could not locate bridge_{name}"
-        if "STACK_ARG" in body.group(1):
-            bad.append(f"ordinal {ordinal} (bridge_{name}) is fastcall but "
-                       f"reads STACK_ARG")
-    assert not bad, "\n  ".join(bad)
-    print(f"ok  fastcall_bridges_read_registers ({len(fastcall)} fastcall)")
+        symbol, marker, number, noname, *kind = line.split()
+        assert marker == "@" and noname == "NONAME" and kind in ([], ["DATA"])
+        ordinal = int(number)
+        assert ordinal not in expected
+        if kind:
+            abi = (symbol, None, 0)
+        elif "@" in symbol:
+            name, size = symbol.rsplit("@", 1)
+            cc = "FASTCALL" if name.startswith("@") else "STDCALL"
+            abi = (name.lstrip("@"), cc, int(size))
+        else:
+            abi = (symbol, "CDECL", 0)
+        expected[ordinal] = abi
+    assert set(expected) == set(range(1, 379)) - set(range(367, 374))
+    assert {o: (e.name, e.convention, e.arg_bytes) for o, e in EXPORTS.items()} == expected
+    assert KERNEL_EXPORTS == {o: abi[0] for o, abi in expected.items()}
+    assert gen_ordinal_remap.canonical_name_to_ordinal() == {n: o for o, n in KERNEL_EXPORTS.items()}
 
 
-def load_data_exports():
-    """(ordinal, KDATA slot) for every entry in kernel_data_va_for_ordinal."""
-    src = open(BRIDGE_C, encoding="utf-8", errors="replace").read()
-    m = re.search(r"kernel_data_va_for_ordinal.*?\n\}", src, re.S)
-    assert m, "could not locate kernel_data_va_for_ordinal"
-    return [(int(o), k) for o, k in re.findall(
-        r"case\s+(\d+):\s*return\s+XBOX_KERNEL_DATA_BASE\s*\+\s*(KDATA_[A-Z_0-9]+)",
-        m.group(0))]
+def test_bridges_and_arguments():
+    source = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "src/kernel").glob("*.c"))
+    bridges = re.findall(r"^(?:static )?void bridge_([A-Z]\w*)\(void\)\s*\{", source, re.M)
+    assert sorted(bridges) == sorted(e.name for e in EXPORTS.values() if e.bridged)
+    for ordinal, e in EXPORTS.items():
+        assert e.arg_bytes % 4 == 0
+        if e.bridged:
+            assert not e.is_data
+        if not e.bridged or e.convention != "FASTCALL":
+            continue
+        body = re.search(r"^(?:static )?void bridge_%s\(void\)\s*\{(.*?)\n\}" % e.name,
+                         source, re.S | re.M)
+        assert body, e.name
+        # KfRaiseIrql once read an unrelated stack word instead of ECX.
+        if e.arg_bytes <= 8:
+            assert "STACK_ARG" not in body[1], (ordinal, e.name)
+
+
+def test_wait_policy():
+    expected = {
+        "K_BLOCK": {99, 158, 159, 190, 202, 219, 233, 234, 235, 236, 258, 277},
+        "K_LOG_WAIT": {99, 158, 159, 160, 161, 233, 234, 235, 277},
+        "K_LOG_SIGNAL": {119, 145, 149, 150, 205, 222, 225},
+        "K_LEAF": {160, 161, 277, 294},
+        "K_STALL_ONLY": {224, 231, 255},
+        "K_SPIN": {277},
+    }
+    for flag, ordinals in expected.items():
+        assert {o for o, e in EXPORTS.items() if flag in e.flags} == ordinals
+    for e in EXPORTS.values():
+        assert e.flags <= expected.keys()
+        assert not e.flags or e.bridged
+        if e.timeout_arg != -1:
+            assert "K_LOG_WAIT" in e.flags and 0 <= e.timeout_arg < e.arg_bytes // 4
+    assert {o: e.timeout_arg for o, e in EXPORTS.items() if e.timeout_arg != -1} == {
+        99: 2, 158: 6, 159: 4, 233: 2, 234: 2, 235: 5,
+    }
 
 
 # Which export each KDATA slot is the storage for. The slot names are ours, so
@@ -257,38 +108,24 @@ KDATA_OWNER = {
 }
 
 
-def test_data_exports_match_their_ordinal():
-    """kernel_data_va_for_ordinal is consulted BEFORE function routing, so a
-    wrong ordinal here does not merely mis-read a variable -- it hands the title
-    a data address for a real kernel function, which it then calls. A whole
-    block of this table had shifted: 17 (ExFreePool), 65 (IoCreateDevice), 327
-    (XeLoadSection) and 328 (XeUnloadSection) were all being turned into data
-    pointers, and the real exports at 16/353/354/355/356/357 got no thunk."""
-    exports = load_exports()
-    entries = load_data_exports()
-    assert entries, "no data-export entries found"
-    bad = []
-    for ordinal, slot in entries:
-        actual = exports.get(ordinal)
-        owner = KDATA_OWNER.get(slot)
-        if actual is None:
-            bad.append(f"ordinal {ordinal} -> {slot}, but no such export")
-        elif owner is None:
-            bad.append(f"{slot} has no entry in KDATA_OWNER (add one)")
-        elif owner != actual:
-            bad.append(f"ordinal {ordinal} -> {slot} ({owner}), but ordinal "
-                       f"{ordinal} is {actual}")
-    assert not bad, "misrouted kernel data exports:\n  " + "\n  ".join(bad)
-    print(f"ok  data_exports_match_their_ordinal ({len(entries)} exports)")
+def test_data_storage():
+    slots = [(e.storage, e.name) for e in EXPORTS.values() if e.storage is not None]
+    assert sorted(slots) == sorted(KDATA_OWNER.items())
+    assert {o for o, e in EXPORTS.items() if e.is_data and e.storage is None} == {
+        88, 89, 102, 120, 154, 162, 240, 245, 249, 321,
+    }
 
 
-def test_no_data_export_ordinal_is_also_a_function_route():
-    """The two tables must not overlap: data wins at thunk-build time, so an
-    ordinal in both is a function the title can never actually call."""
-    data = {o for o, _ in load_data_exports()}
-    both = sorted(data & {o for o, _ in load_routes()})
-    assert not both, ("ordinals routed as BOTH data and function: %s" % both)
-    print("ok  no_data_export_ordinal_is_also_a_function_route")
+def test_coverage_and_docs():
+    imports = [{"ordinal": o, "name": name} for o, name in KERNEL_EXPORTS.items()]
+    covered, wrap, data, todo, sizes = coverage.classify(imports)
+    assert sizes == {o for o, e in EXPORTS.items() if not e.is_data}
+    assert len(covered) == 175 + 24
+    assert len(wrap) + len(todo) == 162
+    assert len(data) == 10
+    assert validate_ordinals.doc_rows()
+    assert validate_ordinals.main() == 0
+
 
 if __name__ == "__main__":
     # Discovered rather than listed: this file has been appended to before, and

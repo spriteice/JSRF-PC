@@ -55,6 +55,7 @@ source = ("""
 #include "xbox_winnt.h"
 #include "kernel/kernel.h"
 #include "kernel/kernel_bridge.h"
+#include "kernel/kernel_exports.h"
 
 /* Guest memory and the guest registers the bridges use. */
 static uint8_t g_guest[0x10000];

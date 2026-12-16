@@ -9,9 +9,11 @@
 > of date there: say so. The generated code is never edited, and a bug is
 > fixed where it starts, not stubbed out or guarded around.
 
-The Xbox kernel (`xboxkrnl.exe`) exports up to 366 functions and data objects. Games import a subset of these via the kernel thunk table in the XBE header. This document covers the most commonly imported exports (~147 that a typical game uses), organized by category.
-
-Each entry shows: **ordinal**, function prototype and description, and each group says where JSRF-PC does it. Each export the game imports reaches its `bridge_*` function, which src/kernel/kernel_bridge.c routes it to, in the kernel file of its subsystem (src/kernel/README.md).
+The Xbox kernel exposes 371 exports across 378 ordinal slots. Slots 367–373
+are empty. The [shared export table](../../tools/xbe_parser/kernel_exports.inc)
+lists all functions and data objects. The sections below cover a subset.
+See the [kernel guide](../../src/kernel/README.md#kernel-thunk-table) for
+the calling conventions, runtime support and how to change a route.
 
 ## Memory Management
 
@@ -32,7 +34,7 @@ Each entry shows: **ordinal**, function prototype and description, and each grou
 |-----|----------|-------------|
 | 184 | `NTSTATUS NtAllocateVirtualMemory(PVOID* BaseAddress, ULONG_PTR ZeroBits, PSIZE_T RegionSize, ULONG AllocationType, ULONG Protect)` | Allocate or reserve virtual memory pages. |
 | 199 | `NTSTATUS NtFreeVirtualMemory(PVOID* BaseAddress, PSIZE_T RegionSize, ULONG FreeType)` | Free virtual memory. |
-| 217 | `NTSTATUS NtQueryVirtualMemory(PVOID BaseAddress, PVOID MemoryInformation, ULONG Length, PULONG ReturnLength)` | Query virtual memory region info. |
+| 217 | `NTSTATUS NtQueryVirtualMemory(PVOID BaseAddress, PMEMORY_BASIC_INFORMATION MemoryInformation)` | Query virtual memory region info. |
 
 **In JSRF-PC:** `bridge_NtAllocateVirtualMemory`, `bridge_NtFreeVirtualMemory`, `bridge_NtQueryVirtualMemory` and `bridge_NtProtectVirtualMemory`, on the guest heap (src/kernel/xbox_heap.c).
 
@@ -79,7 +81,7 @@ return without queuing any work.
 | 211 | `NTSTATUS NtQueryInformationFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock, PVOID FileInformation, ULONG Length, FILE_INFORMATION_CLASS FileInformationClass)` | Query file metadata (size, timestamps, attributes). |
 | 226 | `NTSTATUS NtSetInformationFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock, PVOID FileInformation, ULONG Length, FILE_INFORMATION_CLASS FileInformationClass)` | Set file metadata (position, size, disposition). |
 | 210 | `NTSTATUS NtQueryFullAttributesFile(POBJECT_ATTRIBUTES ObjectAttributes, PFILE_NETWORK_OPEN_INFORMATION FileInformation)` | Query file attributes without opening. |
-| 207 | `NTSTATUS NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PVOID FileInformation, ULONG Length, PANSI_STRING FileName, BOOLEAN RestartScan)` | Enumerate directory contents. |
+| 207 | `NTSTATUS NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PVOID FileInformation, ULONG Length, FILE_INFORMATION_CLASS FileInformationClass, POBJECT_STRING FileName, BOOLEAN RestartScan)` | Enumerate directory contents. |
 | 218 | `NTSTATUS NtQueryVolumeInformationFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock, PVOID FsInformation, ULONG Length, FS_INFORMATION_CLASS FsInformationClass)` | Query volume/filesystem info (free space, etc.). |
 | 198 | `NTSTATUS NtFlushBuffersFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock)` | Flush file buffers to disk. |
 | 200 | `NTSTATUS NtFsControlFile(...)` | File system control operations. |
@@ -131,7 +133,7 @@ return without queuing any work.
 | 193 | `NTSTATUS NtCreateSemaphore(PHANDLE SemaphoreHandle, POBJECT_ATTRIBUTES ObjectAttributes, LONG InitialCount, LONG MaximumCount)` | Create a semaphore. |
 | 222 | `NTSTATUS NtReleaseSemaphore(HANDLE SemaphoreHandle, LONG ReleaseCount, PLONG PreviousCount)` | Release a semaphore. |
 | 233 | `NTSTATUS NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGER Timeout)` | Wait on a single sync object. |
-| 235 | `NTSTATUS NtWaitForMultipleObjectsEx(ULONG Count, HANDLE Handles[], ULONG WaitType, BOOLEAN Alertable, PLARGE_INTEGER Timeout)` | Wait on multiple sync objects. |
+| 235 | `NTSTATUS NtWaitForMultipleObjectsEx(ULONG Count, HANDLE Handles[], WAIT_TYPE WaitType, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)` | Wait on multiple sync objects. |
 
 **In JSRF-PC:** `bridge_NtCreateEvent`, `bridge_NtSetEvent`, `bridge_NtCreateSemaphore`, the `bridge_NtWait*` functions and the rest, with src/kernel/kernel_sync.c, on the host's events and semaphores (on Linux, src/platform's).
 
@@ -270,10 +272,9 @@ return without queuing any work.
 | Ord | Function | Description |
 |-----|----------|-------------|
 | 8 | `ULONG DbgPrint(const char* Format, ...)` | Debug printf (__cdecl, variadic). On real hardware, outputs to kernel debugger serial port. |
-| 89 | `BOOLEAN KdDebuggerNotPresent` | Data export: TRUE on retail (no debugger attached). Game code checks this to skip debug output. |
-| 8 | (unknown) | Unknown ordinal 8. Appears in some games' thunk tables. |
+| 89 | `BOOLEAN KdDebuggerNotPresent` | TRUE on retail hardware without a debugger. JSRF-PC has no storage for this export. |
 
-**In JSRF-PC:** `bridge_DbgBreakPoint`. `DbgPrint` uses the __cdecl calling convention (caller cleans stack), unlike most kernel functions, which use __stdcall.
+**In JSRF-PC:** `DbgBreakPoint` has a bridge. `DbgPrint` uses the fallback and the caller cleans the stack (`__cdecl`).
 
 ## Network (Xbox Live)
 

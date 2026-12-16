@@ -34,13 +34,7 @@ def _analysis(tmp, imports):
     return p
 
 
-def _canon(monkey):
-    """Force a known canonical name->ordinal for deterministic tests."""
-    G.canonical_name_to_ordinal = lambda: monkey
-
-
 def test_matching_xdk_needs_no_remap():
-    _canon({"DbgPrint": 8, "ExFreePool": 17, "HalReturnToFirmware": 49})
     with tempfile.TemporaryDirectory() as tmp:
         a = _analysis(tmp, [
             {"ordinal": 8, "name": "DbgPrint"},
@@ -54,8 +48,6 @@ def test_matching_xdk_needs_no_remap():
 
 def test_shifted_xdk_remaps_by_name():
     # A title where HalRequestSoftwareInterrupt sits at 49, not the canonical 48.
-    _canon({"HalRequestSoftwareInterrupt": 48, "HalReturnToFirmware": 49,
-            "ExFreePool": 17})
     with tempfile.TemporaryDirectory() as tmp:
         a = _analysis(tmp, [
             {"ordinal": 49, "name": "HalRequestSoftwareInterrupt"},  # -> 48
@@ -67,7 +59,6 @@ def test_shifted_xdk_remaps_by_name():
 
 
 def test_unknown_and_absent_names_left_identity_and_reported():
-    _canon({"ExFreePool": 17})
     with tempfile.TemporaryDirectory() as tmp:
         a = _analysis(tmp, [
             {"ordinal": 17, "name": "ExFreePool"},        # identity
@@ -81,7 +72,6 @@ def test_unknown_and_absent_names_left_identity_and_reported():
 
 
 def test_emitted_header_is_valid_c_and_indexable():
-    _canon({"HalRequestSoftwareInterrupt": 48})
     with tempfile.TemporaryDirectory() as tmp:
         a = _analysis(tmp, [{"ordinal": 49, "name": "HalRequestSoftwareInterrupt"}])
         remap, _, _, _ = G.build_remap(a)
@@ -100,13 +90,9 @@ def test_emitted_header_is_valid_c_and_indexable():
 
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    _orig = G.canonical_name_to_ordinal
-    try:
-        for fn in fns:
-            fn()
-            print("  ok  %s" % fn.__name__)
-    finally:
-        G.canonical_name_to_ordinal = _orig
+    for fn in fns:
+        fn()
+        print("  ok  %s" % fn.__name__)
     print("%d checks passed" % len(fns))
 
 

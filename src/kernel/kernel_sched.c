@@ -19,6 +19,7 @@
 #include "xbox_memory_layout.h"
 #include "guest_callers.h"
 #include "kernel_bridge.h"
+#include "kernel_exports.h"
 #include "recomp_icall_feedback.h"
 #include "platform/host_info.h"
 #include <stdio.h>
@@ -941,15 +942,12 @@ int waitlog_is_wait(ULONG o)
     /* 277 (RtlEnterCriticalSection) is in the list because a starved thread
      * and a thread queued behind a lock look identical from outside, and the
      * two are cured by opposite changes. */
-    return o == 99 || o == 158 || o == 159 || o == 233 || o == 234 || o == 235
-        || o == 277 || o == 160 || o == 161;
+    return (kernel_call_flags(o) & K_LOG_WAIT) != 0;
 }
+
 int waitlog_is_signal(ULONG o)
 {
-    /* KeSetEvent, KeSetTimer, KeSetTimerEx, NtPulseEvent, NtSetEvent,
-     * NtReleaseSemaphore, KeReleaseSemaphore, KeInsertQueueDpc. */
-    return o == 145 || o == 149 || o == 150 || o == 205 || o == 225
-        || o == 222 || o == 119;
+    return (kernel_call_flags(o) & K_LOG_SIGNAL) != 0;
 }
 
 /* The timeout the caller asked for, in ms; -1 means "wait forever". The
@@ -957,16 +955,10 @@ int waitlog_is_signal(ULONG o)
  * relative -- the same convention NT uses. */
 long long waitlog_timeout_ms(ULONG ordinal)
 {
-    uint32_t p = 0;
-    switch (ordinal) {
-    case  99: p = STACK_ARG(2); break;   /* KeDelayExecutionThread */
-    case 159: p = STACK_ARG(4); break;
-    case 158: p = STACK_ARG(6); break;
-    case 233: p = STACK_ARG(2); break;
-    case 234: p = STACK_ARG(2); break;
-    case 235: p = STACK_ARG(5); break;
-    default:  return -1;
-    }
+    int arg = kernel_timeout_arg(ordinal);
+    uint32_t p;
+    if (arg < 0) return -1;
+    p = STACK_ARG(arg);
     if (!p) return -1;
     {
         long long t = (long long)((uint64_t)BRIDGE_MEM32(p)
@@ -993,7 +985,7 @@ uint32_t waitlog_grandparent(ULONG ordinal)
      */
     uint32_t caller[11];
     int n, i;
-    if (ordinal != 277 && ordinal != 294 && ordinal != 160 && ordinal != 161)
+    if (!(kernel_call_flags(ordinal) & K_LEAF))
         return 0;
     n = xbox_guest_callers(g_esp, 1, 11, caller, NULL, 11);
     for (i = 0; i < n; i++)
@@ -1157,23 +1149,7 @@ void xbox_waitlog_report(void)
  * the main thread's start to its first blocking call. */
 int kernel_call_blocks(ULONG ordinal)
 {
-    switch (ordinal) {
-    case 99:   /* KeDelayExecutionThread */
-    case 159:  /* KeWaitForSingleObject */
-    case 158:  /* KeWaitForMultipleObjects */
-    case 233:  /* NtWaitForSingleObject */
-    case 234:  /* NtWaitForSingleObjectEx */
-    case 235:  /* NtWaitForMultipleObjectsEx */
-    case 277:  /* RtlEnterCriticalSection */
-    case 219:  /* NtReadFile */
-    case 236:  /* NtWriteFile */
-    case 190:  /* NtCreateFile */
-    case 202:  /* NtOpenFile */
-    case 258:  /* PsTerminateSystemThread */
-        return 1;
-    default:
-        return 0;
-    }
+    return (kernel_call_flags(ordinal) & K_BLOCK) != 0;
 }
 
 
@@ -1429,7 +1405,6 @@ static void kernel_memory_minute(void)
  * having moved, is the knot. So: the second-largest time-inside among threads
  * currently inside a blocking call. Zero when fewer than two are waiting.
  */
-int kernel_call_blocks(ULONG ordinal);
 int kthread_all_stuck_ms(void)
 {
     long long now = (long long)GetTickCount64();
@@ -1444,10 +1419,9 @@ int kthread_all_stuck_ms(void)
          * PsCreateSystemThreadEx (255) count as waits here, as they did
          * before their bridges took over the lock decision: a thread parked
          * in its own suspend is waiting like any other. */
-        if (!kernel_call_blocks(k->ordinal) && k->ordinal != 231 &&
-            k->ordinal != 224 && k->ordinal != 255)
+        unsigned flags = kernel_call_flags(k->ordinal);
+        if (!(flags & (K_BLOCK | K_STALL_ONLY)) || (flags & K_SPIN))
             continue;
-        if (k->ordinal == 277) continue;          /* lock churn is the spin */
         age = now - k->entered_ms;
         if (age > best) { second = best; best = age; }
         else if (age > second) second = age;

@@ -116,7 +116,40 @@ void     xbox_HeapFree(uint32_t xbox_va);
 
 ## Kernel Thunk Table
 
-The Xbox kernel exposes functions via ordinal numbers. Games import them through a thunk table in the XBE, at the address its header gives. `xbox_kernel_bridge_init()` (kernel_bridge.c) reads each slot's ordinal from that table in Xbox memory, writes the slot's synthetic VA or kernel data address there, and routes each ordinal to its `bridge_*` function (`bridge_for_ordinal`). [docs/technical/kernel-replacement.md](../../docs/technical/kernel-replacement.md) has the whole scheme.
+The [export table](../../tools/xbe_parser/kernel_exports.inc) defines the
+guest ABI and the runtime policy for each export. Edit it once. The C
+preprocessor expands it into switches in `kernel_routes.h` and
+`kernel_exports.h`. The XBE parser reads the same file to build
+`KERNEL_EXPORTS` when imported. The whole parser directory travels with
+the first-start kit. The audit and remap tools use that parser metadata.
+
+* `KERNEL_FUNCTION` records the ordinal, name, convention, argument bytes,
+  route, policy flags and zero-based timeout argument index (−1 if absent).
+  Use `BRIDGE` only when `bridge_<name>` handles guest addresses, allocations
+  and handles correctly. `STUB` returns zero and still cleans the guest stack.
+* `K_BLOCK` gives up the guest lock around the bridge. `K_LOG_WAIT`,
+  `K_LOG_SIGNAL` and `K_LEAF` control wait logging and caller lookup.
+  `K_STALL_ONLY` counts a wait whose bridge handles the lock itself.
+  `K_SPIN` excludes critical-section churn from stall duration.
+* `KERNEL_DATA` records the ordinal, name and storage offset. Of 34 data
+  exports, 24 have guest storage. A −1 marks an unsupported object. The
+  existing fallback cannot provide a readable object for those ten slots.
+
+`xbox_kernel_bridge_init` reads the XBE thunk table, applies the title's
+ordinal remap, and resolves backed data before caching function routes.
+Both the main run and extra function slots use `resolve_function_slot`.
+Dispatch consumes the four-byte return address separately. For stdcall
+the callee pops all argument bytes. Fastcall sizes include up to two
+register arguments in ECX and EDX, so only the remainder is popped.
+Cdecl has zero callee cleanup. An unknown ordinal also pops zero and
+triggers the missing-size warning.
+
+[The pinned nxdk definition](../../tools/kernel_audit/xboxkrnl.exe.def)
+is the independent ABI reference for [tool tests](../../tools/kernel_audit/test_bridge_ordinals.py).
+The [engine test](../../tests/kernel_exports/) compares compiled routes,
+cleanup, storage and policy against the parser across the directory.
+See [kernel replacement](../../docs/technical/kernel-replacement.md) for
+the thunk mechanism.
 
 ### Initialization
 
@@ -130,7 +163,7 @@ xbox_kernel_bridge_init();  // Route the game's thunk table to the bridge, set u
 Some kernel ordinals are data exports (not functions). They are kept in a
 kernel data area at `XBOX_KERNEL_DATA_BASE` (0x00740000), each at its
 `KDATA_*` offset in xbox_memory_layout.h, and `kernel_data_va_for_ordinal`
-(kernel_bridge.c) gives each ordinal's address.
+in `kernel_routes.h` gives each backed ordinal's address.
 
 ## File I/O
 
