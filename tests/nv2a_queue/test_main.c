@@ -297,7 +297,48 @@ static void stop_gpu(void)
     xbox_Nv2aAckStop();
 }
 
-int main(void)
+/* Test each owner separately. Before the GPU starts, only the guest MMIO
+ * handler can answer the flush. With the queue on, deny the GPU even a
+ * read of that page. The wrapped report proves it passed the busy-bit
+ * loop before we stop it. With the queue off it must clear only FLUSH. */
+static int flush_test(int queued)
+{
+    const uint32_t wbc = XBOX_NV2A_BASE + NV2A_PFB_WBC;
+    const uint32_t other = 0x40u;
+    const uint32_t request = other | NV2A_PFB_WBC_FLUSH;
+    int reported;
+
+    memw32(wbc, request);
+    if (mem32(wbc) != (queued ? other : request)) {
+        fprintf(stderr, "unexpected PFB_WBC after guest write: 0x%08X\n", mem32(wbc));
+        return 1;
+    }
+    if (queued) {
+        long page = sysconf(_SC_PAGESIZE);
+        uintptr_t addr = (uintptr_t)(s_regs + NV2A_PFB_WBC);
+        if (page <= 0 || mprotect((void *)(addr - addr % page), (size_t)page, PROT_NONE)) {
+            perror("protect PFB_WBC");
+            return 2;
+        }
+    }
+
+    STORE(g_clock_ahead_ms, 20000u);
+    if (!xbox_Nv2aAckStart()) return 2;
+    reported = wait_for(&g_reported, 1);
+    stop_gpu();
+    if (!reported) {
+        fprintf(stderr, "GPU did not complete its register poll\n");
+        return 1;
+    }
+    if (!queued && mem32(wbc) != other) {
+        fprintf(stderr, "unexpected PFB_WBC after GPU poll: 0x%08X\n", mem32(wbc));
+        return 1;
+    }
+    printf("PFB_WBC acknowledged by %s\n", queued ? "guest" : "GPU");
+    return 0;
+}
+
+int main(int argc, char **argv)
 {
     double flush_idle, flush_busy;
     void *guest;
@@ -317,6 +358,8 @@ int main(void)
     nv2a_device_set_trace(1);                 /* the executor is on */
     write_nops(SEG1, END);
     __atomic_store_n(&g_clock_from, __real_GetTickCount(), __ATOMIC_RELEASE);
+    if (argc == 2 && !strcmp(argv[1], "--flush"))
+        return flush_test(!queue || strcmp(queue, "0"));
     if (!xbox_Nv2aAckStart()) return 2;
 
     if (getenv("QUEUE_TEST_WAKE") || getenv("QUEUE_TEST_RING")) {

@@ -33,8 +33,8 @@ static volatile LONG g_nv2a_ack_stop = 0;
  *
  * The title's side, a wrapper on KickOff in the port's manual overrides,
  * calls xbox_nv2a_hurry(1) on the way in and (0) on the way out: while it is
- * set the ack thread polls without sleeping, so the flush bit is cleared the
- * moment it is set. On the way out it calls xbox_nv2a_kick() for the new
+ * set the ack thread polls without sleeping. With the queue off this
+ * answers the flush. On the way out it calls xbox_nv2a_kick() for the new
  * DMA_PUT. Otherwise the ack thread waits on a condition variable with the
  * old period as its timeout, so a kick is served in microseconds and nothing
  * else changes. RECOMP_NV2A_KICK=0 turns both off (polling only, as before).
@@ -143,8 +143,11 @@ void xbox_nv2a_hurry(int on)
  * that is not listed still hangs -- run the title and the watchdog sample will
  * name the register.
  */
+#define NV2A_PFB_WBC       0x100410u
+#define NV2A_PFB_WBC_FLUSH 0x00010000u
+
 static const struct { uint32_t offset; uint32_t busy_mask; } NV2A_ACK[] = {
-    { 0x100410, 0x00010000u },  /* PFB flush kick, Halo 0x001EF930 */
+    { NV2A_PFB_WBC, NV2A_PFB_WBC_FLUSH },  /* PFB flush kick, Halo 0x001EF930 */
     /* The interrupt status registers aren't here: they clear at the title's
      * write, as the console's do (nv2a_intr.c). */
 };
@@ -197,9 +200,9 @@ static const struct { uint32_t offset; uint32_t idle_mask; } NV2A_IDLE[] = {
  *
  * D3D's KickOff (JSRF's sub_001912A0) asks PFB for a write-combine flush --
  * 0x10000 in 0x100410 -- and spins until the bit clears; only then does it
- * write DMA_PUT. The ack thread clears it at the top of its loop. But with the
- * pushbuffer executor running that thread is also the renderer: it is at the
- * top of its loop only between one walk and the next, and not at all while
+ * write DMA_PUT. With the queue off the ack thread clears it at the top
+ * of its loop. When the pushbuffer executor runs, that thread also renders.
+ * It reaches the top of its loop only between walks and never while
  * frame pacing sleeps at a flip. So the title could never be more than one
  * kick ahead of the renderer. The two took turns, and a frame cost the game's
  * work plus the renderer's rather than the larger of the two. Profiled in
@@ -231,8 +234,6 @@ static const struct { uint32_t offset; uint32_t idle_mask; } NV2A_IDLE[] = {
  * The title may then queue a frame or two, as it does on the console.
  * Without the executor nothing walks, so GET is set to PUT as before.
  */
-#define NV2A_PFB_WBC       0x100410u
-#define NV2A_PFB_WBC_FLUSH 0x00010000u
 
 /* On unless RECOMP_NV2A_QUEUE=0. */
 static int nv2a_queue_on(void)
@@ -281,8 +282,7 @@ static void nv2a_queue_report(void)
             s_queue.flushes, s_queue.walks,
             s_queue.walks ? (double)s_queue.bytes / s_queue.walks / 1024.0 : 0.0,
             s_queue.most / 1024.0, s_queue.wraps);
-    /* Walks but no flush seen: the lifted code's device window stops above
-     * the NV2A, so the flush still waits for the ack thread. */
+    /* With the queue on, every flush must reach the MMIO write handler. */
     if (!s_queue.flushes && s_queue.walks && !said_stale) {
         said_stale = 1;
         recomp_log("  [NV2A] queue: no flush reached the register model; the "
@@ -613,12 +613,18 @@ static void framebuffer_probe_tick(void)
 static DWORD WINAPI nv2a_ack_thread(LPVOID param)
 {
     volatile uint32_t *regs = (volatile uint32_t *)param;
-    if (nv2a_queue_on()) {
+    const int queued = nv2a_queue_on();
+    if (queued) {
         extern void nv2a_pb_scan_keep_get(volatile uint32_t *get);
         nv2a_pb_scan_keep_get((volatile uint32_t *)((char *)regs + NV2A_USER_DMA_GET));
     }
     while (!InterlockedCompareExchange(&g_nv2a_ack_stop, 0, 0)) {
         for (size_t i = 0; i < sizeof(NV2A_ACK) / sizeof(NV2A_ACK[0]); i++) {
+            /* With the queue on, xbox_Nv2aRegisterWritten owns the flush.
+             * Even polling the word races its clear. Clearing it here first
+             * could also make the guest skip the fence before reading GET. */
+            if (queued && NV2A_ACK[i].offset == NV2A_PFB_WBC)
+                continue;
             volatile uint32_t *r =
                 (volatile uint32_t *)((char *)regs + NV2A_ACK[i].offset);
             uint32_t mask = NV2A_ACK[i].busy_mask;
@@ -640,7 +646,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                 (volatile uint32_t *)((char *)regs + NV2A_USER_DMA_GET);
             /* With the queue on and the pushbuffer walked, the walk below
              * sets GET, once it has read up to it. */
-            if (*get != *put && !(nv2a_queue_on() && s_nv2a_trace)) {
+            if (*get != *put && !(queued && s_nv2a_trace)) {
                 *get = *put;
             }
         }
@@ -722,13 +728,13 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                     if (now_ms - last_report > 10000) {
                         last_report = now_ms;
                         nv2a_pb_scan_report();
-                        if (nv2a_queue_on()) nv2a_queue_report();
+                        if (queued) nv2a_queue_report();
                         reported = 1;
                     }
                 }
                 last_put = put; last_put_ms = now_ms;
                 /* Read up to here: the room behind it is D3D's again. */
-                if (nv2a_queue_on())
+                if (queued)
                     *(volatile uint32_t *)((char *)regs + NV2A_USER_DMA_GET) = put;
                 /* GET as well as PUT. A title that stops submitting has either
                  * finished or is spinning on the GPU catching up, and only GET

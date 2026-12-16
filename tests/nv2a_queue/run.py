@@ -6,7 +6,9 @@ tables and the queue (RECOMP_NV2A_QUEUE), src/kernel/nv2a_device.c; the
 device window's reads and writes, src/kernel/kernel_mmio.c, through
 templates/runtime/recomp_types.h's window; and the walk,
 src/kernel/nv2a_pb_scan.c. The executor is a stand-in in which one command
-takes 30 ms (test_main.c, which is also the guest's memory). Runs it with
+takes 30 ms (test_main.c, which is also the guest's memory). First check
+who answers a flush in each mode. With the queue on, protect the register
+page against any GPU access after the guest write. Then run the walk with
 the queue off and on: off, KickOff's flush waits for the walk; on, the flush
 is answered at the write, and DMA_GET is at each command as it runs (D3D
 patches a NOP ahead of GET to be woken when the GPU reaches it, so GET must
@@ -39,6 +41,8 @@ if os.name == "nt":
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 want = {
+    "flush-on": ["PFB_WBC acknowledged by guest"],
+    "flush-off": ["PFB_WBC acknowledged by GPU"],
     "off": ["window: KickOff's flush in, DMA_GET in, the pushbuffer out",
             "flush with the GPU thread idle: at once",
             "flush while the GPU thread walks: after the walk"],
@@ -83,14 +87,15 @@ with tempfile.TemporaryDirectory(prefix="nv2a_queue-") as directory:
         env = {k: v for k, v in os.environ.items()
                if k not in ("RECOMP_NV2A_QUEUE", "RECOMP_NV2A_KICK", "RECOMP_PB_SCAN")}
         env["RECOMP_PB_EXEC"] = "1"
-        if name not in ("on", "wake", "ring"):
+        if name in ("off", "flush-off"):
             env["RECOMP_NV2A_QUEUE"] = "0"       # the queue is on unless set to 0
         for case in ("WAKE", "RING"):
             env.pop("QUEUE_TEST_" + case, None)
         env.pop("RECOMP_ACK_SLEEP_US", None)
         if name in ("wake", "ring"):
             env["QUEUE_TEST_" + name.upper()] = "1"
-        run = subprocess.run([exe], env=env, capture_output=True, text=True, timeout=60)
+        args = ["--flush"] if name.startswith("flush-") else []
+        run = subprocess.run([exe, *args], env=env, capture_output=True, text=True, timeout=60)
         text = run.stdout + run.stderr
         if run.returncode != 0:
             raise SystemExit(f"nv2a_queue {name}: exit {run.returncode}\n{text}")
@@ -102,6 +107,6 @@ with tempfile.TemporaryDirectory(prefix="nv2a_queue-") as directory:
             if line not in text:
                 raise SystemExit(f"nv2a_queue {name}: no '{line}' in:\n{text}")
         print(f"queue {name}:", "; ".join(l for l in text.splitlines()
-                                          if l.startswith(("flush while", "commands run", "D3D's wait",
+                                          if l.startswith(("PFB_WBC", "flush while", "commands run", "D3D's wait",
                                                            "a wrap"))))
-print("nv2a_queue: all four cases pass")
+print(f"nv2a_queue: all {len(want)} cases pass")

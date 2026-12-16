@@ -114,6 +114,19 @@ uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);
 void     xbox_HeapFree(uint32_t xbox_va);
 ```
 
+### NV2A write-combine flush
+
+With the GPU queue enabled, `xbox_Nv2aRegisterWritten` handles the
+`PFB_WBC` flush on the guest thread. Its full memory barrier orders a
+pushbuffer patch before the guest reads `DMA_GET` to decide whether to
+sleep. The GPU thread skips this register entirely. With
+`RECOMP_NV2A_QUEUE=0`, the guest leaves the flush pending and the GPU
+thread clears it between walks.
+
+The [queue test](../../tests/nv2a_queue/test_main.c) checks both paths.
+In queued mode it protects the register page after the guest write so
+even a GPU read during the next poll fails the test.
+
 ## Kernel Thunk Table
 
 The [export table](../../tools/xbe_parser/kernel_exports.inc) defines the
