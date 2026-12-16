@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 /* tests/host_info: src/platform/host_info.c's lines, driven by run.py.
  *
  *   test switches                 the [RUN] line's switches, from a few
@@ -13,28 +14,27 @@
 #include <string.h>
 
 #include "platform/host_info.h"
+#include "platform/recomp_log.h"
+#include "platform/switches.h"
 
 static int switches(void)
 {
-    static char *const none[] = { "HOME=/home/deck", "PATH=/usr/bin", NULL };
-    static char *const some[] = {
-        "RECOMP_LOCK_WATCH=1", "HOME=/home/deck", "JSRF_SETTINGS_FILE=/x/settings.cfg",
-        "RECOMP_APU_STATS=1", "RECOMPILE=no", "JSRF_=", "RECOMP_A=2", NULL
-    };
-    static char *const long_ones[] = {
-        "RECOMP_AAAA=0123456789", "RECOMP_BBBB=0123456789", "RECOMP_CCCC=0123456789", NULL
-    };
-    char out[4096], small[40];
-    int n;
-
-    n = host_info_switches(none, out, sizeof out);
-    printf("none: %d [%s]\n", n, out);
-    n = host_info_switches(some, out, sizeof out);
-    printf("some: %d [%s]\n", n, out);
-    n = host_info_switches(long_ones, small, sizeof small);
-    printf("cut: %d [%s] %u\n", n, small, (unsigned)strlen(small));
-    n = host_info_switches(NULL, out, sizeof out);
-    printf("null: %d [%s]\n", n, out);
+    switches_load();
+    if (sw_given(SW_JSRF_SETTINGS_FILE)) switches_put(SW_RECOMP_LOCK_WATCH, "0");
+    switches_seal();
+    if (sw_given(SW_JSRF_SETTINGS_FILE)) {
+        /* Neither a changed value nor a late addition belongs on [RUN]. */
+#if defined(_WIN32)
+        _putenv_s("JSRF_SETTINGS_FILE", "changed");
+        _putenv_s("RECOMP_ACK_SLEEP_US", "500");
+#else
+        setenv("JSRF_SETTINGS_FILE", "changed", 1);
+        setenv("RECOMP_ACK_SLEEP_US", "500", 1);
+#endif
+    }
+    recomp_log_start(1);
+    host_info_start();
+    recomp_log_end();
     return 0;
 }
 

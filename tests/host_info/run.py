@@ -2,10 +2,8 @@
 
 test_main.c is built with host_info.c as it is, and run once a case:
 
-- switches: the RECOMP_ and JSRF_ variables from environments of the
-  test's making: none of them, some among others in no order (named in name
-  order, and RECOMPILE= left out), more than the line holds (cut short with
-  "..."), and no environment at all;
+- switches: the sealed registry, startup overrides and unknown names in
+  the real log, including after changes to the environment;
 - power: the power state read from a tree of /sys and /proc files of the
   test's making, in place of the system's own: a desktop with no power
   supply listed; a handheld on mains with its battery charging, a pad's
@@ -20,6 +18,7 @@ test_main.c is built with host_info.c as it is, and run once a case:
 
 Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
+Runs alone: threads
 """
 import os
 import pathlib
@@ -79,16 +78,29 @@ with tempfile.TemporaryDirectory(prefix="host_info-") as directory:
     subprocess.run(cc + ["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", f"-I{root / 'src'}",
                          str(root / "tests/host_info/test_main.c"),
                          str(root / "src/platform/host_info.c"),
+                         str(root / "src/platform/switches.c"), "-pthread",
                          str(root / "src/platform/recomp_log.c"), "-o", exe],
                    check=True)
 
-    lines = run(exe, "switches").splitlines()
-    expect("switches, none", lines[0], "none: 0 [none]")
-    expect("switches, some", lines[1],
-           "some: 5 [JSRF_= JSRF_SETTINGS_FILE=/x/settings.cfg RECOMP_A=2 "
-           "RECOMP_APU_STATS=1 RECOMP_LOCK_WATCH=1]")
-    expect("switches, cut short", lines[2], "cut: 3 [RECOMP_AAAA=0123456789 ...] 26")
-    expect("switches, no environment", lines[3], "null: 0 [none]")
+    def switches(extra, expected, unknown):
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("RECOMP_", "JSRF_"))}
+        env.update(extra)
+        result = subprocess.run([exe, "switches"], capture_output=True, text=True, env=env,
+                                check=True, timeout=30)
+        lines = [line for line in result.stderr.splitlines() if "[RUN]" in line]
+        if not lines or not lines[0].startswith("@I [RUN] started "):
+            raise SystemExit(f"missing [RUN] start: {result.stderr}")
+        expect("given", lines[0].partition("; switches: ")[2], expected)
+        expect("unknown", sorted(lines[1:]), sorted(f"@W [RUN] unknown switch: {n}" for n in unknown))
+
+    switches({}, "none", [])
+    mixed = {"Recomp_Apu_Stats": "1"} if os.name == "nt" else {"RECOMP_APU_STATS": "1"}
+    switches(dict(mixed, JSRF_SETTINGS_FILE="/x/settings.cfg", RECOMPILE="no",
+                  JSRF_SETTINGS_FILE_EXTRA="private=value", RECOMP_APU_STAT="private"),
+             "JSRF_SETTINGS_FILE=/x/settings.cfg RECOMP_APU_STATS=1 RECOMP_LOCK_WATCH=0",
+             ["JSRF_SETTINGS_FILE_EXTRA", "RECOMP_APU_STAT"])
+    many = {f"JSRF_UNKNOWN_{i}": "private" for i in range(260)}
+    switches(many, "none", many)
 
     desktop = work / "desktop"
     thread(desktop, 100, "jsrf_recomp", 3)

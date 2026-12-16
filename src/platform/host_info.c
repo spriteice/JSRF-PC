@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 #include "recomp_log.h"
+#include "switches.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -22,10 +23,6 @@
 extern char **environ;
 #define HOST_ENVIRON environ
 #endif
-
-/* The most RECOMP_ and JSRF_ variables the [RUN] line names; past it, the
- * line says how many it left out. */
-#define HOST_SWITCHES_MAX 256
 
 static double s_t0 = -1.0;
 static volatile long s_tids[HOST_THREADS];
@@ -68,46 +65,43 @@ double host_info_seconds(void)
 
 /* ── The switches a run started with ───────────────────────────────────── */
 
+/* Match getenv's treatment of names on each platform. */
+#if defined(_WIN32)
+#define name_compare _strnicmp
+#else
+#define name_compare strncmp
+#endif
+
 static int is_switch(const char *s)
 {
-    return !strncmp(s, "RECOMP_", 7) || !strncmp(s, "JSRF_", 5);
+    return !name_compare(s, "RECOMP_", 7) || !name_compare(s, "JSRF_", 5);
 }
 
-static int by_text(const void *a, const void *b)
+static void report_switches(const char *when)
 {
-    return strcmp(*(const char *const *)a, *(const char *const *)b);
-}
-
-int host_info_switches(char *const *env, char *out, size_t n)
-{
-    const char *found[HOST_SWITCHES_MAX];
-    int count = 0, kept = 0, i;
-    size_t len = 0;
-
-    if (!n) return 0;
-    out[0] = '\0';
-    for (; env && *env; env++) {
-        if (!is_switch(*env)) continue;
-        if (kept < HOST_SWITCHES_MAX) found[kept++] = *env;
-        count++;
-    }
-    if (!count) {
-        snprintf(out, n, "none");
-        return 0;
-    }
-    qsort(found, (size_t)kept, sizeof found[0], by_text);
-    for (i = 0; i < kept; i++) {
-        size_t need = strlen(found[i]) + (i ? 1 : 0);
-        /* Room for this one and, if any come after it, " ..." */
-        if (len + need + 4 >= n) {
-            snprintf(out + len, n - len, " ...");
-            return count;
+    char *const *env;
+    int s, given = 0;
+    recomp_log(RL_INFO, RUN, " started %s; switches:", when);
+    for (s = 0; s < SW_COUNT; s++) {
+        const SwitchValue *v = switch_value(s);
+        if (v->given && is_switch(switch_name(s))) {
+            recomp_log_more(" %s=%s", switch_name(s), v->text);
+            given++;
         }
-        len += (size_t)snprintf(out + len, n - len, "%s%s", i ? " " : "", found[i]);
     }
-    if (count > kept)
-        snprintf(out + len, n - len, " and %d more", count - kept);
-    return count;
+    recomp_log_more("%s\n", given ? "" : " none");
+
+    /* The environment can only tell us about unrecognized names. Keep
+     * their values out of the log, even when a value contains '='. */
+    for (env = HOST_ENVIRON; env && *env; env++) {
+        size_t n;
+        if (!is_switch(*env)) continue;
+        n = strcspn(*env, "=");
+        for (s = 0; s < SW_COUNT; s++)
+            if (strlen(switch_name(s)) == n && !name_compare(*env, switch_name(s), n)) break;
+        if (s == SW_COUNT)
+            recomp_log(RL_WARN, RUN, " unknown switch: %.*s\n", (int)n, *env);
+    }
 }
 
 /* ── The power state: Linux's files ────────────────────────────────────── */
@@ -458,7 +452,6 @@ long host_info_power_samples(void)
 void host_info_start(void)
 {
     char when[64] = "at a time not known";
-    char switches[4096];
     time_t now = time(NULL);
     struct tm tm;
     int ok;
@@ -474,7 +467,6 @@ void host_info_start(void)
     ok = gmtime_r(&now, &tm) != NULL;
 #endif
     if (ok) strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S UTC", &tm);
-    host_info_switches(HOST_ENVIRON, switches, sizeof switches);
-    recomp_log(RL_INFO, RUN, " started %s; switches: %s\n", when, switches);
+    report_switches(when);
     host_info_report("[" RL_TAG_HOST "] ");
 }

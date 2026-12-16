@@ -7,9 +7,10 @@
  *
  *   [RUN] started 2026-11-28 03:22:43 UTC; switches: RECOMP_LOCK_WATCH=1 ...
  *
- * once at the start, after the Developer menu's switches are in the
- * environment: when the run started, by the UTC clock, and every RECOMP_
- * and JSRF_ variable it started with, so a log says which switches it had;
+ * once at the start, after the registry is sealed. Includes explicitly
+ * supplied RECOMP_ and JSRF_ values in registry order, including startup
+ * overrides. Each unknown name gets a separate [RUN] warning without its
+ * value.
  *
  *   [HOST] t=130.0s: on mains (battery 87%, charging); platform profile ...
  *
@@ -58,14 +59,9 @@ void host_info_report(const char *prefix);
 
 /* For the tests (tests/host_info):
  *
- * host_info_switches: the RECOMP_ and JSRF_ variables in env, NULL-ended,
- * in name order, as "NAME=value NAME=value" into out (at most n bytes, cut
- * short with "..." if they don't fit), or "none"; returns their count.
- *
  * host_info_power_linux: the power part of the [HOST] line read from the
  * files under root ("" for the system's own), for the threads with these
  * ids (0 for one not started), into out. */
-int host_info_switches(char *const *env, char *out, size_t n);
 void host_info_power_linux(const char *root, const long tids[HOST_THREADS],
                            char *out, size_t n);
 
