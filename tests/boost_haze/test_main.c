@@ -1,11 +1,7 @@
 /* Run with: python tests/boost_haze/run.py
  *
- * wide_haze_corners (port/overrides/widescreen.c), cut by text, against a
- * guest memory that holds the haze's four vertices where the game keeps
- * them. The game's part is played here: put() is the game placing the
- * corners (as sub_000A2960 does on a boost's first frame, and sub_000A4D80
- * when the camera is made), and each call of wide_haze_corners is the end
- * of one of those functions.
+ * Drive the camera constructor and draw hooks. The generated calls place
+ * the quad where the game keeps it, before the hooks widen its corners.
  *
  *   1. In 4:3 nothing changes, and nothing is logged.
  *   2. Widened, the corners' x is divided by the squeeze; y, z and the
@@ -15,9 +11,30 @@
  *   5. Another shape: from what the game put, by the new squeeze.
  *   6. Widescreen off: back to what the game put.
  */
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
+#include "overrides.h"
+#include "pad.h"
+#include "photo_mode.h"
+
+void sub_000A4D80(void);
+void sub_000A2960(void);
+
+/* The mesh address and stride expected by the game. */
+#define HAZE_VERTS  0x215458u
+#define HAZE_STRIDE 0x1Cu
+
+uint32_t s_cam_dev;
+int s_wide_applied, s_auto_n;
+float s_wide_squeeze_applied;
+volatile uint32_t s_cam_mode_now;
+
+static int s_wide_on;
+static float s_squeeze = 1.0f;
+static unsigned s_logged;
+int nv2a_wide_scene(void) { return s_wide_on; }
+float nv2a_wide_squeeze(void) { return s_squeeze; }
+int photo_mode_holding(void) { return 0; }
+double pad_now(void) { s_logged++; return 0.0; }
+uint32_t nv2a_gl_flips(void) { return 0; }
 
 static uint8_t *s_guest;
 static int s_fail;
@@ -34,6 +51,28 @@ static void put(float xs)
         float *v = vert(i);
         v[0] = cx[i] * xs; v[1] = cy[i] * 1.0609f; v[2] = 2.45f;
         for (k = 3; k < 7; k++) v[k] = 10.0f * (float)i + (float)k;
+    }
+}
+
+static const float x = 1.4145f;
+static int s_first_frame;
+static unsigned s_draws;
+
+void sub_000A4D80_gen(void) { put(x); }
+void sub_000A2960_gen(void)
+{
+    s_draws++;
+    if (s_first_frame) put(x);
+}
+
+static void draw(int first_frame)
+{
+    unsigned before = s_draws;
+    s_first_frame = first_frame;
+    sub_000A2960();
+    if (s_draws != before + 1) {
+        fprintf(stderr, "FAIL camera draw must call sub_000A2960_gen once\n");
+        s_fail++;
     }
 }
 
@@ -63,53 +102,55 @@ static void logged(unsigned n, const char *what)
 
 int main(void)
 {
-    const float x = 1.4145f, s169 = 0.75f, s219 = (4.0f / 3.0f) / (21.0f / 9.0f);
-    s_guest = calloc(1, HAZE_VERTS + 4 * HAZE_STRIDE + 16);
+    const float s169 = 0.75f, s219 = (4.0f / 3.0f) / (21.0f / 9.0f);
+    g_xbox_total_ram = HAZE_VERTS + 4 * HAZE_STRIDE + 16;
+    s_guest = calloc(1, g_xbox_total_ram);
     if (!s_guest) return 1;
     g_xbox_mem_offset = (ptrdiff_t)(uintptr_t)s_guest;
 
     /* 1. 4:3. */
-    put(x);
-    wide_haze_corners("made");
+    sub_000A4D80();
     want(x, "4:3, made");
-    put(x);
-    wide_haze_corners("boost");
+    draw(1);
     want(x, "4:3, a boost");
     logged(0, "4:3");
 
     /* 2. 16:9: the quad as wide as the widened view. */
     s_wide_on = 1; s_squeeze = s169;
-    put(x);
-    wide_haze_corners("boost");
+    draw(1);
     want(x / s169, "16:9, a boost");
     logged(1, "16:9, a boost");
 
     /* 3. The frames after: the game draws from them and doesn't place them. */
-    wide_haze_corners("frame");
-    wide_haze_corners("frame");
+    draw(0);
+    draw(0);
     want(x / s169, "16:9, frames after");
     logged(1, "16:9, frames after");
 
     /* 4. The next boost places them again. */
-    put(x);
-    wide_haze_corners("boost");
+    draw(1);
     want(x / s169, "16:9, the next boost");
     logged(2, "16:9, the next boost");
 
     /* 5. 21:9 in the middle of a boost. */
     s_squeeze = s219;
-    wide_haze_corners("frame");
+    draw(0);
     want(x / s219, "21:9, mid-boost");
     logged(3, "21:9, mid-boost");
 
     /* 6. Widescreen off, then a boost placing them in 4:3. */
     s_wide_on = 0;
-    wide_haze_corners("frame");
+    draw(0);
     want(x, "off, mid-boost");
-    put(x);
-    wide_haze_corners("boost");
+    draw(1);
     want(x, "off, a boost");
     logged(4, "off");
+
+    /* The constructor must also widen a fresh placement. */
+    s_wide_on = 1;
+    sub_000A4D80();
+    want(x / s219, "21:9, made");
+    logged(5, "21:9, made");
 
     free(s_guest);
     if (s_fail) {

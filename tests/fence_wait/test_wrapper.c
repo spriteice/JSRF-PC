@@ -1,12 +1,22 @@
 /* Run with: python tests/fence_wait/run.py
  *
- * port/overrides/gpu.c's sub_00191440 (verbatim, with guest_call_cdecl), the
+ * port/overrides/gpu.c's sub_00191440 with runtime.c's guest_call_cdecl, the
  * game's side of the wait, against stand-ins for the game functions it calls.
  * Where the game's code would spin, it must make the game's own calls in the
  * game's order, with the same registers and return addresses, then wait for
  * the number the spin waits for, then run the game's code with the registers
  * as they came in. Where the game's code would not spin, it must not wait.
  */
+#include "overrides.h"
+#include "nv2a_pb_fence.h"
+#include "platform/host_info.h"
+
+void sub_00191440(void);
+
+#define DEV   0x00200000u
+#define FENCE 0x00300000u
+#define STACK 0x003F0000u
+
 static char g_log[512];
 static uint32_t g_dist, g_rec;
 
@@ -31,7 +41,7 @@ void sub_00191150(void)                 /* eax: the number; returns its fence */
     g_eax = g_rec; g_ecx = 0xDEAD0004u; g_edx = 0xDEAD0005u;
     g_esp += 4;
 }
-void sub_001910E0(void)                 /* ecx: the device, edx: the fence */
+void sub_001910E0_gen(void)             /* ecx: the device, edx: the fence */
 {
     say("0E0(ra %08X, ecx %08X, edx %08X) ", MEM32(g_esp), g_ecx, g_edx);
     g_eax = g_dist; g_ecx = 0xDEAD0006u; g_edx = 0xDEAD0007u;
@@ -94,7 +104,8 @@ static void one(const char *what, uint32_t time, uint32_t top, uint32_t done, ui
 
 int main(void)
 {
-    static uint8_t guest[0x400000];
+    static _Alignas(uint32_t) uint8_t guest[0x400000];
+    g_xbox_total_ram = sizeof guest;
     g_xbox_mem_offset = (ptrdiff_t)(uintptr_t)guest;
 
     one("the GPU is there already: the game's code only", 0x100, 0x110, 0x104, 0, 0, "gen");

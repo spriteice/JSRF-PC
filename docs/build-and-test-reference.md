@@ -610,6 +610,18 @@ between builds).
 | Windows build and package | The Windows package, made by `launcher/windows/build.sh` as the release is, and the package check; the build's warnings. |
 | Windows tests | The engine tests that run on Windows, on GitHub's Windows Server 2022, built with llvm-mingw. Before a commit where Windows could differ, on my Windows PC too (Before a commit, below). |
 
+- The **override tests** use `tests/override_test.py` to build complete
+  production units with `runtime.c` and the checked-in `recomp_types.h`
+  template. `boost_haze` drives the camera constructor and draw through
+  `camera.c` and `widescreen.c`. `display_hold` checks the prompt hook and
+  deferred release in `prompts.c`. The Linux-only `fence_wait` wrapper
+  drives both the wait and distance hooks in `gpu.c`. Its threaded fence
+  checks run separately with waiting enabled and disabled.
+  The helper uses `nm` (or `llvm-nm` on Windows) to find unresolved
+  symbols and generates failing stubs from declarations in the overrides
+  and their headers. Supply expected calls in the fixture. `display_hold`
+  checks that unexpected game and runtime calls exit with the callee's
+  name. Missing definitions without a supported prototype fail at link time.
 - The **headless renderer tests** `big_batch`, `index_runs`,
   `psh_consts` and `draw_steps` share `tests/renderer_sources.txt`.
   Keep the list in sync with the production units split from `nv2a_gl.c`.

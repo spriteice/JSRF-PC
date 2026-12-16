@@ -157,10 +157,9 @@ void sub_00154420(void)
  * and builds the mesh from them on every frame after, so its next frame
  * draws the wider quad. The texture coordinates span the copy, which holds
  * the whole widened view, so they stay. Every placing it changes is logged,
- * "[WIDE] ... boost haze". tests/boost_haze checks the corners, cut from
- * here by text (from HAZE_VERTS to the HUD section's heading); that
- * the game places them, and that the haze then fills the screen, needs the
- * game and the whole renderer, which is the test build's boost step. */
+ * "[WIDE] ... boost haze". tests/boost_haze drives both camera hooks with
+ * synthetic placements. Checking the game's own placement and the final
+ * image needs the game and renderer, in the test build's boost step. */
 #define HAZE_VERTS  0x215458u
 #define HAZE_STRIDE 0x1Cu
 void wide_haze_corners(const char *who)
