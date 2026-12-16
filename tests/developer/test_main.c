@@ -25,9 +25,49 @@ void developer_start(void);
 void developer_restart(void);
 
 #if defined(XBOXRECOMP_MENU)
+/* Match by the displayed choice, then exercise the actual page callbacks.
+ * A bad offset can still give a correct list of labels and default ticks. */
+static void check_choices(const XBOX_MENU_ITEM *item, int seen[SW_COUNT])
+{
+    static const char *const pages[DEV_PAGES] = {
+        NULL, "Logging", "Engine switches", "Performance", "Experimental"
+    };
+    for (int k = 0; k < item->nchoices; k++) {
+        int id;
+        for (id = 0; id < SW_COUNT; id++) {
+            const SwitchMenu *sw = switch_menu(id);
+            const char *name = switch_name(id);
+            char row[128];
+            if (!sw->page || strcmp(pages[sw->page], item->label)) continue;
+            if (sw->label || !strcmp(sw->on, "1"))
+                snprintf(row, sizeof row, "%s (Restart)", sw->label ? sw->label : name);
+            else
+                snprintf(row, sizeof row, "%s=%s (Restart)", name, sw->on);
+            if (strcmp(row, item->choices[k])) continue;
+            seen[id]++;
+            for (int pick = 0; pick < 2; pick++) {
+                int before = item->ticked(k);
+                item->pick(k);
+                int on = item->ticked(k) != (sw->page == DEV_PERFORMANCE);
+                int saved = nv_window_file_get("developer.cfg", name, -1);
+                int expected = !strcmp(sw->on, "0") ? !on : on;
+                if (item->ticked(k) == before || saved != expected) {
+                    fprintf(stderr, "FAIL %s: pick %d saved %d\n", name, pick, saved);
+                    exit(1);
+                }
+            }
+            break;
+        }
+        if (id == SW_COUNT) {
+            fprintf(stderr, "FAIL unexpected choice %s\n", item->choices[k]);
+            exit(1);
+        }
+    }
+}
+
 void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count)
 {
-    int i, k;
+    int i, k, seen[SW_COUNT] = { 0 };
     fprintf(stderr, "[ROWS]");
     for (i = 0; i < count; i++)
         if (!items[i].group && !items[i].under) fprintf(stderr, "%s%s", i ? " | " : " ", items[i].label);
@@ -50,7 +90,13 @@ void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count)
         for (k = 0; k < items[i].nchoices; k++)
             fprintf(stderr, "%d", items[i].ticked(k) != 0);
         fprintf(stderr, "\n");
+        check_choices(&items[i], seen);
     }
+    for (i = 0; i < SW_COUNT; i++)
+        if (seen[i] != (switch_menu(i)->page != DEV_NONE)) {
+            fprintf(stderr, "FAIL %s shown %d times\n", switch_name(i), seen[i]);
+            exit(1);
+        }
 }
 #endif
 

@@ -9,6 +9,7 @@ writes:
   - each SWITCH line is well formed: a name, FLAG, NUM or TEXT, a default
     only for a NUM (one atoi() and atof() read), and what it does; the names
     in the C locale's order, as sort(1) gives them, each once
+  - Developer rows match docs/playing.md by page, value, label and order
   - each read is one its switch's kind has: sw_text a TEXT's, sw_int and
     sw_num a NUM's, sw_given any kind's; a read through a helper that takes
     the switch (a RecompSwitch parameter) is the read the helper makes
@@ -34,7 +35,12 @@ cc = shlex.split(os.environ.get("CC", "gcc"))
 failures = []
 
 LINE = re.compile(r'^SWITCH\((?P<name>[A-Z][A-Z0-9_]*),\s+(?P<kind>FLAG|NUM|TEXT),\s+'
-                  r'(?P<default>NULL|"[^"\\]*"),\s+"(?P<about>(?:[^"\\]|\\.)+)"\)$')
+                  r'(?P<default>NULL|"[^"\\]*"),\s+"(?P<about>(?:[^"\\]|\\.)+)"'
+                  r'(?:, DEV(?P<platform>_LINUX|_DESKTOP)?\((?P<page>LOGGING|ENGINE|PERFORMANCE|EXPERIMENTAL), '
+                  r'"(?P<value>[^"]+)", (?P<order>\d+), (?P<label>NULL|"[^"]+")\))?\)$')
+pages = {"LOGGING": "Logging", "ENGINE": "Engine switches",
+         "PERFORMANCE": "Performance", "EXPERIMENTAL": "Experimental"}
+rows = {page: [] for page in pages}
 table = {}
 names = []
 for number, line in enumerate((root / "src/platform/switch_list.h").read_text(encoding="utf-8")
@@ -43,9 +49,21 @@ for number, line in enumerate((root / "src/platform/switch_list.h").read_text(en
         continue
     m = LINE.match(line)
     if not m:
-        failures.append(f"switch_list.h:{number}: not a SWITCH(NAME, KIND, DEFAULT, \"about\") line")
+        failures.append(f"switch_list.h:{number}: invalid SWITCH declaration or Developer row")
         continue
     name, kind, default = m["name"], m["kind"], m["default"]
+    if m["page"]:
+        page, value, order = m["page"], m["value"], int(m["order"])
+        if page in ("LOGGING", "ENGINE"):
+            if order or m["label"] != "NULL":
+                failures.append(f"{name}: named rows use order 0 and NULL")
+            row = name if value == "1" else f"{name}={value}"
+        else:
+            if not order or m["label"] == "NULL":
+                failures.append(f"{name}: expected display order and label")
+            linux = "Linux, " if m["platform"] == "_LINUX" else ""
+            row = f'**{m["label"][1:-1]}** ({linux}`{name}={value}`)'
+        rows[page].append((order, name.replace("_", " "), row))
     if default != "NULL" and kind != "NUM":
         failures.append(f"{name}: a {kind} with a default, {default}")
     if default != "NULL" and not re.fullmatch(r'"-?[0-9]+(\.[0-9]+)?"', default):
@@ -60,6 +78,20 @@ if names != sorted(names, key=lambda n: n.encode()):
 # The two set differences below check actual coverage as switches retire.
 if not table:
     failures.append("switch_list.h: no switch declarations found")
+
+
+# Each Developer subsection gives the exact rows, including the switches
+# behind plain labels. Compare in both directions to catch retired rows.
+guide = (root / "docs/playing.md").read_text(encoding="utf-8").split("- **Developer:**", 1)[1]
+for page, title in pages.items():
+    section = guide.split(f"  - **{title}:**", 1)[1].split("\n  - **", 1)[0]
+    if page in ("LOGGING", "ENGINE"):
+        documented = re.findall(r"`((?:JSRF|RECOMP)_[^`]+)`", section)
+    else:
+        documented = re.findall(r"\*\*[^*]+\*\* \((?:Linux, )?`[^`]+`\)", section)
+    expected = [row for _, _, row in sorted(rows[page])]
+    if documented != expected:
+        failures.append(f"docs/playing.md: {title} lists {documented}, expected {expected}")
 
 
 def code(path):

@@ -43,7 +43,7 @@ extern "C" {
 #endif
 
 typedef enum {
-#define SWITCH(name, kind, def, about) SW_##name,
+#define SWITCH(name, kind, def, ...) SW_##name,
 #include "switch_list.h"
 #undef SWITCH
     SW_COUNT
@@ -55,6 +55,20 @@ typedef enum {
     SW_KIND_NUM,    /* a number */
     SW_KIND_TEXT    /* a word, a path or a list, which its code reads as text */
 } SwitchKind;
+
+/* Developer rows on this host. Performance ticks are inverted. */
+typedef enum {
+    DEV_NONE, DEV_LOGGING, DEV_ENGINE, DEV_PERFORMANCE, DEV_EXPERIMENTAL, DEV_PAGES
+} SwitchPage;
+
+typedef struct {
+    SwitchPage page;
+    const char *on;
+    int order;
+    const char *label;
+} SwitchMenu;
+
+const SwitchMenu *switch_menu(RecompSwitch s);
 
 /* A switch as this run has it: its value as the environment gave it, or its
  * default, parsed once. */

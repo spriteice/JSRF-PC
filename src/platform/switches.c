@@ -17,12 +17,28 @@ typedef struct {
     SwitchKind  kind;
     const char *def;
     const char *about;
+    SwitchMenu menu;
 } SwitchInfo;
 
 static const SwitchInfo k_switches[SW_COUNT] = {
-#define SWITCH(name, kind, def, about) { #name, SW_KIND_##kind, def, about },
+#define DEV(page, value, order, label) .menu = { DEV_##page, value, order, label }
+#if defined(__linux__)
+#define DEV_LINUX DEV
+#else
+#define DEV_LINUX(...) .menu = { DEV_NONE, NULL, 0, NULL }
+#endif
+#if defined(__linux__) || defined(_WIN32)
+#define DEV_DESKTOP DEV
+#else
+#define DEV_DESKTOP(...) .menu = { DEV_NONE, NULL, 0, NULL }
+#endif
+/* The description and optional menu initializer share the final arguments. */
+#define SWITCH(name, kind, def, ...) { #name, SW_KIND_##kind, def, .about = __VA_ARGS__ },
 #include "switch_list.h"
 #undef SWITCH
+#undef DEV_DESKTOP
+#undef DEV_LINUX
+#undef DEV
 };
 
 /* A value, copied, and the one before it: a put keeps the old copy, so a
@@ -115,6 +131,7 @@ void switches_restart_cancel(void)
     memset(s_restart, 0, sizeof s_restart);
 }
 
+const SwitchMenu *switch_menu(RecompSwitch s) { return &k_switches[s].menu; }
 const char *switch_name(RecompSwitch s)    { return k_switches[s].name; }
 SwitchKind  switch_kind(RecompSwitch s)    { return k_switches[s].kind; }
 const char *switch_default(RecompSwitch s) { return k_switches[s].def; }

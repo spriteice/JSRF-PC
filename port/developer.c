@@ -52,137 +52,32 @@ extern int  nv_window_file_get(const char *file, const char *key, int def);
 extern void nv_window_file_set(const char *file, const char *key, int val);
 #define DEV_FILE "developer.cfg"
 
-/* The switches: Developer > Logging's, each of which adds lines to the log,
- * or changes what the engine does only to find a bug and log it (the heap
- * guard), then Developer > Engine switches', each of which changes what the
- * engine does, then Developer > Performance's, each of which changes what the
- * engine does for speed, then Developer > Experimental's, each of which
- * changes what the game does. A switch is ticked to give its variable the
- * value on: 1, or 0 for one that turns off something the engine does by
- * default, or the word the engine reads for it (RECOMP_APU_MIX's xemu). Its
- * row is the variable as ticking sets it -- NAME, NAME=0, or NAME=xemu -- but
- * Performance's and Experimental's, which have rows of their own, in plain
- * words; and with nothing ticked the engine does what it always does.
- * Performance's rows are the other way round: each is something the engine
- * does by default, ticked while it does, so with nothing changed all are
- * ticked, and unticking one sets its switch, which gives the variable 0. The
- * CPU profile is Linux's and Windows' only for now (port/cpuprof.c), and Use P
- * cores (port/pcores.c) and display pacing (nv2a_display_clock.c) Linux's.
- * A RECOMP_GL_ switch that never reads converted vertices back goes on the
- * vertex cache's list too (src/nv2a_gl/nv2a_vc_debug.c), or setting it turns
- * the cache off as well.
- *
- * Logging's and Engine switches' are in alphabetical order by name, as their
- * rows are shown, word by word: a name's underscore comes before any letter,
- * as a space would. A new one goes where it falls, and tests/developer checks.
- * Each switch is kept in developer.cfg by its name, so the order is the
- * menu's alone. Each is named by its entry in the engine's table
- * (src/platform/switch_list.h). */
-typedef struct { RecompSwitch id; const char *on; } DevSwitch;
-static const DevSwitch k_logging[] = {
-    { SW_JSRF_ADX_ERR_LOG, "1" },           /* the sound library's stream errors (port/adx_err.c) */
-    { SW_JSRF_CAM_LOG, "1" },               /* the game's camera (port/overrides/camera.c) */
-    { SW_JSRF_EVT_LOG, "0.2" },             /* where skaters are posed, every 0.2 s (port/overrides/poser.c) */
-    { SW_JSRF_FLOW_LOG, "1" },              /* each step a mission's flow reaches (port/overrides/flow.c) */
-    { SW_JSRF_SUN_LOG, "1" },               /* the sun flare's line test, the game's and the real line's (port/sun_flare.h) */
-    { SW_JSRF_TALK_LOG, "1" },              /* talks and the event manager's calls (port/overrides/events.c) */
-    { SW_RECOMP_APU_CHANNELS, "1" },
-    { SW_RECOMP_APU_STATS, "1" },
-    { SW_RECOMP_APU_WATCH, "1" },           /* the sound post-mortem's watch: voices' loop words, line B's end (src/apu/apu_vp.c) */
-#if defined(__linux__) || defined(_WIN32)
-    { SW_RECOMP_CPU_PROFILE, "1" },
+/* Only the menu needs a different order from switch_list.h. Plain labels
+ * have an explicit position. For variable names, '_' sorts like a space. */
+static RecompSwitch s_switch[SW_COUNT];
+static unsigned char s_on[SW_COUNT];
+#if defined(XBOXRECOMP_MENU)
+static struct { int first, count; } s_page[DEV_PAGES];
+#define DEV_ROW_MAX 64
+static char s_row_text[SW_COUNT][DEV_ROW_MAX];
+static const char *s_row[SW_COUNT];
 #endif
-    { SW_RECOMP_GL_ERRORS_PER_DRAW, "1" },
-    { SW_RECOMP_GL_PROFILE, "1" },
-    { SW_RECOMP_GL_SEETHRU_LOG, "1" },      /* the see-through fix's census, one frame in 600 */
-    { SW_RECOMP_GL_UNHANDLED, "1" },
-    { SW_RECOMP_GL_UPSCALE_LOG, "1" },      /* 2D, 3D and graffiti upscaling's census: what their rules take (nv2a_upscale.h) */
-    { SW_RECOMP_GL_VERBOSE, "1" },
-    { SW_RECOMP_HEAP_GUARD, "1" },          /* released memory held, and its misuse said (src/kernel/xbox_heap.c) */
-    { SW_RECOMP_INPUT_LATENCY, "1" },       /* each press's way to the screen (src/nv2a_gl/nv2a_latency.h) */
-    { SW_RECOMP_KERNEL_IO, "1" },
-    { SW_RECOMP_LOCK_WATCH, "1" },
-    { SW_RECOMP_LOG_DIRECT, "1" },          /* each line written at once by its thread, timed (src/platform/recomp_log.h) */
-    { SW_RECOMP_MMTRACE, "1" },             /* each block the heap and the contiguous window hand out and take back (src/kernel/xbox_heap.c) */
-    { SW_RECOMP_USB_TRACE, "1" },
-    { SW_RECOMP_WAITLOG, "1" },
-};
-static const DevSwitch k_engine[] = {
-    { SW_RECOMP_APU_MIX, "xemu" },          /* each voice's own sides, not the mixbins folded */
-    { SW_RECOMP_GL_SEETHRU_HOLD, "0" },     /* see-through pixels in place, not held back (nv2a_seethru.h) */
-    { SW_RECOMP_GL_STENCILVIS, "1" },       /* the stencil buffer in place of the shadows */
-    { SW_RECOMP_GL_VCACHE, "0" },           /* no vertex cache */
-};
-/* Performance's, each with its row in k_perf_row: something the engine does
- * by default, which the switch turns off. Use P cores is the first, and stays
- * the first: a new one goes after it. */
-static const DevSwitch k_perf[] = {
-#if defined(__linux__)
-    { SW_RECOMP_P_CORES, "0" },             /* the game's thread and the renderer's on any core */
-#endif
-    { SW_RECOMP_NV2A_QUEUE, "0" },          /* the game no more than a kick ahead of the GPU thread */
-#if defined(__linux__)
-    { SW_RECOMP_PACE_DISPLAY, "0" },        /* frames paced by the game's clock, not the display's */
-#endif
-    { SW_RECOMP_FENCE_WAIT, "0" },          /* the game spins while it waits for the GPU thread */
-    { SW_RECOMP_GL_DXT, "0" },              /* DXT textures decoded, not handed over as they are */
-};
-/* Experimental's, each with its row in k_tries_row. A new one goes before
- * the end. With none, Experimental is not shown. */
-static const DevSwitch k_tries[] = {
-    { SW_JSRF_SUN_FIX, "1" },               /* the sun flare's line tested along each piece (port/sun_flare.h) */
-    { SW_COUNT, NULL },                    /* the end */
-};
-#define DEV_LOGGING  ((int)(sizeof k_logging / sizeof k_logging[0]))
-#define DEV_ENGINE   ((int)(sizeof k_engine / sizeof k_engine[0]))
-#define DEV_PERF     ((int)(sizeof k_perf / sizeof k_perf[0]))
-#define DEV_TRIES    ((int)(sizeof k_tries / sizeof k_tries[0]) - 1)
-#define DEV_NAMED    (DEV_LOGGING + DEV_ENGINE)     /* the switches whose rows are their names */
-#define DEV_SWITCHES (DEV_NAMED + DEV_PERF + DEV_TRIES)
 
-/* What developer.cfg keeps for a switch ticked: 0 for one set to 0, and 1 for
- * the rest, whose value is 1 or a word. */
-static int dev_cfg_on(const char *on) { return strcmp(on, "0") != 0; }
-
-/* Switch i: Logging's first, then Engine switches', Performance's and
- * Experimental's, as their bits are. */
-static const DevSwitch *dev_switch(int i)
+static int row_order(const void *left, const void *right)
 {
-    if (i < DEV_LOGGING) return &k_logging[i];
-    i -= DEV_LOGGING;
-    if (i < DEV_ENGINE) return &k_engine[i];
-    i -= DEV_ENGINE;
-    return i < DEV_PERF ? &k_perf[i] : &k_tries[i - DEV_PERF];
+    RecompSwitch a = *(const RecompSwitch *)left, b = *(const RecompSwitch *)right;
+    const SwitchMenu *ma = switch_menu(a), *mb = switch_menu(b);
+    const char *x = switch_name(a), *y = switch_name(b);
+    if (ma->page != mb->page) return (int)ma->page - (int)mb->page;
+    if (ma->order != mb->order) return ma->order - mb->order;
+    while (*x && *x == *y) { x++; y++; }
+    return (*x == '_' ? ' ' : *x) - (*y == '_' ? ' ' : *y);
 }
 
-#if defined(XBOXRECOMP_MENU)
-#define DEV_ROW_MAX 64          /* a row: the name, =0 and " (Restart)" */
-static char        s_row_text[DEV_NAMED][DEV_ROW_MAX];
-static const char *s_row[DEV_NAMED];
-/* Performance's rows, one for each of k_perf, in its order: what the engine
- * does, ticked while it does it. */
-static const char *const k_perf_row[] = {
-#if defined(__linux__)
-    "Use P cores (Restart)",
-#endif
-    "GPU queue (Restart)",
-#if defined(__linux__)
-    "Display pacing (Restart)",
-#endif
-    "Sleep while waiting for the GPU (Restart)",
-    "Compressed textures direct (Restart)",
-};
-_Static_assert(sizeof k_perf_row / sizeof k_perf_row[0] == DEV_PERF, "a row for each of Performance's");
-/* Experimental's rows, one for each of k_tries. */
-static const char *const k_tries_row[] = {
-    "Sun flare fix (Restart)",
-    NULL,                                   /* the end */
-};
-_Static_assert(sizeof k_tries_row / sizeof k_tries_row[0] == DEV_TRIES + 1,
-               "a row for each experiment");
-#endif
+/* developer.cfg stores 0 for a switch set to 0 and 1 for all other
+ * values, including words and fractional intervals. */
+static int dev_cfg_on(const char *on) { return strcmp(on, "0") != 0; }
 
-static unsigned char s_on[DEV_SWITCHES];
 static int s_log = 1;
 static int s_out = -1, s_err = -1;     /* the log, kept while it is not written to */
 
@@ -222,8 +117,8 @@ static void log_flip(void)
 }
 static void switch_flip(int i)
 {
-    const DevSwitch *sw = dev_switch(i);
-    const char *name = switch_name(sw->id);
+    const SwitchMenu *sw = switch_menu(s_switch[i]);
+    const char *name = switch_name(s_switch[i]);
     int on = dev_cfg_on(sw->on), bare = !strcmp(sw->on, "1");
     int ticked = s_on[i] = !s_on[i];
     nv_window_file_set(DEV_FILE, name, ticked ? on : !on);
@@ -233,15 +128,14 @@ static void switch_flip(int i)
 /* A page's ticks, one row at a time (menu.h, ticked), from its first
  * switch's. A TOGGLES row's ticked and pick take no context, so each page has
  * its own pair. */
-static int  logging_ticked(int i) { return s_on[i]; }
-static void logging_flip(int i)   { switch_flip(i); }
-static int  engine_ticked(int i)  { return s_on[DEV_LOGGING + i]; }
-static void engine_flip(int i)    { switch_flip(DEV_LOGGING + i); }
-/* Performance's rows are ticked while their switches are not. */
-static int  perf_ticked(int i)    { return !s_on[DEV_NAMED + i]; }
-static void perf_flip(int i)      { switch_flip(DEV_NAMED + i); }
-static int  tries_ticked(int i)   { return s_on[DEV_NAMED + DEV_PERF + i]; }
-static void tries_flip(int i)     { switch_flip(DEV_NAMED + DEV_PERF + i); }
+static int  logging_ticked(int i) { return s_on[s_page[DEV_LOGGING].first + i]; }
+static void logging_flip(int i)   { switch_flip(s_page[DEV_LOGGING].first + i); }
+static int  engine_ticked(int i)  { return s_on[s_page[DEV_ENGINE].first + i]; }
+static void engine_flip(int i)    { switch_flip(s_page[DEV_ENGINE].first + i); }
+static int  perf_ticked(int i)    { return !s_on[s_page[DEV_PERFORMANCE].first + i]; }
+static void perf_flip(int i)      { switch_flip(s_page[DEV_PERFORMANCE].first + i); }
+static int  tries_ticked(int i)   { return s_on[s_page[DEV_EXPERIMENTAL].first + i]; }
+static void tries_flip(int i)     { switch_flip(s_page[DEV_EXPERIMENTAL].first + i); }
 #endif
 #endif
 
@@ -252,41 +146,50 @@ void developer_start(void)
 {
 #if defined(NV2A_GL_USE_SDL)
     double v;
-    int i;
-    for (i = 0; i < DEV_SWITCHES; i++) {
-        const DevSwitch *sw = dev_switch(i);
-        const char *name = switch_name(sw->id);
+    int i, count = 0;
+#if defined(XBOXRECOMP_MENU)
+    memset(s_page, 0, sizeof s_page);
+#endif
+    for (i = 0; i < SW_COUNT; i++)
+        if (switch_menu(i)->page != DEV_NONE) s_switch[count++] = i;
+    qsort(s_switch, count, sizeof s_switch[0], row_order);
+    for (i = 0; i < count; i++) {
+        RecompSwitch id = s_switch[i];
+        const SwitchMenu *sw = switch_menu(id);
+        const char *name = switch_name(id);
         int on = dev_cfg_on(sw->on);
-        /* Ticked when developer.cfg gives it its value on (any but 0, for 1). */
+#if defined(XBOXRECOMP_MENU)
+        int bare = sw->label || !strcmp(sw->on, "1");
+        if (!s_page[sw->page].count) s_page[sw->page].first = i;
+        s_page[sw->page].count++;
+        snprintf(s_row_text[i], DEV_ROW_MAX, "%s%s%s (Restart)", sw->label ? sw->label : name,
+                 bare ? "" : "=", bare ? "" : sw->on);
+        s_row[i] = s_row_text[i];
+#endif
         if ((nv_window_file_get(DEV_FILE, name, !on) != 0) != on) continue;
         s_on[i] = 1;
-        if (sw_given(sw->id)) continue;
-        switches_put(sw->id, sw->on);
-        switches_restart(sw->id, NULL);  /* read developer.cfg afresh on restart */
+        if (sw_given(id)) continue;
+        switches_put(id, sw->on);
+        switches_restart(id, NULL);  /* read developer.cfg afresh on restart */
         recomp_log(RL_INFO, DEV, " %s=%s from " DEV_FILE "\n", name, sw->on);
     }
 #if defined(XBOXRECOMP_MENU)
-    for (i = 0; i < DEV_NAMED; i++) {
-        const DevSwitch *sw = dev_switch(i);
-        int bare = !strcmp(sw->on, "1");
-        snprintf(s_row_text[i], DEV_ROW_MAX, "%s%s%s (Restart)", switch_name(sw->id), bare ? "" : "=",
-                 bare ? "" : sw->on);
-        s_row[i] = s_row_text[i];
-    }
     {
         const XBOX_MENU_ITEM rows[] = {
             { .menu = XBOX_MENU_DEVELOPER, .kind = XBOX_ITEM_TOGGLE, .label = "Log to file",
               .state = log_on, .run = log_flip,
               .hint = "Writes the log to last-run.log, for bug reports." },
             { .menu = XBOX_MENU_DEVELOPER, .kind = XBOX_ITEM_TOGGLES, .label = "Logging",
-              .ticked = logging_ticked, .pick = logging_flip, .choices = s_row, .nchoices = DEV_LOGGING,
+              .ticked = logging_ticked, .pick = logging_flip,
+              .choices = s_row + s_page[DEV_LOGGING].first, .nchoices = s_page[DEV_LOGGING].count,
               .hint = "Adds the engine's diagnostic lines to the log. Applies on restart." },
             { .menu = XBOX_MENU_DEVELOPER, .kind = XBOX_ITEM_TOGGLES, .label = "Engine switches",
-              .ticked = engine_ticked, .pick = engine_flip, .choices = s_row + DEV_LOGGING,
-              .nchoices = DEV_ENGINE,
+              .ticked = engine_ticked, .pick = engine_flip,
+              .choices = s_row + s_page[DEV_ENGINE].first, .nchoices = s_page[DEV_ENGINE].count,
               .hint = "Turns parts of the engine off, or changes them. Applies on restart." },
             { .menu = XBOX_MENU_DEVELOPER, .kind = XBOX_ITEM_TOGGLES, .label = "Performance",
-              .ticked = perf_ticked, .pick = perf_flip, .choices = k_perf_row, .nchoices = DEV_PERF,
+              .ticked = perf_ticked, .pick = perf_flip,
+              .choices = s_row + s_page[DEV_PERFORMANCE].first, .nchoices = s_page[DEV_PERFORMANCE].count,
               .hint = "Tweaks that improve performance. Turn one off only if you have issues." },
             /* Right below Performance (spriteice, 15 November 2026), shown
              * once port/missions_menu.c has put the missions in it. */
@@ -296,12 +199,12 @@ void developer_start(void)
             { .menu = XBOX_MENU_DEVELOPER, .kind = XBOX_ITEM_GROUP, .label = XBOX_GROUP_PLAYBACK,
               .hint = "Records your presses, and plays a recording back." },
             { .menu = XBOX_MENU_DEVELOPER, .kind = XBOX_ITEM_TOGGLES, .label = "Experimental",
-              .ticked = tries_ticked, .pick = tries_flip, .choices = k_tries_row,
-              .nchoices = DEV_TRIES,
+              .ticked = tries_ticked, .pick = tries_flip,
+              .choices = s_row + s_page[DEV_EXPERIMENTAL].first, .nchoices = s_page[DEV_EXPERIMENTAL].count,
               .hint = "Experimental features go here. No guarantees on functionality." },
         };
         /* Experimental, the last, only while it has a row. */
-        xbox_MenuAdd(rows, (int)(sizeof rows / sizeof rows[0]) - !DEV_TRIES);
+        xbox_MenuAdd(rows, (int)(sizeof rows / sizeof rows[0]) - !s_page[DEV_EXPERIMENTAL].count);
     }
 #endif
     if (nv_window_pref_num("logging", &v) > 0 && v == 0) {

@@ -580,7 +580,16 @@ running while it is open, but your input goes to the menu.
   notice from the game.
 - **Developer:** Settings for testing and bug reports.
   - **Log to file:** Stops or starts writing to `last-run.log` at once.
-  - **Logging:** The engine's diagnostic logs, for bug reports.
+  - **Logging:** Choose which diagnostics to include in a bug report.
+    Changes apply on restart. The rows are
+    `JSRF_ADX_ERR_LOG`, `JSRF_CAM_LOG`, `JSRF_EVT_LOG=0.2`, `JSRF_FLOW_LOG`,
+    `JSRF_SUN_LOG`, `JSRF_TALK_LOG`, `RECOMP_APU_CHANNELS`, `RECOMP_APU_STATS`,
+    `RECOMP_APU_WATCH`, `RECOMP_CPU_PROFILE`, `RECOMP_GL_ERRORS_PER_DRAW`,
+    `RECOMP_GL_PROFILE`, `RECOMP_GL_SEETHRU_LOG`, `RECOMP_GL_UNHANDLED`,
+    `RECOMP_GL_UPSCALE_LOG`, `RECOMP_GL_VERBOSE`, `RECOMP_HEAP_GUARD`,
+    `RECOMP_INPUT_LATENCY`, `RECOMP_KERNEL_IO`, `RECOMP_LOCK_WATCH`,
+    `RECOMP_LOG_DIRECT`, `RECOMP_MMTRACE`, `RECOMP_USB_TRACE` and `RECOMP_WAITLOG`.
+
     JSRF_EVT_LOG=0.2 logs, every 0.2 s, where each skater is posed: the
     code that posed it, the space it was posed in, its lowest and highest
     bones, and each character's position.
@@ -622,21 +631,24 @@ running while it is open, but your input goes to the menu.
     back, a line each: the call it used, the size, the address, and where in
     the game's code it asked. Without it, the log says once a minute how
     much each kind of memory holds, and the most it has held.
-  - **Engine switches:** Turn parts of the engine off, or change how they
-    work, to compare.
-  - **Performance:** What the engine does for speed, each on by default
-    and ticked; untick one to compare. Use P cores (Linux) runs the game's
-    two busiest threads on the processor's P cores, its fast ones, where it
-    has two kinds (as the Ally X does). It leaves the clocks, the power
-    limit and the power profile as they are, and the log says what it
-    found. GPU queue lets the game run ahead of the graphics; unticked, the
-    game waits for them after each batch of work, as before b1.2. Display
-    pacing (Linux) times the game's frames by the display's refreshes;
-    unticked, by the game's own clock, as before b1.2. Sleep while waiting
-    for the GPU lets the game sleep while it waits for the graphics;
-    unticked, it spins, as before b1.2. Compressed textures direct hands
-    the game's compressed textures to the graphics driver as they are;
-    unticked, they are decoded first, as before b1.2.
+  - **Engine switches:** Restart to compare audio mixing
+    (`RECOMP_APU_MIX=xemu`), draw see-through pixels immediately
+    (`RECOMP_GL_SEETHRU_HOLD=0`), show the stencil buffer
+    (`RECOMP_GL_STENCILVIS`) or disable the vertex cache (`RECOMP_GL_VCACHE=0`).
+  - **Performance:** These options start ticked. Untick one and restart to
+    compare. The switch in parentheses shows what unticking it sets.
+    - **Use P cores** (Linux, `RECOMP_P_CORES=0`) runs the game's two busiest
+      threads on the faster cores on processors with two kinds of cores,
+      such as the Ally X. The clocks, power limit and power profile stay
+      unchanged. The log reports which cores the game found.
+    - **GPU queue** (`RECOMP_NV2A_QUEUE=0`) lets the game run ahead of the
+      graphics. Unticked, the game waits after each batch of work.
+    - **Display pacing** (Linux, `RECOMP_PACE_DISPLAY=0`) times frames by
+      the display's refreshes. Unticked, it uses the game's clock.
+    - **Sleep while waiting for the GPU** (`RECOMP_FENCE_WAIT=0`) lets
+      the game sleep while waiting for graphics. Unticked, it spins.
+    - **Compressed textures direct** (`RECOMP_GL_DXT=0`) hands compressed
+      textures to the graphics driver. Unticked, the game decodes them first.
   - **Missions:** Restarts the game at a story mission, for testing. It is
     a developer option, so a mission started this way may not play as it
     does in the story. Character is who you start as: any of the game's 24
@@ -758,8 +770,8 @@ running while it is open, but your input goes to the menu.
     at the end.
   - **Experimental:** Changes to how the game runs, to try out, when there
     are any. Off by default, each to be checked over the next releases.
-    Sun flare fix hides the sun's glare and its lens ghosts behind a wall
-    or slope the game's own test misses: the game tests a mirrored copy of
+    **Sun flare fix** (`JSRF_SUN_FIX=1`) hides the sun's glare and its lens
+    ghosts behind a wall or slope the game's own test misses: the game tests a mirrored copy of
     the line to the sun for three in four of the sun's directions, and this
     tests the line itself, with the game's own test. It hides the glare
     only once the sun has been behind something for nearly all of the last

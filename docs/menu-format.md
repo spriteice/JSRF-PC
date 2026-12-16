@@ -415,20 +415,25 @@ Dear ImGui
 
 ## Developer
 
+`src/platform/switch_list.h` supplies the page, value, order and label for
+Developer switches. `port/developer.c` builds the pages at startup. Keep the
+rows in `playing.md` in menu order. `tests/switches` checks the guide and
+`tests/developer` checks the menus and settings.
+
 - A new logging switch, an environment variable that adds lines to the log,
   or changes what the engine does only to find a bug and log it, as
   RECOMP_HEAP_GUARD does, also gets a row under Developer > Logging
-  (`k_logging` in `port/developer.c`).
+  (`DEV(LOGGING, "1", 0, NULL)` for a flag).
 - A new engine switch, an environment variable that changes what the engine
   does, to compare one way with the other, also gets a row under Developer >
-  Engine switches (`k_engine`).
+  Engine switches (`DEV(ENGINE, ...)`).
 - Logging's and Engine switches' rows are in alphabetical order by the
   variable's name, word by word: an underscore comes before any letter, as
   a space would. A new switch goes where it falls in that order.
   tests/developer checks.
 - A new performance switch, an environment variable that turns off
   something the engine does by default for speed, also gets a row under
-  Developer > Performance (`k_perf`), with a plain name in `k_perf_row`
+  Developer > Performance (`DEV(PERFORMANCE, ...)`), with a plain label
   for what the engine does, ticked while it does it: "GPU queue (Restart)"
   is ticked by default, and unticking it sets RECOMP_NV2A_QUEUE=0.
   tests/developer checks that every one is ticked by default.
@@ -457,7 +462,7 @@ Dear ImGui
   tests/developer and tests/playback check.
 - A new experiment, an environment variable that tries out a change that may
   become the default later, also gets a row, but under Developer >
-  Experimental (`k_tries`), with a name of its own in `k_tries_row`.
+  Experimental (`DEV(EXPERIMENTAL, ...)`), with a plain label.
   Sun flare fix (JSRF_SUN_FIX, `port/sun_flare.h`) is one. One that
   becomes a setting leaves for its own menu, as random graffiti left for
   Gameplay > Graffiti in b3. Experimental is the menu's last row, and is
