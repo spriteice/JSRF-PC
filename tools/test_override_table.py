@@ -1,13 +1,4 @@
-"""port/overrides/override_table.h against the overrides themselves.
-
-A row for each override the folder's files define and for nothing else,
-each in the file that defines it; and each row's bytes popped the same as
-the override's own, where a path of it pops them by hand
-(tools/override_ret.py). Where port/recomp/gen holds the game's bodies (a
-tree that has generated), each wrapped override's bytes are checked against
-the `ret`s of the game's own body too. And the header is C: GCC builds a
-program that prints the rows, which must read as they do here.
-"""
+"""Check table membership, ordering, metadata, C expansion and available lifted returns."""
 import pathlib
 import re
 import shutil
@@ -44,13 +35,11 @@ def table():
 
 @pytest.fixture(scope="module")
 def defined():
-    """{address: (file, how its paths do their ret)} for the overrides the
-    folder's files define."""
     out = {}
-    for path, rs in orr.check(sorted(OVERRIDES.glob("*.c"))).items():
-        for name, line, hows, _ in rs:
-            if line:
-                out[int(name[4:], 16)] = (pathlib.Path(path).name, hows)
+    for path in sorted(OVERRIDES.glob("*.c")):
+        for va, line in orr.definitions(orr.read_source(path)):
+            assert va not in out, f"{path}:{line}: duplicate sub_{va:08X}"
+            out[va] = path.name
     return out
 
 
@@ -60,10 +49,15 @@ def test_a_row_for_each_override_and_no_other(table, defined):
     assert set(by_va) == set(defined), (
         f"no row: {sorted(f'{va:08X}' for va in set(defined) - set(by_va))}; "
         f"no override: {sorted(f'{va:08X}' for va in set(by_va) - set(defined))}")
-    moved = {f"{va:08X}": (f, defined[va][0]) for va, f in by_va.items() if f != defined[va][0]}
+    moved = {f"{va:08X}": (f, defined[va]) for va, f in by_va.items() if f != defined[va]}
     assert not moved, f"the row's file, and the one that defines it: {moved}"
     skip, wrap, _ = scan(str(OVERRIDES))
-    assert skip | wrap <= set(by_va)
+    assert skip == set(by_va)
+    # Only the eight pad replacements omit a generated body. Losing a
+    # declaration for any other entry would leave its _gen call unresolved.
+    assert skip - wrap == {0x001BD5FF, 0x001BD621, 0x001C3BA1, 0x001C3C16,
+                           0x001C3C22, 0x001C3E14, 0x001C3E85, 0x001C3EBD}
+    assert wrap <= skip
 
 
 def test_rows_by_file_then_address(table):
@@ -76,17 +70,8 @@ def test_every_row_says_what_and_why(table):
         assert pops == 0 or (pops >= 4 and pops % 4 == 0), f"{va:08X}: {pops}"
 
 
-def test_the_pops_are_the_overrides_own_by_hand(table, defined):
-    """A path that pops by hand pops what the game's `ret` does."""
-    pops = {va: p for va, _, _, _, p in table}
-    checked = 0
-    for va, (_, hows) in defined.items():
-        for how in hows:
-            m = re.fullmatch(r"by hand, \+(\d+)", how)
-            if m:
-                assert int(m.group(1)) == pops[va], f"{va:08X}: pops {m.group(1)} by hand, the table {pops[va]}"
-                checked += 1
-    assert checked >= 20   # the pad's eight entry points, random graffiti's four, and the rest
+def test_only_the_spin_thread_has_no_return(table):
+    assert [va for va, _, _, _, pops in table if not pops] == [0x0013B180]
 
 
 @pytest.mark.skipif(not GEN.is_dir(), reason="no port/recomp/gen: the game's bodies are generated on your machine")

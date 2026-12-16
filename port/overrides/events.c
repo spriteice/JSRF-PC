@@ -20,7 +20,7 @@
 #define EVM_TALK         0x1578u  /* the event manager: the talk event started, */
 #define EVM_BUSY         0x238u   /*   set while an event command runs */
 extern void sub_00038460_gen(void);
-void sub_00038460(void)
+OVERRIDE(00038460)
 {
     const int on = sw_given(SW_JSRF_TALK_LOG);
     if (on) {
@@ -74,7 +74,7 @@ static int ev_changed(uint32_t from, uint32_t cmd, uint32_t arg, uint32_t res)
     return 1;
 }
 extern void sub_000256A0_gen(void);
-void sub_000256A0(void)
+OVERRIDE(000256A0)
 {
     uint32_t from = GARG(0), cmd = GARG(1), arg = GARG(2);
     disp_let_go_held("before the game's command");
@@ -85,7 +85,7 @@ void sub_000256A0(void)
     }
 }
 extern void sub_000256C0_gen(void);
-void sub_000256C0(void)
+OVERRIDE(000256C0)
 {
     uint32_t from = GARG(0), cmd = GARG(1), arg = GARG(2);
     disp_let_go_held("before the game's question");
@@ -113,7 +113,7 @@ void sub_000256C0(void)
 #define LIST_DUMP_MOST    256u
 #define TRIGGER_TESTS_SHOWN 12u
 extern void sub_0005B3F0_gen(void);
-void sub_0005B3F0(void)
+OVERRIDE(0005B3F0)
 {
     static uint32_t dumped_hdr;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
@@ -168,7 +168,7 @@ void sub_0005B3F0(void)
  * idle, its opcode becomes an event command. JSRF_TALK_LOG=1 logs every flag
  * that changes (with the code that changed it) and every trigger that fires. */
 extern void sub_00039BE0_gen(void);
-void sub_00039BE0(void)
+OVERRIDE(00039BE0)
 {
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t fm = g_ecx, cond = GARG(1), from = GARG(0), a = 0, b = 0, was = 0, now;
@@ -205,7 +205,7 @@ static int trigger_flags_text(char *line, int len, int size, const uint32_t *e)
     return len;
 }
 extern void sub_000585E0_gen(void);
-void sub_000585E0(void)
+OVERRIDE(000585E0)
 {
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t self = g_ecx, list = GARG(1), idx = GARG(2), busy0 = 0, busy1;
@@ -263,7 +263,7 @@ void sub_000585E0(void)
 #define CHR_TALK_2E0     0x2E0u
 #define TALKPT_SEEN      16
 extern void sub_00080BD0_gen(void);
-void sub_00080BD0(void)
+OVERRIDE(00080BD0)
 {
     static struct { uint32_t obj, f308, f2f8, f2dc, f2e0; } seen[TALKPT_SEEN];
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
@@ -297,7 +297,7 @@ void sub_00080BD0(void)
  * 0x1DDE, 0x10, talk id, camera shot, scene position, ...). sub_00052780 is
  * the stage script's talk op, which also moves the player to the scene. */
 extern void sub_0006D9A0_gen(void);
-void sub_0006D9A0(void)
+OVERRIDE(0006D9A0)
 {
     if (ev_log_on()) {
         recomp_log("[TALKOPEN] t=%.2f flip %u display %08X from %08X args %08X %08X %08X talk=%d shot=%d %08X %08X\n",
@@ -307,7 +307,7 @@ void sub_0006D9A0(void)
     sub_0006D9A0_gen();
 }
 extern void sub_00052780_gen(void);
-void sub_00052780(void)
+OVERRIDE(00052780)
 {
     if (ev_log_on()) {
         recomp_log("[TALKOP] t=%.2f flip %u script talk op, this=%08X from %08X\n",
@@ -341,7 +341,7 @@ static void jsrf_dump_entries(const char *what, uint32_t ents, uint32_t n)
     }
 }
 extern void sub_00057DE0_gen(void);
-void sub_00057DE0(void)
+OVERRIDE(00057DE0)
 {
     static uint32_t dumped;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
@@ -398,7 +398,7 @@ void sub_00057DE0(void)
 #define INZONE_SAID_FALSE 4
 #define INZONE_REGS_MOST 16
 extern void sub_0004A6F0_gen(void);
-void sub_0004A6F0(void)
+OVERRIDE(0004A6F0)
 {
     static unsigned n_in, n_out;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
@@ -445,7 +445,7 @@ void sub_0004A6F0(void)
  * waits on (0, 1) -- the player inside scene 1's zone. JSRF_TALK_LOG=1 logs
  * every true answer and the first false ones, with every registration. */
 extern void sub_0006C680_gen(void);
-void sub_0006C680(void)
+OVERRIDE(0006C680)
 {
     static unsigned n_false;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;

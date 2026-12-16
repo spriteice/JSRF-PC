@@ -37,13 +37,13 @@ uint32_t *game_random(void) { return (uint32_t *)((uint8_t *)g_xbox_mem_offset +
  * where. */
 RECOMP_TLS int s_game_thread;
 extern void sub_0014C2B0_gen(void);
-void sub_0014C2B0(void)
+OVERRIDE(0014C2B0)
 {
     playback_drawn(s_game_thread, *(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp));
     sub_0014C2B0_gen();
 }
 extern void sub_0014C2D0_gen(void);
-void sub_0014C2D0(void)
+OVERRIDE(0014C2D0)
 {
     playback_drawn(s_game_thread, *(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp));
     sub_0014C2D0_gen();
@@ -113,7 +113,7 @@ void mission_hook(const char *what)
 #define REC_UNKNOWN_HALF 0x10u   /*   and a halfword whose meaning isn't known */
 #define SAVE_SAID_MOST   24
 extern void sub_00046FD0_gen(void);
-void sub_00046FD0(void)
+OVERRIDE(00046FD0)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t slot = *(uint32_t *)(m + g_esp + 4), rec = *(uint32_t *)(m + g_esp + 8);
@@ -198,10 +198,10 @@ void wide_reapply_step(void)
     if (!xbox_guest_span(s_cam_dev, DEV_CHECKED)
      || *(uint32_t *)(m + s_cam_dev) != DEV_CLASS) { s_cam_dev = 0; return; }
     sv_eax = g_eax; sv_ecx = g_ecx; sv_edx = g_edx;
-    g_esp -= 4; *(uint32_t *)(m + g_esp) = 0;   /* each callee's ret pops it */
+    guest_push(0);   /* each callee's ret pops it */
     g_ecx = s_cam_dev;
     sub_00153A90();
-    g_esp -= 4; *(uint32_t *)(m + g_esp) = 0;
+    guest_push(0);
     g_ecx = s_cam_dev;
     sub_00153EC0();
     g_eax = sv_eax; g_ecx = sv_ecx; g_edx = sv_edx;
@@ -242,7 +242,7 @@ void save_menu_open_step(void)
 #define SMENU_SIZE       0x6C0u
 #define SMENU_SAID_MOST  400
 extern void sub_00067E90_gen(void);
-void sub_00067E90(void)
+OVERRIDE(00067E90)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t o = g_ecx;
@@ -389,7 +389,7 @@ static void flow_anchor(const uint8_t *m, uint32_t flow)
                   *(const uint32_t *)(m + flow + FLOW_STATE), game_random());
 }
 extern void sub_00051FC0_gen(void);
-void sub_00051FC0(void)
+OVERRIDE(00051FC0)
 {
     static int init = -1, log_on; static double t; static uint32_t id, last_state = 0xFFFFFFFFu;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
@@ -513,7 +513,7 @@ void sub_00051FC0(void)
 #define INTRO_FADE_SET_RA  0x0007E75Cu  /* its return address from the cards' constructor */
 extern void sub_0007E360_gen(void);
 extern void sub_00024600(void);   /* the screen's fade, to a colour at once (cdecl) */
-void sub_0007E360(void)
+OVERRIDE(0007E360)
 {
     static const char *const step[INTRO_PER_CARD] = { "fading in", "held", "fading out" };
     static uint32_t said = 0xFFFFFFFFu;
@@ -577,7 +577,7 @@ static void missions_title(void)
     guest_call_cdecl(sub_001165D0, FLOW_MUSIC_FADE_RA, 1, &fade);
 }
 extern void sub_0007BDD0_gen(void);
-void sub_0007BDD0(void)
+OVERRIDE(0007BDD0)
 {
     missions_flow((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), g_ecx, missions_title, pad_now());
     sub_0007BDD0_gen();
@@ -615,7 +615,7 @@ static int player_log_on(void)
 /* The game manager's variable store, sub_000127C0(idx, value) -- with
  * JSRF_PLAYER_LOG, name whoever writes a spawn request (0x6D..0x70). */
 extern void sub_000127C0_gen(void);
-void sub_000127C0(void)
+OVERRIDE(000127C0)
 {
     if (player_log_on()) {
         uint32_t idx = GARG(1);
@@ -631,7 +631,7 @@ void sub_000127C0(void)
     sub_000127C0_gen();
 }
 extern void sub_000A8370_gen(void);
-void sub_000A8370(void)
+OVERRIDE(000A8370)
 {
     if (player_log_on()) {
         static uint32_t last[PLAYER_SLOTS_LOGGED][PLAYER_VARS + 1]; static int init;
@@ -655,7 +655,7 @@ void sub_000A8370(void)
     sub_000A8370_gen();
 }
 extern void sub_000A6980_gen(void);
-void sub_000A6980(void)
+OVERRIDE(000A6980)
 {
     if (player_log_on())
         recomp_log("[PLAYER] t=%.2f create manager %08X (args %08X %08X %08X %08X) from %08X\n",
@@ -663,7 +663,7 @@ void sub_000A6980(void)
     sub_000A6980_gen();
 }
 extern void sub_000A6110_gen(void);
-void sub_000A6110(void)
+OVERRIDE(000A6110)
 {
     if (player_log_on())
         recomp_log("[PLAYER] t=%.2f destroy manager %08X from %08X\n", pad_now(), g_ecx, GARG(0));
@@ -689,14 +689,14 @@ extern void sub_0002D950_gen(void);
 extern void sub_0002D9D0_gen(void);
 extern void sub_0004AC80_gen(void);
 extern void sub_0004ACB0_gen(void);
-void sub_00032C70(void)
+OVERRIDE(00032C70)
 {
     uint32_t mgr = g_ecx;
     sub_00032C70_gen();
     resource_load_char_step((uint8_t *)g_xbox_mem_offset, mgr, xbox_HeapIsFreeSpace, pad_now());
 }
 /* A texture copied into the sheet. */
-void sub_0002DA70(void)
+OVERRIDE(0002DA70)
 {
     uint32_t mgr = g_ecx;
     sub_0002DA70_gen();
@@ -704,7 +704,7 @@ void sub_0002DA70(void)
 }
 /* Sheet 0 written: first, for random graffiti, a texture of its own made of
  * it where the build is one of the other sets' (rg_sheet, below). */
-void sub_0002D8D0(void)
+OVERRIDE(0002D8D0)
 {
     uint32_t mgr = g_ecx;
     resource_load_graffiti_sheet(0, pad_now());
@@ -713,7 +713,7 @@ void sub_0002D8D0(void)
     resource_load_graffiti_release((uint8_t *)g_xbox_mem_offset, mgr, xbox_HeapIsFreeSpace);
 }
 /* Sheet 1 written. */
-void sub_0002D950(void)
+OVERRIDE(0002D950)
 {
     uint32_t mgr = g_ecx;
     resource_load_graffiti_sheet(1, pad_now());
@@ -722,7 +722,7 @@ void sub_0002D950(void)
     resource_load_graffiti_release((uint8_t *)g_xbox_mem_offset, mgr, xbox_HeapIsFreeSpace);
 }
 /* A ready-made sheet copied. */
-void sub_0002D9D0(void)
+OVERRIDE(0002D9D0)
 {
     uint32_t mgr = g_ecx;
     sub_0002D9D0_gen();
@@ -736,14 +736,14 @@ static void stage_asked(uint32_t stage)
     draw_buildings_stage(stage);
     playback_anchor(PLAYBACK_STAGE, stage, game_random());
 }
-void sub_0004AC80(void)
+OVERRIDE(0004AC80)
 {
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t flow = g_ecx, state = resource_load_flow_state(m, flow);
     sub_0004AC80_gen();
     stage_asked(resource_load_stage_step(m, flow, state, pad_now()));
 }
-void sub_0004ACB0(void)
+OVERRIDE(0004ACB0)
 {
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t flow = g_ecx, state = resource_load_flow_state(m, flow);

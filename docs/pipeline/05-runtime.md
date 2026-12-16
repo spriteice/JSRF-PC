@@ -231,20 +231,28 @@ Not all translated functions work correctly. The runtime supports **manual overr
 JSRF-PC does it by name instead. A file of `port/overrides/` defines the function under its generated name, or wraps it, calling the generated body by the same name with `_gen` on the end:
 
 ```c
-// port/overrides/camera.c, say
-void sub_XXXXXXXX(void)           // replaces the generated function
+// In port/overrides/, use the eight hex digits of the guest address.
+OVERRIDE(XXXXXXXX)                // replaces the generated function
 {
     ...
 }
 
 extern void sub_YYYYYYYY_gen(void);
-void sub_YYYYYYYY(void)           // wraps it: the generated body runs inside
+OVERRIDE(YYYYYYYY)                // wraps it: the generated body runs inside
 {
     ...
     sub_YYYYYYYY_gen();
     ...
 }
 ```
+
+Each definition has a row in `port/overrides/override_table.h`. The
+`OVERRIDE` macro emits the public `void sub_XXXXXXXX(void)` and a private
+body. When the body exits, `override_return` uses the row's byte count
+to finish an unconsumed frame. A generated body can consume the frame
+itself. Leave stack cleanup to the wrapper even on an early return.
+See the [port reference](../../port/README.md) for scratch storage and
+the stack probe.
 
 The recompiler's `--exclude-manual port/overrides` (tools/recomp/manual_scan.py) reads those definitions and leaves the generated bodies out, or names them `_gen` for a wrap, so the game's calls reach the hand-written function. `recomp_lookup_manual()` is still in recomp_manual.c, and `RECOMP_ICALL` still asks it before the dispatch table, and the kernel after it for a callback, but it returns NULL for every address.
 

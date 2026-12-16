@@ -150,7 +150,7 @@ int prompt_buttons_begin(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top,
 void prompt_buttons_node(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top, uint32_t node);
 
 /* Whether the node about to be handed to an open walk is the button's, and
- * so not drawn (prompt_buttons_node_ret): every node of the A's and the
+ * so not drawn (prompt_buttons_stack_node): every node of the A's and the
  * B's, the ball's of the Start's. 0 for a node the game draws as it is,
  * which is handed to prompt_buttons_pass. */
 int prompt_buttons_takes(const PromptButtonsWalk *w);
@@ -160,13 +160,9 @@ int prompt_buttons_takes(const PromptButtonsWalk *w);
  * (its own radius, and where it is), and the game draws it. */
 void prompt_buttons_pass(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top, uint32_t node);
 
-/* A node function stood in for while a walk is open (port/overrides/menus.c's
- * model_node): called with the guest's esp as the node function finds it
- * (its return address at esp, its node at esp + 8), it hands the node to
- * prompt_buttons_node and gives the esp to leave, esp + 4, as the node
- * function's own `ret` would (it pops its return address, the caller its
- * arguments). */
-uint32_t prompt_buttons_node_ret(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top, uint32_t esp);
+/* Read the skipped node from the guest frame, after the return address
+ * and the first argument. The override owns stack cleanup. */
+void prompt_buttons_stack_node(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top, uint32_t esp);
 
 /* Where the walk's largest sphere is on the title's screen: its middle *x,
  * *y and half the picture's width *half (the sphere's, PROMPT_BUTTONS_GROW

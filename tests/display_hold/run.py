@@ -21,5 +21,7 @@ with tempfile.TemporaryDirectory(prefix="display_hold-") as directory:
     run = subprocess.run([exe], capture_output=True, text=True, timeout=60)
     text = run.stdout + run.stderr
     print(text, end="")
+    if "[CHECK]" in text:
+        sys.exit("display_hold: unexpected runtime diagnostic")
     if run.returncode != 0 or "display_hold: all cases pass" not in text:
         sys.exit(f"display_hold: exit {run.returncode}")

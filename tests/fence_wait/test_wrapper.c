@@ -70,6 +70,7 @@ void sub_00191440_gen(void)
 {
     uint32_t now[8] = { g_eax, g_ecx, g_edx, g_ebx, g_esp, g_ebp, g_esi, g_edi };
     say(memcmp(now, g_in, sizeof now) ? "gen(registers changed)" : "gen", 0, 0, 0);
+    g_esp += 12;
 }
 
 static int fails;
@@ -94,6 +95,7 @@ static void one(const char *what, uint32_t time, uint32_t top, uint32_t done, ui
         memcpy(g_in, in, sizeof in);
     }
     sub_00191440();
+    if (g_esp != STACK + 12) say(" (esp %08X)", g_esp, 0, 0);
     if (strcmp(g_log, want)) {
         fails++;
         printf("FAIL %s:\n  got  %s\n  want %s\n", what, g_log, want);

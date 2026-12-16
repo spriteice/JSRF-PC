@@ -15,7 +15,7 @@
 /* ---- sub_00143240: CRI ADX error reporter (ADXERR) -- print what it says */
 #define ADXERR_MESSAGE 0x0026A280u   /* the message the reporter writes */
 extern void sub_00143240_gen(void);
-void sub_00143240(void)
+OVERRIDE(00143240)
 {
     const char *fmt = (const char *)((uint8_t *)g_xbox_mem_offset + GARG(1));
     recomp_log("[ADXERR] fmt=\"%s\"\n", fmt);
@@ -25,7 +25,7 @@ void sub_00143240(void)
 
 /* ---- sub_0006F730: raise the "disc error" screen; eax = ADXT error code */
 extern void sub_0006F730_gen(void);
-void sub_0006F730(void)
+OVERRIDE(0006F730)
 {
     recomp_log("[ADXTRAP] sub_0006F730: ADXT error code %d (eax=%08X), raised from %08X (255AD: save writer, 664C3: sub_000257B0 state, 116EA8: ADX handle status)\n",
             (int)(int16_t)g_eax, g_eax, MEM32(g_esp));
@@ -40,7 +40,7 @@ void sub_0006F730(void)
 #define ADXT_HANDLE_SIZE 0x80u
 extern void sub_0013D300_gen(void);
 extern void mcpx_apu_music_watchdog(int count);
-void sub_0013D300(void)
+OVERRIDE(0013D300)
 {
     uint32_t h = GARG(1);
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
@@ -81,12 +81,12 @@ static void adx_recovery(int restart, void (*gen)(void))
     if (code) adx_err_recovery_end(h);
 }
 extern void sub_0013A6B0_gen(void);
-void sub_0013A6B0(void)
+OVERRIDE(0013A6B0)
 {
     adx_recovery(0, sub_0013A6B0_gen);
 }
 extern void sub_0013D250_gen(void);
-void sub_0013D250(void)
+OVERRIDE(0013D250)
 {
     adx_recovery(1, sub_0013D250_gen);
 }
@@ -97,7 +97,7 @@ void sub_0013D250(void)
  * counts the takes of the guest lock by other threads while it's held. */
 #define ADXM_LOCK_DEPTH  0x0025EFA0u   /* how deep this layer is held (sub_0013B0A0 counts it) */
 extern void sub_0013B0A0_gen(void);
-void sub_0013B0A0(void)
+OVERRIDE(0013B0A0)
 {
     int on = adx_err_on();
     if (on) adx_err_crs_lock(jsrf_now(), (int)adx_word(ADXM_LOCK_DEPTH));
@@ -105,7 +105,7 @@ void sub_0013B0A0(void)
     if (on) adx_err_crs_lock_end();
 }
 extern void sub_0013B0E0_gen(void);
-void sub_0013B0E0(void)
+OVERRIDE(0013B0E0)
 {
     int on = adx_err_on();
     if (on) adx_err_crs_unlock((int)adx_word(ADXM_LOCK_DEPTH));
@@ -122,7 +122,7 @@ void sub_0013B0E0(void)
 #define JSRF_DATA_START 0x001EB760u
 #define JSRF_DATA_END   0x0027E074u
 extern void sub_00144F60_gen(void);
-void sub_00144F60(void)
+OVERRIDE(00144F60)
 {
     uint32_t a3 = GARG(3), a5 = GARG(5);
     int in_data = (a3 >= JSRF_DATA_START && a3 < JSRF_DATA_END) ||
@@ -158,19 +158,19 @@ static void voice_move(uint32_t handle, uint32_t where)
     uint32_t a[2] = { handle, where };
     guest_call_cdecl(sub_00118BD0, VOICE_MOVE_RET, 2, a);
 }
-void sub_00119540(void)
+OVERRIDE(00119540)
 {
     uint32_t bank = GARG(1), where = GARG(3);
     sub_00119540_gen();
     voice_follow_played((const uint8_t *)g_xbox_mem_offset, (uint32_t)xbox_GetMappedSize(), g_eax,
                         bank, where, g_esp);
 }
-void sub_001185B0(void)
+OVERRIDE(001185B0)
 {
     voice_follow_frame((const uint8_t *)g_xbox_mem_offset, voice_playing, voice_move);
     sub_001185B0_gen();
 }
-void sub_0007E830(void)
+OVERRIDE(0007E830)
 {
     uint32_t chr = g_ecx;
     sub_0007E830_gen();
@@ -224,7 +224,7 @@ static void sound_slots(uint32_t o)
 }
 
 extern void sub_00116E30_gen(void);
-void sub_00116E30(void)
+OVERRIDE(00116E30)
 {
     s_game_frames++;
     freecam_frame();
@@ -258,7 +258,7 @@ static void sound_nap(void *ctx)
     nanosleep(&ts, NULL);
     xbox_guest_lock_retake(held);
 }
-void sub_0013A9A0(void)
+OVERRIDE(0013A9A0)
 {
     SoundCall c;
     int slot = sound_keep_site(GARG(0));
@@ -305,7 +305,7 @@ void sub_0013A9A0(void)
 #define DSP_DOORBELL     0x810u  /*   and the doorbell in it */
 extern void sub_001A1769_gen(void);
 extern void mcpx_apu_dsp_ack_add(uint32_t addr);
-void sub_001A1769(void)
+OVERRIDE(001A1769)
 {
     static uint32_t registered;
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
@@ -343,7 +343,7 @@ void sub_001A1769(void)
  * emulation question and is logged so it can be followed up. */
 #define DSOUND_VOICE_OWNERS 0x2C4u  /* DirectSound's owner table, a voice for each hardware voice */
 extern void sub_001A200D_gen(void);
-void sub_001A200D(void)
+OVERRIDE(001A200D)
 {
     /* Only a NULL entry is caught. Owners live wherever DirectSound put them
      * -- in practice the contiguous window at 0x80000000 -- so anything that
@@ -363,7 +363,6 @@ void sub_001A200D(void)
                     " which no DirectSound voice owns (entry %08X) -- dropped (%u so far)\n",
                     hw, owner, n);
         }
-        g_esp += 8;          /* ret 4: return address and the one argument */
         return;
     }
     sub_001A200D_gen();

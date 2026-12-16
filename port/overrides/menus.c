@@ -54,8 +54,8 @@ static void menu_stick_restore(uint32_t saved[PAD_ENTRIES][2], int mask)
 }
 #define MENU_NAV_WRAP(va) \
     extern void sub_##va##_gen(void); \
-    void sub_##va(void) { uint32_t sv[PAD_ENTRIES][2]; int mk; menu_stick_mute(sv, &mk); \
-                          sub_##va##_gen(); menu_stick_restore(sv, mk); }
+    OVERRIDE(va) { uint32_t sv[PAD_ENTRIES][2]; int mk; menu_stick_mute(sv, &mk); \
+                   sub_##va##_gen(); menu_stick_restore(sv, mk); }
 /* One per line as well as inside the macro: the pipeline's manual_scan finds
  * wrapped functions by these declarations, and emits each body as sub_X_gen
  * only if it sees one. */
@@ -106,14 +106,14 @@ void sub_0003D5D0(void);             /* the font call's override, below */
 static void music_info_draw(int menu, uint32_t pass, uint32_t font_ret)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t esp = g_esp, scratch;
+    uint32_t scratch;
     int32_t time[2] = { 0, 0 };
     MusicNow now;
     MusicLine line[MUSIC_INFO_LINES];
     int song, n, k;
     if (!music_info_on() || (pass != PAUSE_PASS_DRAW && pass != PAUSE_PASS_DRAW_8)) return;
     if (!music_info_now(m, xbox_guest_ram(), &now)) return;
-    g_esp -= MUSIC_SCRATCH;
+    const GuestStack stack = guest_scratch(MUSIC_SCRATCH);
     scratch = g_esp;
     if (music_info_is_mix(now.id)) {
         uint32_t a[3] = { now.player, scratch, scratch + 4 };
@@ -138,13 +138,13 @@ static void music_info_draw(int menu, uint32_t pass, uint32_t font_ret)
         a[6] = line[k].text ? line[k].text : scratch + (uint32_t)sizeof time;
         guest_call_cdecl(sub_0003D5D0, font_ret, (int)FONT_CALL_ARGS, a);
     }
-    g_esp = esp;
+    guest_stack_restore(stack);
 }
 /* sub_001129E0: the street pause menu's draw (class 0x1D2A00, slot +0x24,
  * this in ecx; one argument, the pass, ret 4), with the 3D map drawn
  * before it and the ticker after. The music's lines go after its own. */
 extern void sub_001129E0_gen(void);
-void sub_001129E0(void)
+OVERRIDE(001129E0)
 {
     uint32_t pass = GARG(1);
     int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), WIDE_MENU_STREET_PAUSE,
@@ -157,7 +157,7 @@ void sub_001129E0(void)
  * 0x1D2AA8, slot +0x24, as the street one), with its header drawn after it
  * as its child. The music's lines go after its own. */
 extern void sub_001133A0_gen(void);
-void sub_001133A0(void)
+OVERRIDE(001133A0)
 {
     uint32_t pass = GARG(1);
     int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), WIDE_MENU_OTHER_PAUSE,
@@ -170,7 +170,7 @@ void sub_001133A0(void)
  * ecx; one argument, the pass, ret 4), from the street pause menu. Its area
  * name, the map's sign, is drawn after it (sub_000FC370). */
 extern void sub_00115030_gen(void);
-void sub_00115030(void)
+OVERRIDE(00115030)
 {
     int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), WIDE_MENU_NOTEBOOK,
                                        g_ecx, nv2a_wide_scene(), jsrf_now());
@@ -181,7 +181,7 @@ void sub_00115030(void)
  * opens (class 0x1D2BB0, slot +0x24, this in ecx; one argument, the pass,
  * ret 4), which draws on its passes 0 and 8, laid out as the notebook. */
 extern void sub_00115A40_gen(void);
-void sub_00115A40(void)
+OVERRIDE(00115A40)
 {
     int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), WIDE_MENU_CHARACTERS,
                                        g_ecx, nv2a_wide_scene(), jsrf_now());
@@ -193,7 +193,7 @@ void sub_00115A40(void)
  * before every race and chase mission, with its course map, its race's
  * name (a header), its area's name and its ticker drawn after it. */
 extern void sub_00111320_gen(void);
-void sub_00111320(void)
+OVERRIDE(00111320)
 {
     int began = widescreen_menus_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), WIDE_MENU_RACE_PREVIEW,
                                        g_ecx, nv2a_wide_scene(), jsrf_now());
@@ -208,7 +208,7 @@ void sub_00111320(void)
  * dark grid at the top and carry its yellow lines out to the wide screen's
  * edges (nv2a_wide_lines); the rest of the map is drawn as it was. */
 extern void sub_00114A80_gen(void);
-void sub_00114A80(void)
+OVERRIDE(00114A80)
 {
     int marked = widescreen_menus_map(0, nv2a_wide_scene())
               && wide_menu_mark(WIDE_MENU_PIECE_MAP, NV2A_WIDE_HUD_LINES);
@@ -216,7 +216,7 @@ void sub_00114A80(void)
     wide_menu_unmark(WIDE_MENU_PIECE_MAP, marked);
 }
 extern void sub_001137B0_gen(void);
-void sub_001137B0(void)
+OVERRIDE(001137B0)
 {
     int marked = widescreen_menus_map(1, nv2a_wide_scene())
               && wide_menu_mark(WIDE_MENU_PIECE_MAP, NV2A_WIDE_HUD_LINES);
@@ -229,7 +229,7 @@ void sub_001137B0(void)
  * (widescreen-3b/menus/search-6). Between marks of its own, as the pause
  * map's are, so that the renderer keeps it off the dark grid at the top. */
 extern void sub_00112470_gen(void);
-void sub_00112470(void)
+OVERRIDE(00112470)
 {
     int marked = widescreen_menus_map(2, nv2a_wide_scene())
               && wide_menu_mark(WIDE_MENU_PIECE_COURSE, NV2A_WIDE_HUD_LINES);
@@ -384,7 +384,7 @@ static uint32_t button_noted(uint32_t model)
     return 0;
 }
 extern void sub_00025700_gen(void);
-void sub_00025700(void)
+OVERRIDE(00025700)
 {
     const uint32_t group = MEM32(g_esp + 4u), set = MEM32(g_esp + 8u), type = MEM32(g_esp + 12u),
                    id = MEM32(g_esp + 16u);
@@ -464,10 +464,10 @@ static int editor_part_draw(void)
     wide_menu_unmark(WIDE_MENU_PIECE_EDITOR_BAR, marked);
     return 1;
 }
-void sub_00047690(void)
+OVERRIDE(00047690)
 {
     uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
-    const uint32_t esp = g_esp;
+    const uint32_t expected = g_esp + OVERRIDE_BYTES(00047690);
     float focal, tall;
     uint32_t view[4];
     if (s_flat.button >= 0
@@ -485,7 +485,7 @@ void sub_00047690(void)
     sub_00047690_gen();
     /* Its `ret 8`: the walk, with a node skipped or drawn, leaves the stack
      * as the draw found it. */
-    RECOMP_CHECK(g_esp == esp + 12u, "the flat button's walk left esp at %08X, not %08X", g_esp, esp + 12u);
+    RECOMP_CHECK(g_esp == expected, "the flat button's walk left esp at %08X, expected %08X", g_esp, expected);
     prompt_view(&focal, &tall, view);
     prompt_buttons_end(&s_flat, mem, MEM32(D3D_DEVICE), focal, tall, view, d3d_make_space);
 }
@@ -494,7 +494,7 @@ void sub_00047690(void)
  * while it runs, a button drawn flat is the box's (prompt_buttons.h).
  * Nothing in it is wrong: a feature's hook. */
 extern void sub_0006EC80_gen(void);
-void sub_0006EC80(void)
+OVERRIDE(0006EC80)
 {
     s_in_box++;
     sub_0006EC80_gen();
@@ -525,8 +525,7 @@ static void wide_menu_node(void (*body)(void), uint32_t via)
 /* While a button is drawn flat (sub_00047690, above), its node is handed
  * in with its matrix on top, and not drawn. The pose's walks never read
  * what a node function returns (sub_000479D0, sub_00047BE0, sub_0005E9B0's
- * loop). With the body skipped, its `ret` is done here: the esp it would
- * leave comes back from prompt_buttons_node_ret. A node of the button's
+ * loop). The wrapper returns for a skipped node. A node of the button's
  * model that isn't the button's (the save point's bubble round the Start's ball,
  * prompt_buttons_takes) is counted and drawn as the game draws it. */
 static void model_node(void (*body)(void), uint32_t via)
@@ -534,7 +533,7 @@ static void model_node(void (*body)(void), uint32_t via)
     if (s_flat.button >= 0) {
         const uint8_t *mem = (const uint8_t *)g_xbox_mem_offset;
         if (prompt_buttons_takes(&s_flat)) {
-            g_esp = prompt_buttons_node_ret(&s_flat, mem, xbox_guest_ram(), g_esp);
+            prompt_buttons_stack_node(&s_flat, mem, xbox_guest_ram(), g_esp);
             return;
         }
         prompt_buttons_pass(&s_flat, mem, xbox_guest_ram(), MEM32(g_esp + 8u));
@@ -547,7 +546,7 @@ static void model_node(void (*body)(void), uint32_t via)
     wide_menu_node(body, via);
 }
 /* One per line as well, for manual_scan (as MENU_NAV_WRAP's). */
-#define MODEL_NODE_WRAP(va) void sub_##va(void) { model_node(sub_##va##_gen, 0x##va##u); }
+#define MODEL_NODE_WRAP(va) OVERRIDE(va) { model_node(sub_##va##_gen, 0x##va##u); }
 extern void sub_0005BE50_gen(void);
 MODEL_NODE_WRAP(0005BE50)
 extern void sub_0005BD80_gen(void);
@@ -574,7 +573,7 @@ MODEL_NODE_WRAP(0005CB90)
  * sign, stay in the middle, marked there for HUD scale
  * (widescreen_hud_sign, WIDE_HUD_SIGN). */
 extern void sub_000FC370_gen(void);
-void sub_000FC370(void)
+OVERRIDE(000FC370)
 {
     uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
     uint32_t sign = g_ecx, x = 0;
@@ -606,7 +605,7 @@ void sub_000FC370(void)
  * does the race preview's, the race's name; every other header stays as it
  * is. */
 extern void sub_000F7F00_gen(void);
-void sub_000F7F00(void)
+OVERRIDE(000F7F00)
 {
     int marked = nv2a_wide_scene()
               && widescreen_menus_child((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), g_ecx, jsrf_now())
@@ -620,7 +619,7 @@ void sub_000F7F00(void)
  * after the menu. Its text runs the whole width, through the font call's
  * override. */
 extern void sub_00115F40_gen(void);
-void sub_00115F40(void)
+OVERRIDE(00115F40)
 {
     int began = widescreen_menus_ticker_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), g_ecx,
                                               nv2a_wide_scene(), jsrf_now());
@@ -646,7 +645,7 @@ void sub_00115F40(void)
  * with it. */
 extern void sub_0003D5D0_gen(void);
 extern void sub_0003D610(void);
-void sub_0003D5D0(void)
+OVERRIDE(0003D5D0)
 {
     uint8_t *arg_x = (uint8_t *)g_xbox_mem_offset + g_esp + 4;
     unsigned piece;

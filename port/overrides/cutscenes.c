@@ -68,7 +68,7 @@ static int scene_playing(uint32_t scene)
     return gm && scene && MEM32(gm + GM_ACTORS + SCENE_ACTOR * 4u) == scene
         && MEM32(scene) == SCENE_CLASS && MEM32(scene + SCENE_STATE) == SCENE_PLAYING;
 }
-void sub_00023790(void)
+OVERRIDE(00023790)
 {
     const uint32_t scene = g_ecx;
     const int was = scene_playing(scene);
@@ -141,7 +141,7 @@ void sub_00023790(void)
 #define RIVAL_SLOTS       4            /* rivals one mission waits on, at most */
 #define ARRIVAL_WAIT      1.0          /* seconds a skipped rival has to arrive */
 extern void sub_0003A8C0_gen(void);
-void sub_0003A8C0(void)
+OVERRIDE(0003A8C0)
 {
     const uint32_t ra = MEM32(g_esp);
     sub_0003A8C0_gen();

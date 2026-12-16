@@ -73,7 +73,7 @@ static uint32_t spot_desc(const uint8_t *m, uint32_t id)
     return 0;
 }
 extern void sub_0003FEC0_gen(void);
-void sub_0003FEC0(void)
+OVERRIDE(0003FEC0)
 {
     static int nseen;
     static uint32_t seen[SPOT_SEEN], st[SPOT_SEEN], d4c[SPOT_SEEN], d50[SPOT_SEEN];
@@ -235,7 +235,7 @@ static int grf_depth_test(uint32_t func)
 #define GRF_DRAWER_DRAW   0x58u
 #define GRF_DRAWS         0x00251D40u  /* the draws the game has counted */
 extern void sub_00042EE0_gen(void);
-void sub_00042EE0(void)
+OVERRIDE(00042EE0)
 {
     const int on = sw_given(SW_JSRF_GRF_LOG);
     static uint32_t seen[GRF_SEEN]; static double when[GRF_SEEN]; static int nseen;
@@ -509,7 +509,7 @@ extern void sub_00145F8B(void);
 extern void sub_001463C6(void);
 extern void sub_00146FA7(void);
 /* The builder's start: its mode says whose sheet it builds. */
-void sub_0002D240(void)
+OVERRIDE(0002D240)
 {
     random_graffiti_build(GARG(1));
     sub_0002D240_gen();
@@ -517,46 +517,42 @@ void sub_0002D240(void)
 /* Which design: the drawn one, to the builder. In another set's sheet a
  * size with none unlocked has the garage's design in every row: the game's
  * own answer for the player's row. */
-void sub_0003A820(void)
+OVERRIDE(0003A820)
 {
     int design = random_graffiti_design(rg_memory(), GARG(0), GARG(1),
                                         GARG(2), GARG(3), pad_now());
     if (design == RG_AS_ROW_0) GARG(1) = 0;
     if (design < 0) { sub_0003A820_gen(); return; }
     g_eax = RG_IS_OWN(design) ? (uint32_t)design - RG_OWN : (uint32_t)design;
-    g_esp += 16;        /* ret 0xC: the return address and the three arguments */
 }
 /* Whether the choice is one of the player's own: 1 for a drawn design that
  * is. */
-void sub_0003A870(void)
+OVERRIDE(0003A870)
 {
     int design = random_graffiti_design(rg_memory(), GARG(0), GARG(1),
                                         GARG(2), GARG(3), pad_now());
     if (design == RG_AS_ROW_0) GARG(1) = 0;
     if (design < 0) { sub_0003A870_gen(); return; }
     g_eax = RG_IS_OWN(design) ? 1u : 0u;
-    g_esp += 16;        /* ret 0xC: the return address and the three arguments */
 }
 /* The builder's stand-in for a design it couldn't read, written over the
  * progress object's choice, and the own flag after it: held back for a
  * place the feature answered, with the notice the builder has just raised
  * for it put down unless it stands for a read of the game's own as well.
  * The builder is in esi at both of its calls. */
-void sub_0003A7F0(void)
+OVERRIDE(0003A7F0)
 {
     const int done = random_graffiti_unread(GARG(0), GARG(1), GARG(2), GARG(4), GARG(3), pad_now());
     if (done == RG_UNREAD_GAME) { sub_0003A7F0_gen(); return; }
     if (done == RG_UNREAD_HELD && xbox_guest_span(g_esi, RG_NOTICE + 4u))
         MEM32(g_esi + RG_NOTICE) = 0;
-    g_esp += 20;        /* ret 0x10: the return address and the four arguments */
 }
-void sub_0003A840(void)
+OVERRIDE(0003A840)
 {
     if (random_graffiti_unread(GARG(0), GARG(1), GARG(2), GARG(4), GARG(3), pad_now()) == RG_UNREAD_GAME) {
         sub_0003A840_gen();
         return;
     }
-    g_esp += 20;        /* ret 0x10: the return address and the four arguments */
 }
 /* The player's own design in a slot, as the builder's reader opens it, with
  * its own calls: the save's name, the save opened as existing (nothing is
@@ -566,14 +562,14 @@ void sub_0003A840(void)
 static int rg_own_header(uint32_t slot, uint32_t *length)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    const uint32_t esp = g_esp, file = adx_word(RG_SAVE_FILE);
+    const uint32_t file = adx_word(RG_SAVE_FILE);
     uint32_t root, path, high, got, header, handle, low, n, k, a[7];
     int size = -1;
 
     *length = 0;
     if (!xbox_guest_span(file, RG_FILE_NAME))
         return -1;
-    g_esp -= RG_OWN_SCRATCH;
+    const GuestStack stack = guest_scratch(RG_OWN_SCRATCH);
     root = g_esp;
     path = root + 4u;
     high = path + RG_PATH_BYTES + RG_FILE_NAME;
@@ -585,7 +581,7 @@ static int rg_own_header(uint32_t slot, uint32_t *length)
     a[0] = root; a[1] = RG_SAVE_NAME; a[2] = XAPI_OPEN_EXISTING; a[3] = 0; a[4] = path; a[5] = RG_PATH_BYTES;
     m[path] = 0;
     if (guest_call_cdecl(sub_00146FA7, RG_OPEN_SAVE_RA, 6, a) != 0) {
-        g_esp = esp;
+        guest_stack_restore(stack);
         return -1;
     }
     for (n = 0; n < RG_PATH_BYTES && m[path + n]; n++)
@@ -597,7 +593,7 @@ static int rg_own_header(uint32_t slot, uint32_t *length)
     a[4] = XAPI_OPEN_EXISTING; a[5] = XBOX_FILE_ATTRIBUTE_NORMAL; a[6] = 0;
     handle = guest_call_cdecl(sub_001455A3, RG_OPEN_FILE_RA, 7, a);
     if (handle == XAPI_NO_HANDLE) {
-        g_esp = esp;
+        guest_stack_restore(stack);
         return -1;
     }
     MEM32(high) = 0;
@@ -613,7 +609,7 @@ static int rg_own_header(uint32_t slot, uint32_t *length)
     }
     a[0] = handle;
     guest_call_cdecl(sub_00145585, RG_CLOSE_RA, 1, a);
-    g_esp = esp;
+    guest_stack_restore(stack);
     return size;
 }
 /* The kept tags' file in the game's own save's folder, its path on the
@@ -623,12 +619,11 @@ static int rg_own_header(uint32_t slot, uint32_t *length)
 static void rg_kept_path(char *out, size_t n)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    const uint32_t esp = g_esp;
     uint32_t root, path, k, a[6];
     char guest[RG_PATH_BYTES + sizeof RG_KEPT_FILE + 2];
 
     out[0] = 0;
-    g_esp -= RG_KEPT_SCRATCH;
+    const GuestStack stack = guest_scratch(RG_KEPT_SCRATCH);
     root = g_esp;
     path = root + 4u;
     memcpy(m + root, "U:\\", 4);
@@ -643,11 +638,11 @@ static void rg_kept_path(char *out, size_t n)
         if (!random_graffiti_host_path(guest, out, (uint32_t)n))
             out[0] = 0;
     }
-    g_esp = esp;
+    guest_stack_restore(stack);
 }
 /* The save menu loads a slot into the progress object: its kept tags too,
  * where it could (0, as the game has it; 1 is the slot refused). */
-void sub_00067940(void)
+OVERRIDE(00067940)
 {
     const uint32_t slot = GARG(1);
     char file[1024];
@@ -660,12 +655,12 @@ void sub_00067940(void)
 /* The save menu saves the progress object to a slot, and then writes the
  * file: the play's kept tags are the slot's once the file is written. */
 static int s_rg_saving = -1;
-void sub_000678D0(void)
+OVERRIDE(000678D0)
 {
     s_rg_saving = (int)GARG(1);
     sub_000678D0_gen();
 }
-void sub_000678B0(void)
+OVERRIDE(000678B0)
 {
     const int slot = s_rg_saving;
     char file[1024];
@@ -727,7 +722,7 @@ void rg_sheet(uint32_t sheet)
     random_graffiti_made(id, place < 0 ? RG_NOT_MADE : place, pad_now());
 }
 /* The sheet's two textures let go: the other sets' go with them. */
-void sub_0002D040(void)
+OVERRIDE(0002D040)
 {
     sub_0002D040_gen();
     if (random_graffiti_on()) {
@@ -770,14 +765,14 @@ static const RANDOM_GRAFFITI_GAME k_rg_game = { rg_busy, rg_let_go, rg_ask, rg_u
                                                 rg_own_header };
 /* A graffiti soul's design marked as got: by the soul's own end, and not by
  * the game's loops that mark many at once (0x0011ABAC and on). */
-void sub_00039E80(void)
+OVERRIDE(00039E80)
 {
     const uint32_t from = GARG(0), design = GARG(1);
     sub_00039E80_gen();
     if (from == RG_SOUL_RA) random_graffiti_soul(design, pad_now());
 }
 /* The holder's update: after it, a soul's builds in play. */
-void sub_00025310(void)
+OVERRIDE(00025310)
 {
     const uint32_t holder = g_ecx;
     sub_00025310_gen();
@@ -785,7 +780,7 @@ void sub_00025310(void)
         random_graffiti_play(&k_rg_game, rg_memory(), pad_now());
 }
 /* The flow's step that asks for the sheet's textures. */
-void sub_0004AC00(void)
+OVERRIDE(0004AC00)
 {
     const uint32_t flow = g_ecx, holder = disp_holder();
     const uint32_t file = MEM32(flow + FLOW_SCRIPT);
@@ -795,7 +790,6 @@ void sub_0004AC00(void)
         int loaded = guest_call_cdecl(sub_000256C0, RG_LOADED_RA, 2, a) != 0;
         if (!random_graffiti_area(&k_rg_game, rg_memory(), loaded,
                                   MEM32(holder + RG_HOLDER_STAGES) != 0, MEM32(file), pad_now())) {
-            g_esp += 4;     /* ret: the step is held this pass */
             return;
         }
     }

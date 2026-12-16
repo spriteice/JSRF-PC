@@ -33,6 +33,21 @@ Future* and nothing else, and these two files are its core.
   `random_graffiti_kept.c`, and Gameplay > Graffiti's rows and settings
   `random_graffiti_menu.c`.
 
+  Define a replacement with `OVERRIDE(00025740)` and a C body. Keep
+  the matching row in `override_table.h`. For a wrapper, declare
+  `extern void sub_00025740_gen(void);` on its own line so the recompiler
+  emits the original body too. Entry hooks (`sub_XXXXXXXX_enter`) run
+  inside generated functions and leave the return to them.
+
+  The wrapper in `override_stack.h` runs the same epilogue after an early
+  return or a fallthrough. The table counts the four-byte return address
+  plus any arguments the callee removes. A generated or delegated call
+  that already returned on this frame keeps its result. A zero count
+  denotes a non-returning function. `STACK_PROBE_OVERRIDE` accounts for
+  the frame allocated by the CRT using the incoming `eax`. Use
+  `guest_scratch` and `guest_stack_restore` for temporary storage and
+  `guest_call` for a nested call that must restore the caller's registers.
+
 The other files here are the port's own features, each with a comment at
 its top saying what it does and where it reaches the game. `pad.c` is the
 game's pad API answered from the host's pads: `overrides/input.c` keeps the

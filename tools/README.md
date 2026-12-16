@@ -581,39 +581,30 @@ library and objdump (the `linux tests` image has it, and it reads Windows'
 objects too), and its test, `tools/test_compare_engines.py`, compiles
 made-up files with GCC and with clang for Windows.
 
-## Whether every override does its `ret`: override_ret
-
-`tools/override_ret.py` checks the hand-written overrides in `port/` (Where
-code goes 6 in docs/project-rules.md): that every path out of each one
-leaves the guest stack as the game's own function would, its `ret` done
-once.
+## Checking override returns with `override_ret`
 
 ```bash
 python3 tools/override_ret.py [FILE ...] [--list]
 ```
 
-An override takes the place of the game's whole function, and is called
-with its return address on the guest stack, which the recompiled caller
-leaves for the callee to take off. So each path out of it has to run the
-game's body (`sub_X_gen()`), call into another of the game's functions that
-does the `ret` in its place, or pop by hand (`g_esp += 4`, `4 + 8` for a
-function that pops two arguments, or `g_esp = esp + 4` from where it was
-kept). Known bug 87 was a path that did none of them, and nothing showed it
-in a build. The check follows each override's paths, through the functions
-of the files read that it calls (with the body passed to them, the esp
-they give back, and their value where it's a number), adding up how far
-`g_esp` has moved, and lists each path that ends with no `ret`, two, a move
-that isn't one, or a move it can't follow, with its line, and an override
-whose paths pop different amounts by hand. The overrides are those
-`tools/recomp/manual_scan.py` finds, by its own rule for `#if 0`, with
-those a macro defines among them. Without FILE it reads every `port/*.c`
-and `port/overrides/*.c`.
-`--list` also prints how each override's paths do the `ret`. Its exit
-status is 0 when every path does it, 1 when something is listed, and 2 when
-it can't run. It needs only Python's standard library. Its test,
-`tools/test_override_ret.py`, is how CI runs it, in the GCC job's tool
-tests: on `port/` as it is, with known bug 87's held path put back as it
-was before its fix as the negative control, and on made-up overrides. It
-names what the check can't follow in `port/` today, each read by eye (a
-`ret` on a loop's last pass, in random graffiti's draw), and the
-amounts the XDK's pad functions pop.
+The [override wrapper](../port/overrides/override_stack.h) handles
+every exit, including the early return that once left the skip prompt's
+return address on the guest stack (bug 87). It uses the byte count in
+[`override_table.h`](../port/overrides/override_table.h) when the frame
+still needs its return. It checks the final stack position when generated
+code or another override has already returned. An unexpected position
+produces one diagnostic per override and preserves the guest's actual
+stack pointer.
+
+The checker scans the C sources and headers in `port/overrides/` by
+default. Only `override_stack.h` owns stack writes. The checker flags
+direct writes to `g_esp`, taking its address and definitions that bypass
+the wrapper. It ignores comments, literals and disabled `#if 0` regions.
+It does not simulate C control flow. Use `--list` to see entry points
+recognized by the recompiler's `manual_scan`. Exit codes are 0 for a
+clean scan, 1 for violations and 2 for an unreadable input.
+
+The tool tests compare the table with the actual definitions and files,
+check its C expansion, and compare return sizes against lifted bodies
+when present. The [engine tests](../docs/build-and-test-reference.md)
+exercise real overrides with synthetic guest frames.

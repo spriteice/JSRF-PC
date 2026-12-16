@@ -157,7 +157,7 @@ static void camscene_log(uint32_t cam, unsigned shots, unsigned hidden, int exit
 }
 
 extern void sub_000A5070_gen(void);
-void sub_000A5070(void)
+OVERRIDE(000A5070)
 {
     const int on = sw_given(SW_JSRF_CAM_LOG);
     static uint32_t last[10];
@@ -579,7 +579,7 @@ static void camera_walls(uint32_t cam, struct camwall *w, int freecam)
     least = camwall_least(freecam, *(const float *)(m + CAM_SKATER_WHOLE));
     if (!RECOMP_CHECK(least >= 0 && least < HUGE_VAL, "the game's whole-draw distance reads %g", least))
         least = 0;
-    g_esp -= CAM_WALL_LOCALS + CAM_WALL_ENDS;
+    const GuestStack stack = guest_scratch(CAM_WALL_LOCALS + CAM_WALL_ENDS);
     at.cam = cam;
     at.scr = g_esp;
     /* How far out it can be, and how far across there; then where it goes
@@ -597,7 +597,7 @@ static void camera_walls(uint32_t cam, struct camwall *w, int freecam)
     }
     camwall_across(w, tgt, eye, eased, need, ahead, hw, hh, camwall_line, &at, push);
     g_ecx = sv_ecx;
-    g_esp += CAM_WALL_LOCALS + CAM_WALL_ENDS;
+    guest_stack_restore(stack);
     if (!(eased < 1) && push[0] == 0 && push[1] == 0 && push[2] == 0) return;
     for (k = 0; k < 3; k++) eye[k] = (float)(tgt[k] + u[k] * eased + push[k]);
     {
@@ -620,7 +620,7 @@ static void camera_walls(uint32_t cam, struct camwall *w, int freecam)
     }
 }
 extern void sub_000A6100_gen(void);
-void sub_000A6100(void)
+OVERRIDE(000A6100)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t cam = g_ecx, who = 0, asked = 0, mode;
@@ -750,7 +750,7 @@ void sub_000A6100(void)
 #define FLARE_SCRATCH      0x40u       /* in this much */
 #define FLARE_HOLDS        4           /* flares held at once: a camera each, up to 4 in split screen */
 extern void sub_00044E80_gen(void);
-void sub_00044E80(void)
+OVERRIDE(00044E80)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     const uint32_t flare = g_ecx;
@@ -776,7 +776,7 @@ void sub_00044E80(void)
         test.eye[k] = *(float *)(m + flare + FLARE_EYE + 4 * k);
         test.dir[k] = *(float *)(m + flare + FLARE_SUN + 4 * k) - test.eye[k];
     }
-    g_esp -= FLARE_SCRATCH;
+    const GuestStack stack = guest_scratch(FLARE_SCRATCH);
     scr = g_esp;
     ends = (float *)(m + scr + FLARE_ENDS);
     for (i = 0; i < test.pieces && i < SUN_FLARE_PIECES; i++) {
@@ -806,7 +806,7 @@ void sub_00044E80(void)
         }
         if (test.real >= 0 && (!log || test.game >= 0)) break;
     }
-    g_esp += FLARE_SCRATCH;
+    guest_stack_restore(stack);
     if (fix) {
         SunFlareHold *h = NULL;
         for (k = 0; k < FLARE_HOLDS && !h; k++)
@@ -818,7 +818,6 @@ void sub_00044E80(void)
     }
     if (log) sun_flare_note(&test);
     g_eax = (uint32_t)test.shown;
-    g_esp += 4;         /* thiscall with nothing on the stack: its return */
 }
 
 /* sub_00044F00 gives the flare's two sprites their colours for this frame,
@@ -831,7 +830,7 @@ void sub_00044E80(void)
  * it out. */
 #define FLARE_BLOCKED_COLOUR 2      /* the argument with the blocked sprite's colour */
 extern void sub_00044F00_gen(void);
-void sub_00044F00(void)
+OVERRIDE(00044F00)
 {
     const uint32_t blocked = GARG(FLARE_BLOCKED_COLOUR);
     sub_00044F00_gen();
@@ -850,7 +849,7 @@ enum { CAM_COUNTED(CAMCNT_INDEX) CAMCNT_ALL };
 static unsigned long jsrf_camcnt[CAMCNT_ALL];
 static const uint32_t jsrf_camva[CAMCNT_ALL] = { CAM_COUNTED(CAMCNT_VA) };
 /* A method only counted (one per line as well, for manual_scan). */
-#define CAM_COUNT_WRAP(va) void sub_##va(void) { jsrf_camcnt[CAMCNT_##va]++; sub_##va##_gen(); }
+#define CAM_COUNT_WRAP(va) OVERRIDE(va) { jsrf_camcnt[CAMCNT_##va]++; sub_##va##_gen(); }
 /* The heading the controls follow while the free camera glides
  * (port/freecam.h, freecam_ahead): sub_000A28B0 takes it from the view the
  * frame shows, its working eye (+0x20C) and target (+0x218), as the game's
@@ -901,7 +900,7 @@ static void cam_hold_log(const uint8_t *m, uint32_t cam)
 }
 
 extern void sub_000A28B0_gen(void);
-void sub_000A28B0(void)
+OVERRIDE(000A28B0)
 {
     uint32_t cam = g_ecx;
     jsrf_camcnt[CAMCNT_000A28B0]++;
@@ -925,7 +924,7 @@ void sub_000A28B0(void)
 static uint32_t s_cam_drawing;
 static int s_photo_drawing;
 extern void sub_000A2960_gen(void);
-void sub_000A2960(void)
+OVERRIDE(000A2960)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t was = s_cam_drawing, cam = g_ecx;
@@ -971,7 +970,7 @@ CAM_COUNT_WRAP(000A5AF0)
 extern void sub_000A4890_gen(void);
 CAM_COUNT_WRAP(000A4890)
 extern void sub_000A4D80_gen(void);
-void sub_000A4D80(void) { jsrf_camcnt[CAMCNT_000A4D80]++; sub_000A4D80_gen(); wide_haze_corners("sub_000A4D80"); }
+OVERRIDE(000A4D80) { jsrf_camcnt[CAMCNT_000A4D80]++; sub_000A4D80_gen(); wide_haze_corners("sub_000A4D80"); }
 extern void sub_000A4C30_gen(void);
 CAM_COUNT_WRAP(000A4C30)
 #define CAMCNT_EVERY 2.0   /* seconds between the counts' lines */
@@ -1129,7 +1128,7 @@ static uint32_t dd_vcall(uint32_t self, uint32_t slot, uint32_t ra, int nargs, c
 }
 
 extern void sub_000C29C0_gen(void);
-void sub_000C29C0(void)
+OVERRIDE(000C29C0)
 {
     static const uint32_t at[] = { DD_K400, DD_K300 };
     static const unsigned char per[] = { 0, 0 };
@@ -1150,7 +1149,7 @@ static uint32_t crowd_model(uint32_t self)
 extern void sub_000C2FE0_gen(void);
 extern void sub_001BAAA0(void);
 extern void sub_001BB330(void);
-void sub_000C2FE0(void)
+OVERRIDE(000C2FE0)
 {
     uint32_t self = g_ecx, model, state, a[2];
     if (!draw_distance_step() || !xbox_guest_span(self, PERSON_NEXT + 4) || !xbox_guest_span(dd_u32(PEOPLE_BANK), BANK_MODELS + 4)) {
@@ -1177,7 +1176,6 @@ void sub_000C2FE0(void)
             dd_vcall(model, MODEL_DRAW, CROWD_DRAW_RET, 2, a);
         }
     }
-    g_esp += 4;   /* ret */
 }
 
 /* sub_000C39E0 and sub_000C3A20, the crowd's two updates, at 2x and up: the
@@ -1198,20 +1196,18 @@ static void crowd_update(uint32_t group, uint32_t slot, uint32_t ra, int to_edge
     }
 }
 extern void sub_000C39E0_gen(void);
-void sub_000C39E0(void)
+OVERRIDE(000C39E0)
 {
     uint32_t self = g_ecx;
     if (!draw_distance_step() || !xbox_guest_span(self, GROUP_PEOPLE + 4)) { sub_000C39E0_gen(); return; }
     crowd_update(self, PERSON_UPDATE_A, CROWD_WALK_RET, 0);
-    g_esp += 4;   /* ret */
 }
 extern void sub_000C3A20_gen(void);
-void sub_000C3A20(void)
+OVERRIDE(000C3A20)
 {
     uint32_t self = g_ecx;
     if (!draw_distance_step() || !xbox_guest_span(self, GROUP_PEOPLE + 4)) { sub_000C3A20_gen(); return; }
     crowd_update(self, PERSON_UPDATE_B, CROWD_STEP_RET, 1);
-    g_esp += 4;   /* ret */
 }
 
 /* The depth sub_000435B0 and sub_0003BCD0 test: they move the origin, so it
@@ -1224,7 +1220,7 @@ static float dd_origin_depth(void)
 }
 
 extern void sub_000435B0_gen(void);
-void sub_000435B0(void)
+OVERRIDE(000435B0)
 {
     static const uint32_t at[] = { DD_K500, DD_K450, DD_K1_50 };
     static const unsigned char per[] = { 0, 0, 1 };
@@ -1236,7 +1232,7 @@ void sub_000435B0(void)
 }
 
 extern void sub_0003BCD0_gen(void);
-void sub_0003BCD0(void)
+OVERRIDE(0003BCD0)
 {
     static const uint32_t at[] = { DD_K400, DD_K300, DD_K1_100 };
     static const unsigned char per[] = { 0, 0, 1 };
@@ -1250,7 +1246,7 @@ void sub_0003BCD0(void)
 /* sub_000B9B50(object, float *depth): 0 the near model, 1 fading (its caller
  * takes the alpha from sub_000B9C70(depth)), 2 too far, 3 off screen. */
 extern void sub_000B9B50_gen(void);
-void sub_000B9B50(void)
+OVERRIDE(000B9B50)
 {
     static const uint32_t at[] = { DD_K400, DD_K500 };
     static const unsigned char per[] = { 0, 0 };
@@ -1262,7 +1258,7 @@ void sub_000B9B50(void)
 
 /* sub_000B9C70(depth): 1 - (depth - 400) * 0.01, from 0 to 1. */
 extern void sub_000B9C70_gen(void);
-void sub_000B9C70(void)
+OVERRIDE(000B9C70)
 {
     static const uint32_t at[] = { DD_K400, DD_K1_100 };
     static const unsigned char per[] = { 0, 1 };
@@ -1276,7 +1272,7 @@ void sub_000B9C70(void)
  * as it is. The arguments are the caller's pushes, which it doesn't read
  * again. */
 extern void sub_000C1340_gen(void);
-void sub_000C1340(void)
+OVERRIDE(000C1340)
 {
     float *a, *b, *c, c_game, d = 0;
     uint32_t sphere = dd_u32(g_esp + 8);
@@ -1302,13 +1298,13 @@ static void dd_part(void (*gen)(void))
         dd_drawn(DRAW_PART, *dd_float(self + PART_DEPTH) > *dd_float(DD_K600));
 }
 extern void sub_000E3930_gen(void);
-void sub_000E3930(void)
+OVERRIDE(000E3930)
 {
     if (!draw_distance_step()) { sub_000E3930_gen(); return; }
     dd_part(sub_000E3930_gen);
 }
 extern void sub_000E3BB0_gen(void);
-void sub_000E3BB0(void)
+OVERRIDE(000E3BB0)
 {
     if (!draw_distance_step()) { sub_000E3BB0_gen(); return; }
     dd_part(sub_000E3BB0_gen);
@@ -1439,13 +1435,13 @@ static int area_set_empty(const uint32_t set[DRAW_SET_WORDS])
 static void area_set_remake(const float point[3], uint32_t ra)
 {
     uint32_t a[1], sv_ecx = g_ecx;
-    g_esp -= AREA_SET_POINT;
+    const GuestStack stack = guest_scratch(AREA_SET_POINT);
     memcpy((uint8_t *)g_xbox_mem_offset + g_esp, point, 3 * sizeof(float));
     a[0] = g_esp;
     g_ecx = AREA_SET;
     guest_call_cdecl(sub_0006A970_gen, ra, 1, a);
     g_ecx = sv_ecx;
-    g_esp += AREA_SET_POINT;
+    guest_stack_restore(stack);
 }
 static void area_set_from_game_eye(uint32_t set[DRAW_SET_WORDS], uint32_t ra)
 {
@@ -1516,7 +1512,7 @@ static uint32_t scene_number(void)
  * last point in an area while photo mode's is in none; then, with Far
  * buildings on, the areas added to it, the map's rules taken as the game's
  * scene now has them (scene_number). */
-void sub_0006A970(void)
+OVERRIDE(0006A970)
 {
     DrawArea *areas = s_dd_areas;
     uint32_t self = g_ecx, ra = GARG(0), eye_at = GARG(1);
@@ -1541,7 +1537,7 @@ void sub_0006A970(void)
  * draws by where they come from counted for the frame (draw_from_frame). */
 extern void sub_00012C80_gen(void);
 extern unsigned long long nv2a_gl_seethru_second(void);
-void sub_00012C80(void)
+OVERRIDE(00012C80)
 {
     sub_00012C80_gen();
     if (s_set_widened) {
@@ -1808,7 +1804,7 @@ static void skater_drawn_log(uint32_t skater, uint32_t cam, int32_t area, uint32
  * it is drawn while the free camera places the eye. Every other skater, and
  * yours with the game's own camera, keep the game's answer. */
 extern void sub_0006AC10_gen(void);
-void sub_0006AC10(void)
+OVERRIDE(0006AC10)
 {
     uint32_t from = GARG(0), self = g_ecx, skater = g_ebx, cam;
     int32_t area = (int32_t)GARG(1);
@@ -1841,7 +1837,7 @@ void sub_0006AC10(void)
  * wrong in this function: the cause is the widening, and this is where Far
  * buildings keeps it from the shadows as far as Far shadows says. */
 extern void sub_0006BA80_gen(void);
-void sub_0006BA80(void)
+OVERRIDE(0006BA80)
 {
     if (!s_set_widened) { sub_0006BA80_gen(); return; }
     draw_buildings_shadows((uint32_t *)((uint8_t *)g_xbox_mem_offset + AREA_SET + AREA_SET_BITS),
@@ -1870,7 +1866,7 @@ static void dd_zwrite(uint32_t on, uint32_t ra)
 static int s_backdrop_zwrite = -1;  /* the depth writes to put back after the backdrop */
 
 extern void sub_001BA8F0_gen(void);
-void sub_001BA8F0(void)
+OVERRIDE(001BA8F0)
 {
     uint32_t ra = dd_u32(g_esp);
     sub_001BA8F0_gen();
@@ -1883,7 +1879,7 @@ void sub_001BA8F0(void)
 }
 
 extern void sub_001BAA50_gen(void);
-void sub_001BAA50(void)
+OVERRIDE(001BAA50)
 {
     uint32_t ra = dd_u32(g_esp);
     sub_001BAA50_gen();
@@ -1905,13 +1901,13 @@ static void dd_misc(uint32_t self)
     draw_misc_drawn(self, dd_u32(self + MISC_MODEL), dd_u32(self + MISC_AREA), dd_u32(self + MISC_PLACES));
 }
 extern void sub_000402C0_gen(void);
-void sub_000402C0(void)
+OVERRIDE(000402C0)
 {
     dd_misc(g_ecx);
     sub_000402C0_gen();
 }
 extern void sub_00040300_gen(void);
-void sub_00040300(void)
+OVERRIDE(00040300)
 {
     dd_misc(g_ecx);
     sub_00040300_gen();

@@ -204,7 +204,7 @@ void jsrf_evt_char(uint32_t self)
 
 /* ---- the poser: where a skater is posed, the snapshot, the camera's counts */
 extern void sub_0005F0F0_gen(void);
-void sub_0005F0F0(void)
+OVERRIDE(0005F0F0)
 {
     int snap;
     /* Called through sub_00047970: its caller's return address sits above
@@ -225,14 +225,14 @@ void sub_0005F0F0(void)
  * which write the poses the rudies are drawn with: wrapped for the snapshot
  * (JSRF_SNAP_VA=0x5E7B0 or 0x5EC20). */
 extern void sub_0005E7B0_gen(void);
-void sub_0005E7B0(void)
+OVERRIDE(0005E7B0)
 {
     int snap = jsrf_snap_begin(POSE_SAMPLER);
     sub_0005E7B0_gen();
     if (snap) jsrf_snap_end(POSE_SAMPLER);
 }
 extern void sub_0005EC20_gen(void);
-void sub_0005EC20(void)
+OVERRIDE(0005EC20)
 {
     int snap = jsrf_snap_begin(MOTION_BLENDER);
     sub_0005EC20_gen();

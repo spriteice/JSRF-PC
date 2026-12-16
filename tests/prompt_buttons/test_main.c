@@ -122,7 +122,7 @@ static void walk(PromptButtonsWalk *w)
 
 /* The models' draw of n nodes from the first-th on, as
  * port/overrides/menus.c's model_node hands them to an open walk: a node
- * that is the button's taken and its `ret` done, any other counted and
+ * that belongs to the button is taken. Other nodes are counted and
  * left to the game. Returns the nodes the game drew, a bit each. */
 static unsigned draw_nodes(PromptButtonsWalk *w, uint32_t first, uint32_t n)
 {
@@ -134,7 +134,7 @@ static unsigned draw_nodes(PromptButtonsWalk *w, uint32_t first, uint32_t n)
         put32(ESP + 4u, MODEL_START);
         put32(ESP + 8u, at);
         if (prompt_buttons_takes(w)) {
-            CHECK(prompt_buttons_node_ret(w, mem, TOP, ESP) == ESP + 4u);
+            prompt_buttons_stack_node(w, mem, TOP, ESP);
         } else {
             prompt_buttons_pass(w, mem, TOP, at);
             drawn |= 1u << i;
@@ -259,7 +259,7 @@ static void case_start(void)
 int main(void)
 {
     static const uint32_t view[4] = { 0, 0, 640, 480 };
-    PromptButtonsWalk w, turned, by_ret;
+    PromptButtonsWalk w, turned, by_stack;
     float x, y, half;
     int button, box, art;
     uint32_t put, i;
@@ -302,28 +302,28 @@ int main(void)
     CHECK(CLOSE(w.r, 10.0f) && CLOSE(w.scale, 1.0f));
     CHECK(CLOSE(w.mid[0], 11.0f) && CLOSE(w.mid[1], -3.0f) && CLOSE(w.mid[2], 1000.5f));
 
-    /* A node function stood in for: its node taken from esp + 8 (its
-     * return address at esp, the first argument at esp + 4), and esp + 4
-     * given back, as its own `ret` would leave it. Without that the guest
-     * stack slips 4 bytes for each node skipped, and the game crashes
-     * after the walk. Closed, or with esp + 8 out of guest memory, no node
-     * is taken, and the ret is the same. */
-    CHECK(prompt_buttons_begin(&by_ret, mem, TOP, MODELS, MODEL_A, PROMPT_ART_NINTENDO, 1));
+    /* Read the node from the second argument. A closed walk or an
+     * incomplete guest frame must leave the node count unchanged. */
+    CHECK(prompt_buttons_begin(&by_stack, mem, TOP, MODELS, MODEL_A, PROMPT_ART_NINTENDO, 1));
     for (i = 0; i < 3; i++) {
         put32(ESP, 0x000476B5u);
         put32(ESP + 4u, NODES + 2u * NODE_SIZE);
         put32(ESP + 8u, NODES + i * NODE_SIZE);
-        CHECK(prompt_buttons_node_ret(&by_ret, mem, TOP, ESP) == ESP + 4u);
+        prompt_buttons_stack_node(&by_stack, mem, TOP, ESP);
     }
-    CHECK(by_ret.nodes == 3 && by_ret.node == 1 && CLOSE(by_ret.r, 10.0f));
-    CHECK(CLOSE(by_ret.mid[0], 11.0f) && CLOSE(by_ret.mid[1], -3.0f) && CLOSE(by_ret.mid[2], 1000.5f));
-    CHECK(prompt_buttons_node_ret(&by_ret, mem, TOP, TOP - 8u) == TOP - 4u && by_ret.nodes == 3);
+    CHECK(by_stack.nodes == 3 && by_stack.node == 1 && CLOSE(by_stack.r, 10.0f));
+    CHECK(CLOSE(by_stack.mid[0], 11.0f) && CLOSE(by_stack.mid[1], -3.0f) && CLOSE(by_stack.mid[2], 1000.5f));
+    prompt_buttons_stack_node(&by_stack, mem, TOP, TOP - 8u);
+    CHECK(by_stack.nodes == 3);
     put32(0x10000u, NODES);
-    CHECK(prompt_buttons_node_ret(&by_ret, mem, TOP, 0xFFF8u) == 0xFFFCu && by_ret.nodes == 3);
+    prompt_buttons_stack_node(&by_stack, mem, TOP, 0xFFF8u);
+    CHECK(by_stack.nodes == 3);
     put32(TOP - 4u, NODES);
-    CHECK(prompt_buttons_node_ret(&by_ret, mem, TOP - 1u, TOP - 12u) == TOP - 8u && by_ret.nodes == 3);
-    by_ret.button = -1;
-    CHECK(prompt_buttons_node_ret(&by_ret, mem, TOP, ESP) == ESP + 4u && by_ret.nodes == 3);
+    prompt_buttons_stack_node(&by_stack, mem, TOP - 1u, TOP - 12u);
+    CHECK(by_stack.nodes == 3);
+    by_stack.button = -1;
+    prompt_buttons_stack_node(&by_stack, mem, TOP, ESP);
+    CHECK(by_stack.nodes == 3);
 
     /* Turned, it is the same size, and its middle is where the turn puts
      * it: no turn is kept, only the place. Sized by the pulse, its radius

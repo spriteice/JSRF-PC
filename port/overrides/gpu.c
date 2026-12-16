@@ -16,7 +16,7 @@
  * 42-56 fps. While KickOff runs the ack thread now polls without sleeping,
  * and it is woken once more for the new DMA_PUT. RECOMP_NV2A_KICK=0 = old. */
 extern void sub_001912A0_gen(void);
-void sub_001912A0(void)
+OVERRIDE(001912A0)
 {
     xbox_nv2a_hurry(1);
     sub_001912A0_gen();
@@ -41,7 +41,7 @@ void sub_001912A0(void)
 #define MAKESPACE_CALL   0x001914C6u  /* the call whose answer the test keeps up */
 #define MAKESPACE_ROOM   0x8000u      /* 32 KB: an answer below it takes the sleeping branch */
 extern void sub_001910E0_gen(void);
-void sub_001910E0(void)
+OVERRIDE(001910E0)
 {
     const char *e = sw_text(SW_JSRF_TEST_MAKESPACE_WAIT);
     const int force = (e && e[0] == '1') ? 1 : 0;
@@ -90,7 +90,7 @@ extern void sub_00191440_gen(void);
 extern void sub_00191390(void);
 extern void sub_00191150(void);
 extern long long host_info_us(void);
-void sub_00191440(void)
+OVERRIDE(00191440)
 {
     uint32_t time = GARG(1), dev = MEM32(D3D_DEVICE);
     uint32_t top = MEM32(dev + D3D_NEWEST), behind = 0, word = 0;

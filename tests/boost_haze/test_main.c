@@ -58,18 +58,36 @@ static const float x = 1.4145f;
 static int s_first_frame;
 static unsigned s_draws;
 
-void sub_000A4D80_gen(void) { put(x); }
+#define STACK 0x80000u
+void sub_000A4D80_gen(void) { put(x); g_esp += 20; }
+
+static void construct(void)
+{
+    g_esp = STACK;
+    sub_000A4D80();
+    if (g_esp != STACK + 20) {
+        fprintf(stderr, "FAIL camera constructor left esp at %08X\n", g_esp);
+        s_fail++;
+    }
+}
+
 void sub_000A2960_gen(void)
 {
     s_draws++;
     if (s_first_frame) put(x);
+    g_esp += 8;
 }
 
 static void draw(int first_frame)
 {
     unsigned before = s_draws;
     s_first_frame = first_frame;
+    g_esp = STACK;
     sub_000A2960();
+    if (g_esp != STACK + 8) {
+        fprintf(stderr, "FAIL camera draw left esp at %08X\n", g_esp);
+        s_fail++;
+    }
     if (s_draws != before + 1) {
         fprintf(stderr, "FAIL camera draw must call sub_000A2960_gen once\n");
         s_fail++;
@@ -109,7 +127,7 @@ int main(void)
     g_xbox_mem_offset = (ptrdiff_t)(uintptr_t)s_guest;
 
     /* 1. 4:3. */
-    sub_000A4D80();
+    construct();
     want(x, "4:3, made");
     draw(1);
     want(x, "4:3, a boost");
@@ -148,7 +166,7 @@ int main(void)
 
     /* The constructor must also widen a fresh placement. */
     s_wide_on = 1;
-    sub_000A4D80();
+    construct();
     want(x / s219, "21:9, made");
     logged(5, "21:9, made");
 

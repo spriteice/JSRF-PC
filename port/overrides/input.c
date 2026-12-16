@@ -328,50 +328,43 @@ int pad_test_inputs(uint32_t port, XBOX_INPUT_STATE *st)
 
 /* The XDK's pad API, answered by port/pad.c. */
 /* XGetDevices(type) */
-void sub_001BD5FF(void)
+OVERRIDE(001BD5FF)
 {
     g_eax = pad_get_devices((uint8_t *)g_xbox_mem_offset, GARG(1));
-    g_esp += 4 + 4;
 }
 /* XGetDeviceChanges(type, &ins, &rem): pad.c says why it reports no change. */
-void sub_001BD621(void)
+OVERRIDE(001BD621)
 {
     g_eax = pad_get_device_changes((uint8_t *)g_xbox_mem_offset, GARG(1), GARG(2), GARG(3));
-    g_esp += 4 + 12;
 }
 /* XInputOpen(type, port, slot, polling) */
-void sub_001C3BA1(void)
+OVERRIDE(001C3BA1)
 {
     g_eax = pad_open(GARG(1), GARG(2));
-    g_esp += 4 + 16;
 }
 /* XInputClose(h) */
-void sub_001C3C16(void)
+OVERRIDE(001C3C16)
 {
-    g_esp += 4 + 4;
 }
 /* XInputGetCapabilities(h, caps) */
-void sub_001C3C22(void)
+OVERRIDE(001C3C22)
 {
     g_eax = pad_get_capabilities((uint8_t *)g_xbox_mem_offset, GARG(1), GARG(2));
-    g_esp += 4 + 8;
 }
 /* XInputGetState(h, state) */
-void sub_001C3E14(void)
+OVERRIDE(001C3E14)
 {
     g_eax = pad_get_state((uint8_t *)g_xbox_mem_offset, GARG(1), GARG(2));
-    g_esp += 4 + 8;
 }
 /* XInputSetState(h, feedback): pad.c says where the motors' speeds are. */
-void sub_001C3E85(void)
+OVERRIDE(001C3E85)
 {
     g_eax = pad_set_state((uint8_t *)g_xbox_mem_offset, GARG(1), GARG(2));
-    g_esp += 4 + 8;
 }
 /* XInputPoll(h) */
-void sub_001C3EBD(void)
+OVERRIDE(001C3EBD)
 {
-    g_eax = 0; g_esp += 4 + 4;
+    g_eax = 0;
 }
 
 /* ---- the keys' way, at the player manager's update (port/keyboard_move.c)
@@ -406,7 +399,7 @@ void sub_001C3EBD(void)
 #define KEYS_CAM_FRESH_S   0.1         /* a camera not updated for this long is not the one the update uses */
 
 extern void sub_000A76E0_gen(void);
-void sub_000A76E0(void)
+OVERRIDE(000A76E0)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t drv = g_ecx, pad = DRV_NO_PAD, entry, cam, who, angle = 0, *at = NULL;

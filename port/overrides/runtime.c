@@ -18,17 +18,17 @@ static uint32_t g_last_freed;
 extern void sub_001497DC_gen(void);
 extern void sub_00149F5E_gen(void);
 extern void sub_0014A12E_gen(void);
-void sub_001497DC(void) { /* RtlAllocateHeap(heap, flags, size) */
+OVERRIDE(001497DC) { /* RtlAllocateHeap(heap, flags, size) */
     sub_001497DC_gen();
     if (g_eax == g_last_freed) g_last_freed = 0;
 }
-void sub_00149F5E(void) { /* RtlFreeHeap(heap, flags, ptr) */
+OVERRIDE(00149F5E) { /* RtlFreeHeap(heap, flags, ptr) */
     uint32_t p = GARG(3);
     RECOMP_CHECK(!p || p != g_last_freed, "the block at %08X freed again, from %08X", p, GARG(0));
     g_last_freed = p;
     sub_00149F5E_gen();
 }
-void sub_0014A12E(void) { /* RtlReAllocateHeap(heap, flags, ptr, size) */
+OVERRIDE(0014A12E) { /* RtlReAllocateHeap(heap, flags, ptr, size) */
     sub_0014A12E_gen();
     if (g_eax == g_last_freed) g_last_freed = 0;   /* handed out again */
 }
@@ -40,7 +40,7 @@ void sub_0014A12E(void) { /* RtlReAllocateHeap(heap, flags, ptr, size) */
 #define CRI_THREAD_COUNTER 0x0025EFA8u   /* the loop's counter, which nothing reads the rate of */
 #define CRI_THREAD_NAP_NS  2000000L      /* 2 ms between the loop's passes */
 extern void sub_0013B180_gen(void);
-void sub_0013B180(void)
+OVERRIDE(0013B180)
 {
     extern void xbox_guest_lock_mark_idle(void);
     xbox_guest_lock_mark_idle();
@@ -64,7 +64,7 @@ void sub_0013B180(void)
  * Bring-up diagnostic: dump the guest call chain that reached it. */
 #define FATAL_STACK_WORDS 400     /* the guest stack's words read for its callers, all shown */
 extern void sub_00012770_gen(void);
-void sub_00012770(void)
+OVERRIDE(00012770)
 {
     recomp_log("[FATALX] sub_00012770 reached, ecx=%08X -- guest callers on its stack:\n", g_ecx);
     xbox_log_guest_callers(g_esp, FATAL_STACK_WORDS, FATAL_STACK_WORDS);
@@ -100,7 +100,7 @@ static void jsrf_dump_tree(uint32_t node, int depth)
         node = w[TASK_NEXT / 4];
     }
 }
-void sub_00011070(void)
+OVERRIDE(00011070)
 {
     static int depth;
     static double dump_t[16]; static int ndump = -1, idump;
@@ -145,7 +145,7 @@ void xbox_file_open_hook(const char *path)
 #define CHKSTK_SAID_MOST   10
 #define CHKSTK_STACK_WORDS 60        /* the guest stack's words read for its callers, all shown */
 extern void sub_0017CAB0_gen(void);
-void sub_0017CAB0(void)
+STACK_PROBE_OVERRIDE(0017CAB0)
 {
     static int n;
     if (g_eax > CHKSTK_ABSURD && n++ < CHKSTK_SAID_MOST) {
@@ -162,18 +162,19 @@ void sub_0017CAB0(void)
  * given, the float it left on top of the x87 stack. */
 uint32_t guest_call(void (*fn)(void), uint32_t ra, int nargs, const uint32_t *args, double *st0)
 {
-    uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t sv[8], ret;
+    const GuestStack stack = { g_esp };
+    uint32_t sv[7], ret;
     int top = g_fp_top, i;
     sv[0] = g_eax; sv[1] = g_ecx; sv[2] = g_edx; sv[3] = g_ebx;
-    sv[4] = g_esp; sv[5] = g_ebp; sv[6] = g_esi; sv[7] = g_edi;
-    for (i = nargs - 1; i >= 0; i--) { g_esp -= 4; *(uint32_t *)(m + g_esp) = args[i]; }
-    g_esp -= 4; *(uint32_t *)(m + g_esp) = ra;
+    sv[4] = g_ebp; sv[5] = g_esi; sv[6] = g_edi;
+    for (i = nargs - 1; i >= 0; i--) guest_push(args[i]);
+    guest_push(ra);
     fn();
     ret = g_eax;
     if (st0) *st0 = g_fp_stack[g_fp_top & 7];
     g_eax = sv[0]; g_ecx = sv[1]; g_edx = sv[2]; g_ebx = sv[3];
-    g_esp = sv[4]; g_ebp = sv[5]; g_esi = sv[6]; g_edi = sv[7];
+    guest_stack_restore(stack);
+    g_ebp = sv[4]; g_esi = sv[5]; g_edi = sv[6];
     g_fp_top = top;
     return ret;
 }
@@ -195,7 +196,7 @@ uint32_t guest_call_cdecl(void (*fn)(void), uint32_t ra, int nargs, const uint32
 #define VBLANK_COUNT     0x00265174u  /* the vblanks the game has counted */
 unsigned s_loop_passes;  /* the main loop's passes so far */
 extern void sub_00013A80_gen(void);
-void sub_00013A80(void)
+OVERRIDE(00013A80)
 {
     const int on = sw_given(SW_JSRF_FRAME_LOG); static unsigned n, nopres, waitv; static double next; static uint32_t v0;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
@@ -219,9 +220,9 @@ void sub_00013A80(void)
 }
 
 extern void sub_00030490_gen(void);
-void sub_00030490(void) { mission_hook(".bin"); sub_00030490_gen(); }
+OVERRIDE(00030490) { mission_hook(".bin"); sub_00030490_gen(); }
 extern void sub_00030690_gen(void);
-void sub_00030690(void) { mission_hook(".dat"); sub_00030690_gen(); }
+OVERRIDE(00030690) { mission_hook(".dat"); sub_00030690_gen(); }
 
 /* ---- unaligned locked operations ---------------------------------------
  *

@@ -614,7 +614,17 @@ between builds).
   production units with `runtime.c` and the checked-in `recomp_types.h`
   template. `boost_haze` drives the camera constructor and draw through
   `camera.c` and `widescreen.c`. `display_hold` checks the prompt hook and
-  deferred release in `prompts.c`. The Linux-only `fence_wait` wrapper
+  deferred release in `prompts.c`. `override_returns` checks the eight
+  pad entry points in `input.c`, the stack probe in `runtime.c` and the
+  original, single-pass and two-pass mesh draws in `graffiti.c`. The
+  intermediate draw uses a nested guest frame. The last draw returns
+  on the caller's frame. The same test links `menus.c` and
+  `prompt_buttons.c` to cover a skipped node inside a model walk and a
+  delegated font call. It checks scratch storage before and after a return.
+  A separate invocation injects two bad generated returns in the same
+  source file and requires one diagnostic per override. The ordinary
+  override runs fail on unexpected `[CHECK]` output.
+  The Linux-only `fence_wait` wrapper
   drives both the wait and distance hooks in `gpu.c`. Its threaded fence
   checks run separately with waiting enabled and disabled.
   The helper uses `nm` (or `llvm-nm` on Windows) to find unresolved

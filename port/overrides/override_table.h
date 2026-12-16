@@ -3,14 +3,10 @@
  * it does, why it is overridden, and the bytes the game's own return pops:
  * its return address and the arguments a stdcall or thiscall function takes
  * off (4 for a cdecl one, or one with none), or 0 for one the game never
- * returns from. An override's path that returns without the game's body
- * must pop as many (tools/override_ret.py follows each path; b3 row 63 has
- * them return through one helper that reads this table).
+ * returns from. override_stack.h uses the bytes for each override's return.
  *
- * The bytes are the game's own `ret`s, read from a lift of every function's
- * body; tools/test_override_table.py checks the rows against the overrides
- * the files define and the pops against each override's own by hand, and,
- * where port/recomp/gen holds the game's bodies, against their `ret`s.
+ * tools/test_override_table.py checks the rows against the definitions
+ * and, where port/recomp/gen holds the game bodies, their lifted returns.
  *
  * OVERRIDE_TABLE(X) calls X(address, file, name, reason, pops) for each row,
  * by file and then address. */

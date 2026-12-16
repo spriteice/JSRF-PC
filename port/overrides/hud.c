@@ -227,7 +227,7 @@ void soul_draw(uint32_t pass)
     static uint32_t batch[2];   /* the white pass's, and the red's */
     static int given_up, said_texture;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t esp = g_esp, scratch, dev, tex, sv_ecx = g_ecx, a[1];
+    uint32_t scratch, dev, tex, sv_ecx = g_ecx, a[1];
     int ok = 1, marked;
     HudStates st;
     SoulQuad q;
@@ -246,11 +246,11 @@ void soul_draw(uint32_t pass)
         return;
     }
     if (!xbox_guest_span(g_esp - SOUL_SCRATCH, SOUL_SCRATCH)) return;
-    g_esp -= SOUL_SCRATCH;
+    const GuestStack stack = guest_scratch(SOUL_SCRATCH);
     scratch = g_esp;
     if (!soul_batches(batch, scratch, &ok)) {
         given_up = 1;
-        g_esp = esp;
+        guest_stack_restore(stack);
         return;
     }
     marked = wide_hud_begin(WIDE_HUD_SOUL);
@@ -266,7 +266,7 @@ void soul_draw(uint32_t pass)
     }
     hud_states_end(&st, &ok);
     wide_hud_end(WIDE_HUD_SOUL, marked);
-    g_esp = esp;
+    guest_stack_restore(stack);
     if (!ok) given_up = 1;
 }
 
@@ -290,7 +290,7 @@ void mark_draw(void)
     static unsigned drawn_in = ~0u;
     static int given_up;
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t esp = g_esp, scratch, dev, a[4], count;
+    uint32_t scratch, dev, a[4], count;
     int ok = 1, marked, k;
     HudStates st;
     PbMarkShape sh;
@@ -299,7 +299,7 @@ void mark_draw(void)
     drawn_in = s_loop_passes;
     dev = adx_word(GAME_DEVICE);
     if (!dev) return;
-    g_esp -= MARK_SCRATCH;
+    const GuestStack stack = guest_scratch(MARK_SCRATCH);
     scratch = g_esp;
     if (!batch) {
         int32_t hr;
@@ -314,7 +314,7 @@ void mark_draw(void)
             recomp_log("[PLAYBACK] the mark: the factory at %08X gave no batch (%08X): no mark\n", a[0],
                     (uint32_t)hr);
             given_up = 1;
-            g_esp = esp;
+            guest_stack_restore(stack);
             return;
         }
     }
@@ -339,13 +339,13 @@ void mark_draw(void)
     }
     hud_states_end(&st, &ok);
     wide_hud_end(WIDE_HUD_MARK, marked);
-    g_esp = esp;
+    guest_stack_restore(stack);
     if (!ok) given_up = 1;
 }
 /* sub_0010DC60: the spray can's model and its count's digits (class
  * 0x1D2370), on the right. */
 extern void sub_0010DC60_gen(void);
-void sub_0010DC60(void)
+OVERRIDE(0010DC60)
 {
     int marked = wide_hud_begin(WIDE_HUD_CAN);
     sub_0010DC60_gen();
@@ -353,7 +353,7 @@ void sub_0010DC60(void)
 }
 /* sub_00109B70: the boost icon (class 0x1D2060), a model, on the right. */
 extern void sub_00109B70_gen(void);
-void sub_00109B70(void)
+OVERRIDE(00109B70)
 {
     int marked = wide_hud_begin(WIDE_HUD_BOOST);
     sub_00109B70_gen();
@@ -361,7 +361,7 @@ void sub_00109B70(void)
 }
 /* sub_00102DB0: a digit and the icon it picks (class 0x1D1E18), 530 to 585. */
 extern void sub_00102DB0_gen(void);
-void sub_00102DB0(void)
+OVERRIDE(00102DB0)
 {
     int marked = wide_hud_begin(WIDE_HUD_DIGIT);
     sub_00102DB0_gen();
@@ -369,7 +369,7 @@ void sub_00102DB0(void)
 }
 /* sub_00103AE0: two digits and an icon (class 0x1D1E58), 472 to 585. */
 extern void sub_00103AE0_gen(void);
-void sub_00103AE0(void)
+OVERRIDE(00103AE0)
 {
     int marked = wide_hud_begin(WIDE_HUD_DIGITS);
     sub_00103AE0_gen();
@@ -378,7 +378,7 @@ void sub_00103AE0(void)
 /* sub_001040B0: two two-digit numbers (class 0x1D1E98), 500 to 604, made on
  * demand and shown for two seconds. */
 extern void sub_001040B0_gen(void);
-void sub_001040B0(void)
+OVERRIDE(001040B0)
 {
     int marked = wide_hud_begin(WIDE_HUD_NUMBERS);
     sub_001040B0_gen();
@@ -388,7 +388,7 @@ void sub_001040B0(void)
  * whose digits slide in from past the screen's edge, and its label, which
  * it writes with the font call (WIDE_HUD_TEXT). */
 extern void sub_000FFFD0_gen(void);
-void sub_000FFFD0(void)
+OVERRIDE(000FFFD0)
 {
     int marked = wide_hud_begin(WIDE_HUD_SCORE);
     sub_000FFFD0_gen();
@@ -396,7 +396,7 @@ void sub_000FFFD0(void)
 }
 /* sub_00101F20: the trick's name (class 0x1D1D90), on the left. */
 extern void sub_00101F20_gen(void);
-void sub_00101F20(void)
+OVERRIDE(00101F20)
 {
     int marked = wide_hud_begin(WIDE_HUD_TRICK);
     sub_00101F20_gen();
@@ -407,7 +407,7 @@ void sub_00101F20(void)
  * 19, which cuts off the roll, and puts the player's back after
  * (NV2A_WIDE_HUD_OWN_VIEW). */
 extern void sub_0010A750_gen(void);
-void sub_0010A750(void)
+OVERRIDE(0010A750)
 {
     int marked = wide_hud_begin(WIDE_HUD_ROLLING);
     sub_0010A750_gen();
@@ -416,7 +416,7 @@ void sub_0010A750(void)
 /* sub_001045D0: a message that slides in from past the left edge (class
  * 0x1D1ED8), drawn with the font call alone (WIDE_HUD_TEXT). */
 extern void sub_001045D0_gen(void);
-void sub_001045D0(void)
+OVERRIDE(001045D0)
 {
     int marked = wide_hud_begin(WIDE_HUD_MESSAGE);
     sub_001045D0_gen();
@@ -428,7 +428,7 @@ void sub_001045D0(void)
  * narrow root 0x1163 rather than itself; it stays in the middle in
  * widescreen, and is marked there for HUD scale (NV2A_WIDE_HUD_MIDDLE). */
 extern void sub_00104AB0_gen(void);
-void sub_00104AB0(void)
+OVERRIDE(00104AB0)
 {
     int marked = wide_hud_begin(WIDE_HUD_COUNTER);
     sub_00104AB0_gen();

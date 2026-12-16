@@ -51,7 +51,7 @@ int wide_proj(void)
 #define WIDE_SAID_MOST   40
 
 extern void sub_00153EC0_gen(void);
-void sub_00153EC0(void)
+OVERRIDE(00153EC0)
 {
     float *m00 = (float *)((uint8_t *)g_xbox_mem_offset + PROJECTION_M00);
     if (wide_log()) {
@@ -79,7 +79,7 @@ void sub_00153EC0(void)
 }
 
 extern void sub_00153A90_gen(void);
-void sub_00153A90(void)
+OVERRIDE(00153A90)
 {
     sub_00153A90_gen();
     if (wide_proj()) {
@@ -98,7 +98,7 @@ void sub_00153A90(void)
 }
 
 extern void sub_00154420_gen(void);
-void sub_00154420(void)
+OVERRIDE(00154420)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     uint32_t self = *(uint32_t *)(m + g_esp + 4);
@@ -237,7 +237,7 @@ void wide_hud_end(int piece, int marked)
 /* sub_001060B0: the health bar and its border (class 0x1D1F98), at the top
  * right. */
 extern void sub_001060B0_gen(void);
-void sub_001060B0(void)
+OVERRIDE(001060B0)
 {
     int marked = wide_hud_begin(WIDE_HUD_HEALTH);
     sub_001060B0_gen();
@@ -256,7 +256,7 @@ static uint32_t d3d_put(void)
     uint32_t dev = MEM32(D3D_DEVICE);
     return dev ? MEM32(dev + WIDE_HUD_D3D_PUT) : 0;
 }
-void sub_0010D480(void)
+OVERRIDE(0010D480)
 {
     uint32_t pass = GARG(1), put;
     int marked = wide_hud_begin(WIDE_HUD_GAUGE), drew;

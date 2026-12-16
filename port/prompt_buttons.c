@@ -189,10 +189,9 @@ void prompt_buttons_node(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top,
     w->nodes++;
 }
 
-uint32_t prompt_buttons_node_ret(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top, uint32_t esp)
+void prompt_buttons_stack_node(PromptButtonsWalk *w, const uint8_t *mem, uint32_t top, uint32_t esp)
 {
     prompt_buttons_node(w, mem, top, xbox_guest_span_in(top, esp, 12u) ? guest32(mem, esp + 8u) : 0);
-    return esp + 4u;
 }
 
 int prompt_buttons_place(const PromptButtonsWalk *w, float focal, float tall, const uint32_t view[4],

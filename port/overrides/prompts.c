@@ -172,14 +172,13 @@ void disp_let_go_held(const char *where)
  * address taken off: without it, the flow's step that called it (0x0007C020,
  * 0x0007C800, 0x0007D120, 0x0007D290) went back with the stack 4 bytes low
  * and its esi popped from the word's slot (known bug 87). */
-void sub_00025740(void)
+OVERRIDE(00025740)
 {
     if (GARG(1) == DISP_GROUP && disp_loading(disp_holder())) {
         if (!s_let_go_held)
             recomp_log("[SKIP] t=%.2f the game lets its display set go while it loads for the prompt's "
                     "A (from %08X): held until it's loaded\n", jsrf_now(), GARG(0));
         s_let_go_held = 1;
-        g_esp += 4;   /* its `ret` */
         return;
     }
     sub_00025740_gen();
@@ -261,7 +260,7 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
     zfunc = MEM32(RS_ZFUNC);
     zwrite = MEM32(RS_ZWRITE);
     /* The box's view of it. */
-    g_esp -= 16u;
+    const GuestStack stack = guest_scratch(16u);
     rect = g_esp;
     MEM32(rect) = 0; MEM32(rect + 4u) = 0; MEM32(rect + 8u) = SCREEN_W; MEM32(rect + 12u) = SCREEN_H;
     a[0] = dev; a[1] = rect;
@@ -313,7 +312,7 @@ static int prompt_a_draw(uint32_t model, uint32_t anim, float cx, float cy, floa
     prompt_device(dev, DEV_VIEWPORT, BOX_VIEWPORT_RA, 2, a);
     a[1] = angle; a[2] = near_z; a[3] = far_z;
     prompt_device(dev, DEV_PROJECTION, BOX_PROJECTION_RA, 4, a);
-    g_esp += 16u;
+    guest_stack_restore(stack);
     /* The next frame's step of its animation. */
     if (xbox_guest_span(anim, WIDE_ANIM_FRAMES + 2u)) {
         const int frames = (int)(int16_t)MEM16(anim + WIDE_ANIM_FRAMES);
@@ -328,7 +327,7 @@ static void prompt_draw(void)
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     CutsceneSkipPlace place[CUTSCENE_SKIP_PIECES];
     float alpha, size;
-    uint32_t esp = g_esp, text, font, a_model, a_anim;
+    uint32_t text, font, a_model, a_anim;
     int marked, k, font_cap, a_state;
     const double now = jsrf_now();
     static double try_at = PROMPT_TRY_UNREAD;
@@ -368,7 +367,7 @@ static void prompt_draw(void)
         font_cap = !prompt_a_draw(a_model, a_anim,
                                   place[CUTSCENE_SKIP_CAP].x + s_prompt_width[CUTSCENE_SKIP_CAP] * size * 0.5f,
                                   CUTSCENE_SKIP_MIDDLE, size, now);
-    g_esp -= PROMPT_SCRATCH;
+    const GuestStack stack = guest_scratch(PROMPT_SCRATCH);
     text = g_esp;
     for (k = 0; k < CUTSCENE_SKIP_PIECES; k++) {
         const float f[] = { place[k].x, place[k].y, FONT_SPACING, place[k].scale, place[k].scale };
@@ -389,7 +388,7 @@ static void prompt_draw(void)
         if (pen > place[k].x && size > 0.0f) s_prompt_width[k] = (pen - place[k].x) / size;
     }
     wide_hud_end(WIDE_HUD_SKIP, marked);
-    g_esp = esp;
+    guest_stack_restore(stack);
 }
 
 /* ---- The game's lines naming the A or B button (prompt_text.h) --------------
@@ -597,7 +596,7 @@ static void editor_ticker_window(float left, float right)
  * window's of a line it centres; any other is the game's own. The pieces
  * are measured below the stack the caller left, as the font call's
  * override draws them. */
-void sub_0003D750(void)
+OVERRIDE(0003D750)
 {
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
     const uint32_t esp = g_esp, ra = MEM32(esp), text = MEM32(esp + 8u);
@@ -606,7 +605,6 @@ void sub_0003D750(void)
     PromptTextCalls c = { text_draw, text_measure, text_mark, NULL };
     PromptTextMatch line;
     TextCall t;
-    uint32_t left;
     float width;
     sub_0003D750_gen();
     if (ticker) s_ticker.width = (float)g_fp_stack[g_fp_top & 7];
@@ -614,16 +612,14 @@ void sub_0003D750(void)
     memset(&t, 0, sizeof t);
     t.ra = ticker ? EDITOR_TICKER_PIECE : ra;
     c.ctx = &t;
-    left = g_esp;
-    g_esp = (esp - (line.len + 16u)) & ~15u;
+    const GuestStack stack = guest_text_scratch(esp, line.len);
     width = prompt_text_width(&line, m, xbox_guest_ram(), text, g_esp, scale, scale, &c);
-    g_esp = left;
+    guest_stack_restore(stack);
     if (!(width > 0.0f)) return;
     g_fp_stack[g_fp_top & 7] = (double)width;
     if (ticker) s_ticker.width = width;
 }
-/* The ticker's own font calls (above): 1 when the call was done here, its
- * `ret` with it; 0 for the font call's override to draw it. */
+/* Return 1 if the ticker handled this call. The font wrapper does the ret. */
 static int editor_ticker_text(void)
 {
     const uint32_t esp = g_esp, ra = MEM32(esp);
@@ -634,7 +630,6 @@ static int editor_ticker_text(void)
     if (ra != EDITOR_TICKER_FIRST && ra != EDITOR_TICKER_SECOND) return 0;
     if (ra == EDITOR_TICKER_SECOND) {
         if (!s_ticker.copied) return 0;
-        g_esp = esp + 4u;
         return 1;
     }
     /* The window the game's viewport is now, for the line's pictures. */
@@ -658,11 +653,10 @@ static int editor_ticker_text(void)
     s_ticker.turns = turns;
     s_ticker.x = bits_f32(MEM32(esp + 4u));
     s_ticker.at = n ? at[0] : 0.0f;
-    g_esp = esp + 4u;   /* the call's `ret` */
     return 1;
 }
 extern void sub_001284F0_gen(void);
-void sub_001284F0(void)
+OVERRIDE(001284F0)
 {
     static unsigned char told[2];   /* a line coming on, and one that has turned */
     int marked = nv2a_wide_scene() && wide_menu_mark(WIDE_MENU_PIECE_EDITOR_TICKER, NV2A_WIDE_HUD_WHOLE);
@@ -688,7 +682,7 @@ void sub_001284F0(void)
  * knows the editor's parts (editor_part_draw). Nothing in it is wrong: the
  * editor was laid out for the console's screen. */
 extern void sub_0012A640_gen(void);
-void sub_0012A640(void)
+OVERRIDE(0012A640)
 {
     const uint32_t holder = prompt_actor(WIDE_EDITOR_HOLDER);
     int began = widescreen_menus_editor_begin((const uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), holder,
@@ -728,7 +722,7 @@ static void loaded_text_told(uint32_t ra, const PromptTextMatch *s, int marks, i
             marks == 1 ? "" : "s", art, names, (unsigned)s->len, (double)f[0], (double)f[1], (double)f[3],
             (double)first[0], (double)first[1], (double)(2.0f * first[2]));
 }
-void sub_0003D610(void)
+OVERRIDE(0003D610)
 {
     static unsigned char told[256];
     uint8_t *m = (uint8_t *)g_xbox_mem_offset;
@@ -759,7 +753,7 @@ void sub_0003D610(void)
     text = t.a[6];
     line = s_text.line;
     c.ctx = &t;
-    g_esp = (esp - (s_text.len + 16u)) & ~15u;
+    const GuestStack stack = guest_text_scratch(esp, s_text.len);
     /* Marked round its letters and pictures, which come after its last
      * piece: the renderer draws them at the letters' depth (prompt_text.h). */
     if (MEM32(D3D_DEVICE))
@@ -776,9 +770,9 @@ void sub_0003D610(void)
                 (double)(2.0f * t.first[2]));
     }
     if (line == PROMPT_TEXT_FOUND && t.marks) loaded_text_told(t.ra, &s_text, t.marks, t.art, f, t.first);
-    g_esp = esp + 4u;   /* its `ret`: the caller takes its arguments off */
+    guest_stack_restore(stack);
 }
-void sub_000131F0(void)
+OVERRIDE(000131F0)
 {
     uint32_t sv_eax, sv_ecx, sv_edx;
     photo_draw();               /* the game's draw, as in play while photo mode holds */
@@ -808,7 +802,7 @@ static int wide_menu_fill(int plain, uint32_t pass)
 }
 /* sub_0011DD10: the save and load menu's draw (class 0x1D8CD0). */
 extern void sub_0011DD10_gen(void);
-void sub_0011DD10(void)
+OVERRIDE(0011DD10)
 {
     int began = wide_menu_fill(WIDE_PLAIN_SAVE, 0);
     sub_0011DD10_gen();
@@ -816,7 +810,7 @@ void sub_0011DD10(void)
 }
 /* sub_0011C070: Roboy's garage menu's draw (class 0x1D8638). */
 extern void sub_0011C070_gen(void);
-void sub_0011C070(void)
+OVERRIDE(0011C070)
 {
     int began = wide_menu_fill(WIDE_PLAIN_GARAGE, 0);
     sub_0011C070_gen();
@@ -824,7 +818,7 @@ void sub_0011C070(void)
 }
 /* sub_0011FEB0: the garage's system menu's draw (class 0x1D9090). */
 extern void sub_0011FEB0_gen(void);
-void sub_0011FEB0(void)
+OVERRIDE(0011FEB0)
 {
     int began = wide_menu_fill(WIDE_PLAIN_SYSTEM, 0);
     sub_0011FEB0_gen();
@@ -832,7 +826,7 @@ void sub_0011FEB0(void)
 }
 /* sub_0011CF10: the garage's options menu's draw (class 0x1D8898). */
 extern void sub_0011CF10_gen(void);
-void sub_0011CF10(void)
+OVERRIDE(0011CF10)
 {
     int began = wide_menu_fill(WIDE_PLAIN_OPTIONS, 0);
     sub_0011CF10_gen();
@@ -840,7 +834,7 @@ void sub_0011CF10(void)
 }
 /* sub_0011D740: the garage's practice menu's draw (class 0x1D8C90). */
 extern void sub_0011D740_gen(void);
-void sub_0011D740(void)
+OVERRIDE(0011D740)
 {
     int began = wide_menu_fill(WIDE_PLAIN_PRACTICE, 0);
     sub_0011D740_gen();
@@ -848,7 +842,7 @@ void sub_0011D740(void)
 }
 /* sub_0011F7D0: the garage's music menu's draw (class 0x1D8F88). */
 extern void sub_0011F7D0_gen(void);
-void sub_0011F7D0(void)
+OVERRIDE(0011F7D0)
 {
     int began = wide_menu_fill(WIDE_PLAIN_MUSIC, 0);
     sub_0011F7D0_gen();
@@ -856,7 +850,7 @@ void sub_0011F7D0(void)
 }
 /* sub_0011C750: the garage's test run menu's draw (class 0x1D8798). */
 extern void sub_0011C750_gen(void);
-void sub_0011C750(void)
+OVERRIDE(0011C750)
 {
     int began = wide_menu_fill(WIDE_PLAIN_TEST_RUN, 0);
     sub_0011C750_gen();
@@ -864,7 +858,7 @@ void sub_0011C750(void)
 }
 /* sub_0011A490: the test run's course screen's draw (class 0x1D7C20). */
 extern void sub_0011A490_gen(void);
-void sub_0011A490(void)
+OVERRIDE(0011A490)
 {
     int began = wide_menu_fill(WIDE_PLAIN_COURSE, 0);
     sub_0011A490_gen();
@@ -872,7 +866,7 @@ void sub_0011A490(void)
 }
 /* sub_0011AC50: the garage's character select's draw (class 0x1D7D00). */
 extern void sub_0011AC50_gen(void);
-void sub_0011AC50(void)
+OVERRIDE(0011AC50)
 {
     int began = wide_menu_fill(WIDE_PLAIN_CHARACTERS, 0);
     sub_0011AC50_gen();
@@ -882,7 +876,7 @@ void sub_0011AC50(void)
  * +0xC; one argument, the pass, ret 4), filled on its pass 9 in its
  * states 4 and 8. */
 extern void sub_00127080_gen(void);
-void sub_00127080(void)
+OVERRIDE(00127080)
 {
     int began = wide_menu_fill(WIDE_PLAIN_GRAFFITI, MEM32(g_esp + 4));
     sub_00127080_gen();
@@ -891,7 +885,7 @@ void sub_00127080(void)
 /* sub_00066550: the loading screen's draw (class 0x1CB0A8; one argument,
  * ret 4), with the blue moving rectangles, filled while it's shown. */
 extern void sub_00066550_gen(void);
-void sub_00066550(void)
+OVERRIDE(00066550)
 {
     int began = wide_menu_fill(WIDE_PLAIN_LOADING, 0);
     sub_00066550_gen();
@@ -903,7 +897,7 @@ void sub_00066550(void)
  * that won't load): the screen held under the box, with its rectangles,
  * filled while its flag 0x08 is set (widescreen_menus.h). */
 extern void sub_00066660_gen(void);
-void sub_00066660(void)
+OVERRIDE(00066660)
 {
     int began = wide_menu_fill(WIDE_PLAIN_LOADING_HELD, 0);
     sub_00066660_gen();
@@ -917,7 +911,7 @@ void sub_00066660(void)
  * only: its 3D models, the Back among them, are its objects', each drawn
  * on its own from the game's list of objects. */
 extern void sub_00071100_gen(void);
-void sub_00071100(void)
+OVERRIDE(00071100)
 {
     int began = wide_menu_fill(WIDE_PLAIN_VS, 0);
     sub_00071100_gen();
@@ -941,7 +935,7 @@ static void wide_result(int which, void (*gen)(void))
 /* sub_0010F670: the result screen's choice's draw (class 0x1D24F0): the
  * return to title and restart icons, the grey static bar and its label. */
 extern void sub_0010F670_gen(void);
-void sub_0010F670(void)
+OVERRIDE(0010F670)
 {
     wide_result(WIDE_RESULT_CHOICE, sub_0010F670_gen);
 }
@@ -952,7 +946,7 @@ void sub_0010F670(void)
  * under the banner's (widescreen_menus_result_time_begin), then put back as
  * they were. */
 extern void sub_0010EC10_gen(void);
-void sub_0010EC10(void)
+OVERRIDE(0010EC10)
 {
     uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
     uint32_t self = g_ecx;
@@ -976,7 +970,7 @@ void sub_0010EC10(void)
  * the screen's edges; the rest is drawn as it is, and the city, another
  * object's, fills the sides. */
 extern void sub_0007DA30_gen(void);
-void sub_0007DA30(void)
+OVERRIDE(0007DA30)
 {
     int bars;
     widescreen_menus_title((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(), g_ecx, jsrf_now());
@@ -990,7 +984,7 @@ void sub_0007DA30(void)
  * left edge, and the logo at the bottom right, its pack's model 0, which
  * goes to the right edge (widescreen_menus_part). */
 extern void sub_0007D8B0_gen(void);
-void sub_0007D8B0(void)
+OVERRIDE(0007D8B0)
 {
     int began = widescreen_menus_title_press_begin((uint8_t *)g_xbox_mem_offset, xbox_guest_ram(),
                                                    g_ecx, nv2a_wide_scene());

@@ -56,6 +56,8 @@ with tempfile.TemporaryDirectory(prefix="fence_wait-") as directory:
             sys.exit(f"fence_wait {name}: no end in 120 s (a thread stuck: a wake-up lost, or a lock)")
         text = run.stdout + run.stderr
         print(text, end="")
+        if name == "wrapper" and "[CHECK]" in text:
+            sys.exit("fence_wait wrapper: unexpected runtime diagnostic")
         if run.returncode != 0 or want not in text:
             sys.exit(f"fence_wait {name}: exit {run.returncode}")
 print("fence_wait: all three runs pass")

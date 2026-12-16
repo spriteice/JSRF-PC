@@ -17,5 +17,7 @@ with tempfile.TemporaryDirectory(prefix="boost_haze-") as directory:
         sys.exit("boost_haze: no end in 60 s")
     text = run.stdout + run.stderr
     print(text, end="")
+    if "[CHECK]" in text:
+        sys.exit("boost_haze: unexpected runtime diagnostic")
     if run.returncode != 0 or "boost_haze: all cases pass" not in text:
         sys.exit(f"boost_haze: exit {run.returncode}")

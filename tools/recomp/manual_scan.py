@@ -19,13 +19,27 @@ import sys
 # ends in ';' and must not match.
 DEF_RE = re.compile(r"^void (\w*?(?:sub_)?([0-9A-Fa-f]{8}))\(void\)\s*(?:\{|$)", re.M)
 _SUB_DEF_RE = re.compile(r"^void (sub_([0-9A-Fa-f]{8}))\(void\)\s*(?:\{|$)", re.M)
+# Each macro emits a public sub_XXXXXXXX via override_stack.h. Recognize
+# these in the same place as ordinary C definitions for all scan callers.
+OVERRIDE_DEF_RE = re.compile(
+    r"^[ \t]*(?:OVERRIDE|STACK_PROBE_OVERRIDE|CAM_COUNT_WRAP|MENU_NAV_WRAP|MODEL_NODE_WRAP)"
+    r"\s*\(\s*([0-9A-Fa-f]{8})\s*\)", re.M)
 # port/overrides/ wraps rather than replaces some functions: it defines sub_X
 # itself and calls the generated body as sub_X_gen.
 _WRAP_RE = re.compile(r"^extern void (sub_([0-9A-Fa-f]{8}))_gen\(void\);", re.M)
 
 
-def strip_disabled(src):
-    """Remove '#if 0 ... #endif' regions.
+_NON_CODE = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.S)
+
+
+def code_only(source):
+    """Ignore comments and literals for definitions, retaining line numbers."""
+    source = _NON_CODE.sub(lambda m: " " + "\n" * m[0].count("\n"), source)
+    return source.replace("\\\n", "\n")
+
+
+def strip_disabled(src, *, keep_lines=False):
+    """Remove '#if 0 ... #endif' regions, optionally keeping line numbers.
 
     port/overrides/ keeps disabled overrides around as documentation. A
     definition inside one is not a definition; counting it makes the
@@ -42,6 +56,9 @@ def strip_disabled(src):
             depth -= 1
         elif depth == 0:
             out.append(line)
+            continue
+        if keep_lines:
+            out.append("\n")
     return "".join(out)
 
 
@@ -66,13 +83,18 @@ def sources(paths):
 def _live(paths):
     """The text of the files `paths` names that exist, each with its
     `#if 0` regions taken out on its own, one after another."""
-    return "".join(strip_disabled(open(path, encoding="utf-8", errors="replace").read())
-                   for path in sources(paths) if os.path.isfile(path))
+    return "\n".join(strip_disabled(open(path, encoding="utf-8", errors="replace").read())
+                     for path in sources(paths) if os.path.isfile(path))
 
 
 def definition_names(paths):
     """Names of functions actually defined (compiled) in `paths`."""
-    return {m.group(1) for m in _SUB_DEF_RE.finditer(_live(paths))}
+    return _definitions(code_only(_live(paths)))
+
+
+def _definitions(live):
+    return ({m.group(1) for m in _SUB_DEF_RE.finditer(live)}
+            | {"sub_" + va for va in OVERRIDE_DEF_RE.findall(live)})
 
 
 _REF_RE = re.compile(r"\bsub_([0-9A-Fa-f]{8})\b")
@@ -87,7 +109,7 @@ _ENTER_RE = re.compile(r"^void sub_([0-9A-Fa-f]{8})_enter\(void\)\s*(?:\{|$)", r
 
 def entry_hooks(paths):
     """Addresses of functions the manual files define an entry hook for."""
-    return {int(m.group(1), 16) for m in _ENTER_RE.finditer(_live(paths))}
+    return {int(m.group(1), 16) for m in _ENTER_RE.finditer(code_only(_live(paths)))}
 
 
 def scan(paths):
@@ -111,7 +133,9 @@ def scan(paths):
         print("WARNING: no C file to scan; excluding nothing.", file=sys.stderr)
         return set(), set(), set()
     live = _live(found)
-    skip = {int(m.group(2), 16) for m in _SUB_DEF_RE.finditer(live)}
-    wrap = {int(m.group(2), 16) for m in _WRAP_RE.finditer(live)}
-    referenced = {int(m.group(1), 16) for m in _REF_RE.finditer(live)}
+    # A comment can pin a referenced name, but it cannot define a wrapper.
+    code = code_only(live)
+    skip = {int(name[4:], 16) for name in _definitions(code)}
+    wrap = {int(m.group(2), 16) for m in _WRAP_RE.finditer(code)}
+    referenced = skip | {int(m.group(1), 16) for m in _REF_RE.finditer(live)}
     return skip, wrap, referenced

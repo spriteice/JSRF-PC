@@ -61,6 +61,8 @@ extern ptrdiff_t g_xbox_mem_offset;
 
 #define GARG(n) (*(uint32_t *)((uint8_t *)g_xbox_mem_offset + g_esp + 4 * (n)))
 
+#include "override_stack.h"
+
 /* Additional fields used only by the overrides. */
 #define CHR_POSITION     0xCA4u       /* where it is: x, y and z (JSRF_TELEPORT puts the player there) */
 #define CHR_BOOST_TIMER  0xE60u       /* the boost's timer, set from its parameters as B starts one (sub_0009C6A5) */
