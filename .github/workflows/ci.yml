@@ -97,6 +97,11 @@ jobs:
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
       - run: .github/ci/docker.sh "linux tests" .github/ci/linux.sh gcc
+      - name: thread_start_memory stability (Linux GCC, 20 runs)
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/codex/b3' &&
+          contains(github.event.head_commit.message, '[thread-start-stability]')
+        run: .github/ci/docker.sh "linux tests" python3 .github/ci/thread_start_stability.py "$GITHUB_SHA"
 
   linux-clang:
     name: Linux, clang, and the package
@@ -158,3 +163,9 @@ jobs:
       - name: Engine tests
         shell: bash
         run: python tests/run_all.py --no-skips
+      - name: thread_start_memory stability (Windows llvm-mingw, 20 runs)
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/codex/b3' &&
+          contains(github.event.head_commit.message, '[thread-start-stability]')
+        shell: bash
+        run: python .github/ci/thread_start_stability.py "$GITHUB_SHA"

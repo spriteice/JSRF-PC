@@ -36,6 +36,7 @@ import count_warnings  # noqa: E402
 import engine_bytes  # noqa: E402
 import coverage  # noqa: E402
 import push_gate  # noqa: E402
+import thread_start_stability  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("run_all", root / "tests" / "run_all.py")
 run_all = importlib.util.module_from_spec(spec)
@@ -278,6 +279,38 @@ def test_each_known_line_names_its_release(tmp_path, monkeypatch):
         known.write_text(line + "\n")
         with pytest.raises(SystemExit):
             run_all.known("known-failures.txt")
+
+
+THREAD_PASS = ("early: guest addresses A/B next=C\nreverse: guest addresses A/B next=C\n"
+               "thread_start_memory: all cases pass\n")
+
+
+@pytest.mark.parametrize("code,output", [
+    (2, ""), (77, "skipped"), (1, THREAD_PASS), (0, ""),
+    (0, "thread_start_memory: all cases pass\n"), (0, THREAD_PASS),
+])
+def test_thread_start_stability_counts_only_consecutive_passes(code, output, monkeypatch, capsys):
+    calls = 0
+
+    def run(args, **kwargs):
+        nonlocal calls
+        assert args == [sys.executable, str(root / "tests/thread_start_memory/run.py")]
+        assert kwargs["env"]["TEST_NO_SKIPS"] == "1"
+        calls += 1
+        if calls == 2:
+            return subprocess.CompletedProcess(args, code, output)
+        return subprocess.CompletedProcess(args, 0, THREAD_PASS)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    if code or output != THREAD_PASS:
+        with pytest.raises(SystemExit):
+            thread_start_stability.check("revision")
+        assert calls == 2
+        assert "consecutive passes" not in capsys.readouterr().out
+    else:
+        thread_start_stability.check("revision")
+        assert calls == 20
+        assert "20/20 consecutive passes" in capsys.readouterr().out
 
 
 def test_a_skipped_test_is_counted_apart(tmp_path, monkeypatch, capsys):

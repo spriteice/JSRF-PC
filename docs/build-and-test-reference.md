@@ -790,6 +790,16 @@ between builds).
 
 ### Repeated runs
 
+For the hosted `thread_start_memory` stability check, include
+`[thread-start-stability]` in the tip commit message of an authorized
+push to `codex/b3`. The Linux GCC and native Windows llvm-mingw jobs each
+[run the test](../.github/ci/thread_start_stability.py) 20 times in sequence
+after their normal checks. Each run rebuilds the test and compares early
+and reverse worker starts in fresh processes. A missing test, skip, failure,
+timeout or missing pass message stops the step without a retry. Check both
+step logs for the pushed SHA and 20/20 consecutive passes. A skipped step
+or a single pass in the normal suite gives no stability result.
+
 A known failure that comes and goes, as known bugs 19 and 22 were, or a
 race the sanitizer finds only sometimes (bug 20), is measured by running
 its test many times: at least 20 runs, reporting how many failed and how.
