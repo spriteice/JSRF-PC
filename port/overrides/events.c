@@ -1,7 +1,6 @@
-/* The game's events: talk events, the event manager's commands, the stage
- * script runner, the story flags and the triggers that read them, the talk
- * trigger and who opens a talk, the stage's blocking entries, and the zone
- * tests. Moved from port/recomp_manual.c as it was. */
+/* Events from port/recomp_manual.c. Talk events and triggers, the event
+ * manager's commands, the stage script runner, story flags and triggers,
+ * the stage's blocking entries and the zone tests. */
 
 #include "overrides.h"
 #include "missions.h"
@@ -50,6 +49,7 @@ static int ev_log_on(void)
 {
     return sw_given(SW_JSRF_TALK_LOG);
 }
+
 #define HASH_GOLDEN16    40503u       /* 2^16 over the golden ratio */
 #define HASH_PRIME       97u
 #define EV_SEEN          512u         /* the calls remembered, a power of two */

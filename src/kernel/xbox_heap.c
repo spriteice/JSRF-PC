@@ -287,9 +287,9 @@ static uint64_t guard_edge_sum(uint32_t addr, uint32_t size)
     uint32_t end = addr + size, lo = PAGE_UP(addr), hi = PAGE_DOWN(end);
     uint64_t h = FNV64_OFFSET;
 
-    if (lo >= hi) return fnv1a64(h, HEAP_HOST(addr), size);
-    h = fnv1a64(h, HEAP_HOST(addr), lo - addr);
-    return fnv1a64(h, HEAP_HOST(hi), end - hi);
+    if (lo >= hi) return fnv1a64_bytes(h, HEAP_HOST(addr), size);
+    h = fnv1a64_bytes(h, HEAP_HOST(addr), lo - addr);
+    return fnv1a64_bytes(h, HEAP_HOST(hi), end - hi);
 }
 
 /* The whole pages inside a block, which nothing else shares. */

@@ -27,5 +27,15 @@ int main(void)
     CHECK(hash_mul32(0x89ABCDEFu) == 0x2478593Fu);
     CHECK(hash_mul64(0x1234567889ABCDEFull) == 0x15284A1C9AEDA89Bull);
     CHECK(hash_mul_ptr((uintptr_t)0x1234567889ABCDEFull) == (uintptr_t)0x4BEC5F6C2478593Full);
+
+    /* The byte loops advance pointers inside the step expressions. */
+    const unsigned char *p = data;
+    uint32_t seed = FNV32_OFFSET;
+    CHECK(fnv1a32_step(seed++, *p++) == 0x050C5D1Fu);
+    CHECK(seed == FNV32_OFFSET + 1 && p == data + 1);
+    CHECK(fnv1a64_step(FNV64_OFFSET, *p++) == fnv1a64_bytes(FNV64_OFFSET, data + 1, 1));
+    CHECK(p == data + 2);
+    CHECK(hash_mul32(*p++) == hash_mul32(0xFFu));
+    CHECK(p == data + 3);
     return 0;
 }

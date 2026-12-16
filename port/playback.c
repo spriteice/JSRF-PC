@@ -1742,8 +1742,12 @@ static void fingerprint(const uint8_t *skater, uint32_t part[PLAYBACK_SKATER_PAR
 {
     const uint32_t size = PLAYBACK_SKATER_BYTES / PLAYBACK_SKATER_PARTS;
     int k;
-    for (k = 0; k < PLAYBACK_SKATER_PARTS; k++)
-        part[k] = fnv1a32(FNV32_OFFSET, skater + k * size, size);
+    uint32_t i;
+    for (k = 0; k < PLAYBACK_SKATER_PARTS; k++) {
+        uint32_t h = FNV32_OFFSET;
+        for (i = 0; i < size; i++) h = fnv1a32_step(h, skater[k * size + i]);
+        part[k] = h;
+    }
 }
 
 /* What trace said of one thing not as recorded: added to said, and the

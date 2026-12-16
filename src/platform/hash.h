@@ -10,17 +10,11 @@
 #define FNV64_OFFSET 0xCBF29CE484222325ull
 #define FNV64_PRIME  0x100000001B3ull
 
-/* One XOR and multiply, wrapping at the hash width. Some keys mix a
- * whole word in one step. Standard FNV-1a takes one step per byte. */
-static inline uint32_t fnv1a32_step(uint32_t h, uint32_t value)
-{
-    return (h ^ value) * FNV32_PRIME;
-}
-
-static inline uint64_t fnv1a64_step(uint64_t h, uint64_t value)
-{
-    return (h ^ value) * FNV64_PRIME;
-}
+/* Keep the single-step operations as expressions. Even an inlined call
+ * changes register allocation in the engine. Cast each operand once at
+ * the hash width. Some keys mix a whole word in one step. */
+#define fnv1a32_step(h, value) (((uint32_t)(h) ^ (uint32_t)(value)) * FNV32_PRIME)
+#define fnv1a64_step(h, value) ((uint64_t)(((uint64_t)(h) ^ (uint64_t)(value)) * FNV64_PRIME))
 
 /* Start with the offset basis or pass the result of the previous span. */
 static inline uint32_t fnv1a32(uint32_t h, const void *data, size_t n)
@@ -30,11 +24,15 @@ static inline uint32_t fnv1a32(uint32_t h, const void *data, size_t n)
     return h;
 }
 
-static inline uint64_t fnv1a64(uint64_t h, const void *data, size_t n)
+static inline uint64_t fnv1a64_bytes(uint64_t h, const uint8_t *p, size_t n)
 {
-    const unsigned char *p = (const unsigned char *)data;
     while (n--) h = fnv1a64_step(h, *p++);
     return h;
+}
+
+static inline uint64_t fnv1a64(uint64_t h, const void *data, size_t n)
+{
+    return fnv1a64_bytes(h, (const uint8_t *)data, n);
 }
 
 /* Mission progress in recordings always uses the low byte first. */
@@ -48,20 +46,8 @@ static inline uint32_t fnv1a32_le32(uint32_t h, uint32_t word)
 /* Callers select the slot bits after multiplication. Pointer keys use
  * the 32-bit multiplier but retain the full pointer-width product. */
 #define HASH_KNUTH32 2654435761u
-
-static inline uint32_t hash_mul32(uint32_t key)
-{
-    return key * HASH_KNUTH32;
-}
-
-static inline uintptr_t hash_mul_ptr(uintptr_t key)
-{
-    return key * HASH_KNUTH32;
-}
-
-static inline uint64_t hash_mul64(uint64_t key)
-{
-    return key * 0x9E3779B97F4A7C15ull;
-}
+#define hash_mul32(key)   ((uint32_t)(key) * HASH_KNUTH32)
+#define hash_mul_ptr(key) ((uintptr_t)(key) * HASH_KNUTH32)
+#define hash_mul64(key)   ((uint64_t)((uint64_t)(key) * 0x9E3779B97F4A7C15ull))
 
 #endif

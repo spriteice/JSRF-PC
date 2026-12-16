@@ -814,10 +814,12 @@ free (When the PC is busy). The review pack gives both counts.
 
 ### The same engine
 
-On a push to `codex/b3`, [hosted CI](../.github/workflows/ci.yml) finds
-the commit that adds `src/platform/hash.h` in the pushed range. Only that
-push starts the three engine comparisons. Each job checks the selected
-commit against its first parent, even when another commit ends the push.
+For a byte comparison on `codex/b3`, put an `Engine-Compare-Base` trailer
+in the tip commit of the authorized push. Give the full 40-character SHA
+of the ancestor to compare against. For the shared hashes, the trailer is
+`Engine-Compare-Base: 6322c829eeae8f43963fe4f5bf537ca4c73f7d16`.
+[Hosted CI](../.github/workflows/ci.yml) compares the pushed revision
+against that ancestor on all three builds, including on follow-up fixes.
 The job summary records both revisions, the image ID, file counts and
 the SHA-256 of each sorted manifest.
 

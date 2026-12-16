@@ -1,6 +1,5 @@
 #!/bin/bash
-# GitHub-hosted comparison job. HEAD is the selected commit, even if the
-# push that started this run ends at a later commit.
+# GitHub-hosted comparison job. Compare the pushed tip to the selected ancestor.
 set -euo pipefail
 job=$1
 case "$job" in
@@ -9,7 +8,7 @@ windows) groups=windows; build=build-win ;;
 *) echo "Unknown engine build: $1" >&2; exit 2 ;;
 esac
 
-base=$(git rev-parse HEAD^)
+base=$(git rev-parse --verify "${2:?baseline commit}^{commit}")
 change=$(git rev-parse HEAD)
 name=$(launcher/images.sh get "$groups")
 image=$(docker image inspect --format '{{.Id}}' "$name")

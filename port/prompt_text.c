@@ -267,7 +267,8 @@ const int prompt_text_nnames = (int)(sizeof prompt_text_names / sizeof prompt_te
 
 uint16_t prompt_text_check(const uint8_t *bytes, uint32_t n)
 {
-    uint32_t h = fnv1a32(FNV32_OFFSET, bytes, n);
+    uint32_t h = FNV32_OFFSET, i;
+    for (i = 0; i < n; i++) h = fnv1a32_step(h, bytes[i]);
     return (uint16_t)((h >> 16) ^ h);
 }
 

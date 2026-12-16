@@ -43,37 +43,36 @@ jobs:
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           launcher/images.sh publish "$IMAGE_GROUPS"
 
-  # A push can include other changes on either side of the hash refactor.
-  # Select the introducing commit, then compare just that commit to its parent.
+  # A follow-up can need the original baseline several commits back.
+  # Only a push whose tip explicitly names a baseline requests the builds.
   engine-pair:
     name: Select engine comparison
     if: github.event_name == 'push' && github.ref == 'refs/heads/codex/b3' && !github.event.created
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      revision: ${{ steps.select.outputs.revision }}
+      base: ${{ steps.select.outputs.base }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - id: select
-        env:
-          BEFORE: ${{ github.event.before }}
         run: |
-          revision=$(git log --first-parent --no-renames --diff-filter=A --format=%H "$BEFORE..$GITHUB_SHA" -- src/platform/hash.h)
-          if [[ -z "$revision" ]]; then
-            echo "This push did not introduce the shared hash header."
+          base=$(git log -1 --format='%(trailers:key=Engine-Compare-Base,valueonly)' HEAD)
+          if [[ -z "$base" ]]; then
+            echo "No engine comparison requested."
           else
-            [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 1
-            echo "Comparing $(git rev-parse "$revision^") to $revision"
-            echo "revision=$revision" >> "$GITHUB_OUTPUT"
+            [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != "$GITHUB_SHA" ]] || exit 1
+            git merge-base --is-ancestor "$base" "$GITHUB_SHA"
+            echo "Comparing $base to $GITHUB_SHA"
+            echo "base=$base" >> "$GITHUB_OUTPUT"
           fi
 
   engine-bytes:
     name: Engine bytes (${{ matrix.build }})
     needs: [images, engine-pair]
-    if: needs.engine-pair.outputs.revision != ''
+    if: needs.engine-pair.outputs.base != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -83,11 +82,12 @@ jobs:
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
         with:
-          ref: ${{ needs.engine-pair.outputs.revision }}
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Compare complete engine objects and libraries
-        run: bash .github/ci/engine_pair.sh "${{ matrix.build }}"
+        env:
+          BASE: ${{ needs.engine-pair.outputs.base }}
+        run: bash .github/ci/engine_pair.sh "${{ matrix.build }}" "$BASE"
 
   linux-gcc:
     name: Linux, GCC
