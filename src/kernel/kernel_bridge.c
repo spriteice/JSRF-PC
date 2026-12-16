@@ -69,26 +69,19 @@
  */
 static void kernel_data_init(void)
 {
-    /* XboxHardwareInfo (ordinal 322) - XBOX_HARDWARE_INFO
-     *   +0: ULONG Flags (0 = retail, 0x20 = devkit)
-     *   +4: UCHAR GpuRevision
-     *   +5: UCHAR McpRevision
-     */
-    BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_HARDWARE_INFO + 0) = 0;   /* Retail */
-    BRIDGE_MEM8(XBOX_KERNEL_DATA_BASE + KDATA_HARDWARE_INFO + 4) = 0xA1; /* NV2A A1 */
-    BRIDGE_MEM8(XBOX_KERNEL_DATA_BASE + KDATA_HARDWARE_INFO + 5) = 0xB1; /* MCPX B1 */
+    const uint32_t hardware = XBOX_KERNEL_DATA_BASE + KDATA_HARDWARE_INFO;
+    const uint32_t version = XBOX_KERNEL_DATA_BASE + KDATA_KRNL_VERSION;
 
-    /* XboxKrnlVersion (ordinal 324) - XBOX_KRNL_VERSION, kernel_xbox.c's,
-     * which the log reports too:
-     *   +0: USHORT Major
-     *   +2: USHORT Minor
-     *   +4: USHORT Build
-     *   +6: USHORT Qfe
-     */
-    BRIDGE_MEM16(XBOX_KERNEL_DATA_BASE + KDATA_KRNL_VERSION + 0) = xbox_KrnlVersion.Major;
-    BRIDGE_MEM16(XBOX_KERNEL_DATA_BASE + KDATA_KRNL_VERSION + 2) = xbox_KrnlVersion.Minor;
-    BRIDGE_MEM16(XBOX_KERNEL_DATA_BASE + KDATA_KRNL_VERSION + 4) = xbox_KrnlVersion.Build;
-    BRIDGE_MEM16(XBOX_KERNEL_DATA_BASE + KDATA_KRNL_VERSION + 6) = xbox_KrnlVersion.Qfe;
+    /* XboxHardwareInfo (ordinal 322) */
+    BRIDGE_FIELD32(hardware, XBOX_HARDWARE_INFO, Flags) = 0;   /* Retail */
+    BRIDGE_FIELD8(hardware, XBOX_HARDWARE_INFO, GpuRevision) = 0xA1; /* NV2A A1 */
+    BRIDGE_FIELD8(hardware, XBOX_HARDWARE_INFO, McpRevision) = 0xB1; /* MCPX B1 */
+
+    /* XboxKrnlVersion (ordinal 324), shared with the log in kernel_xbox.c. */
+    BRIDGE_FIELD16(version, XBOX_KRNL_VERSION, Major) = xbox_KrnlVersion.Major;
+    BRIDGE_FIELD16(version, XBOX_KRNL_VERSION, Minor) = xbox_KrnlVersion.Minor;
+    BRIDGE_FIELD16(version, XBOX_KRNL_VERSION, Build) = xbox_KrnlVersion.Build;
+    BRIDGE_FIELD16(version, XBOX_KRNL_VERSION, Qfe) = xbox_KrnlVersion.Qfe;
 
     /* KeTickCount (ordinal 156) - initialized to current tick count. The
      * kernel's timer thread moves it every millisecond from then on
@@ -112,19 +105,22 @@ static void kernel_data_init(void)
         const char *cmdline = sw_text(SW_RECOMP_CMDLINE);
 
         if (cmdline && *cmdline) {
-            uint32_t page = xbox_HeapAlloc(0x1000 + 0x0C00, 4096, XBOX_HEAP_RUNTIME);
+            /* Preserve the extra payload-sized reservation in the guest heap. */
+            const uint32_t capacity = sizeof(((XBOX_LAUNCH_DATA_PAGE *)0)->LaunchData);
+            uint32_t page = xbox_HeapAlloc((uint32_t)sizeof(XBOX_LAUNCH_DATA_PAGE) + capacity,
+                                           4096, XBOX_HEAP_RUNTIME);
             if (page) {
                 size_t n = strlen(cmdline);
                 size_t i;
 
-                if (n > 0x0BFF)
-                    n = 0x0BFF;
-                BRIDGE_MEM32(page + 0) = 3;          /* LaunchDataType */
-                BRIDGE_MEM32(page + 4) = 0x45410091; /* title id */
+                if (n >= capacity)
+                    n = capacity - 1;
+                BRIDGE_FIELD32(page, XBOX_LAUNCH_DATA_PAGE, LaunchDataType) = 3;
+                BRIDGE_FIELD32(page, XBOX_LAUNCH_DATA_PAGE, TitleId) = 0x45410091;
                 for (i = 0; i < n; i++)
-                    BRIDGE_MEM8(page + 0x400 + (uint32_t)i) =
+                    BRIDGE_MEM8(page + GUEST_OFFSET(XBOX_LAUNCH_DATA_PAGE, LaunchData) + (uint32_t)i) =
                         (uint8_t)cmdline[i];
-                BRIDGE_MEM8(page + 0x400 + (uint32_t)n) = 0;
+                BRIDGE_MEM8(page + GUEST_OFFSET(XBOX_LAUNCH_DATA_PAGE, LaunchData) + (uint32_t)n) = 0;
 
                 BRIDGE_MEM32(XBOX_KERNEL_DATA_BASE + KDATA_LAUNCH_DATA_PAGE) =
                     page;
@@ -215,9 +211,9 @@ static void kernel_data_init(void)
             uint32_t buf_va = XBOX_KERNEL_DATA_BASE + d[k].buf_off;
             size_t len = strlen(d[k].text);
             memcpy(XBOX_TO_NATIVE_NONNULL(buf_va), d[k].text, len + 1);
-            BRIDGE_MEM16(str_va + 0) = (uint16_t)len;        /* Length */
-            BRIDGE_MEM16(str_va + 2) = (uint16_t)(len + 1);  /* MaximumLength */
-            BRIDGE_MEM32(str_va + 4) = buf_va;               /* Buffer (Xbox VA) */
+            BRIDGE_FIELD16(str_va, XBOX_ANSI_STRING32, Length) = (uint16_t)len;
+            BRIDGE_FIELD16(str_va, XBOX_ANSI_STRING32, MaximumLength) = (uint16_t)(len + 1);
+            BRIDGE_FIELD32(str_va, XBOX_ANSI_STRING32, Buffer) = buf_va;
         }
     }
 

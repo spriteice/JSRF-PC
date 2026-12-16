@@ -14,6 +14,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "kernel_guest.h"
 #include "xbox_memory_layout.h"   /* RECOMP_TLS */
 
 void xbox_guest_lock_acquire(void);
@@ -60,6 +61,11 @@ extern ULONG g_slot_ordinals[];
 
 #define BRIDGE_MEM16(addr) (*(volatile uint16_t *)((uintptr_t)(addr) + g_xbox_mem_offset))
 #define BRIDGE_MEM8(addr)  (*(volatile uint8_t  *)((uintptr_t)(addr) + g_xbox_mem_offset))
+
+/* Keep the bridge's volatile scalar accesses, including split 64-bit values. */
+#define BRIDGE_FIELD8(va, type, field)  BRIDGE_MEM8((va) + GUEST_OFFSET(type, field))
+#define BRIDGE_FIELD16(va, type, field) BRIDGE_MEM16((va) + GUEST_OFFSET(type, field))
+#define BRIDGE_FIELD32(va, type, field) BRIDGE_MEM32((va) + GUEST_OFFSET(type, field))
 
 /* Read Xbox stack arg as uint32_t.
  * After kernel_thunk_dispatch pops the dummy return address (g_esp += 4),

@@ -792,7 +792,7 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
     entry->FileAttributes = ctx->find_data.dwFileAttributes;
     entry->FileNameLength = name_len;
     {
-        ULONG header_size = (ULONG)((ULONG_PTR)&((PXBOX_FILE_DIRECTORY_INFORMATION)0)->FileName);
+        ULONG header_size = GUEST_OFFSET(XBOX_FILE_DIRECTORY_INFORMATION, FileName);
         if (name_len > 0 && (header_size + name_len) <= Length)
             memcpy(entry->FileName, filename_ansi, name_len);
         IoStatusBlock->Status = STATUS_SUCCESS;
@@ -1398,7 +1398,7 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
     entry->FileAttributes = mode_to_xbox_attrs(st.st_mode);
     entry->FileNameLength = name_len;
 
-    ULONG header_size = (ULONG)((ULONG_PTR)&((PXBOX_FILE_DIRECTORY_INFORMATION)0)->FileName);
+    ULONG header_size = GUEST_OFFSET(XBOX_FILE_DIRECTORY_INFORMATION, FileName);
     if (name_len > 0 && (header_size + (ULONG)name_len) <= Length)
         memcpy(entry->FileName, de->d_name, name_len);
     IoStatusBlock->Status = STATUS_SUCCESS;
@@ -1414,35 +1414,15 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
 
 /* ── File I/O bridge helpers ─────────────────────────────── */
 
-/*
- * Xbox structures use 32-bit pointers. On Win64, the C structs
- * (XBOX_OBJECT_ATTRIBUTES, etc.) have 64-bit pointers, so we can't
- * cast Xbox memory to them directly. Instead, parse the 32-bit
- * Xbox layout manually:
- *
- * XBOX_OBJECT_ATTRIBUTES (12 bytes):
- *   offset 0: RootDirectory  (uint32_t)
- *   offset 4: ObjectName     (uint32_t, Xbox VA to ANSI_STRING)
- *   offset 8: Attributes     (uint32_t)
- *
- * XBOX_ANSI_STRING (8 bytes):
- *   offset 0: Length          (uint16_t)
- *   offset 2: MaximumLength   (uint16_t)
- *   offset 4: Buffer          (uint32_t, Xbox VA to char[])
- *
- * XBOX_IO_STATUS_BLOCK (8 bytes):
- *   offset 0: Status          (uint32_t)
- *   offset 4: Information     (uint32_t)
- */
-
-/* Extract the ANSI path string from an Xbox OBJECT_ATTRIBUTES */
+/* Follow the 32-bit ObjectName and Buffer VAs before passing a native
+ * string to the file helpers. The host pointer fields are wider. */
 static const char* bridge_get_xbox_path(uint32_t obj_attrs_va)
 {
     uint32_t ansi_str_va, buf_va;
     if (!obj_attrs_va) return NULL;
-    ansi_str_va = BRIDGE_MEM32(obj_attrs_va + 4);
+    ansi_str_va = BRIDGE_FIELD32(obj_attrs_va, XBOX_OBJECT_ATTRIBUTES32, ObjectName);
     if (!ansi_str_va) return NULL;
-    buf_va = BRIDGE_MEM32(ansi_str_va + 4);
+    buf_va = BRIDGE_FIELD32(ansi_str_va, XBOX_ANSI_STRING32, Buffer);
     if (!buf_va) return NULL;
     /* Honour ANSI_STRING.Length: the buffer is not necessarily terminated
      * there. XAPI's FindFirstFile shortens the Length of the caller's full
@@ -1452,7 +1432,7 @@ static const char* bridge_get_xbox_path(uint32_t obj_attrs_va)
     {
         static char s_path[4][1024];
         static unsigned s_slot;
-        uint32_t len = BRIDGE_MEM16(ansi_str_va);
+        uint32_t len = BRIDGE_FIELD16(ansi_str_va, XBOX_ANSI_STRING32, Length);
         const char *src = (const char*)XBOX_TO_NATIVE(buf_va);
         char *dst;
         if (len == 0 || len >= sizeof s_path[0])
@@ -1468,8 +1448,8 @@ static const char* bridge_get_xbox_path(uint32_t obj_attrs_va)
 static void bridge_write_iostatus(uint32_t ios_va, NTSTATUS status, uint32_t info)
 {
     if (ios_va) {
-        BRIDGE_MEM32(ios_va + 0) = (uint32_t)status;
-        BRIDGE_MEM32(ios_va + 4) = info;
+        BRIDGE_FIELD32(ios_va, XBOX_IO_STATUS_BLOCK32, Status) = (uint32_t)status;
+        BRIDGE_FIELD32(ios_va, XBOX_IO_STATUS_BLOCK32, Information) = info;
     }
 }
 
@@ -1617,8 +1597,8 @@ void bridge_NtReadFile(void)
 
     memset(&ios, 0, sizeof(ios));
     if (offset_va) {
-        off.LowPart  = BRIDGE_MEM32(offset_va);
-        off.HighPart = (LONG)BRIDGE_MEM32(offset_va + 4);
+        off.LowPart  = BRIDGE_FIELD32(offset_va, LARGE_INTEGER, LowPart);
+        off.HighPart = (LONG)BRIDGE_FIELD32(offset_va, LARGE_INTEGER, HighPart);
         poff = &off;
     }
     g_eax = (uint32_t)xbox_NtReadFile(handle, NULL, NULL, NULL, &ios,
@@ -1666,8 +1646,8 @@ void bridge_NtWriteFile(void)
 
     memset(&ios, 0, sizeof(ios));
     if (offset_va) {
-        off.LowPart  = BRIDGE_MEM32(offset_va);
-        off.HighPart = (LONG)BRIDGE_MEM32(offset_va + 4);
+        off.LowPart  = BRIDGE_FIELD32(offset_va, LARGE_INTEGER, LowPart);
+        off.HighPart = (LONG)BRIDGE_FIELD32(offset_va, LARGE_INTEGER, HighPart);
         poff = &off;
     }
     g_eax = (uint32_t)xbox_NtWriteFile(handle, NULL, NULL, NULL, &ios,
@@ -1785,9 +1765,9 @@ void bridge_NtQueryDirectoryFile(void)
     memset(&ios, 0, sizeof(ios));
     if (filename_va) {
         /* Xbox ANSI_STRING: 0=Length(u16), 2=MaximumLength(u16), 4=Buffer(u32) */
-        uint32_t fn_buf  = BRIDGE_MEM32(filename_va + 4);
-        fn.Length        = BRIDGE_MEM16(filename_va);
-        fn.MaximumLength = BRIDGE_MEM16(filename_va + 2);
+        uint32_t fn_buf  = BRIDGE_FIELD32(filename_va, XBOX_ANSI_STRING32, Buffer);
+        fn.Length        = BRIDGE_FIELD16(filename_va, XBOX_ANSI_STRING32, Length);
+        fn.MaximumLength = BRIDGE_FIELD16(filename_va, XBOX_ANSI_STRING32, MaximumLength);
         fn.Buffer        = fn_buf ? (PCHAR)XBOX_TO_NATIVE(fn_buf) : NULL;
         if (fn.Buffer) pfn = &fn;
     }
@@ -1835,8 +1815,8 @@ void bridge_NtQuerySymbolicLinkObject(void)
         return;
     }
     {
-        uint16_t max_len = BRIDGE_MEM16(target_va + 2);
-        uint32_t buf_va  = BRIDGE_MEM32(target_va + 4);
+        uint16_t max_len = BRIDGE_FIELD16(target_va, XBOX_ANSI_STRING32, MaximumLength);
+        uint32_t buf_va  = BRIDGE_FIELD32(target_va, XBOX_ANSI_STRING32, Buffer);
 
         if (!buf_va || len >= max_len) {
             static unsigned warned;
@@ -1851,7 +1831,7 @@ void bridge_NtQuerySymbolicLinkObject(void)
             return;
         }
         memcpy(XBOX_TO_NATIVE_NONNULL(buf_va), target, len + 1);
-        BRIDGE_MEM16(target_va) = len;
+        BRIDGE_FIELD16(target_va, XBOX_ANSI_STRING32, Length) = len;
     }
     g_eax = STATUS_SUCCESS;
 }
@@ -1902,18 +1882,18 @@ void bridge_NtDeviceIoControlFile(void)
     if (ioctl == IOCTL_DISK_GET_DRIVE_GEOMETRY) {
         /* DISK_GEOMETRY: Cylinders (LARGE_INTEGER), MediaType,
          * TracksPerCylinder, SectorsPerTrack, BytesPerSector -- 24 bytes. */
-        if (!out_va || out_len < 24) {
+        if (!out_va || out_len < sizeof(XBOX_DISK_GEOMETRY)) {
             bridge_write_iostatus(ios_va, 0xC0000023u, 0); /* BUFFER_TOO_SMALL */
             g_eax = 0xC0000023u;
             return;
         }
-        BRIDGE_MEM32(out_va +  0) = XBOX_DISK_CYLINDERS;
-        BRIDGE_MEM32(out_va +  4) = 0;
-        BRIDGE_MEM32(out_va +  8) = 0x0B;      /* FixedMedia */
-        BRIDGE_MEM32(out_va + 12) = XBOX_DISK_TRACKS_PER_CYL;
-        BRIDGE_MEM32(out_va + 16) = XBOX_DISK_SECTORS_PER_TRACK;
-        BRIDGE_MEM32(out_va + 20) = XBOX_DISK_BYTES_PER_SECTOR;
-        bridge_write_iostatus(ios_va, 0, 24);
+        BRIDGE_FIELD32(out_va, XBOX_DISK_GEOMETRY, Cylinders.LowPart) = XBOX_DISK_CYLINDERS;
+        BRIDGE_FIELD32(out_va, XBOX_DISK_GEOMETRY, Cylinders.HighPart) = 0;
+        BRIDGE_FIELD32(out_va, XBOX_DISK_GEOMETRY, MediaType) = 0x0B;      /* FixedMedia */
+        BRIDGE_FIELD32(out_va, XBOX_DISK_GEOMETRY, TracksPerCylinder) = XBOX_DISK_TRACKS_PER_CYL;
+        BRIDGE_FIELD32(out_va, XBOX_DISK_GEOMETRY, SectorsPerTrack) = XBOX_DISK_SECTORS_PER_TRACK;
+        BRIDGE_FIELD32(out_va, XBOX_DISK_GEOMETRY, BytesPerSector) = XBOX_DISK_BYTES_PER_SECTOR;
+        bridge_write_iostatus(ios_va, 0, sizeof(XBOX_DISK_GEOMETRY));
         g_eax = 0;
         return;
     }
@@ -1927,7 +1907,7 @@ void bridge_NtDeviceIoControlFile(void)
         HANDLE h = bridge_resolve_handle(STACK_ARG(0));
         LARGE_INTEGER size;
 
-        if (!out_va || out_len < 32) {
+        if (!out_va || out_len < sizeof(XBOX_PARTITION_INFORMATION)) {
             bridge_write_iostatus(ios_va, 0xC0000023u, 0);
             g_eax = 0xC0000023u;
             return;
@@ -1937,15 +1917,15 @@ void bridge_NtDeviceIoControlFile(void)
             GetFileSizeEx(h, &size);
         /* The length a title formats the partition to, so a log shows it. */
         recomp_log("  [FILE] partition length %lld bytes\n", (long long)size.QuadPart);
-        BRIDGE_MEM32(out_va +  0) = 0;                       /* StartingOffset */
-        BRIDGE_MEM32(out_va +  4) = 0;
-        BRIDGE_MEM32(out_va +  8) = (uint32_t)size.LowPart;  /* PartitionLength */
-        BRIDGE_MEM32(out_va + 12) = (uint32_t)size.HighPart;
-        BRIDGE_MEM32(out_va + 16) = 0;                       /* HiddenSectors  */
-        BRIDGE_MEM32(out_va + 20) = 1;                       /* PartitionNumber*/
-        BRIDGE_MEM32(out_va + 24) = 0x00010106u;             /* type/boot/recog */
-        BRIDGE_MEM32(out_va + 28) = 0;
-        bridge_write_iostatus(ios_va, 0, 32);
+        BRIDGE_FIELD32(out_va, XBOX_PARTITION_INFORMATION, StartingOffset.LowPart) = 0;
+        BRIDGE_FIELD32(out_va, XBOX_PARTITION_INFORMATION, StartingOffset.HighPart) = 0;
+        BRIDGE_FIELD32(out_va, XBOX_PARTITION_INFORMATION, PartitionLength.LowPart) = (uint32_t)size.LowPart;
+        BRIDGE_FIELD32(out_va, XBOX_PARTITION_INFORMATION, PartitionLength.HighPart) = (uint32_t)size.HighPart;
+        BRIDGE_FIELD32(out_va, XBOX_PARTITION_INFORMATION, HiddenSectors) = 0;
+        BRIDGE_FIELD32(out_va, XBOX_PARTITION_INFORMATION, PartitionNumber) = 1;
+        BRIDGE_FIELD32(out_va, XBOX_PARTITION_INFORMATION, PartitionType) = 0x00010106u; /* four flag bytes */
+        BRIDGE_FIELD32(out_va, XBOX_PARTITION_INFORMATION, Padding) = 0;
+        bridge_write_iostatus(ios_va, 0, sizeof(XBOX_PARTITION_INFORMATION));
         g_eax = 0;
         return;
     }

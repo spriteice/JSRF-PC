@@ -57,7 +57,7 @@ The Xbox has 64 MB of unified RAM shared between CPU and GPU. Key regions:
 
 | Address Range | Content | Size |
 |---------------|---------|------|
-| 0x00000000-0x000000FF | KPCR / TIB (thread info block) | 256 B |
+| 0x00001000 | Main thread KPCR, beginning with the TIB | 64 B copied to workers |
 | 0x00010000-0x00010FFF | XBE image header | 4 KB |
 | 0x00011000-0x002CCFFF | .text (game code) | 2.73 MB |
 | 0x002CC200-0x0036B7BF | XDK library code (D3D, DSOUND, XMV, etc.) | ~600 KB |
@@ -227,20 +227,30 @@ const char *name = (const char *)(g_xbe_data + file_offset);
 
 Some BSS addresses (around 0x76000000) would need mirror views at addresses that Windows 11 reserves for system use. About 4 out of 33 mirror views fail to map. This is acceptable -- the game only accesses those addresses through the base view, and the RenderWare walker handles missing mirrors gracefully.
 
-### Fake Thread Information Block
+### Guest kernel records and thread information
 
-The recompiler drops the `fs:` segment prefix from memory accesses like `mov eax, fs:[0x28]`. These become `MEM32(0x28)`, reading from low memory. A fake TIB is populated at address 0x0:
+[The guest layout header](../../src/kernel/kernel_guest.h) defines the Xbox
+records that cross the kernel bridge. Pointers in guest memory occupy four
+bytes. The bridge translates addresses for native helpers, which can use
+host-sized pointers. File information records contain no pointers and the
+kernel writes them directly. For directory entries, the name starts at byte
+64, before the end of the padded structure.
 
-```c
-MEM32(0x00) = 0xFFFFFFFF;      // SEH: end of chain
-MEM32(0x04) = XBOX_STACK_TOP;  // Stack base (high address)
-MEM32(0x08) = XBOX_STACK_BASE; // Stack limit (low address)
-MEM32(0x18) = 0x00000000;      // Self pointer
-MEM32(0x20) = 0x00000000;      // KPCR Prcb pointer
-MEM32(0x28) = FAKE_TLS_VA;     // TLS / RW engine context
-```
+The recompiler bases `fs:` accesses at the current thread's `XBOX_FS_BASE`.
+The main thread starts at `XBOX_TIB_MAIN` (0x1000). The loader reserves
+separate storage for the shared processor block and each worker's thread
+state. The prefixes in the header describe only the fields the port needs.
 
-The RenderWare engine reads `[fs:[0x28] + 0x28]` to find its per-thread data area. A fake structure chain is set up in BSS memory.
+| Guest access | Field | Runtime value |
+|---|---|---|
+| `fs:[0]` | NtTib.ExceptionList | Per-thread exception chain, initially 0xFFFFFFFF |
+| `fs:[4]` | NtTib.StackBase | Top of the image TLS block when the image supplies TLS |
+| `fs:[8]` | NtTib.StackLimit | Initial stack limit copied from the loader |
+| `fs:[0x18]` | NtTib.Self | Initial loader value, inherited by workers |
+| `fs:[0x20]` | KPCR.Prcb | Shared KPRCB at 0x00761000. DebugMonitorData at +0x250 reads zero |
+| `fs:[0x24]` | KPCR.Irql | Reserved byte. The runtime still tracks IRQL on the host |
+| `fs:[0x28]` | KPCR.PrcbData.CurrentThread | KTHREAD at 0x00760000 for the main thread, a private copy for each worker |
+| `[fs:[0x28] + 0x28]` | KTHREAD.TlsData | 0x00700000 for the main thread, a separate zeroed page for each worker |
 
 ### Xbox Kernel PE Header
 
@@ -308,8 +318,8 @@ That was the toolkit's answer for Burnout 3: the pages are zeroed, so a register
 ## Memory Layout Summary
 
 ```
-0x00000000  ┌──────────────────────┐
-            │ Fake TIB / KPCR      │  256 bytes
+0x00001000  ┌──────────────────────┐
+            │ Main TIB / KPCR      │  64 bytes copied to workers
 0x00010000  ├──────────────────────┤
             │ XBE Image Header     │  4 KB
 0x00011000  ├──────────────────────┤

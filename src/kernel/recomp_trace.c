@@ -18,6 +18,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "kernel_guest.h"
 #include "xbox_memory_layout.h"
 #include "platform/switches.h"
 #include "platform/recomp_log.h"
@@ -524,8 +525,8 @@ void recomp_debug_service(uint32_t service, uint32_t arg_va)
     /* ANSI_STRING { USHORT Length; USHORT MaximumLength; PCHAR Buffer; } */
     if (!arg_va)
         return;
-    length    = *(const uint16_t *)(mem + arg_va);
-    buffer_va = *(const uint32_t *)(mem + arg_va + 4);
+    length    = *(const uint16_t *)(mem + arg_va + GUEST_OFFSET(XBOX_ANSI_STRING32, Length));
+    buffer_va = *(const uint32_t *)(mem + arg_va + GUEST_OFFSET(XBOX_ANSI_STRING32, Buffer));
     if (!buffer_va || !length)
         return;
 

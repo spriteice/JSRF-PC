@@ -180,9 +180,9 @@ void bridge_ObReferenceObjectByName(void)
         g_eax = (uint32_t)STATUS_INVALID_PARAMETER;
         return;
     }
-    name.Length        = BRIDGE_MEM16(name_va);
-    name.MaximumLength = BRIDGE_MEM16(name_va + 2);
-    name.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_MEM32(name_va + 4));
+    name.Length        = BRIDGE_FIELD16(name_va, XBOX_ANSI_STRING32, Length);
+    name.MaximumLength = BRIDGE_FIELD16(name_va, XBOX_ANSI_STRING32, MaximumLength);
+    name.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_FIELD32(name_va, XBOX_ANSI_STRING32, Buffer));
 
     g_eax = (uint32_t)xbox_ObReferenceObjectByName(
         &name, STACK_ARG(1), XBOX_TO_NATIVE(STACK_ARG(2)),

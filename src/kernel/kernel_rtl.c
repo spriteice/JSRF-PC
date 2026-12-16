@@ -615,12 +615,12 @@ void bridge_RtlEqualString(void)
         g_eax = 0;
         return;
     }
-    a.Length        = BRIDGE_MEM16(s1_va + 0);
-    a.MaximumLength = BRIDGE_MEM16(s1_va + 2);
-    a.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_MEM32(s1_va + 4));
-    b.Length        = BRIDGE_MEM16(s2_va + 0);
-    b.MaximumLength = BRIDGE_MEM16(s2_va + 2);
-    b.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_MEM32(s2_va + 4));
+    a.Length        = BRIDGE_FIELD16(s1_va, XBOX_ANSI_STRING32, Length);
+    a.MaximumLength = BRIDGE_FIELD16(s1_va, XBOX_ANSI_STRING32, MaximumLength);
+    a.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_FIELD32(s1_va, XBOX_ANSI_STRING32, Buffer));
+    b.Length        = BRIDGE_FIELD16(s2_va, XBOX_ANSI_STRING32, Length);
+    b.MaximumLength = BRIDGE_FIELD16(s2_va, XBOX_ANSI_STRING32, MaximumLength);
+    b.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_FIELD32(s2_va, XBOX_ANSI_STRING32, Buffer));
 
     if (!a.Buffer || !b.Buffer) {
         g_eax = 0;
@@ -644,13 +644,13 @@ void bridge_RtlInitAnsiString(void)
         if (len > 0xFFFE) {
             len = 0xFFFE;
         }
-        BRIDGE_MEM16(dest_va + 0) = (uint16_t)len;
-        BRIDGE_MEM16(dest_va + 2) = (uint16_t)(len + 1);
-        BRIDGE_MEM32(dest_va + 4) = src_va;
+        BRIDGE_FIELD16(dest_va, XBOX_ANSI_STRING32, Length) = (uint16_t)len;
+        BRIDGE_FIELD16(dest_va, XBOX_ANSI_STRING32, MaximumLength) = (uint16_t)(len + 1);
+        BRIDGE_FIELD32(dest_va, XBOX_ANSI_STRING32, Buffer) = src_va;
     } else {
-        BRIDGE_MEM16(dest_va + 0) = 0;
-        BRIDGE_MEM16(dest_va + 2) = 0;
-        BRIDGE_MEM32(dest_va + 4) = 0;
+        BRIDGE_FIELD16(dest_va, XBOX_ANSI_STRING32, Length) = 0;
+        BRIDGE_FIELD16(dest_va, XBOX_ANSI_STRING32, MaximumLength) = 0;
+        BRIDGE_FIELD32(dest_va, XBOX_ANSI_STRING32, Buffer) = 0;
     }
     g_eax = 0;
 }
@@ -662,8 +662,8 @@ void bridge_RtlInitAnsiString(void)
  *
  * Discards the SEH registration frames between the current one and
  * TargetFrame, letting each handler run its __finally blocks on the way past,
- * and leaves fs:[0] pointing at TargetFrame. fs:[0] is guest address 0 here,
- * because the runtime models the TIB at the bottom of guest memory.
+ * and leaves fs:[0] pointing at TargetFrame. It holds the current
+ * thread's NtTib.ExceptionList.
  *
  * Left unbridged this returned 0 without touching anything, which is not a
  * harmless stub: MSVC's _global_unwind2 calls it and then carries on as if the
@@ -684,7 +684,7 @@ void bridge_RtlUnwind(void)
 {
     uint32_t target_frame = STACK_ARG(0);
     uint32_t exc_record   = STACK_ARG(2);
-    uint32_t reg          = BRIDGE_MEM32(XBOX_FS_BASE);
+    uint32_t reg          = BRIDGE_FIELD32(XBOX_FS_BASE, XBOX_KPCR_PREFIX, NtTib.ExceptionList);
     uint32_t prev_reg     = 0;
     uint32_t scratch      = 0;
     int      guard;
@@ -692,13 +692,13 @@ void bridge_RtlUnwind(void)
     /* An unwind with no record of its own still has to tell the handlers it
      * is an unwind, so synthesise one below the stack pointer. */
     if (!exc_record) {
-        g_esp -= 0x50;
+        g_esp -= (uint32_t)sizeof(XBOX_EXCEPTION_RECORD);
         scratch = g_esp;
-        memset(XBOX_TO_NATIVE_NONNULL(scratch), 0, 0x50);
-        BRIDGE_MEM32(scratch) = 0xC0000027u;   /* STATUS_UNWIND */
+        memset(XBOX_TO_NATIVE_NONNULL(scratch), 0, sizeof(XBOX_EXCEPTION_RECORD));
+        BRIDGE_FIELD32(scratch, XBOX_EXCEPTION_RECORD, ExceptionCode) = 0xC0000027u;   /* STATUS_UNWIND */
         exc_record = scratch;
     }
-    BRIDGE_MEM32(exc_record + 4) |= XBOX_EXCEPTION_UNWINDING
+    BRIDGE_FIELD32(exc_record, XBOX_EXCEPTION_RECORD, ExceptionFlags) |= XBOX_EXCEPTION_UNWINDING
         | (target_frame ? 0u : XBOX_EXCEPTION_EXIT_UNWIND);
 
     for (guard = 0; guard < XBOX_SEH_MAX_FRAMES; guard++) {
@@ -711,12 +711,12 @@ void bridge_RtlUnwind(void)
         if (prev_reg && reg <= prev_reg)
             break;                       /* not climbing: cycle or corruption */
 
-        next    = BRIDGE_MEM32(reg);
-        handler = BRIDGE_MEM32(reg + 4);
+        next    = BRIDGE_FIELD32(reg, XBOX_EXCEPTION_REGISTRATION, Next);
+        handler = BRIDGE_FIELD32(reg, XBOX_EXCEPTION_REGISTRATION, Handler);
 
         /* Pop before dispatching. The handler may raise, and it must not see
          * its own frame still on the chain. */
-        BRIDGE_MEM32(XBOX_FS_BASE) = next;
+        BRIDGE_FIELD32(XBOX_FS_BASE, XBOX_KPCR_PREFIX, NtTib.ExceptionList) = next;
 
         if (handler) {
             recomp_func_t fn = recomp_lookup(handler);
@@ -747,7 +747,7 @@ void bridge_RtlUnwind(void)
     /* Land on the target even if the walk stopped early: leaving fs:[0] on a
      * discarded frame is worse than losing a __finally. */
     if (target_frame && target_frame != XBOX_SEH_END_OF_CHAIN)
-        BRIDGE_MEM32(XBOX_FS_BASE) = target_frame;
+        BRIDGE_FIELD32(XBOX_FS_BASE, XBOX_KPCR_PREFIX, NtTib.ExceptionList) = target_frame;
 
     if (scratch)
         g_esp += 0x50;
@@ -763,7 +763,7 @@ void bridge_RtlUnwind(void)
 void bridge_RtlRaiseException(void)
 {
     uint32_t record_ptr = STACK_ARG(0);
-    uint32_t code = record_ptr ? BRIDGE_MEM32(record_ptr) : 0;
+    uint32_t code = record_ptr ? BRIDGE_FIELD32(record_ptr, XBOX_EXCEPTION_RECORD, ExceptionCode) : 0;
 
     static int raise_count = 0;
     raise_count++;
@@ -813,13 +813,13 @@ void bridge_RtlInitUnicodeString(void)
             bytes += sizeof(uint16_t);
         if (bytes > 0xFFFE)
             bytes = 0xFFFE;
-        BRIDGE_MEM16(dest_va + 0) = (uint16_t)bytes;
-        BRIDGE_MEM16(dest_va + 2) = (uint16_t)(bytes + sizeof(uint16_t));
-        BRIDGE_MEM32(dest_va + 4) = src_va;
+        BRIDGE_FIELD16(dest_va, XBOX_UNICODE_STRING32, Length) = (uint16_t)bytes;
+        BRIDGE_FIELD16(dest_va, XBOX_UNICODE_STRING32, MaximumLength) = (uint16_t)(bytes + sizeof(uint16_t));
+        BRIDGE_FIELD32(dest_va, XBOX_UNICODE_STRING32, Buffer) = src_va;
     } else {
-        BRIDGE_MEM16(dest_va + 0) = 0;
-        BRIDGE_MEM16(dest_va + 2) = 0;
-        BRIDGE_MEM32(dest_va + 4) = 0;
+        BRIDGE_FIELD16(dest_va, XBOX_UNICODE_STRING32, Length) = 0;
+        BRIDGE_FIELD16(dest_va, XBOX_UNICODE_STRING32, MaximumLength) = 0;
+        BRIDGE_FIELD32(dest_va, XBOX_UNICODE_STRING32, Buffer) = 0;
     }
     g_eax = 0;
 }
@@ -880,29 +880,29 @@ void bridge_RtlAnsiStringToUnicodeString(void)
         g_eax = 0xC000000Du;   /* STATUS_INVALID_PARAMETER */
         return;
     }
-    s_len   = BRIDGE_MEM16(src_va + 0);
-    s_buf_va = BRIDGE_MEM32(src_va + 4);
+    s_len   = BRIDGE_FIELD16(src_va, XBOX_ANSI_STRING32, Length);
+    s_buf_va = BRIDGE_FIELD32(src_va, XBOX_ANSI_STRING32, Buffer);
     if (!s_buf_va) {
         g_eax = 0xC000000Du;
         return;
     }
     unicode_bytes = (uint32_t)(s_len + 1) * sizeof(WCHAR);
 
-    d_max = BRIDGE_MEM16(dst_va + 2);
+    d_max = BRIDGE_FIELD16(dst_va, XBOX_UNICODE_STRING32, MaximumLength);
     if (do_alloc) {
         d_buf_va = xbox_HeapAlloc(unicode_bytes, 16, XBOX_HEAP_POOL);
         if (!d_buf_va) {
             g_eax = 0xC0000017u;   /* STATUS_NO_MEMORY */
             return;
         }
-        BRIDGE_MEM16(dst_va + 2) = (uint16_t)unicode_bytes;
-        BRIDGE_MEM32(dst_va + 4) = d_buf_va;
+        BRIDGE_FIELD16(dst_va, XBOX_UNICODE_STRING32, MaximumLength) = (uint16_t)unicode_bytes;
+        BRIDGE_FIELD32(dst_va, XBOX_UNICODE_STRING32, Buffer) = d_buf_va;
     } else {
         if (d_max < unicode_bytes) {
             g_eax = 0xC0000205u;   /* STATUS_BUFFER_OVERFLOW */
             return;
         }
-        d_buf_va = BRIDGE_MEM32(dst_va + 4);
+        d_buf_va = BRIDGE_FIELD32(dst_va, XBOX_UNICODE_STRING32, Buffer);
         if (!d_buf_va) {
             g_eax = 0xC000000Du;
             return;
@@ -913,7 +913,7 @@ void bridge_RtlAnsiStringToUnicodeString(void)
         (const char*)XBOX_TO_NATIVE(s_buf_va), (int)s_len,
         (WCHAR*)XBOX_TO_NATIVE(d_buf_va), (int)(unicode_bytes / sizeof(WCHAR)));
     if (result > 0) {
-        BRIDGE_MEM16(dst_va + 0) = (uint16_t)(result * sizeof(WCHAR));
+        BRIDGE_FIELD16(dst_va, XBOX_UNICODE_STRING32, Length) = (uint16_t)(result * sizeof(WCHAR));
         ((WCHAR*)XBOX_TO_NATIVE(d_buf_va))[result] = 0;
         g_eax = 0;
     } else {
@@ -936,29 +936,29 @@ void bridge_RtlUnicodeStringToAnsiString(void)
         g_eax = 0xC000000Du;
         return;
     }
-    s_len   = BRIDGE_MEM16(src_va + 0);
-    s_buf_va = BRIDGE_MEM32(src_va + 4);
+    s_len   = BRIDGE_FIELD16(src_va, XBOX_UNICODE_STRING32, Length);
+    s_buf_va = BRIDGE_FIELD32(src_va, XBOX_UNICODE_STRING32, Buffer);
     if (!s_buf_va) {
         g_eax = 0xC000000Du;
         return;
     }
     ansi_bytes = s_len / sizeof(WCHAR) + 1;
 
-    d_max = BRIDGE_MEM16(dst_va + 2);
+    d_max = BRIDGE_FIELD16(dst_va, XBOX_ANSI_STRING32, MaximumLength);
     if (do_alloc) {
         d_buf_va = xbox_HeapAlloc(ansi_bytes, 16, XBOX_HEAP_POOL);
         if (!d_buf_va) {
             g_eax = 0xC0000017u;
             return;
         }
-        BRIDGE_MEM16(dst_va + 2) = (uint16_t)ansi_bytes;
-        BRIDGE_MEM32(dst_va + 4) = d_buf_va;
+        BRIDGE_FIELD16(dst_va, XBOX_ANSI_STRING32, MaximumLength) = (uint16_t)ansi_bytes;
+        BRIDGE_FIELD32(dst_va, XBOX_ANSI_STRING32, Buffer) = d_buf_va;
     } else {
         if (d_max < ansi_bytes) {
             g_eax = 0xC0000205u;
             return;
         }
-        d_buf_va = BRIDGE_MEM32(dst_va + 4);
+        d_buf_va = BRIDGE_FIELD32(dst_va, XBOX_ANSI_STRING32, Buffer);
         if (!d_buf_va) {
             g_eax = 0xC000000Du;
             return;
@@ -969,7 +969,7 @@ void bridge_RtlUnicodeStringToAnsiString(void)
         (const WCHAR*)XBOX_TO_NATIVE(s_buf_va), (int)(s_len / sizeof(WCHAR)),
         (char*)XBOX_TO_NATIVE(d_buf_va), (int)ansi_bytes, NULL, NULL);
     if (result > 0) {
-        BRIDGE_MEM16(dst_va + 0) = (uint16_t)result;
+        BRIDGE_FIELD16(dst_va, XBOX_ANSI_STRING32, Length) = (uint16_t)result;
         if ((uint16_t)result < d_max)
             ((char*)XBOX_TO_NATIVE(d_buf_va))[result] = 0;
         g_eax = 0;

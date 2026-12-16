@@ -777,62 +777,31 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
     recomp_log("  Stack: %u KB at Xbox VA 0x%08X (ESP = 0x%08X)\n",
             XBOX_STACK_SIZE / 1024, XBOX_STACK_BASE, g_esp);
 
-    /*
-     * Populate the fake Thread Information Block (TIB) at Xbox VA 0x0.
-     *
-     * The original Xbox code uses fs:[offset] to read per-thread data,
-     * but the recompiler drops the fs: segment prefix and generates
-     * MEM32(offset) instead. Since we mapped low memory (0x0-0xFFFF),
-     * we populate the TIB fields that game code accesses:
-     *
-     *   fs:[0x00] = SEH exception list (-1 = end of chain)
-     *   fs:[0x04] = stack base (top of stack)
-     *   fs:[0x08] = stack limit (bottom of stack)
-     *   fs:[0x18] = self pointer (TIB address)
-     *   fs:[0x20] = KPCR Prcb pointer (→ fake structure)
-     *   fs:[0x28] = TLS / RW engine context pointer
-     *
-     * We use free space in the BSS area for the fake structures.
-     */
+    /* fs is based at the thread's KPCR. Its NT_TIB starts at offset zero. */
     {
         #define XBOX_VA(va) ((void *)((uintptr_t)(va) + g_memory_offset))
         #define MEM32_INIT(va, val) (*(uint32_t *)XBOX_VA(va) = (uint32_t)(val))
 
-        /* Fake TIB at address 0x0 */
-        MEM32_INIT(XBOX_FS_BASE + 0x00, 0xFFFFFFFF);       /* SEH: end of chain */
-        MEM32_INIT(XBOX_FS_BASE + 0x04, XBOX_STACK_TOP);   /* Stack base (high address) */
-        MEM32_INIT(XBOX_FS_BASE + 0x08, XBOX_STACK_BASE);  /* Stack limit (low address) */
-        MEM32_INIT(XBOX_FS_BASE + 0x18, XBOX_FS_BASE);     /* Self pointer */
+        MEM32_INIT(XBOX_FS_BASE + GUEST_OFFSET(XBOX_KPCR_PREFIX, NtTib.ExceptionList), 0xFFFFFFFF);
+        MEM32_INIT(XBOX_FS_BASE + GUEST_OFFSET(XBOX_KPCR_PREFIX, NtTib.StackBase), XBOX_STACK_TOP);
+        MEM32_INIT(XBOX_FS_BASE + GUEST_OFFSET(XBOX_KPCR_PREFIX, NtTib.StackLimit), XBOX_STACK_BASE);
+        MEM32_INIT(XBOX_FS_BASE + GUEST_OFFSET(XBOX_KPCR_PREFIX, NtTib.Self), XBOX_FS_BASE);
 
-        /*
-         * fs:[0x20] - On Xbox KPCR, this is the Prcb pointer.
-         * Game code reads [fs:[0x20] + 0x250] which on the real Xbox
-         * accesses a D3D cache structure. We set it to 0 so the read
-         * at offset 0x250 returns 0, causing the cache init to be skipped.
-         */
-        /* A zeroed block rather than a null pointer. The read is
-         * [fs:[0x20] + 0x250], and this used to be left at 0 so that read
-         * landed on guest address 0x250 and returned zero by accident -- which
-         * only worked while page zero was mapped. Pointing at real zeroed
-         * memory says the same thing to the title and survives that page being
-         * unmapped, which is what makes a genuine null dereference visible. */
-        #define FAKE_PRCB_VA 0x00761000  /* zeroed KPCR Prcb stand-in */
-        memset(XBOX_VA(FAKE_PRCB_VA), 0, 0x400);
-        MEM32_INIT(XBOX_FS_BASE + 0x20, FAKE_PRCB_VA);
-        #undef FAKE_PRCB_VA
+        /* XAPI follows Prcb to KPRCB.DebugMonitorData. The shared block
+         * reads zero for a retail console, even with page zero unmapped. */
+        #define KPRCB_VA 0x00761000
+        _Static_assert(sizeof(XBOX_KPRCB_PREFIX) <= 0x400, "KPRCB backing");
+        memset(XBOX_VA(KPRCB_VA), 0, 0x400);
+        MEM32_INIT(XBOX_FS_BASE + GUEST_OFFSET(XBOX_KPCR_PREFIX, Prcb), KPRCB_VA);
+        #undef KPRCB_VA
 
-        /*
-         * fs:[0x28] - Thread local storage / RW engine context.
-         * The RW engine reads [fs:[0x28] + 0x28] to get a pointer
-         * to its data area. We allocate a fake structure at 0x00760000
-         * (in the BSS area) and a data buffer at 0x00700000.
-         */
-        #define FAKE_TLS_VA     0x00760000  /* Fake TLS structure (in BSS) */
-        #define FAKE_RWDATA_VA  0x00700000  /* RW engine data area (in BSS) */
-
-        MEM32_INIT(XBOX_FS_BASE + 0x28, FAKE_TLS_VA);
-        /* TLS[0x28] = pointer to RW data area */
-        MEM32_INIT(FAKE_TLS_VA + 0x28, FAKE_RWDATA_VA);
+        /* The inline PrcbData.CurrentThread is per thread. Its KTHREAD
+         * points at separate storage from the image TLS block below. */
+        #define MAIN_KTHREAD_VA  0x00760000
+        #define MAIN_TLS_DATA_VA 0x00700000
+        MEM32_INIT(XBOX_FS_BASE + GUEST_OFFSET(XBOX_KPCR_PREFIX, PrcbData.CurrentThread),
+                   MAIN_KTHREAD_VA);
+        MEM32_INIT(MAIN_KTHREAD_VA + GUEST_OFFSET(XBOX_KTHREAD_PREFIX, TlsData), MAIN_TLS_DATA_VA);
 
         /*
          * XBE TLS directory.
@@ -857,10 +826,6 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          * [[fs:[4] + index*4] + 4] = err -- so it gets a zeroed block rather
          * than being left NULL, which had SetLastError writing the error code
          * over fs:[4] itself and the next call faulting at guest 0xFFFFFFEF.
-         *
-         * ponytail: one block for the whole process, not one per thread.
-         * Every guest thread therefore shares LastError. Give this a per-thread
-         * allocation when a title is observed to care.
          */
         #define FAKE_TLS_BLOCK_VA  0x00770000  /* image TLS data          */
         #define FAKE_TLS_THREAD_VA 0x00770200  /* what slot 0 points at   */
@@ -883,7 +848,8 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                            XBOX_VA(data_start), init_size);
 
                 MEM32_INIT(FAKE_TLS_BLOCK_VA, FAKE_TLS_THREAD_VA);
-                MEM32_INIT(XBOX_FS_BASE + 0x04, FAKE_TLS_BLOCK_VA + total);
+                MEM32_INIT(XBOX_FS_BASE + GUEST_OFFSET(XBOX_KPCR_PREFIX, NtTib.StackBase),
+                           FAKE_TLS_BLOCK_VA + total);
 
                 g_tls_template_va = FAKE_TLS_BLOCK_VA;
                 g_tls_total       = total;
@@ -898,10 +864,10 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
         #undef FAKE_TLS_THREAD_VA
 
         recomp_log("  TIB: fake TIB at VA 0x%X, TLS at 0x%08X, RW data at 0x%08X\n",
-                XBOX_FS_BASE, FAKE_TLS_VA, FAKE_RWDATA_VA);
+                XBOX_FS_BASE, MAIN_KTHREAD_VA, MAIN_TLS_DATA_VA);
 
-        #undef FAKE_TLS_VA
-        #undef FAKE_RWDATA_VA
+        #undef MAIN_KTHREAD_VA
+        #undef MAIN_TLS_DATA_VA
         #undef MEM32_INIT
         #undef XBOX_VA
     }
@@ -1382,58 +1348,46 @@ uint32_t xbox_AllocThreadTib(void)
 {
     /* XBOX_VA is scoped to the loader; the same arithmetic, spelled here. */
     #define TIB_VA(va) ((void *)((uintptr_t)(va) + g_memory_offset))
-    const uint32_t tib_size = 0x40;
-    /* fs:[0x28] and what it points at.
-     *
-     * The TIB is copied wholesale so a new thread inherits the fields the
-     * title filled in, and that copy brought fs:[0x28] with it -- one RW
-     * engine context, at one address, for every thread. Everything hanging
-     * off a TIB is per-thread on the console, and this is no exception: six
-     * threads sharing one context is six threads overwriting each other's
-     * pointers in it, which surfaces as a wild address read out of it much
-     * later with nothing to connect it to the cause.
-     *
-     * Sized generously and zeroed, because what the engine keeps in there is
-     * not documented anywhere we can read; too much costs a few kilobytes per
-     * thread, too little costs a corruption that looks like something else. */
-    const uint32_t ctx_size = 0x100;      /* the fs:[0x28] structure */
-    const uint32_t rw_size  = 0x1000;     /* the data area it points at */
-    uint32_t tib, block, thread_data, total, ctx, rw;
+    /* Preserve the loader's reservations and allocation order. Only the
+     * fields through CurrentThread and TlsData are described by the prefixes. */
+    enum { tib_size = 0x40, kthread_size = 0x100, tls_data_size = 0x1000 };
+    _Static_assert(sizeof(XBOX_KPCR_PREFIX) <= tib_size, "KPCR backing");
+    _Static_assert(sizeof(XBOX_KTHREAD_PREFIX) <= kthread_size, "KTHREAD backing");
+    uint32_t tib, block, thread_data, total, kthread, tls_data;
 
     if (!g_tls_total)
         return 0;                    /* image has no TLS; nothing to copy */
 
     total = g_tls_total;
     tib = xbox_HeapAlloc(tib_size + total + g_tls_thread_size
-                         + ctx_size + rw_size, 16, XBOX_HEAP_RUNTIME);
+                         + kthread_size + tls_data_size, 16, XBOX_HEAP_RUNTIME);
     if (!tib)
         return 0;
     block       = tib + tib_size;
     thread_data = block + total;
-    ctx         = thread_data + g_tls_thread_size;
-    rw          = ctx + ctx_size;
+    kthread     = thread_data + g_tls_thread_size;
+    tls_data    = kthread + kthread_size;
 
-    /* The TIB itself, copied so stack bounds and the fields the title filled
-     * in are inherited, then the two that must not be. */
+    /* Copy the template before replacing the per-thread fields. */
     memcpy(TIB_VA(tib), TIB_VA(XBOX_TIB_MAIN), tib_size);
     memcpy(TIB_VA(block), TIB_VA(g_tls_template_va), total);
     memset(TIB_VA(thread_data), 0, g_tls_thread_size);
 
-    *(uint32_t *)TIB_VA(tib + 0x00) = 0xFFFFFFFFu;   /* own SEH chain    */
+    *(uint32_t *)TIB_VA(tib + GUEST_OFFSET(XBOX_KPCR_PREFIX, NtTib.ExceptionList)) = 0xFFFFFFFFu;
     *(uint32_t *)TIB_VA(block)      = thread_data;   /* slot 0           */
-    *(uint32_t *)TIB_VA(tib + 0x04) = block + total; /* fs:[4], see above*/
+    *(uint32_t *)TIB_VA(tib + GUEST_OFFSET(XBOX_KPCR_PREFIX, NtTib.StackBase)) = block + total;
 
-    /* This thread's own RW engine context, copied from the main thread's so
-     * any field the loader set is inherited, then repointed at its own data
-     * area. */
+    /* Inherit the main KTHREAD contents, then give this thread its own
+     * TlsData and replace the CurrentThread pointer inherited with the TIB. */
     {
-        uint32_t main_ctx = *(const uint32_t *)TIB_VA(XBOX_TIB_MAIN + 0x28);
-        memset(TIB_VA(ctx), 0, ctx_size);
-        if (main_ctx)
-            memcpy(TIB_VA(ctx), TIB_VA(main_ctx), ctx_size);
-        memset(TIB_VA(rw), 0, rw_size);
-        *(uint32_t *)TIB_VA(ctx + 0x28) = rw;
-        *(uint32_t *)TIB_VA(tib + 0x28) = ctx;
+        const uint32_t current = GUEST_OFFSET(XBOX_KPCR_PREFIX, PrcbData.CurrentThread);
+        uint32_t main_thread = *(const uint32_t *)TIB_VA(XBOX_TIB_MAIN + current);
+        memset(TIB_VA(kthread), 0, kthread_size);
+        if (main_thread)
+            memcpy(TIB_VA(kthread), TIB_VA(main_thread), kthread_size);
+        memset(TIB_VA(tls_data), 0, tls_data_size);
+        *(uint32_t *)TIB_VA(kthread + GUEST_OFFSET(XBOX_KTHREAD_PREFIX, TlsData)) = tls_data;
+        *(uint32_t *)TIB_VA(tib + current) = kthread;
     }
 
     return tib;

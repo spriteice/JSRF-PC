@@ -69,8 +69,8 @@ static int kernel_run_dpc_locked(uint32_t dpc_va, uint32_t arg1, uint32_t arg2)
 
     if (!dpc_va)
         return 0;
-    routine = BRIDGE_MEM32(dpc_va + 12);
-    context = BRIDGE_MEM32(dpc_va + 16);
+    routine = BRIDGE_FIELD32(dpc_va, XBOX_KDPC, DeferredRoutine);
+    context = BRIDGE_FIELD32(dpc_va, XBOX_KDPC, DeferredContext);
     if (!routine)
         return 0;
 
@@ -85,8 +85,8 @@ static int kernel_run_dpc_locked(uint32_t dpc_va, uint32_t arg1, uint32_t arg2)
     { extern void xbox_waitlog_dpc(uint32_t routine) __attribute__((weak));
       if (xbox_waitlog_dpc) xbox_waitlog_dpc(routine); }
 
-    BRIDGE_MEM32(dpc_va + 20) = arg1;
-    BRIDGE_MEM32(dpc_va + 24) = arg2;
+    BRIDGE_FIELD32(dpc_va, XBOX_KDPC, SystemArgument1) = arg1;
+    BRIDGE_FIELD32(dpc_va, XBOX_KDPC, SystemArgument2) = arg2;
 
     g_esp -= 4; BRIDGE_MEM32(g_esp) = arg2;
     g_esp -= 4; BRIDGE_MEM32(g_esp) = arg1;
@@ -277,8 +277,8 @@ int kernel_raise_interrupt_locked(uint32_t vector)
 
     if (!kint)
         return -1;
-    routine = BRIDGE_MEM32(kint + 0);
-    context = BRIDGE_MEM32(kint + 4);
+    routine = BRIDGE_FIELD32(kint, XBOX_KINTERRUPT, ServiceRoutine);
+    context = BRIDGE_FIELD32(kint, XBOX_KINTERRUPT, ServiceContext);
     if (!routine)
         return -1;
     fn = recomp_lookup(routine);
@@ -361,9 +361,9 @@ void bridge_KeInitializeDpc(void)
     memset(XBOX_TO_NATIVE_NONNULL(dpc_va), 0, 32);
 
     /* Set Type (0x13 = DpcObject) and fields */
-    BRIDGE_MEM16(dpc_va + 0) = 0x13;   /* Type */
-    BRIDGE_MEM32(dpc_va + 12) = routine; /* DeferredRoutine */
-    BRIDGE_MEM32(dpc_va + 16) = context; /* DeferredContext */
+    BRIDGE_FIELD16(dpc_va, XBOX_KDPC, Type) = 0x13;
+    BRIDGE_FIELD32(dpc_va, XBOX_KDPC, DeferredRoutine) = routine;
+    BRIDGE_FIELD32(dpc_va, XBOX_KDPC, DeferredContext) = context;
     g_eax = 0;
 }
 
@@ -412,9 +412,9 @@ void bridge_KeInitializeInterrupt(void)
 
     /* Xbox KINTERRUPT is 44 bytes. */
     memset(XBOX_TO_NATIVE_NONNULL(interrupt_va), 0, 44);
-    BRIDGE_MEM32(interrupt_va + 0)  = routine;
-    BRIDGE_MEM32(interrupt_va + 4)  = context;
-    BRIDGE_MEM32(interrupt_va + 8)  = vector;
+    BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, ServiceRoutine)  = routine;
+    BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, ServiceContext)  = context;
+    BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, BusInterruptLevel)  = vector;
     g_eax = 0;
 }
 
@@ -438,13 +438,13 @@ void bridge_KeConnectInterrupt(void)
     uint32_t interrupt_va = STACK_ARG(0);
 
     if (interrupt_va) {
-        uint32_t vector = BRIDGE_MEM32(interrupt_va + 8);
+        uint32_t vector = BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, BusInterruptLevel);
         if (vector < XBOX_MAX_VECTORS) {
             g_connected_isr[vector] = interrupt_va;
             recomp_log("  [KERNEL] KeConnectInterrupt: vector %u -> "
                             "routine 0x%08X context 0x%08X\n",
-                    vector, BRIDGE_MEM32(interrupt_va + 0),
-                    BRIDGE_MEM32(interrupt_va + 4));
+                    vector, BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, ServiceRoutine),
+                    BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, ServiceContext));
         }
     }
     g_eax = 1;  /* connected -- see the note above */
@@ -474,7 +474,7 @@ void bridge_KeDisconnectInterrupt(void)
     g_eax = 0;
     if (!interrupt_va)
         return;
-    vector = BRIDGE_MEM32(interrupt_va + 8);
+    vector = BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, BusInterruptLevel);
     if (vector < XBOX_MAX_VECTORS && g_connected_isr[vector] == interrupt_va) {
         g_connected_isr[vector] = 0;
         g_eax = 1;

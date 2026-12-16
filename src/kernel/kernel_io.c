@@ -444,14 +444,14 @@ void bridge_IoCreateSymbolicLink(void)
         g_eax = 0xC000000Du;  /* STATUS_INVALID_PARAMETER */
         return;
     }
-    link.Length        = BRIDGE_MEM16(link_va + 0);
-    link.MaximumLength = BRIDGE_MEM16(link_va + 2);
-    link.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_MEM32(link_va + 4));
+    link.Length        = BRIDGE_FIELD16(link_va, XBOX_ANSI_STRING32, Length);
+    link.MaximumLength = BRIDGE_FIELD16(link_va, XBOX_ANSI_STRING32, MaximumLength);
+    link.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_FIELD32(link_va, XBOX_ANSI_STRING32, Buffer));
 
     if (target_va) {
-        target.Length        = BRIDGE_MEM16(target_va + 0);
-        target.MaximumLength = BRIDGE_MEM16(target_va + 2);
-        target.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_MEM32(target_va + 4));
+        target.Length        = BRIDGE_FIELD16(target_va, XBOX_ANSI_STRING32, Length);
+        target.MaximumLength = BRIDGE_FIELD16(target_va, XBOX_ANSI_STRING32, MaximumLength);
+        target.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_FIELD32(target_va, XBOX_ANSI_STRING32, Buffer));
     } else {
         target.Length = target.MaximumLength = 0;
         target.Buffer = NULL;
@@ -482,12 +482,10 @@ void bridge_IoCreateSymbolicLink(void)
  * DeviceExtensionSize bytes through the NULL, erasing the fake TIB at guest
  * VA 0. The crash surfaced in SetLastError, thousands of calls later.
  *
- * Layout is the Xbox DEVICE_OBJECT: Flags at 0x14, DeviceExtension at 0x18,
- * DeviceType at 0x1C, StackSize at 0x1D, header 0x38 bytes. Only the fields a
- * title actually reads are filled; the rest is zero, which is what a freshly
- * created device object holds anyway.
+ * Keep the existing reservation and extension address. The bridge writes
+ * only a prefix of the console's DEVICE_OBJECT.
  */
-#define XBOX_DEVICE_OBJECT_SIZE 0x38u
+#define DEVICE_OBJECT_RESERVATION 0x38u
 
 void bridge_IoCreateDevice(void)
 {
@@ -501,21 +499,22 @@ void bridge_IoCreateDevice(void)
         return;
     }
 
-    object_va = xbox_HeapAlloc(XBOX_DEVICE_OBJECT_SIZE + extension_size, 16, XBOX_HEAP_DEVICE);
+    object_va = xbox_HeapAlloc(DEVICE_OBJECT_RESERVATION + extension_size, 16, XBOX_HEAP_DEVICE);
     if (!object_va) {
         g_eax = 0xC000009Au;   /* STATUS_INSUFFICIENT_RESOURCES */
         return;
     }
 
     memset(XBOX_TO_NATIVE_NONNULL(object_va), 0,
-           XBOX_DEVICE_OBJECT_SIZE + extension_size);
-    BRIDGE_MEM16(object_va + 0x02) = (uint16_t)XBOX_DEVICE_OBJECT_SIZE;
-    BRIDGE_MEM32(object_va + 0x04) = 1;                 /* ReferenceCount   */
-    BRIDGE_MEM32(object_va + 0x08) = STACK_ARG(0);      /* DriverObject     */
-    BRIDGE_MEM32(object_va + 0x18) =                    /* DeviceExtension  */
-        extension_size ? object_va + XBOX_DEVICE_OBJECT_SIZE : 0;
-    BRIDGE_MEM8(object_va + 0x1C)  = (uint8_t)device_type;
-    BRIDGE_MEM8(object_va + 0x1D)  = 1;                 /* StackSize        */
+           DEVICE_OBJECT_RESERVATION + extension_size);
+    BRIDGE_FIELD16(object_va, XBOX_DEVICE_OBJECT_PREFIX, Size) = (uint16_t)DEVICE_OBJECT_RESERVATION;
+    BRIDGE_FIELD32(object_va, XBOX_DEVICE_OBJECT_PREFIX, ReferenceCount) = 1;
+    BRIDGE_FIELD32(object_va, XBOX_DEVICE_OBJECT_PREFIX, DriverObject) = STACK_ARG(0);
+    BRIDGE_FIELD32(object_va, XBOX_DEVICE_OBJECT_PREFIX, DeviceExtension) =
+        extension_size ? object_va + DEVICE_OBJECT_RESERVATION : 0;
+    BRIDGE_FIELD8(object_va, XBOX_DEVICE_OBJECT_PREFIX, DeviceType)  = (uint8_t)device_type;
+    /* Preserve the existing +0x1D write. nxdk puts StackSize one byte later. */
+    BRIDGE_FIELD8(object_va, XBOX_DEVICE_OBJECT_PREFIX, StartIoFlags) = 1;
 
     BRIDGE_MEM32(out_va) = object_va;
     g_eax = 0;                                          /* STATUS_SUCCESS   */
@@ -573,9 +572,9 @@ void bridge_IoDeleteSymbolicLink(void)
         g_eax = 0xC000000Du;   /* STATUS_INVALID_PARAMETER */
         return;
     }
-    name.Length        = BRIDGE_MEM16(name_va + 0);
-    name.MaximumLength = BRIDGE_MEM16(name_va + 2);
-    name.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_MEM32(name_va + 4));
+    name.Length        = BRIDGE_FIELD16(name_va, XBOX_ANSI_STRING32, Length);
+    name.MaximumLength = BRIDGE_FIELD16(name_va, XBOX_ANSI_STRING32, MaximumLength);
+    name.Buffer        = (PCHAR)XBOX_TO_NATIVE(BRIDGE_FIELD32(name_va, XBOX_ANSI_STRING32, Buffer));
 
     g_eax = (uint32_t)xbox_IoDeleteSymbolicLink(&name);
 }

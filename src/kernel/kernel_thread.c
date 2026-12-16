@@ -834,8 +834,8 @@ void bridge_NtUserIoApcDispatcher(void)
 {
     uint32_t apc_context = STACK_ARG(0);
     uint32_t iostatus    = STACK_ARG(1);
-    uint32_t status      = iostatus ? BRIDGE_MEM32(iostatus) : 0;
-    uint32_t information = iostatus ? BRIDGE_MEM32(iostatus + 4) : 0;
+    uint32_t status      = iostatus ? BRIDGE_FIELD32(iostatus, XBOX_IO_STATUS_BLOCK32, Status) : 0;
+    uint32_t information = iostatus ? BRIDGE_FIELD32(iostatus, XBOX_IO_STATUS_BLOCK32, Information) : 0;
     recomp_func_t fn;
 
     fn = recomp_lookup(apc_context);

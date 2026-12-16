@@ -26,6 +26,7 @@ Linux, src/platform's `win32_compat.c` gives the same calls on POSIX.
 | File | Purpose |
 |------|---------|
 | `kernel.h` | The public header: types, constants and prototypes |
+| [`kernel_guest.h`](kernel_guest.h) | Checked 32-bit guest records and [processor and thread fields](../../docs/technical/memory-layout.md#guest-kernel-records-and-thread-information) |
 | `kernel_bridge.c` | The bridge: the game's thunk table routed to each ordinal's `bridge_*` function, the kernel data exports, the crypto exports' bridges, the devices' periodic work, and indirect calls resolved |
 | `kernel_bridge.h` | What the kernel files share: the guest's registers as a bridge sees them, then a block for each file, its bridges among them |
 | `kernel_sched.c` | The guest lock, its hand-overs and reports, the guest's critical sections, the wait log, what each guest thread is doing, and the freeze watch |

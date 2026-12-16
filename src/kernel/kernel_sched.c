@@ -961,8 +961,8 @@ long long waitlog_timeout_ms(ULONG ordinal)
     p = STACK_ARG(arg);
     if (!p) return -1;
     {
-        long long t = (long long)((uint64_t)BRIDGE_MEM32(p)
-                    | ((uint64_t)BRIDGE_MEM32(p + 4) << 32));
+        long long t = (long long)((uint64_t)BRIDGE_FIELD32(p, LARGE_INTEGER, LowPart)
+                    | ((uint64_t)BRIDGE_FIELD32(p, LARGE_INTEGER, HighPart) << 32));
         return (t < 0) ? (-t) / 10000 : 0;
     }
 }

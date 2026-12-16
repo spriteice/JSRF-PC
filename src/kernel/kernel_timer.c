@@ -41,11 +41,10 @@ void bridge_KeInitializeTimerEx(void)
     if (!RECOMP_CHECK(timer_va != 0, "a KTIMER at guest address 0"))
         return;
 
-    /* Zero the structure (40 bytes) */
-    memset(XBOX_TO_NATIVE_NONNULL(timer_va), 0, 40);
+    memset(XBOX_TO_NATIVE_NONNULL(timer_va), 0, sizeof(XBOX_KTIMER));
 
-    /* Set Type (0x08 = TimerNotificationObject, 0x09 = TimerSynchronizationObject) */
-    BRIDGE_MEM16(timer_va + 0) = (uint16_t)(0x08 + (type & 1));
+    /* Set Type and clear Absolute (0x08 = TimerNotificationObject, 0x09 = TimerSynchronizationObject) */
+    BRIDGE_FIELD16(timer_va, XBOX_KTIMER, Header.Type) = (uint16_t)(0x08 + (type & 1));
     g_eax = 0;
 }
 

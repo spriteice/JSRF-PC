@@ -37,8 +37,8 @@ extern "C" {
 /* Base address of all XBE files in Xbox memory */
 #define XBOX_BASE_ADDRESS       0x00010000
 
-/* Start of mapped region - includes low memory (KPCR at 0x0) because
- * game code reads from addresses like 0x20 and 0x28 (Xbox kernel structures). */
+/* The mapping includes low memory. The main KPCR starts at XBOX_TIB_MAIN
+ * and fs-relative accesses use the current thread's XBOX_FS_BASE. */
 #define XBOX_MAP_START          0x00000000
 
 /* Xbox physical memory. 64 MB is the retail default; debug/beta builds ship for

@@ -439,8 +439,8 @@ void bridge_NtCreateEvent(void)
 #ifndef BRIDGE_HANDLE_TAG
 #define BRIDGE_HANDLE_TAG  0x48000000u
 #endif
-#define DISP_TYPE(va)        BRIDGE_MEM8((va) + 0)
-#define DISP_SIGNAL(va)      BRIDGE_MEM32((va) + 4)
+#define DISP_TYPE(va)        BRIDGE_FIELD8(va, XBOX_DISPATCHER_HEADER, Type)
+#define DISP_SIGNAL(va)      BRIDGE_FIELD32(va, XBOX_DISPATCHER_HEADER, SignalState)
 static CRITICAL_SECTION    g_disp_lock;
 static CONDITION_VARIABLE  g_disp_cv;
 static int                 g_disp_init;
@@ -528,8 +528,8 @@ void bridge_KeWaitForSingleObject(void)
     if (!disp_is_handle(object)) {
         long long t; const long long *tp = NULL;
         if (timeout_ptr) {
-            t = (long long)((uint64_t)BRIDGE_MEM32(timeout_ptr)
-                          | ((uint64_t)BRIDGE_MEM32(timeout_ptr + 4) << 32));
+            t = (long long)((uint64_t)BRIDGE_FIELD32(timeout_ptr, LARGE_INTEGER, LowPart)
+                          | ((uint64_t)BRIDGE_FIELD32(timeout_ptr, LARGE_INTEGER, HighPart) << 32));
             tp = &t;
         }
         if (alertable && bridge_deliver_pending_apcs()) {

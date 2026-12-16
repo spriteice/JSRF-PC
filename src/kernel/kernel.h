@@ -20,6 +20,7 @@
  * provides the same types natively (see src/platform/xbox_winnt.h).
  */
 #include "platform/xbox_winnt.h"
+#include "kernel_guest.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -129,7 +130,7 @@ typedef LONG KPRIORITY;
 
 #define NT_SUCCESS(Status)  (((NTSTATUS)(Status)) >= 0)
 
-/* Xbox ANSI_STRING (Xbox kernel uses ANSI, not Unicode, for paths) */
+/* Native helpers. The guest forms in kernel_guest.h use 32-bit VAs. */
 typedef struct _XBOX_ANSI_STRING {
     USHORT Length;
     USHORT MaximumLength;
@@ -183,114 +184,6 @@ typedef enum _XBOX_FS_INFORMATION_CLASS {
     XboxFileFsFullSizeInformation   = 7,
 } XBOX_FS_INFORMATION_CLASS;
 
-/* FILE_BASIC_INFORMATION */
-typedef struct _XBOX_FILE_BASIC_INFORMATION {
-    LARGE_INTEGER CreationTime;
-    LARGE_INTEGER LastAccessTime;
-    LARGE_INTEGER LastWriteTime;
-    LARGE_INTEGER ChangeTime;
-    ULONG         FileAttributes;
-} XBOX_FILE_BASIC_INFORMATION, *PXBOX_FILE_BASIC_INFORMATION;
-
-/* FILE_STANDARD_INFORMATION */
-typedef struct _XBOX_FILE_STANDARD_INFORMATION {
-    LARGE_INTEGER AllocationSize;
-    LARGE_INTEGER EndOfFile;
-    ULONG         NumberOfLinks;
-    BOOLEAN       DeletePending;
-    BOOLEAN       Directory;
-} XBOX_FILE_STANDARD_INFORMATION, *PXBOX_FILE_STANDARD_INFORMATION;
-
-/* FILE_POSITION_INFORMATION */
-typedef struct _XBOX_FILE_POSITION_INFORMATION {
-    LARGE_INTEGER CurrentByteOffset;
-} XBOX_FILE_POSITION_INFORMATION, *PXBOX_FILE_POSITION_INFORMATION;
-
-/* FILE_END_OF_FILE_INFORMATION */
-typedef struct _XBOX_FILE_END_OF_FILE_INFORMATION {
-    LARGE_INTEGER EndOfFile;
-} XBOX_FILE_END_OF_FILE_INFORMATION, *PXBOX_FILE_END_OF_FILE_INFORMATION;
-
-/* FILE_DISPOSITION_INFORMATION */
-typedef struct _XBOX_FILE_DISPOSITION_INFORMATION {
-    BOOLEAN DeleteFile;
-} XBOX_FILE_DISPOSITION_INFORMATION, *PXBOX_FILE_DISPOSITION_INFORMATION;
-
-/* FILE_NETWORK_OPEN_INFORMATION (used by NtQueryFullAttributesFile) */
-typedef struct _XBOX_FILE_NETWORK_OPEN_INFORMATION {
-    LARGE_INTEGER CreationTime;
-    LARGE_INTEGER LastAccessTime;
-    LARGE_INTEGER LastWriteTime;
-    LARGE_INTEGER ChangeTime;
-    LARGE_INTEGER AllocationSize;
-    LARGE_INTEGER EndOfFile;
-    ULONG         FileAttributes;
-} XBOX_FILE_NETWORK_OPEN_INFORMATION, *PXBOX_FILE_NETWORK_OPEN_INFORMATION;
-
-/* FILE_DIRECTORY_INFORMATION (NtQueryDirectoryFile) */
-typedef struct _XBOX_FILE_DIRECTORY_INFORMATION {
-    ULONG         NextEntryOffset;
-    ULONG         FileIndex;
-    LARGE_INTEGER CreationTime;
-    LARGE_INTEGER LastAccessTime;
-    LARGE_INTEGER LastWriteTime;
-    LARGE_INTEGER ChangeTime;
-    LARGE_INTEGER EndOfFile;
-    LARGE_INTEGER AllocationSize;
-    ULONG         FileAttributes;
-    ULONG         FileNameLength;
-    CHAR          FileName[1]; /* Variable length */
-} XBOX_FILE_DIRECTORY_INFORMATION, *PXBOX_FILE_DIRECTORY_INFORMATION;
-
-/* FS_SIZE_INFORMATION */
-typedef struct _XBOX_FILE_FS_SIZE_INFORMATION {
-    LARGE_INTEGER TotalAllocationUnits;
-    LARGE_INTEGER AvailableAllocationUnits;
-    ULONG         SectorsPerAllocationUnit;
-    ULONG         BytesPerSector;
-} XBOX_FILE_FS_SIZE_INFORMATION, *PXBOX_FILE_FS_SIZE_INFORMATION;
-
-/* Memory statistics */
-typedef struct _XBOX_MM_STATISTICS {
-    ULONG Length;
-    ULONG TotalPhysicalPages;
-    ULONG AvailablePages;
-    ULONG VirtualMemoryBytesCommitted;
-    ULONG VirtualMemoryBytesReserved;
-    ULONG CachePagesCommitted;
-    ULONG PoolPagesCommitted;
-    ULONG StackPagesCommitted;
-    ULONG ImagePagesCommitted;
-} XBOX_MM_STATISTICS, *PXBOX_MM_STATISTICS;
-
-/* Xbox TIME_FIELDS (same as Windows) */
-typedef struct _XBOX_TIME_FIELDS {
-    SHORT Year;
-    SHORT Month;
-    SHORT Day;
-    SHORT Hour;
-    SHORT Minute;
-    SHORT Second;
-    SHORT Milliseconds;
-    SHORT Weekday;
-} XBOX_TIME_FIELDS, *PXBOX_TIME_FIELDS;
-
-/* Xbox hardware info */
-typedef struct _XBOX_HARDWARE_INFO {
-    ULONG Flags;
-    UCHAR GpuRevision;
-    UCHAR McpRevision;
-    UCHAR Reserved[2];
-} XBOX_HARDWARE_INFO;
-
-/* Xbox kernel version */
-typedef struct _XBOX_KRNL_VERSION {
-    USHORT Major;
-    USHORT Minor;
-    USHORT Build;
-    USHORT Qfe;
-} XBOX_KRNL_VERSION;
-
 /* XBE Section Header (for XeLoadSection/XeUnloadSection) */
 typedef struct _XBE_SECTION_HEADER {
     ULONG Flags;
@@ -305,16 +198,6 @@ typedef struct _XBE_SECTION_HEADER {
     BYTE  SectionDigest[20];
 } XBE_SECTION_HEADER, *PXBE_SECTION_HEADER;
 
-/* Launch data page */
-typedef struct _XBOX_LAUNCH_DATA_PAGE {
-    ULONG LaunchDataType;
-    ULONG TitleId;
-    CHAR  LaunchPath[520];
-    ULONG Flags;
-    UCHAR Pad[492];
-    UCHAR LaunchData[3072];
-} XBOX_LAUNCH_DATA_PAGE, *PXBOX_LAUNCH_DATA_PAGE;
-
 /* Timer types */
 typedef enum _XBOX_TIMER_TYPE {
     XboxNotificationTimer = 0,
@@ -327,9 +210,6 @@ typedef enum _XBOX_EVENT_TYPE {
     XboxSynchronizationEvent = 1
 } XBOX_EVENT_TYPE;
 
-/* Forward declarations for kernel objects */
-typedef struct _XBOX_KDPC         XBOX_KDPC, *PXBOX_KDPC;
-
 /* DPC routine prototype */
 typedef VOID (*PKDEFERRED_ROUTINE)(
     PXBOX_KDPC Dpc,
@@ -337,14 +217,6 @@ typedef VOID (*PKDEFERRED_ROUTINE)(
     PVOID SystemArgument1,
     PVOID SystemArgument2
 );
-
-/* Deferred Procedure Call */
-struct _XBOX_KDPC {
-    PKDEFERRED_ROUTINE DeferredRoutine;
-    PVOID              DeferredContext;
-    PVOID              SystemArgument1;
-    PVOID              SystemArgument2;
-};
 
 /* Thread start routine (Xbox uses __stdcall) */
 typedef VOID (__stdcall *PXBOX_SYSTEM_ROUTINE)(PVOID StartContext);

@@ -759,20 +759,21 @@ void bridge_HalReturnToFirmware(void)
             uint32_t i;
 
             for (i = 0; i < sizeof(path) - 1; i++) {
-                uint8_t c = BRIDGE_MEM8(page + 8 + i);
+                uint8_t c = BRIDGE_MEM8(page + GUEST_OFFSET(XBOX_LAUNCH_DATA_PAGE, LaunchPath) + i);
                 if (!c) break;
                 path[i] = (char)c;
             }
             path[i] = 0;
             recomp_log("  [KERNEL] launch data page 0x%08X:"
                             " type=%u titleid=0x%08X path='%s'\n",
-                    page, BRIDGE_MEM32(page), BRIDGE_MEM32(page + 4), path);
+                    page, BRIDGE_FIELD32(page, XBOX_LAUNCH_DATA_PAGE, LaunchDataType),
+                    BRIDGE_FIELD32(page, XBOX_LAUNCH_DATA_PAGE, TitleId), path);
             /* XapiBootToDash packs its reason and two parameters into the
              * front of the launch data, so this says why the title asked to
              * leave rather than merely that it did. */
             recomp_log("  [KERNEL]   launch data:");
             for (i = 0; i < 8; i++)
-                recomp_log(" %08X", BRIDGE_MEM32(page + 1024 + i * 4));
+                recomp_log(" %08X", BRIDGE_MEM32(page + GUEST_OFFSET(XBOX_LAUNCH_DATA_PAGE, LaunchData) + i * 4));
             recomp_log("\n");
         } else {
             recomp_log("  [KERNEL] no launch data page set\n");

@@ -547,11 +547,6 @@ void bridge_NtAllocateVirtualMemory(void)
  * and returns 0 on any of those. On Half-Life 2 that null heap propagated
  * silently through the rest of CRT init.
  *
- * Guest MEMORY_BASIC_INFORMATION, 32-bit, 28 bytes:
- *     +0x00 BaseAddress   +0x04 AllocationBase  +0x08 AllocationProtect
- *     +0x0C RegionSize    +0x10 State           +0x14 Protect
- *     +0x18 Type
- *
  * The guest is one flat committed mapping, so that is what we report: any
  * address inside it is MEM_COMMIT / PAGE_READWRITE / MEM_PRIVATE, and anything
  * outside is MEM_FREE rather than an error, which is the honest answer and the
@@ -568,27 +563,27 @@ void bridge_NtQueryVirtualMemory(void)
         return;
     }
 
-    BRIDGE_MEM32(info_va + 0x00) = page_base;          /* BaseAddress */
-    BRIDGE_MEM32(info_va + 0x04) = page_base;          /* AllocationBase */
-    BRIDGE_MEM32(info_va + 0x08) = 0x04;               /* PAGE_READWRITE */
-    BRIDGE_MEM32(info_va + 0x14) = 0x04;               /* Protect */
-    BRIDGE_MEM32(info_va + 0x18) = 0x20000;            /* MEM_PRIVATE */
+    BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, BaseAddress) = page_base;
+    BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, AllocationBase) = page_base;
+    BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, AllocationProtect) = 0x04; /* PAGE_READWRITE */
+    BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, Protect) = 0x04;
+    BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, Type) = 0x20000; /* MEM_PRIVATE */
 
     if (page_base >= g_xbox_code_lo && page_base < XBOX_TOTAL_RAM) {
-        BRIDGE_MEM32(info_va + 0x0C) = XBOX_TOTAL_RAM - page_base; /* RegionSize */
-        BRIDGE_MEM32(info_va + 0x10) = 0x1000;         /* MEM_COMMIT */
+        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, RegionSize) = XBOX_TOTAL_RAM - page_base;
+        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, State) = 0x1000; /* MEM_COMMIT */
     } else {
-        BRIDGE_MEM32(info_va + 0x0C) = 0x1000;
-        BRIDGE_MEM32(info_va + 0x10) = 0x10000;        /* MEM_FREE */
-        BRIDGE_MEM32(info_va + 0x08) = 0;
-        BRIDGE_MEM32(info_va + 0x18) = 0;
+        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, RegionSize) = 0x1000;
+        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, State) = 0x10000; /* MEM_FREE */
+        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, AllocationProtect) = 0;
+        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, Type) = 0;
     }
 
     if (KERNEL_LOG_ON()) {
         recomp_log("  [KERNEL] NtQueryVirtualMemory: base=0x%08X -> "
                         "state=0x%X size=%u\n", base_va,
-                        BRIDGE_MEM32(info_va + 0x10),
-                        BRIDGE_MEM32(info_va + 0x0C));
+                        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, State),
+                        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, RegionSize));
     }
     g_eax = 0;                                          /* STATUS_SUCCESS */
 }
@@ -677,7 +672,7 @@ void bridge_NtProtectVirtualMemory(void)
         g_eax = 0xC0000005u;                /* STATUS_ACCESS_VIOLATION */
         return;
     }
-    BRIDGE_MEM32(old_ptr) = 0x04;           /* PAGE_READWRITE */
+    BRIDGE_MEM32(old_ptr) = 0x04; /* PAGE_READWRITE */
     g_eax = 0;                              /* STATUS_SUCCESS */
 }
 
