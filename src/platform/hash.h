@@ -16,30 +16,43 @@
 #define fnv1a32_step(h, value) (((uint32_t)(h) ^ (uint32_t)(value)) * FNV32_PRIME)
 #define fnv1a64_step(h, value) ((uint64_t)(((uint64_t)(h) ^ (uint64_t)(value)) * FNV64_PRIME))
 
-/* Start with the offset basis or pass the result of the previous span. */
+/* Start with the offset basis or pass the result of the previous span.
+ * Keep the heap's typed pointer and the shader cache's raw data entry
+ * points at the same call depth. Another wrapper changes Clang's output.
+ * This private loop consumes only the functions' local variables. */
+#define FNV1A_SPAN(step, h, p, n) do { while ((n)--) (h) = step(h, *(p)++); } while (0)
+
 static inline uint32_t fnv1a32(uint32_t h, const void *data, size_t n)
 {
     const unsigned char *p = (const unsigned char *)data;
-    while (n--) h = fnv1a32_step(h, *p++);
+    FNV1A_SPAN(fnv1a32_step, h, p, n);
     return h;
 }
 
 static inline uint64_t fnv1a64_bytes(uint64_t h, const uint8_t *p, size_t n)
 {
-    while (n--) h = fnv1a64_step(h, *p++);
+    FNV1A_SPAN(fnv1a64_step, h, p, n);
     return h;
 }
 
 static inline uint64_t fnv1a64(uint64_t h, const void *data, size_t n)
 {
-    return fnv1a64_bytes(h, (const uint8_t *)data, n);
+    const unsigned char *p = (const unsigned char *)data;
+    FNV1A_SPAN(fnv1a64_step, h, p, n);
+    return h;
 }
 
-/* Mission progress in recordings always uses the low byte first. */
+#undef FNV1A_SPAN
+
+/* Mission progress in recordings always uses the low byte first. Keep
+ * the two assignments separate for GCC's unrolled mission hash. */
 static inline uint32_t fnv1a32_le32(uint32_t h, uint32_t word)
 {
     int i;
-    for (i = 0; i < 4; i++) h = fnv1a32_step(h, (word >> (8 * i)) & 0xFFu);
+    for (i = 0; i < 4; i++) {
+        h ^= (word >> (8 * i)) & 0xFFu;
+        h *= FNV32_PRIME;
+    }
     return h;
 }
 
