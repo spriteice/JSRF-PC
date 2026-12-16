@@ -201,6 +201,18 @@ own: one started at a mission (`port/missions.c`) gives `mission-saves` in
 the save folder. Without a user folder, they stay among the game's files,
 as `E:\` is the game folder.
 
+## Guest interrupt objects
+
+`KeInitializeDpc` clears the 28-byte Xbox KDPC. The next four bytes can
+belong to a different driver object. `KeInitializeInterrupt` clears the
+112-byte KINTERRUPT and stores the vector, routine, context, Irql, Mode and
+ShareVector. The host connection table still controls delivery.
+
+[Layout checks](../../tools/kernel_audit/test_guest_layouts.py) cover the
+guest sizes, offsets and field widths. [usb_interrupt](../../tests/usb_interrupt/test_main.c)
+calls both production initializers on prefilled memory and checks the
+complete records and the following four bytes.
+
 ## Threading
 
 Xbox threads use `PsCreateSystemThreadEx` with NT-style parameters. We create Win32 threads with a wrapper that sets up the register context:

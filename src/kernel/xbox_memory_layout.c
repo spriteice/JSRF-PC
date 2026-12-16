@@ -863,7 +863,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
         #undef FAKE_TLS_BLOCK_VA
         #undef FAKE_TLS_THREAD_VA
 
-        recomp_log("  TIB: fake TIB at VA 0x%X, TLS at 0x%08X, RW data at 0x%08X\n",
+        recomp_log("  TIB: KPCR at VA 0x%X, KTHREAD at 0x%08X, TlsData at 0x%08X\n",
                 XBOX_FS_BASE, MAIN_KTHREAD_VA, MAIN_TLS_DATA_VA);
 
         #undef MAIN_KTHREAD_VA

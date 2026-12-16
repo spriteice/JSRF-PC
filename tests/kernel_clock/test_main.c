@@ -56,7 +56,7 @@ void __gcov_dump(void);
 
 /* The game's side, in guest memory. */
 #define TIMER          0x00001000u   /* a KTIMER, 40 bytes */
-#define DPC            0x00001040u   /* its KDPC, 32 bytes */
+#define DPC            0x00001040u   /* its KDPC, 28 bytes */
 #define TIMER_DUE_MS   20
 #define TIMER2         0x00001080u   /* the KTIMER KeCancelTimer is given */
 #define DPC2           0x000010C0u   /* its KDPC, which must never run */

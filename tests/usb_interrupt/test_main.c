@@ -21,7 +21,7 @@
  *
  * Last, KeDisconnectInterrupt must take the display's object off its vector,
  * so that its routine is no longer called, say it was connected, and leave
- * the game's 44 bytes as they were: a host function took them for a host
+ * all 112 bytes as they were: a host function took them for a host
  * struct, cleared a byte of them, and left the routine connected
  * (code/pass2's Q). And KeInitializeInterrupt and KeInitializeDpc given an
  * object at guest address 0 each say so once ([CHECK]) and write nothing:
@@ -68,10 +68,10 @@ void __gcov_dump(void);
 #define GUEST_BYTES    (16u << 20)   /* past the worker stacks' end */
 
 /* The game's side, in guest memory and in the dispatch table. */
-#define USB_INTERRUPT    0x00001000u   /* KINTERRUPTs, 44 bytes */
-#define VBLANK_INTERRUPT 0x00001040u
-#define USB_DPC          0x00001080u   /* KDPCs, 32 bytes */
-#define VBLANK_DPC       0x000010C0u
+#define USB_INTERRUPT    0x00001000u   /* KINTERRUPTs, 112 bytes */
+#define VBLANK_INTERRUPT 0x00001080u
+#define USB_DPC          0x00001100u   /* KDPCs, 28 bytes */
+#define VBLANK_DPC       0x00001140u
 #define HCCA             0x00002000u   /* 256 bytes, 256-aligned */
 #define CONTROLLER_TIB   0x00003000u
 #define USB_ISR_VA       0x00010000u   /* the routines' guest addresses */
@@ -82,10 +82,10 @@ void __gcov_dump(void);
 #define LOST_DPC_VA      0x00010050u   /* routines not in dispatch */
 #define LOST_ISR_VA      0x00010060u
 #define LOST_SYNC_VA     0x00010070u
-#define LOST_DPC         0x00001100u   /* their KDPC and KINTERRUPT */
-#define LOST_INTERRUPT   0x00001140u
+#define LOST_DPC         0x00001180u   /* their KDPC and KINTERRUPT */
+#define LOST_INTERRUPT   0x00001200u
 #define LOST_VECTOR      5u            /* a vector no device model raises */
-#define IRQLS            0x00001180u   /* 8 bytes, the game's IRQL bytes among them */
+#define IRQLS            0x00001280u   /* 8 bytes, the game's IRQL bytes among them */
 #define USB_VECTOR       1u            /* ohci.c's OHCI_VECTOR */
 #define VBLANK_VECTOR    3u            /* nv2a_intr.c's NV2A_VECTOR */
 
@@ -376,6 +376,43 @@ static void call_bridge(void (*bridge)(void), const uint32_t *args, int n)
     g_esp += (uint32_t)n * 4;
 }
 
+/* Use independent Xbox byte positions here. Start with dirty storage and
+ * check the whole record, including the four bytes following each one. */
+static void check_initializers(void)
+{
+    const uint32_t dpc[] = { USB_DPC, USB_DPC_VA, 0x12345678u };
+    const uint32_t expected_dpc[7] = { 0x13, 0, 0, USB_DPC_VA, 0x12345678u, 0, 0 };
+    const uint32_t guard = 0xDEADBEEFu;
+    unsigned mode;
+
+    memset(s_guest + USB_DPC, 0xA5, 28);
+    BRIDGE_MEM32(USB_DPC + 28) = guard;
+    call_bridge(bridge_KeInitializeDpc, dpc, 3);
+    if (memcmp(s_guest + USB_DPC, expected_dpc, 28))
+        fail("KeInitializeDpc wrote the wrong 28-byte record");
+    if (BRIDGE_MEM32(USB_DPC + 28) != guard)
+        fail("KeInitializeDpc overwrote the four bytes following the KDPC");
+
+    /* Distinguish Mode from ShareVector in both directions. Unused bits
+     * in the stack slots for byte arguments must never reach the object. */
+    for (mode = 0; mode < 2; mode++) {
+        uint32_t share = 1 - mode;
+        const uint32_t args[] = { USB_INTERRUPT, USB_ISR_VA, 0x12345678u,
+                                  USB_VECTOR, 0xABCDEF0Bu, mode, 0xFFFFFF00u | share };
+        uint32_t expected[28] = { USB_ISR_VA, 0x12345678u, USB_VECTOR, 11 };
+        uint8_t *bytes = (uint8_t *)expected;
+        bytes[17] = (uint8_t)share;
+        bytes[18] = (uint8_t)mode;
+        memset(s_guest + USB_INTERRUPT, 0xA5, 112);
+        BRIDGE_MEM32(USB_INTERRUPT + 112) = guard;
+        call_bridge(bridge_KeInitializeInterrupt, args, 7);
+        if (memcmp(s_guest + USB_INTERRUPT, expected, 112))
+            fail("KeInitializeInterrupt wrote the wrong Irql, ShareVector, Mode or object bytes");
+        if (BRIDGE_MEM32(USB_INTERRUPT + 112) != guard)
+            fail("KeInitializeInterrupt wrote beyond the KINTERRUPT");
+    }
+}
+
 /* ULONG HalGetInterruptVector(ULONG BusInterruptLevel, PKIRQL Irql), as the
  * game asks before it makes each interrupt object: the vector is the level,
  * which is what the device models raise (ohci.c's OHCI_VECTOR, and
@@ -452,14 +489,14 @@ static void a_routine_synchronises(void)
  * given up first. run.py counts the lines. */
 static void routines_not_in_dispatch(void)
 {
-    const uint32_t interrupt[] = { LOST_INTERRUPT, LOST_ISR_VA, 0, LOST_VECTOR };
+    const uint32_t interrupt[] = { LOST_INTERRUPT, LOST_ISR_VA, 0, LOST_VECTOR, LOST_VECTOR, 0, 0 };
     const uint32_t connect[] = { LOST_INTERRUPT };
     const uint32_t sync[] = { USB_INTERRUPT, LOST_SYNC_VA, 0 };
     const uint32_t dpc[] = { LOST_DPC, LOST_DPC_VA, 0 };
     uint32_t esp = g_esp;
     int raised, ran;
 
-    call_bridge(bridge_KeInitializeInterrupt, interrupt, 4);
+    call_bridge(bridge_KeInitializeInterrupt, interrupt, 7);
     call_bridge(bridge_KeConnectInterrupt, connect, 1);
     raised = kernel_raise_interrupt_locked(LOST_VECTOR);
     if (raised != -1 || g_esp != esp)
@@ -479,8 +516,8 @@ static void routines_not_in_dispatch(void)
 
 int main(void)
 {
-    const uint32_t usb_int[]    = { USB_INTERRUPT, USB_ISR_VA, 0, USB_VECTOR };
-    const uint32_t vblank_int[] = { VBLANK_INTERRUPT, VBLANK_ISR_VA, 0, VBLANK_VECTOR };
+    const uint32_t usb_int[]    = { USB_INTERRUPT, USB_ISR_VA, 0, USB_VECTOR, USB_VECTOR, 0, 0 };
+    const uint32_t vblank_int[] = { VBLANK_INTERRUPT, VBLANK_ISR_VA, 0, VBLANK_VECTOR, VBLANK_VECTOR, 0, 0 };
     const uint32_t usb_dpc_init[]    = { USB_DPC, USB_DPC_VA, 0 };
     const uint32_t vblank_dpc_init[] = { VBLANK_DPC, VBLANK_DPC_VA, 0 };
     const uint32_t connect_usb[] = { USB_INTERRUPT }, connect_vblank[] = { VBLANK_INTERRUPT };
@@ -497,9 +534,10 @@ int main(void)
 
     /* The game's set-up: its vectors asked for, its interrupts connected,
      * its DPCs made. */
+    check_initializers();
     the_vectors_are_the_levels();
-    call_bridge(bridge_KeInitializeInterrupt, usb_int, 4);
-    call_bridge(bridge_KeInitializeInterrupt, vblank_int, 4);
+    call_bridge(bridge_KeInitializeInterrupt, usb_int, 7);
+    call_bridge(bridge_KeInitializeInterrupt, vblank_int, 7);
     call_bridge(bridge_KeInitializeDpc, usb_dpc_init, 3);
     call_bridge(bridge_KeInitializeDpc, vblank_dpc_init, 3);
     call_bridge(bridge_KeConnectInterrupt, connect_usb, 1);
@@ -558,17 +596,15 @@ int main(void)
     if (s_usb_run != s_usb_queued || s_vblank_run != s_vblank_queued || waiting)
         fail("a DPC queued did not run once: it was lost in the queue");
 
-    /* The display's interrupt disconnected, still holding the guest lock. The
-     * bytes past what KeInitializeInterrupt writes are the game's (on the
-     * console, the kernel's Connected flag is at +16): filled, so that a
-     * disconnect that writes them shows. */
+    /* Disconnect must leave even the guest's Connected byte at +16 alone.
+     * Mark the whole tail so a stray store anywhere in it shows up. */
     {
         const uint32_t disconnect[] = { VBLANK_INTERRUPT };
-        uint8_t before[44];
+        uint8_t before[112];
         uint32_t first, second;
         int i;
 
-        for (i = 12; i < 44; i++)
+        for (i = 12; i < 112; i++)
             BRIDGE_MEM8(VBLANK_INTERRUPT + (uint32_t)i) = (uint8_t)(0xA0 + i);
         memcpy(before, XBOX_TO_NATIVE(VBLANK_INTERRUPT), sizeof before);
         call_bridge(bridge_KeDisconnectInterrupt, disconnect, 1);
@@ -592,14 +628,14 @@ int main(void)
         /* Objects at guest address 0, pointers gone wrong in the game, are
          * turned away, and nothing is written there. run.py looks for the
          * [CHECK] lines. */
-        const uint32_t null_int[] = { 0, USB_ISR_VA, 0, USB_VECTOR };
+        const uint32_t null_int[] = { 0, USB_ISR_VA, 0, USB_VECTOR, USB_VECTOR, 0, 0 };
         const uint32_t null_dpc[] = { 0, USB_DPC_VA, 0 };
-        uint8_t before[44];
+        uint8_t before[112];
         int i;
 
-        for (i = 0; i < 44; i++) s_guest[i] = (uint8_t)(0x50 + i);
+        for (i = 0; i < 112; i++) s_guest[i] = (uint8_t)(0x50 + i);
         memcpy(before, s_guest, sizeof before);
-        call_bridge(bridge_KeInitializeInterrupt, null_int, 4);
+        call_bridge(bridge_KeInitializeInterrupt, null_int, 7);
         call_bridge(bridge_KeInitializeDpc, null_dpc, 3);
         if (memcmp(before, s_guest, sizeof before))
             fail("an interrupt object or DPC was written at guest address 0");

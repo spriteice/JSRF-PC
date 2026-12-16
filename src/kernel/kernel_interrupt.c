@@ -343,8 +343,7 @@ void kernel_dpc_counts(unsigned long *queued, unsigned long *run, long *waiting)
  * VOID KeInitializeDpc(PKDPC Dpc, PKDEFERRED_ROUTINE DeferredRoutine,
  *                       PVOID DeferredContext)
  *
- * Initializes a DPC object. The Xbox KDPC structure is 32 bytes.
- * We zero it and set the routine and context pointers.
+ * A driver can place another object immediately after the 28-byte KDPC.
  */
 void bridge_KeInitializeDpc(void)
 {
@@ -357,8 +356,7 @@ void bridge_KeInitializeDpc(void)
     if (!RECOMP_CHECK(dpc_va != 0, "a KDPC at guest address 0"))
         return;
 
-    /* Zero the structure (32 bytes) */
-    memset(XBOX_TO_NATIVE_NONNULL(dpc_va), 0, 32);
+    memset(XBOX_TO_NATIVE_NONNULL(dpc_va), 0, sizeof(XBOX_KDPC));
 
     /* Set Type (0x13 = DpcObject) and fields */
     BRIDGE_FIELD16(dpc_va, XBOX_KDPC, Type) = 0x13;
@@ -367,21 +365,8 @@ void bridge_KeInitializeDpc(void)
     g_eax = 0;
 }
 
-/* ── NV2A interrupt plumbing (ordinals 44, 98, 109) ───────
- *
- * The D3D8 library linked into a title installs an ISR for the GPU's vblank /
- * command-completion interrupt. There is no NV2A here and nothing ever raises
- * that interrupt, so these exist to let initialisation complete rather than to
- * deliver anything.
- *
- * KeConnectInterrupt reports success: reporting failure sends Halo's
- * rasterizer down an error path during preinitialize, and the goal is to get
- * past setup, not to pretend the hardware is broken.
- *
- * ponytail: no interrupt is ever delivered. Code that *waits* on the ISR
- * rather than polling will hang here, and the fix for that is to bridge the
- * D3D8 entry point that owns the wait, not to synthesise NV2A interrupts.
- */
+/* Device interrupt setup. The controller and display raise their vectors
+ * through the connection table below. */
 
 /* ULONG HalGetInterruptVector(ULONG BusInterruptLevel, PKIRQL Irql) */
 void bridge_HalGetInterruptVector(void)
@@ -404,17 +389,23 @@ void bridge_KeInitializeInterrupt(void)
     uint32_t routine      = STACK_ARG(1);
     uint32_t context      = STACK_ARG(2);
     uint32_t vector       = STACK_ARG(3);
+    uint8_t irql          = (uint8_t)STACK_ARG(4);
+    uint8_t mode          = (uint8_t)STACK_ARG(5);
+    uint8_t share_vector  = (uint8_t)STACK_ARG(6);
 
     /* An interrupt object at guest address 0 is a pointer gone wrong in the
      * caller: said once, and nothing is written (the console would fault). */
     if (!RECOMP_CHECK(interrupt_va != 0, "a KINTERRUPT at guest address 0"))
         return;
 
-    /* Xbox KINTERRUPT is 44 bytes. */
-    memset(XBOX_TO_NATIVE_NONNULL(interrupt_va), 0, 44);
-    BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, ServiceRoutine)  = routine;
-    BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, ServiceContext)  = context;
-    BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, BusInterruptLevel)  = vector;
+    memset(XBOX_TO_NATIVE_NONNULL(interrupt_va), 0, sizeof(XBOX_KINTERRUPT));
+    BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, ServiceRoutine) = routine;
+    BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, ServiceContext) = context;
+    BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, BusInterruptLevel) = vector;
+    /* The byte-sized KIRQL argument is stored in a ULONG. */
+    BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, Irql) = irql;
+    BRIDGE_FIELD8(interrupt_va, XBOX_KINTERRUPT, Mode) = mode;
+    BRIDGE_FIELD8(interrupt_va, XBOX_KINTERRUPT, ShareVector) = share_vector;
     g_eax = 0;
 }
 
@@ -447,7 +438,7 @@ void bridge_KeConnectInterrupt(void)
                     BRIDGE_FIELD32(interrupt_va, XBOX_KINTERRUPT, ServiceContext));
         }
     }
-    g_eax = 1;  /* connected -- see the note above */
+    g_eax = 1;  /* connected */
 }
 
 /* The KINTERRUPT a title connected on this vector, or 0. Device models use it
@@ -462,7 +453,7 @@ uint32_t xbox_GetConnectedInterrupt(uint32_t vector)
  *
  * Takes the object off its vector, so its routine is no longer called, and
  * says whether it was connected. The table above is where a connection is
- * kept: the guest's 44 bytes are the game's, and nothing here writes them.
+ * kept. Disconnect leaves the entire guest KINTERRUPT untouched.
  * (A host function once took them for a host struct of its own, so it read
  * and cleared a byte of the game's, said the object was never connected,
  * and left its routine called.) */
