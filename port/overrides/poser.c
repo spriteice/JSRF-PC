@@ -3,6 +3,7 @@
  * was. */
 
 #include "overrides.h"
+#include "platform/host_clock.h"
 
 #if defined(_WIN32)
 /* No pwrite on Windows: a seek and a write do the same for the one writer here. */
@@ -96,9 +97,7 @@ void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
 double jsrf_t0;
 __attribute__((constructor)) static void jsrf_t0_init(void)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    jsrf_t0 = ts.tv_sec + ts.tv_nsec * 1e-9;
+    jsrf_t0 = host_clock_seconds();
 }
 
 /* ---- where a skater is posed: JSRF_EVT_LOG=<seconds> ------------------------

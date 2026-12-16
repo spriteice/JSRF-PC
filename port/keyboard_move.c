@@ -19,7 +19,7 @@
  * game will read, at its read (kbmove_angle). */
 #include <math.h>
 #include <stdio.h>
-#include <time.h>
+#include "platform/host_clock.h"
 #include "keyboard_move.h"
 #include "xinput_xbox.h"
 #include "platform/recomp_log.h"
@@ -60,19 +60,12 @@ static int nv_window_pref_num(const char *key, double *v)
 static volatile int s_mode = KBMOVE_DEFAULT;
 static struct {
     double look_x, look_z, heading;   /* as kbmove_view last had them */
-    double at;                        /* when, on kbmove_now's clock; 0: never */
+    double at;                        /* host monotonic seconds; 0: never */
     double held;                      /* the way S keeps (kbmove_way) */
     int held_keys;
     int steering;                     /* the keys steered at the last read */
     int keys_x, keys_y;               /* and the keys they steered with */
 } s_port[KBMOVE_PORTS];
-
-static double kbmove_now(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
-}
 
 /* The way the keys send the skater, radians as heading is. */
 static double kbmove_way(int keys_x, int keys_y, double heading, double *held, int *held_keys)
@@ -159,7 +152,7 @@ void kbmove_view(unsigned port, double look_x, double look_z, uint32_t turn)
     s_port[port].look_x = look_x;
     s_port[port].look_z = look_z;
     s_port[port].heading = (double)(turn & 0xFFFFu) * (2.0 * k_pi / KBMOVE_TURN);
-    s_port[port].at = kbmove_now();
+    s_port[port].at = host_clock_seconds();
 }
 
 void kbmove_pad(unsigned port, short *lx, short *ly)
@@ -167,7 +160,7 @@ void kbmove_pad(unsigned port, short *lx, short *ly)
     int kx, ky, steer;
     if (port >= KBMOVE_PORTS || !lx || !ly) return;
     steer = s_mode == KBMOVE_SKATER && xbox_InputKeyboardMove(port, &kx, &ky)
-         && s_port[port].at > 0.0 && kbmove_now() - s_port[port].at < KBMOVE_FRESH_S;
+         && s_port[port].at > 0.0 && host_clock_seconds() - s_port[port].at < KBMOVE_FRESH_S;
     if (steer) {
         kbmove_stick(kx, ky, s_port[port].heading, s_port[port].look_x, s_port[port].look_z,
                      &s_port[port].held, &s_port[port].held_keys, lx, ly);

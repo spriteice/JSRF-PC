@@ -42,12 +42,8 @@ source = ("""
 #include <stdlib.h>
 #include <time.h>
 #include "platform/switches.h"
-static double mono_now(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
-}
+#include "platform/host_clock.h"
+static double mono_now(void) { return host_clock_seconds(); }
 """ + stats + "\n" + spin + (root / "tests/pace_spin/test_main.c").read_text(encoding="utf-8"))
 
 with tempfile.TemporaryDirectory(prefix="pace_spin-") as directory:

@@ -31,7 +31,7 @@ Behaviour submenu (with its hint) and in it, Camera then Skater, with a
 hint the strip can hold, at Camera in each of File > Presets' presets,
 taking effect at once and kept in the settings.
 Requires GCC on PATH, including MinGW on Windows, and POSIX threads there
-(winpthreads), whose clock_gettime keyboard_move.c reads.
+(winpthreads).
 CC, when set, is the compiler instead of gcc.
 Runs alone: timing
 """

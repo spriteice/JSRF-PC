@@ -50,6 +50,7 @@
 #include <stdlib.h>
 #include <float.h>
 #include <unistd.h>   /* usleep */
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 
 /* ── Kernel data exports ──────────────────────────────────
@@ -1189,7 +1190,7 @@ void recomp_watch_hit(uint32_t a, uint32_t n)
         if (a < seen[i].amin) seen[i].amin = a;
         if (a + n > seen[i].amax) seen[i].amax = a + n;
     }
-    clock_gettime(CLOCK_MONOTONIC, &now);
+    now = host_clock_time();
     if (now.tv_sec - last.tv_sec >= 4) {
         int f;
         last = now;
@@ -1244,7 +1245,7 @@ void recomp_trig_log(int kind, float a, float b, int32_t r, uint32_t guest_ret)
         if (r > rec[i].rmax) rec[i].rmax = r;
         if (a != a || b != b || (kind < 2 && (a > 1.0f || a < -1.0f))) rec[i].bad++;
     }
-    clock_gettime(CLOCK_MONOTONIC, &now);
+    now = host_clock_time();
     if (now.tv_sec - last.tv_sec >= 5) {
         last = now;
         recomp_log(RL_INFO, TRIG, " %d call sites:\n", nrec);
@@ -1287,7 +1288,7 @@ void recomp_rot_log(int axis, int32_t angle, uint32_t guest_ret)
         if (angle > rec[i].amax) rec[i].amax = angle;
         if (a16 > 0x4000 || a16 < -0x4000) rec[i].big++;
     }
-    clock_gettime(CLOCK_MONOTONIC, &now);
+    now = host_clock_time();
     if (now.tv_sec - last.tv_sec >= 5) {
         last = now;
         recomp_log(RL_INFO, ROT, " %d call sites:\n", nrec);
@@ -1354,7 +1355,7 @@ void recomp_zyx_log(uint32_t p, uint32_t guest_ret)
           recomp_log(RL_INFO, ZYX, " lean triple at %08X = (%d %d %d): store watch armed on"
                   " its source %08X\n", p, a[0], a[1], a[2], p - 0x68 + 0x204);
       } }
-    clock_gettime(CLOCK_MONOTONIC, &now);
+    now = host_clock_time();
     if (now.tv_sec - last.tv_sec >= 5) {
         last = now;
         recomp_log(RL_INFO, ZYX, " %d call sites:\n", nrec);

@@ -28,6 +28,7 @@
 #define _GNU_SOURCE
 #endif
 #include "recomp_log.h"
+#include "host_clock.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -129,31 +130,12 @@ static __thread int t_busy;           /* in recomp_log already: a signal on top 
 
 #if defined(_WIN32)
 static DWORD s_fls = FLS_OUT_OF_INDEXES;
-static LARGE_INTEGER s_qpf;
 #else
 static pthread_key_t s_key;
 static int s_key_made;
 #endif
 
 /* ---- the host's clock, thread, sleep and write -------------------------- */
-
-static unsigned long long now_ns(void)
-{
-#if defined(_WIN32)
-    LARGE_INTEGER c;
-    unsigned long long f;
-    QueryPerformanceCounter(&c);
-    f = s_qpf.QuadPart ? (unsigned long long)s_qpf.QuadPart : 10000000ull;
-    return (unsigned long long)c.QuadPart / f * 1000000000ull
-         + (unsigned long long)c.QuadPart % f * 1000000000ull / f;
-#else
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (unsigned long long)t.tv_sec * 1000000000ull + (unsigned long long)t.tv_nsec;
-#endif
-}
-
-static long long now_ms(void) { return (long long)(now_ns() / 1000000ull); }
 
 static unsigned long this_thread(void)
 {
@@ -229,7 +211,8 @@ static int logger_wait(void)
 static void write_all(int fd, const void *p, size_t n)
 {
     const char *c = (const char *)p;
-    unsigned long long t0 = now_ns(), dt;
+    int64_t t0 = host_clock_ns();
+    unsigned long long dt;
     if (fd < 0)
         return;
     while (n > 0) {
@@ -245,7 +228,7 @@ static void write_all(int fd, const void *p, size_t n)
         c += w;
         n -= (size_t)w;
     }
-    dt = now_ns() - t0;
+    dt = host_clock_delta(host_clock_ns(), t0);
     if (dt > __atomic_load_n(&s_write_longest_ns, __ATOMIC_RELAXED))
         __atomic_store_n(&s_write_longest_ns, dt, __ATOMIC_RELAXED);
 }
@@ -377,8 +360,8 @@ static void end_wait(void)
     long long until;
     if (__atomic_load_n(&s_end_done, __ATOMIC_ACQUIRE))
         return;
-    until = now_ms() + END_WAIT_MS + PUT_WAIT_MS + 100;
-    while (!__atomic_load_n(&s_end_done, __ATOMIC_ACQUIRE) && now_ms() < until)
+    until = host_clock_ms() + END_WAIT_MS + PUT_WAIT_MS + 100;
+    while (!__atomic_load_n(&s_end_done, __ATOMIC_ACQUIRE) && host_clock_ms() < until)
         sleep_ms(1);
 }
 
@@ -422,7 +405,8 @@ static int put(struct ring *r, int file, const char *text, uint32_t len)
 
 static void piece(int file, unsigned prefix, const char *fmt, va_list ap)
 {
-    unsigned long long t0 = now_ns(), dt;
+    int64_t t0 = host_clock_ns();
+    unsigned long long dt;
     int mode = __atomic_load_n(&s_mode, __ATOMIC_ACQUIRE);
     char stack[PIECE_STACK], *text = stack, *heap = NULL;
     struct ring *r;
@@ -463,7 +447,7 @@ static void piece(int file, unsigned prefix, const char *fmt, va_list ap)
             write_all(s_fd[file], text, (size_t)n);
         __atomic_fetch_add(&s_lines, count_lines(text, (size_t)n), __ATOMIC_RELAXED);
         __atomic_fetch_add(&s_bytes, (unsigned long long)n, __ATOMIC_RELAXED);
-        dt = now_ns() - t0;
+        dt = host_clock_delta(host_clock_ns(), t0);
         {
             unsigned long long was = __atomic_load_n(&s_direct_longest_ns, __ATOMIC_RELAXED);
             while (dt > was && !__atomic_compare_exchange_n(&s_direct_longest_ns, &was, dt, 0,
@@ -495,7 +479,7 @@ static void piece(int file, unsigned prefix, const char *fmt, va_list ap)
     }
     if (r) {
         unsigned long long was = __atomic_load_n(&r->longest_ns, __ATOMIC_RELAXED);
-        dt = now_ns() - t0;
+        dt = host_clock_delta(host_clock_ns(), t0);
         while (dt > was && !__atomic_compare_exchange_n(&r->longest_ns, &was, dt, 0,
                                                         __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
     }
@@ -696,7 +680,7 @@ static void drain(struct drain *d, int force, int logger)
                 look(d, &n);
                 continue;
             }
-            now = now_ms();
+            now = host_clock_ms();
             if (!d->gap_since_ms)
                 d->gap_since_ms = now;
             if (now - d->gap_since_ms < GAP_MS)
@@ -762,14 +746,14 @@ static void drain(struct drain *d, int force, int logger)
 
 static int drainer_take(int wait_ms)
 {
-    long long until = now_ms() + wait_ms;
+    long long until = host_clock_ms() + wait_ms;
     for (;;) {
         int idle = 0;
         if (__atomic_compare_exchange_n(&s_drainer, &idle, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
             __atomic_store_n(&s_drainer_tid, this_thread(), __ATOMIC_RELAXED);
             return 1;
         }
-        if (now_ms() >= until)
+        if (host_clock_ms() >= until)
             return 0;
         sleep_ms(1);
     }
@@ -798,7 +782,7 @@ static void report(void)
     char took[32], wrote[32];
     unsigned long long lines, bytes, longest = 0, dropped;
     int threads = 0, n = __atomic_load_n(&s_rings_made, __ATOMIC_ACQUIRE), i;
-    long long now = now_ms(), secs = (now - s_report_from_ms + 500) / 1000;
+    long long now = host_clock_ms(), secs = (now - s_report_from_ms + 500) / 1000;
     int mode = __atomic_load_n(&s_mode, __ATOMIC_ACQUIRE);
 
     if (n > RINGS_MAX)
@@ -888,7 +872,7 @@ static void *logger_main(void *arg)
 #else
         (void)woke;
 #endif
-        long long tick = now_ms();
+        long long tick = host_clock_ms();
         __atomic_store_n(&s_tick_ms, tick, __ATOMIC_RELAXED);
         if (recomp_report_due(&s_log_window, tick))
             report_all();
@@ -902,7 +886,6 @@ void recomp_log_start(int direct)
     if (__atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) != MODE_NOT_STARTED)
         return;
 #if defined(_WIN32)
-    QueryPerformanceFrequency(&s_qpf);
     s_fls = FlsAlloc(ring_thread_end_fls);
     if (!direct && !s_wake)
         s_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -913,7 +896,7 @@ void recomp_log_start(int direct)
         s_wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 #endif
 #endif
-    s_report_from_ms = now_ms();
+    s_report_from_ms = host_clock_ms();
     recomp_report_due(&s_log_window, s_report_from_ms);
     __atomic_store_n(&s_tick_ms, s_report_from_ms, __ATOMIC_RELAXED);
     /* The mode before the thread, so the logger's first drain finds it. */
@@ -958,10 +941,10 @@ void recomp_log_sync(void)
     want = __atomic_load_n(&s_seq, __ATOMIC_SEQ_CST);
     if (!drainer_take(END_WAIT_MS))
         return;
-    until = now_ms() + GAP_MS;
+    until = host_clock_ms() + GAP_MS;
     while (__atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) == MODE_RING) {
-        drain(&s_drain, now_ms() >= until, 1);
-        if (s_next >= want || now_ms() >= until)
+        drain(&s_drain, host_clock_ms() >= until, 1);
+        if (s_next >= want || host_clock_ms() >= until)
             break;
         sleep_ms(1);
     }
@@ -979,19 +962,19 @@ void recomp_log_end(void)
     }
     /* The logger, or recomp_log_sync, stops at its next piece. Not when this
      * is that thread, crashing in its drain. */
-    until = now_ms() + END_WAIT_MS;
+    until = host_clock_ms() + END_WAIT_MS;
     while (__atomic_load_n(&s_drainer, __ATOMIC_ACQUIRE)
            && __atomic_load_n(&s_drainer_tid, __ATOMIC_RELAXED) != this_thread()
-           && now_ms() < until)
+           && host_clock_ms() < until)
         sleep_ms(1);
     /* Each piece a thread is halfway through. */
-    until = now_ms() + PUT_WAIT_MS;
+    until = host_clock_ms() + PUT_WAIT_MS;
     n = __atomic_load_n(&s_rings_made, __ATOMIC_ACQUIRE);
     if (n > RINGS_MAX)
         n = RINGS_MAX;
     for (i = 0; i < n; i++) {
         struct ring *r = __atomic_load_n(&s_rings[i], __ATOMIC_ACQUIRE);
-        while (r && r != t_ring && __atomic_load_n(&r->putting, __ATOMIC_ACQUIRE) && now_ms() < until)
+        while (r && r != t_ring && __atomic_load_n(&r->putting, __ATOMIC_ACQUIRE) && host_clock_ms() < until)
             sleep_ms(1);
     }
     drain(&s_end_drain, 1, 0);
@@ -1002,7 +985,7 @@ void recomp_log_end(void)
 
 int recomp_log_due(long long *next, unsigned *held, int ms)
 {
-    long long now = now_ms(), due = __atomic_load_n(next, __ATOMIC_RELAXED);
+    long long now = host_clock_ms(), due = __atomic_load_n(next, __ATOMIC_RELAXED);
     unsigned h;
     if (now < due || !__atomic_compare_exchange_n(next, &due, now + ms, 0,
                                                   __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {

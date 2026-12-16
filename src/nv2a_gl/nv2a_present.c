@@ -10,6 +10,7 @@
 #include "nv2a_gl.h"
 #include "nv2a_gl_internal.h"
 #include "nv2a_gl_platform.h"
+#include "platform/host_clock.h"
 #include "nv2a_latency.h"
 #include "nv2a_pace.h"
 #include "nv2a_prof.h"
@@ -61,12 +62,12 @@ static int           g_gs_new = -1;     /* the newest slot handed over */
 static int           g_gs_busy = -1;    /* the slot being put on screen */
 static uint64_t      g_gs_serial;       /* frames handed over so far */
 static SDL_GLContext g_pres_ctx;
-static volatile int  nv2a_presenter;       /* 0 not used, 1 running, -1 failed */
+static _Atomic int   nv2a_presenter;       /* 0 not used, 1 running, -1 failed */
 
 /* The display as the presenter measured it, for frame_pace: seconds per
  * refresh (0: unknown, as when the swap does not wait for it), and when the
  * last swap ended (mono_now). */
-static volatile double g_vs_period, g_vs_last;
+static _Atomic double g_vs_period, g_vs_last;
 static volatile int    g_vs_hz;         /* what SDL says the display runs at */
 
 /* How it went: frames shown, frames replaced before they could be, and how
@@ -85,20 +86,11 @@ static struct Nv2aPresented nv2a_present_ps;
 #include <dwmapi.h>
 typedef HRESULT (WINAPI *DwmTimingFn)(HWND, DWM_TIMING_INFO *);
 static DwmTimingFn g_dwm_timing;
-static double      g_qpc_s;          /* seconds per QueryPerformanceCounter tick */
-static double      g_qpc_off;        /* mono_now() - QPC time, should be 0 */
 
 static void dwm_open(void)
 {
-    LARGE_INTEGER f, c;
     HMODULE m = LoadLibraryW(L"dwmapi.dll");
     if (m) g_dwm_timing = (DwmTimingFn)(void (*)(void))GetProcAddress(m, "DwmGetCompositionTimingInfo");
-    if (QueryPerformanceFrequency(&f) && f.QuadPart > 0 && QueryPerformanceCounter(&c)) {
-        g_qpc_s = 1.0 / (double)f.QuadPart;
-        g_qpc_off = mono_now() - (double)c.QuadPart * g_qpc_s;
-    } else {
-        g_dwm_timing = NULL;
-    }
 }
 
 /* The compositor's last refresh (in mono_now() time) and its period. */
@@ -110,10 +102,11 @@ static int dwm_vblank(double *last, double *period)
     memset(&ti, 0, sizeof ti);
     ti.cbSize = sizeof ti;
     if (g_dwm_timing(NULL, &ti) != S_OK || !ti.qpcRefreshPeriod || !ti.qpcVBlank) return 0;
-    p = (double)ti.qpcRefreshPeriod * g_qpc_s;
+    /* DWM and mono_now share QPC's origin and tick conversion. */
+    p = host_clock_seconds_from_ticks(ti.qpcRefreshPeriod);
     if (p < 0.004 || p > 0.05) return 0;
     *period = p;
-    *last = (double)ti.qpcVBlank * g_qpc_s + g_qpc_off;
+    *last = host_clock_seconds_from_ticks(ti.qpcVBlank);
     return 1;
 }
 #endif
@@ -193,20 +186,21 @@ static int ps_bucket(double dt)
 
 static void ps_line(const char *what, const uint64_t *on, uint64_t shown, uint64_t dropped, int total)
 {
-    if (g_vs_period > 0.0)
+    double period = g_vs_period;
+    if (period > 0.0)
         recomp_report(RC_FIELDS(presenter, RC(total, total), RC(shown, shown), RC(replaced, dropped),
                                 RC(one, on[0]), RC(two, on[1]), RC(three, on[2]), RC(four, on[3]),
-                                RC(more, on[4]), RC(period_us, g_vs_period > 0 ? g_vs_period * 1e6 + 0.5 : 0)),
+                                RC(more, on[4]), RC(period_us, period > 0 ? period * 1e6 + 0.5 : 0)),
                        PRESENT, " %s: %llu frames shown, %llu replaced before they could be; "
                 "on screen for 1 refresh %llu, 2 %llu, 3 %llu, 4 %llu, more %llu "
                 "(display %.2f Hz)\n", what,
                 (unsigned long long)shown, (unsigned long long)dropped,
                 (unsigned long long)on[0], (unsigned long long)on[1], (unsigned long long)on[2],
-                (unsigned long long)on[3], (unsigned long long)on[4], 1.0 / g_vs_period);
+                (unsigned long long)on[3], (unsigned long long)on[4], 1.0 / period);
     else
         recomp_report(RC_FIELDS(presenter, RC(total, total), RC(shown, shown), RC(replaced, dropped),
                                 RC(one, on[0]), RC(two, on[1]), RC(three, on[2]), RC(four, on[3]),
-                                RC(more, on[4]), RC(period_us, g_vs_period > 0 ? g_vs_period * 1e6 + 0.5 : 0)),
+                                RC(more, on[4]), RC(period_us, period > 0 ? period * 1e6 + 0.5 : 0)),
                        PRESENT, " %s: %llu frames shown, %llu replaced before they could be; "
                 "on screen under 14 ms %llu, a 60th of a second %llu, 19-30 ms %llu, "
                 "30-45 ms %llu, longer %llu (the display's refresh not measured)\n", what,
@@ -301,10 +295,9 @@ static void pres_calibrate(void)
     double period = 0.0, med = 0.0;
     int kept = 0, gaps = 0, tries = 0;
     int v = pres_check(pres_swap, &period, &med, &kept, &gaps, &tries);
-    g_vs_period = v == PRES_PACED ? period : 0.0;
     if (v == PRES_PACED)
         recomp_log(RL_INFO, WIN, " display: %.3f Hz, measured over %d swaps (%d Hz reported)\n",
-                1.0 / g_vs_period, kept, g_vs_hz);
+                1.0 / period, kept, g_vs_hz);
     else if (v == PRES_UNEVEN)
         recomp_log(RL_INFO, WIN, " the swaps stayed too uneven to measure the display (%d of %d "
                 "alike, around %.2f ms, %d tries; %d Hz reported): frames are paced by the "
@@ -315,7 +308,10 @@ static void pres_calibrate(void)
     else
         recomp_log(RL_INFO, WIN, " the swap does not wait for the display (a swap takes %.2f ms; "
                 "%d Hz reported): frames are paced by the game's clock\n", med * 1000.0, g_vs_hz);
+    /* pres_lock reads the period first. Publish a usable reference before
+     * it can see a nonzero period, even during startup logging. */
     g_vs_last = mono_now();
+    g_vs_period = v == PRES_PACED ? period : 0.0;
 }
 
 static int SDLCALL pres_main(void *arg)
@@ -522,7 +518,8 @@ static void sdl_hand_over(GLuint src_fbo, int sw, int sh, float shape)
  * and a refresh to line the frames up against. 0 when it cannot. */
 double pres_lock(double base, double *ref, double *refresh)
 {
-    double p = g_vs_period, last = g_vs_last, n;
+    double p = g_vs_period;
+    double last = g_vs_last, n;
     if (nv2a_presenter != 1 || base <= 0.0) return 0.0;
 #if defined(_WIN32)
     { double dl, dp;
@@ -805,13 +802,13 @@ void nv2a_present(int is_frame)
         static unsigned long vprev;
         if (pace < 0) {
             pace = sw_given(SW_RECOMP_PACE);
-            clock_gettime(CLOCK_MONOTONIC, &t0);
+            t0 = host_clock_time();
             tprev = t0;
         }
         if (pace) {
             struct timespec now;
             double dt, since;
-            clock_gettime(CLOCK_MONOTONIC, &now);
+            now = host_clock_time();
             dt = (double)(now.tv_sec - tprev.tv_sec)
                + (double)(now.tv_nsec - tprev.tv_nsec) * 1e-9;
             if (dt >= 1.0) {

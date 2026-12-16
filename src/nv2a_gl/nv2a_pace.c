@@ -6,6 +6,7 @@
 #include "nv2a_display_clock.h"
 #include "nv2a_gl_internal.h"
 #include "nv2a_gl_platform.h"
+#include "platform/host_clock.h"
 #include "nv2a_pace_lock.h"
 #include "nv2a_present.h"
 #include "nv2a_regs.h"
@@ -25,9 +26,7 @@ static struct Nv2aHitchTotals s_totals;
 /* Monotonic seconds, as a double. */
 double mono_now(void)
 {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+    return host_clock_seconds();
 }
 
 void nv2a_pace_fliplog(const char *why)

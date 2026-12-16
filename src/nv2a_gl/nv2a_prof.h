@@ -11,7 +11,7 @@
  * texture cache's content hash, the conversion of vertices from the console's
  * formats -- all look identical from the frame rate alone.
  *
- * CLOCK_MONOTONIC around GL calls measures what the driver does on this
+ * The host clock around GL calls measures what the driver does on this
  * thread, which is much of the cost: an OpenGL draw call is a substantial
  * piece of CPU work before it is anything else.
  */

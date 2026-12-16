@@ -30,7 +30,7 @@ so in a "Runs alone:" line in its run.py's docstring, naming threads,
 timing or both (Runs alone: threads, timing): load on the machine can change
 how such a test runs. Its own files, run.py and its sources, are searched
 for the words that start threads (pthread_create, CreateThread,
-std::thread) and that read the clock or sleep (clock_gettime, GetTickCount,
+std::thread) and that read the clock or sleep (host_clock_seconds, clock_gettime,
 nanosleep and the like), and the run stops if a test's line leaves out what
 they find. The line can say more than the words find, as for a test that
 times through a helper with another name: --tsan, --side-by-side and
@@ -83,6 +83,7 @@ root = pathlib.Path(__file__).resolve().parents[1]
 WORDS = {
     "threads": re.compile(r"pthread_create|CreateThread|std::thread"),
     "timing": re.compile(r"clock_gettime|QueryPerformanceCounter|GetTickCount|perf_counter"
+                         r"|host_clock_(?:ticks|time|ns|us|ms|seconds|fractional_ms|start|elapsed_seconds)\b"
                          r"|time\.monotonic|nanosleep|usleep|Sleep\(|SDL_GetTicks|SDL_Delay"
                          r"|std::chrono"),
 }

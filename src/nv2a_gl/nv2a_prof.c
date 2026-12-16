@@ -4,6 +4,7 @@
 #include "nv2a_prof.h"
 #include "nv2a_gl_internal.h"
 #include "nv2a_gl_platform.h"
+#include "platform/host_clock.h"
 #include "nv2a_regs.h"
 #include "nv2a_vc.h"
 
@@ -12,9 +13,7 @@ static int g_prof_on = -1;
 
 double prof_now(void)
 {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+    return host_clock_seconds();
 }
 
 GlProfile *nv2a_profile(void) { return &nv2a_prof; }

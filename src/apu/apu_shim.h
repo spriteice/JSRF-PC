@@ -21,6 +21,7 @@
 #include "qemu_shim.h"
 
 #include <math.h>
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 
 /* ============================================================
@@ -46,10 +47,7 @@
 #ifndef qemu_clock_get_us
 static inline int64_t qemu_clock_get_us(int type) {
     (void)type;
-    LARGE_INTEGER freq, count;
-    QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&count);
-    return qemu_qpc_scale(count.QuadPart, freq.QuadPart, 1000000LL);
+    return host_clock_us();
 }
 #endif
 

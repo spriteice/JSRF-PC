@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 
 #include "win32_compat.h"
+#include "host_clock.h"
 #include "switches.h"
 
 #include <pthread.h>
@@ -1018,7 +1019,7 @@ static void w32_suspend_signal(int sig)
     struct timespec t0, now;
     (void)sig;
     if (!o) return;
-    clock_gettime(CLOCK_MONOTONIC, &t0);   /* async-signal-safe, unlike most */
+    t0 = host_clock_time();   /* async-signal-safe, unlike most */
     o->parked = 1;
     while (o->suspend_count > 0) {
         sched_yield();
@@ -1043,7 +1044,7 @@ static void w32_suspend_signal(int sig)
          * signal handler, and this one already spends its time in sched_yield
          * for the same reason.
          */
-        clock_gettime(CLOCK_MONOTONIC, &now);
+        now = host_clock_time();
         if ((now.tv_sec - t0.tv_sec) * 1000000000LL
           + (now.tv_nsec - t0.tv_nsec) > 250000000LL) {
             static const char msg[] =
@@ -1666,24 +1667,20 @@ VOID GetLocalTime(LPSYSTEMTIME st)
 
 ULONGLONG GetTickCount64(void)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (ULONGLONG)ts.tv_sec * 1000ULL + (ULONGLONG)ts.tv_nsec / 1000000ULL;
+    return (ULONGLONG)host_clock_ms();
 }
 
 DWORD GetTickCount(void) { return (DWORD)GetTickCount64(); }
 
 BOOL QueryPerformanceCounter(PLARGE_INTEGER count)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    count->QuadPart = (LONGLONG)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+    count->QuadPart = host_clock_ticks();
     return TRUE;
 }
 
 BOOL QueryPerformanceFrequency(PLARGE_INTEGER freq)
 {
-    freq->QuadPart = 1000000000LL;   /* QPC is in nanoseconds */
+    freq->QuadPart = host_clock_hz();
     return TRUE;
 }
 

@@ -214,6 +214,37 @@ MEM32(KDATA_TICK_COUNT) = GetTickCount();
 
 The kernel data area is a 4 KB block at `0x00740000` that holds all data exports.
 
+### Host clock
+
+Use [host_clock.h](../../src/platform/host_clock.h) for elapsed time and
+deadlines. Linux and SteamOS read `CLOCK_MONOTONIC` in nanoseconds. Windows
+uses the performance counter (QPC) and its native frequency. The clock is
+available in constructors and before the logger starts. The Linux signal
+handler can read it without locking or allocating.
+
+| Caller needs | Interface |
+|---|---|
+| Whole milliseconds, microseconds or nanoseconds | `host_clock_ms()`, `host_clock_us()`, `host_clock_ns()` truncate fractions using integer arithmetic. |
+| Pacing, profiling or a shader budget | `host_clock_seconds()` and `host_clock_fractional_ms()` retain fractions. |
+| An absolute deadline | `host_clock_time()` returns a normalized `timespec` on the host clock. Keep the deadline anchored when advancing it by a period. |
+| Native counter or elapsed ticks | `host_clock_ticks()` and `host_clock_hz()` preserve the kernel counter interface. Subtract ticks before using `host_clock_scale()` for a duration. |
+
+Display timestamps share the clock's OS origin with DRM on Linux and DWM
+on Windows. The pad and scripted input each establish their own origin on
+first use. The overrides keep their constructor origin. `host_info_seconds()`
+starts at `host_info_start()`, while `host_info_us()` keeps the host origin.
+The kernel still owns the guest timestamp counter's origin and rate.
+
+Use `host_clock_delta(now, start)` for a duration between full-width
+readings in the same units. A cross-thread reading just before its origin
+counts as zero elapsed time. Keep the raw samples for deadline comparisons.
+The presenter publishes its first swap reference before the measured
+refresh period so the pacing thread can read them in the opposite order.
+
+Keep UTC for calendar timestamps and save metadata. Realtime waits retain
+their OS clock. Random graffiti uses elapsed milliseconds for loading and
+keeps its existing random seed. The reverb cost uses elapsed nanoseconds.
+
 ## Graphics
 
 JSRF links its own Direct3D 8, from the XDK, so it runs recompiled like the rest of the game's code: it builds NV2A commands in a push buffer in guest memory, as on the console. The runtime consumes that push buffer (src/kernel/nv2a_pb_exec.c, with the NV2A's interrupt registers modelled in src/kernel/nv2a_intr.c), and [src/nv2a_gl](../../src/nv2a_gl) draws it with OpenGL: the register combiners become GLSL fragment shaders, and the vertex programs GLSL vertex shaders ([technical/nv2a-shaders.md](../technical/nv2a-shaders.md)). src/d3d holds only the D3D8 types and the NV2A's texture swizzling.
@@ -307,6 +338,8 @@ calls on the renderer, audio state on the frame thread and the freeze watch
 on its independent 20 ms loop. A blocked log write can delay a sample.
 The next eligible tick takes one sample, with no burst of missed intervals.
 Without a running logger the same window code can use the caller's clock.
+Only the GPU's 32-bit fallback extends a wrapping millisecond count.
+A backwards sample on a full-width clock cannot trigger an extra report.
 
 | Interval | Samples |
 |---|---|

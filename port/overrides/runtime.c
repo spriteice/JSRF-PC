@@ -5,6 +5,7 @@
  * from port/recomp_manual.c as it was. */
 
 #include "overrides.h"
+#include "platform/host_clock.h"
 #include "playback.h"
 #include "pad.h"   /* pad_now, the clock the test hooks share */
 
@@ -295,9 +296,7 @@ static struct {
 
 double jsrf_now(void)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + ts.tv_nsec * 1e-9 - jsrf_t0;
+    return host_clock_seconds() - jsrf_t0;
 }
 
 int jsrf_snap_begin(uint32_t va)

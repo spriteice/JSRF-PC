@@ -104,7 +104,7 @@ Developer > Playback's rows, each with its hint, Play's choices newest
 first, Record and Play restarting with their variable and leaving none
 behind.
 Requires GCC on PATH, including MinGW on Windows, and POSIX threads there
-(winpthreads), whose clock_gettime pad.c reads.
+(winpthreads).
 CC, when set, is the compiler instead of gcc.
 Runs alone: timing
 """

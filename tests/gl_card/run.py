@@ -40,7 +40,7 @@ source = ("""
 #include "context.h"
 #include <stdio.h>
 #include "platform/recomp_log.h"
-#include <time.h>
+#include "platform/host_clock.h"
 static int nv2a_gl_is_opengl(void) { return 1; }
 #define PROF_ON() 1
 """ + cut(prof, "double prof_now(void)", "\n}\n") + "\n}\n"

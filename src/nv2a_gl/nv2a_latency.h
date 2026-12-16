@@ -26,7 +26,7 @@
  * work and the panel's come after that, and only a camera can time them.
  *
  * No SDL, GL or kernel in it, for tests/input_latency: the times (seconds,
- * on CLOCK_MONOTONIC as mono_now reads it) and addresses are handed in.
+ * on the host clock as mono_now reads it) and addresses are handed in.
  * Threads: nv2a_lat_read on the game's thread, nv2a_lat_swapped on the one
  * that swaps (the presenter's, or the GPU thread), the rest on the GPU
  * thread, which also writes the lines. A press reaches the GPU thread before

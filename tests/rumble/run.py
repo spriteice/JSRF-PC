@@ -14,7 +14,7 @@ and each pad read do, and checks that a vibration the game set once is sent
 again before SDL's time for it runs out, for as long as it runs, and goes
 to a pad found later.
 Requires GCC on PATH, including MinGW on Windows, and POSIX threads there
-(winpthreads), whose clock_gettime pad.c reads.
+(winpthreads).
 CC, when set, is the compiler instead of gcc.
 Runs alone: timing
 """

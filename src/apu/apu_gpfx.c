@@ -72,7 +72,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 
 /* DirectSound's command block, at byte offsets in the GP's scratch memory. */
@@ -403,7 +403,6 @@ static struct {
 /* The reverb (apu_reverb.h): on the reverb send, into the 3D bins. */
 #define GPFX_SEND           10u      /* the reverb send */
 #define GPFX_KB             1024u
-#define GPFX_NS_PER_S       1000000000LL
 typedef char gpfx_reverb_frames[APU_RV_FRAME == GPFX_FRAME && APU_RV_OUTS == GPFX_FX_BINS
                                  ? 1 : -1];
 enum { GPFX_RV_RUNS, GPFX_RV_OTHER, GPFX_RV_TOO_BIG, GPFX_RV_TOO_SHORT };
@@ -526,15 +525,6 @@ void apu_gpfx_voice(unsigned voice, const int *bins, const ApuGpfxPlaced *placed
     }
 }
 
-/* The time, for the reverb's cost. */
-static int64_t now_ns(void)
-{
-    struct timespec t;
-    if (!timespec_get(&t, TIME_UTC))
-        return 0;
-    return (int64_t)t.tv_sec * GPFX_NS_PER_S + t.tv_nsec;
-}
-
 /* A level for the log, from its gain. */
 static void level(char *out, size_t size, float gain)
 {
@@ -642,14 +632,14 @@ static void reverb(float *mixbins, unsigned samples)
         log_room(1);
     }
     if (log_on()) {
-        t0 = now_ns();
+        t0 = host_clock_ns();
         for (i = 0; i < samples; i++)
             if (fabsf(send[i]) > s_rv_second.send)
                 s_rv_second.send = fabsf(send[i]);
     }
     added = apu_rv_frame(&s_rv, send, mixbins + (size_t)GPFX_FX_FIRST * samples, samples);
     if (log_on()) {
-        s_rv_second.ns += now_ns() - t0;
+        s_rv_second.ns += host_clock_delta(host_clock_ns(), t0);
         s_rv_second.frames++;
         if (added > s_rv_second.added)
             s_rv_second.added = added;

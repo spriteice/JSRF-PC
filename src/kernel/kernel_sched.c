@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <float.h>
 #include <unistd.h>   /* usleep */
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 
 /* ── RtlInitializeCriticalSection / Enter / Leave (ordinals 291, 277, 294) ─ */
@@ -715,17 +716,16 @@ static void guest_lock_hand_over(int even_if_none_queued,
       if (handoff > 1000000) handoff = 1000000;
       if (even_if_none_queued
           || __atomic_load_n(&g_xbox_guest_cpu_preempt, __ATOMIC_RELAXED) > 0) {
-          LARGE_INTEGER freq, t0, t;
-          long long limit;
+          int64_t hz, t0, t, limit;
           __atomic_add_fetch(handoffs, 1, __ATOMIC_RELAXED);
-          QueryPerformanceFrequency(&freq);
-          QueryPerformanceCounter(&t0);
-          limit = (long long)freq.QuadPart * handoff / 1000000;
+          hz = host_clock_hz();
+          t0 = host_clock_ticks();
+          limit = hz * handoff / 1000000;
           do {
               SwitchToThread();
-              QueryPerformanceCounter(&t);
+              t = host_clock_ticks();
           } while (__atomic_load_n(&g_lock_acquires, __ATOMIC_ACQUIRE) == taken
-                   && (long long)(t.QuadPart - t0.QuadPart) < limit);
+                   && t - t0 < limit);
           if (__atomic_load_n(&g_lock_acquires, __ATOMIC_RELAXED) == taken)
               __atomic_add_fetch(timeouts, 1, __ATOMIC_RELAXED);
       } else {

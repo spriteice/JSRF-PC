@@ -26,7 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include "platform/host_clock.h"
 #include "adx_err.h"
 #include "platform/switches.h"
 #include "platform/recomp_log.h"
@@ -55,13 +55,6 @@ static struct {
 } s_rec;
 static unsigned long s_update_tid;     /* the thread the sound manager's update runs on */
 
-static double clock_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
-}
-
 static void crs_taken(unsigned long tid, int prio);
 
 static void handed_over(unsigned long tid, int prio)
@@ -71,7 +64,7 @@ static void handed_over(unsigned long tid, int prio)
     if (s_rec.takes < TAKES_KEPT) {
         s_rec.take[s_rec.takes].tid = tid;
         s_rec.take[s_rec.takes].prio = prio;
-        s_rec.take[s_rec.takes].at = clock_ms() - s_rec.t0;
+        s_rec.take[s_rec.takes].at = host_clock_fractional_ms() - s_rec.t0;
     }
     s_rec.takes++;
 }
@@ -105,7 +98,7 @@ void adx_err_recovery_begin(double now, uint32_t h, int code, int restart, uint3
     s_rec.tid = (unsigned long)GetCurrentThreadId();
     s_rec.t = now;
     s_rec.takes = s_rec.updates = 0;
-    s_rec.t0 = clock_ms();
+    s_rec.t0 = host_clock_fractional_ms();
 }
 
 void adx_err_recovery_end(uint32_t h)
@@ -121,7 +114,7 @@ void adx_err_recovery_end(uint32_t h)
                     "file %08X (%u sectors); %.2f ms\n",
             s_rec.t, s_rec.h, s_rec.code, s_rec.restart ? "restart" : "stop", s_rec.tid,
             s_rec.tid == s_update_tid ? " (the sound update's)" : "", s_rec.from, s_rec.depth,
-            s_rec.dev, s_rec.sectors, clock_ms() - s_rec.t0);
+            s_rec.dev, s_rec.sectors, host_clock_fractional_ms() - s_rec.t0);
     if (!s_rec.takes) {
         recomp_log(RL_INFO, ADXREC, "   no other thread took the guest lock meanwhile\n");
     } else {
@@ -160,7 +153,7 @@ void adx_err_raised(double now, int code)
     if (s_rec.open)
         recomp_log(RL_ERROR, ADXREC, " t=%.2f code %d raised on tid %lu%s, %.2f ms into tid %lu's %s of handle %08X "
                         "for code %d\n",
-                now, code, tid, tid == s_update_tid ? " (the sound update's)" : "", clock_ms() - s_rec.t0,
+                now, code, tid, tid == s_update_tid ? " (the sound update's)" : "", host_clock_fractional_ms() - s_rec.t0,
                 s_rec.tid, s_rec.restart ? "restart" : "stop", s_rec.h, s_rec.code);
     else
         recomp_log(RL_ERROR, ADXREC, " t=%.2f code %d raised on tid %lu%s, with no recovery running\n",
@@ -274,7 +267,7 @@ static void crs_taken(unsigned long tid, int prio)
             line = 1;
             owner = s_crs.owner;
             phase = s_crs.phase;
-            into = clock_ms() - s_crs.t0;
+            into = host_clock_fractional_ms() - s_crs.t0;
             t = s_crs.t + into / 1e3;
         }
     }
@@ -302,7 +295,7 @@ void adx_err_crs_lock(double now, int depth)
                 line = 1;
                 owner = s_crs.owner;
                 phase = s_crs.phase;
-                into = clock_ms() - s_crs.t0;
+                into = host_clock_fractional_ms() - s_crs.t0;
                 t = now;
             }
         }
@@ -313,7 +306,7 @@ void adx_err_crs_lock(double now, int depth)
         s_crs.phase = AS_TAKEN;
         s_crs.taken = s_crs.entered = 0;
         s_crs.t = now;
-        s_crs.t0 = clock_ms();
+        s_crs.t0 = host_clock_fractional_ms();
         if (!s_crs.started) {
             s_crs.started = 1;
             recomp_report_due(&s_crs_window, recomp_report_at((long long)(now * 1000)));
@@ -381,7 +374,7 @@ void adx_err_crs_unlock_end(double now, int depth)
     crs_lock();
     if (s_crs.open && !depth) {
         s_crs.open = 0;
-        ms = clock_ms() - s_crs.t0;
+        ms = host_clock_fractional_ms() - s_crs.t0;
         s_crs.p.holds++;
         if (ms > s_crs.p.longest) s_crs.p.longest = ms;
         if (s_crs.taken) s_crs.p.taken++;

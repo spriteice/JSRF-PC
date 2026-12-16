@@ -6,12 +6,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include "freecam.h"
 #include "keyboard_move.h"
 #include "photo_mode.h"
 #include "playback.h"
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 
 /* What the game's pad functions return (Win32's error numbers). */
@@ -56,10 +56,8 @@
 
 double pad_now(void)
 {
-    static struct timespec t0; struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    if (!t0.tv_sec) t0 = t;
-    return (t.tv_sec - t0.tv_sec) + (t.tv_nsec - t0.tv_nsec) / 1e9;
+    static int64_t origin = -1;
+    return host_clock_elapsed_seconds(&origin);
 }
 
 int pad_read(uint32_t port, XBOX_INPUT_STATE *st)

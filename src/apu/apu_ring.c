@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <pthread.h>
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 
 static int              sa_active;
@@ -31,20 +32,6 @@ static _Atomic int      g_muted;        /* Audio > Mute (xa2_set_mute) */
 static _Atomic uint32_t g_pulls;
 static _Atomic uint64_t g_pull_us, g_pull_gap_us;
 
-static uint64_t sa_now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
-}
-
-static uint64_t sa_now_us(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)(ts.tv_nsec / 1000);
-}
-
 /* One device pull: n frames out of the ring, silence for any it lacks. */
 void sa_pull(int16_t (*out)[SA_CHANNELS], uint32_t want)
 {
@@ -53,11 +40,12 @@ void sa_pull(int16_t (*out)[SA_CHANNELS], uint32_t want)
     uint32_t have = wr - rd;
     uint32_t i, n = have < want ? have : want;
 
-    atomic_store_explicit(&g_last_pull_ms, sa_now_ms(), memory_order_relaxed);
-    {   uint64_t now = sa_now_us();
+    atomic_store_explicit(&g_last_pull_ms, host_clock_ms(), memory_order_relaxed);
+    {   uint64_t now = host_clock_us();
         uint64_t last = atomic_exchange_explicit(&g_pull_us, now, memory_order_relaxed);
-        if (last && now - last > atomic_load_explicit(&g_pull_gap_us, memory_order_relaxed))
-            atomic_store_explicit(&g_pull_gap_us, now - last, memory_order_relaxed);
+        uint64_t gap = host_clock_delta(now, last);
+        if (last && gap > atomic_load_explicit(&g_pull_gap_us, memory_order_relaxed))
+            atomic_store_explicit(&g_pull_gap_us, gap, memory_order_relaxed);
         atomic_fetch_add_explicit(&g_pulls, 1, memory_order_relaxed); }
     for (i = 0; i < n; i++)
         memcpy(out[i], sa_ring[(rd + i) & (SA_RING_FRAMES - 1)], sizeof sa_ring[0]);
@@ -86,7 +74,7 @@ static void *sa_fake_sink(void *arg)
     { const char *p = sw_text(SW_RECOMP_APU_SINK_RAW);
       if (p) raw = fopen(p, "wb"); }
     (void)arg;
-    clock_gettime(CLOCK_MONOTONIC, &next);
+    next = host_clock_time();
     for (;;) {
         next.tv_nsec += period_ns;
         while (next.tv_nsec >= 1000000000L) { next.tv_nsec -= 1000000000L; next.tv_sec++; }
@@ -133,7 +121,7 @@ int xa2_ms_since_pull(void)
     if (!sa_active) return -1;
     t = atomic_load_explicit(&g_last_pull_ms, memory_order_relaxed);
     if (!t) return 1 << 30;
-    return (int)(sa_now_ms() - t);
+    return (int)host_clock_delta(host_clock_ms(), t);
 }
 
 int xa2_submit_samples(const int16_t *samples, int num_samples)
@@ -157,7 +145,7 @@ int xa2_submit_samples(const int16_t *samples, int num_samples)
       static uint32_t lu, ld;
       if (sw_given(SW_RECOMP_APU_STATS)) {
           long long now = recomp_report_tick(), last_ms = window.last;
-          if (!now) now = (long long)sa_now_ms();
+          if (!now) now = (long long)host_clock_ms();
           if (recomp_report_due(&window, now)) {
               uint32_t u = atomic_load(&sa_underruns), dr = atomic_load(&g_drops);
               recomp_report_i(RC_FIELDS(ring, RC(frames, wr - rd), RC(underruns, u - lu),

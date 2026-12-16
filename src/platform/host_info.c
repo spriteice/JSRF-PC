@@ -5,6 +5,7 @@
 #define _GNU_SOURCE        /* syscall, gmtime_r */
 #endif
 #include "host_info.h"
+#include "host_clock.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -24,43 +25,20 @@ extern char **environ;
 #define HOST_ENVIRON environ
 #endif
 
-static double s_t0 = -1.0;
+static int64_t s_t0 = -1;
 static volatile long s_tids[HOST_THREADS];
 static volatile long s_power_inline;   /* host_info_power_samples() */
 
-static double mono_seconds(void)
-{
-#if defined(_WIN32)
-    LARGE_INTEGER now, freq;
-    QueryPerformanceCounter(&now);
-    QueryPerformanceFrequency(&freq);
-    return (double)now.QuadPart / (double)freq.QuadPart;
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-#endif
-}
-
 long long host_info_us(void)
 {
-#if defined(_WIN32)
-    static LARGE_INTEGER freq;
-    LARGE_INTEGER now;
-    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&now);
-    return (long long)(now.QuadPart / freq.QuadPart * 1000000
-                       + now.QuadPart % freq.QuadPart * 1000000 / freq.QuadPart);
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
-#endif
+    return host_clock_us();
 }
 
 double host_info_seconds(void)
 {
-    return s_t0 < 0.0 ? 0.0 : mono_seconds() - s_t0;
+    int64_t start = __atomic_load_n(&s_t0, __ATOMIC_ACQUIRE);
+    if (start < 0) return 0.0;
+    return host_clock_seconds_from_ticks(host_clock_delta(host_clock_ticks(), start));
 }
 
 /* ── The switches a run started with ───────────────────────────────────── */
@@ -456,7 +434,7 @@ void host_info_start(void)
     struct tm tm;
     int ok;
 
-    s_t0 = mono_seconds();
+    __atomic_store_n(&s_t0, host_clock_ticks(), __ATOMIC_RELEASE);
 #if defined(_WIN32)
     {   /* the C runtime's gmtime keeps its answer per thread on Windows */
         struct tm *t = gmtime(&now);

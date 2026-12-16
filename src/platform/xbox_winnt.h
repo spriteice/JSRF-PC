@@ -74,14 +74,10 @@ static inline void xbox_path_normalize(char *p)
  * Every kernel file includes this header after <windows.h> and before
  * anything else could declare these again.
  */
+#include "host_clock.h"
 static __inline ULONGLONG xbox_tick_ms(void)
 {
-    static LARGE_INTEGER f;
-    LARGE_INTEGER c;
-    if (!f.QuadPart) QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&c);
-    return (ULONGLONG)(c.QuadPart / f.QuadPart) * 1000ULL
-         + (ULONGLONG)(c.QuadPart % f.QuadPart) * 1000ULL / (ULONGLONG)f.QuadPart;
+    return (ULONGLONG)host_clock_ms();
 }
 #define GetTickCount64() xbox_tick_ms()
 #define GetTickCount()   ((DWORD)xbox_tick_ms())

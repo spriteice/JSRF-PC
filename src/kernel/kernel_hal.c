@@ -16,6 +16,7 @@
  */
 
 #include "kernel.h"
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 #include "platform/switches.h"
 #include <stdlib.h>
@@ -122,14 +123,14 @@ static void xbox_update_tick_count(void)
 LARGE_INTEGER __stdcall xbox_KeQueryPerformanceCounter(void)
 {
     LARGE_INTEGER counter;
-    QueryPerformanceCounter(&counter);
+    counter.QuadPart = host_clock_ticks();
     return counter;
 }
 
 LARGE_INTEGER __stdcall xbox_KeQueryPerformanceFrequency(void)
 {
     LARGE_INTEGER freq;
-    QueryPerformanceFrequency(&freq);
+    freq.QuadPart = host_clock_hz();
     return freq;
 }
 
@@ -155,19 +156,14 @@ VOID __stdcall xbox_KeQuerySystemTime(PLARGE_INTEGER CurrentTime)
 
 VOID __stdcall xbox_KeStallExecutionProcessor(ULONG MicroSeconds)
 {
-    LARGE_INTEGER freq, start, now;
+    int64_t start, target_counts;
 
     if (MicroSeconds == 0)
         return;
 
-    QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&start);
-
-    LONGLONG target_counts = (freq.QuadPart * MicroSeconds) / 1000000;
-
-    do {
-        QueryPerformanceCounter(&now);
-    } while ((now.QuadPart - start.QuadPart) < target_counts);
+    target_counts = (int64_t)host_clock_scale(MicroSeconds, 1000000, host_clock_hz());
+    start = host_clock_ticks();
+    while (host_clock_ticks() - start < target_counts) { }
 }
 
 /* ============================================================================
@@ -584,27 +580,11 @@ ULONGLONG __stdcall xbox_KeQueryInterruptTime(void)
 
 uint64_t xbox_ReadTimeStampCounter(void)
 {
-    static LARGE_INTEGER freq;
-    static LARGE_INTEGER origin;
-    LARGE_INTEGER now;
-
-    if (freq.QuadPart == 0) {
-        QueryPerformanceFrequency(&freq);
-        QueryPerformanceCounter(&origin);
-        if (freq.QuadPart == 0)
-            freq.QuadPart = 1;
-    }
-    QueryPerformanceCounter(&now);
-
-    {
-        uint64_t ticks = (uint64_t)(now.QuadPart - origin.QuadPart);
-        /* Split the scaling so a long run cannot overflow: whole seconds
-         * first, then the remainder. */
-        uint64_t secs = ticks / (uint64_t)freq.QuadPart;
-        uint64_t rem  = ticks % (uint64_t)freq.QuadPart;
-        return secs * XBOX_TSC_HZ
-             + (rem * XBOX_TSC_HZ) / (uint64_t)freq.QuadPart;
-    }
+    static int64_t origin = -1;
+    int64_t start;
+    host_clock_start(&origin, &start);
+    int64_t elapsed = host_clock_delta(host_clock_ticks(), start);
+    return host_clock_scale(elapsed, host_clock_hz(), XBOX_TSC_HZ);
 }
 
 /* =========================================================================

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 
 /* Where the builder's calls return to: sub_0003A820's two (the first sheet's
@@ -203,20 +204,13 @@ static uint32_t own_length(RG_MEMORY mem, uint32_t size)
     return length;
 }
 
-static double now_ms(void)
-{
-    struct timespec ts;
-    if (timespec_get(&ts, TIME_UTC) != TIME_UTC) return 0;
-    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
-}
-
 /* The player's own designs found, a slot at a time, as the builder's reader
  * opens them: one whose header names a size and whose file is that size's
  * length is that size's. */
 static void list_own(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, double t)
 {
     uint32_t slot, count[RG_SIZES] = { 0 }, found = 0, wrong = 0, bad = 0;
-    double began = now_ms();
+    double began = host_clock_fractional_ms();
 
     for (slot = 0; slot < RG_OWN_SLOTS; slot++) {
         uint32_t length = 0;
@@ -237,7 +231,7 @@ static void list_own(const RANDOM_GRAFFITI_GAME *game, RG_MEMORY mem, double t)
     }
     recomp_log(RL_INFO, GRAFFITI, " t=%.1f the player's own designs: %u found (SS %u, S %u, M %u, L %u, XL %u), "
             "%u left out as the builder couldn't read them, %u not a design's file, in %.1f ms\n", t, found,
-            count[0], count[1], count[2], count[3], count[4], bad, wrong, now_ms() - began);
+            count[0], count[1], count[2], count[3], count[4], bad, wrong, host_clock_fractional_ms() - began);
 }
 
 /* A size's designs to draw from, by Designs: the unlocked ones, the player's
@@ -418,7 +412,7 @@ void random_graffiti_slot(RG_MEMORY mem, uint32_t slot, int saved, const char *f
         trip_ends("at a slot's load", t);
     if (slot >= RG_KEPT_SLOTS)
         return;
-    began = now_ms();
+    began = host_clock_fractional_ms();
     rg_kept_file(file);
     if (!saved) {
         done = rg_kept_load(slot, &bad);
@@ -427,7 +421,7 @@ void random_graffiti_slot(RG_MEMORY mem, uint32_t slot, int saved, const char *f
                 "%u of them gone from the save and ended, in %.1f ms\n", t, slot,
                 done >= 0 ? "read from the save's folder"
                           : file && file[0] ? "none in the save's folder" : "no save's folder found",
-                bad ? " (lines that couldn't be read left out)" : "", kept, gone, now_ms() - began);
+                bad ? " (lines that couldn't be read left out)" : "", kept, gone, host_clock_fractional_ms() - began);
         return;
     }
     gone = check_all(mem, &kept);
@@ -440,7 +434,7 @@ void random_graffiti_slot(RG_MEMORY mem, uint32_t slot, int saved, const char *f
         recomp_log(RL_INFO, GRAFFITI, " t=%.1f the game is saved to slot %u, and its kept tags with it: %u tags%s, "
                 "%u gone from the save ended first, written to the save's folder in %.1f ms\n", t, slot,
                 kept - gone, bad ? " (the file's lines that couldn't be read left out)" : "", gone,
-                now_ms() - began);
+                host_clock_fractional_ms() - began);
 }
 
 /* The designs drawn, picks a size, for this many sets of sheets: for each

@@ -34,20 +34,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#include <time.h>
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 
 typedef struct { double at; WORD buttons; BYTE analog_index; } ScriptedPress;
 
 static double input_now(void)
 {
-    static double t0 = -1.0;
-    struct timespec ts;
-    double now;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    now = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-    if (t0 < 0.0) t0 = now;
-    return now - t0;
+    static int64_t origin = -1;
+    return host_clock_elapsed_seconds(&origin);
 }
 
 /* Returns 1 if it filled pState, 0 to let the real pad answer. */

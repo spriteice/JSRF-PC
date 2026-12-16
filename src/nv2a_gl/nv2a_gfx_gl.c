@@ -40,16 +40,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#if defined(_WIN32)
-#  ifndef WIN32_LEAN_AND_MEAN
-#    define WIN32_LEAN_AND_MEAN
-#  endif
-#  include <windows.h>      /* QueryPerformanceCounter, for the shader cache's budget */
-#else
-#  include <time.h>
-#endif
-
 #include <string.h>
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 
 /* Reversed depth: nv2a_gl.c turns it on with clip control, before init.
@@ -715,21 +707,6 @@ static int g_nasked;
 static int *g_todo, g_ntodo, g_itodo;
 static struct { unsigned warm, bin, bin_bad, compiled, saved, idle_built; double idle_ms; } g_cst;
 
-static double glx_now_ms(void)
-{
-#if defined(_WIN32)
-    static LARGE_INTEGER f;
-    LARGE_INTEGER c;
-    if (!f.QuadPart) QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&c);
-    return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
-#else
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec * 1e-6;
-#endif
-}
-
 static GLuint warm_take(uint64_t key)
 {
     int i;
@@ -864,24 +841,24 @@ static int glx_cache_idle(double budget_ms)
     double t0, t;
     int built = 0;
     if (g_itodo >= g_ntodo || g_nwarm >= MAX_WARM) return 0;
-    t0 = glx_now_ms();
-    while (g_itodo < g_ntodo && g_nwarm < MAX_WARM && (!built || glx_now_ms() - t0 + avg < budget_ms)) {
+    t0 = host_clock_fractional_ms();
+    while (g_itodo < g_ntodo && g_nwarm < MAX_WARM && (!built || host_clock_fractional_ms() - t0 + avg < budget_ms)) {
         uint64_t key; const char *v, *f;
         GLuint prog;
         int i = g_todo[g_itodo++], k, have = 0;
         if (!nv2a_sc_entry(i, &key, &v, &f)) continue;
         for (k = 0; k < g_nwarm; k++) if (g_warm[k].key == key) { have = 1; break; }
         if (have || asked(key)) continue;
-        t = glx_now_ms();
+        t = host_clock_fractional_ms();
         prog = glx_build(v, f, "a cached program");
-        avg += 0.2 * (glx_now_ms() - t - avg);
+        avg += 0.2 * (host_clock_fractional_ms() - t - avg);
         built++;
         if (!prog) continue;
         if (g_bin_ok && !nv2a_sc_bin_has(key)) save_binary(key, prog);  /* rebuilt: kept already */
         g_warm[g_nwarm].key = key; g_warm[g_nwarm].prog = prog; g_nwarm++;
         g_cst.idle_built++;
     }
-    g_cst.idle_ms += glx_now_ms() - t0;
+    g_cst.idle_ms += host_clock_fractional_ms() - t0;
     return g_nwarm < MAX_WARM ? g_ntodo - g_itodo : 0;
 }
 
@@ -1785,7 +1762,7 @@ static GLuint smaa_tex(GLint ifmt, GLenum fmt, uint32_t w, uint32_t h, const voi
 /* The programs and the look-up textures, once. */
 static int smaa_build(void)
 {
-    double t0 = glx_now_ms();
+    double t0 = host_clock_fractional_ms();
     int p;
     for (p = 0; p < 3; p++) {
         char *vs = nv2a_smaa_glsl_source(p, 0), *fs = nv2a_smaa_glsl_source(p, 1);
@@ -1806,7 +1783,7 @@ static int smaa_build(void)
                          nv2a_smaa_area(), GL_LINEAR);
     g_sm.search = smaa_tex(GL_R8, GL_RED, NV2A_SMAA_SEARCH_W, NV2A_SMAA_SEARCH_H,
                            nv2a_smaa_search(), GL_NEAREST);
-    recomp_log_i(RL_INFO, GL, " SMAA: built in %.0f ms\n", glx_now_ms() - t0);
+    recomp_log_i(RL_INFO, GL, " SMAA: built in %.0f ms\n", host_clock_fractional_ms() - t0);
     return 1;
 }
 
@@ -1949,7 +1926,7 @@ static struct {
 
 static int up_build(void)
 {
-    double t0 = glx_now_ms();
+    double t0 = host_clock_fractional_ms();
     GLint vp[2] = { 0, 0 };
     int p;
     for (p = 0; p < NV2A_UP_PASSES; p++) {
@@ -1977,7 +1954,7 @@ static int up_build(void)
     if (vp[0] < g_up.side_max) g_up.side_max = vp[0];
     if (vp[1] < g_up.side_max) g_up.side_max = vp[1];
     recomp_log_i(RL_INFO, GL, " upscaling: built in %.0f ms, sides up to %d\n",
-            glx_now_ms() - t0, (int)g_up.side_max);
+            host_clock_fractional_ms() - t0, (int)g_up.side_max);
     return 1;
 }
 

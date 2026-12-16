@@ -7,6 +7,7 @@
 #include "xbox_memory_layout.h"
 #include "platform/switches.h"
 #include "platform/host_info.h"
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 #include "../xemu/nv2a_regs.h"
 #include "nv2a_pb_exec.h"
@@ -169,7 +170,7 @@ int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time)
     extern void xbox_guest_lock_retake(int held);
     const int on = sw_int(SW_RECOMP_FENCE_WAIT) != 0;   /* on unless =0 */
     volatile uint32_t *word = (volatile uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + va);
-    LARGE_INTEGER t0, t1, hz;
+    int64_t t0, t1;
     unsigned long long us;
     int held;
 
@@ -188,7 +189,7 @@ int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time)
     __atomic_store_n(&s_fw.time, time, __ATOMIC_RELAXED);
     __atomic_store_n(&s_fw.armed, 1, __ATOMIC_SEQ_CST);
     if (top - __atomic_load_n(word, __ATOMIC_SEQ_CST) > top - time) {
-        QueryPerformanceCounter(&t0);
+        t0 = host_clock_ticks();
         held = xbox_guest_lock_drop();
         do {
             WaitForSingleObject(s_fw.wake, INFINITE);
@@ -196,10 +197,8 @@ int nv2a_pb_wait_fence(uint32_t va, uint32_t top, uint32_t time)
         } while (top - __atomic_load_n(word, __ATOMIC_SEQ_CST) > top - time);
         __atomic_store_n(&s_fw.armed, 0, __ATOMIC_SEQ_CST);
         xbox_guest_lock_retake(held);
-        QueryPerformanceCounter(&t1);
-        QueryPerformanceFrequency(&hz);
-        us = (unsigned long long)(t1.QuadPart - t0.QuadPart) * 1000000ull
-           / (unsigned long long)hz.QuadPart;
+        t1 = host_clock_ticks();
+        us = host_clock_scale(host_clock_delta(t1, t0), host_clock_hz(), 1000000);
         __atomic_fetch_add(&s_fw.slept, 1, __ATOMIC_RELAXED);
         __atomic_fetch_add(&s_fw.us, us, __ATOMIC_RELAXED);
         if (us > __atomic_load_n(&s_fw.longest_us, __ATOMIC_RELAXED))

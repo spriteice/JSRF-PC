@@ -75,6 +75,7 @@
 #include <stdlib.h>
 #endif
 #include "platform/switches.h"
+#include "platform/host_clock.h"
 #include "platform/recomp_log.h"
 
 void cpuprof_start(void);
@@ -138,7 +139,6 @@ static int s_window_s = CPUPROF_WINDOW_S;
 static double s_window_start;
 
 /* Each system's, below. */
-static double clock_now(void);
 static int find_library(uintptr_t pc);
 static int thread_cpu(Tid tid, double *cpu, char *name, size_t n);
 static void snapshot(void);
@@ -206,7 +206,7 @@ static void top_insert(Top *top, int *n, unsigned long long count, const char *n
 /* Each thread's share of a core over the window, and where it went. */
 static void report(void)
 {
-    double now = clock_now(), secs = now - s_window_start;
+    double now = host_clock_seconds(), secs = now - s_window_start;
     char line[2048], cores[1024], cpus[256];
     int i, nc = -1, shown = 0;
     s_window_start = now;
@@ -308,13 +308,6 @@ static void on_sample(int sig, siginfo_t *si, void *ctx)
     s->cpu = sched_getcpu();
     atomic_store_explicit(&s->seq, n + 1, memory_order_release);
     errno = saved;
-}
-
-static double clock_now(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
 /* ---- the executable's functions, from its symbol table ---- */
@@ -460,7 +453,7 @@ static void *reporter(void *arg)
         pthread_mutex_lock(&s_mu);
         if (!s_on) { pthread_mutex_unlock(&s_mu); return NULL; }
         drain();
-        if (clock_now() - s_window_start >= s_window_s) report();
+        if (host_clock_seconds() - s_window_start >= s_window_s) report();
         pthread_mutex_unlock(&s_mu);
     }
 }
@@ -501,7 +494,7 @@ void cpuprof_start(void)
     sigemptyset(&sa.sa_mask);
     if (sigaction(SIGPROF, &sa, NULL)) return;
     snapshot();
-    s_window_start = clock_now();
+    s_window_start = host_clock_seconds();
     s_on = 1;
     if (pthread_create(&th, NULL, reporter, NULL)) { s_on = 0; return; }
     pthread_detach(th);
@@ -561,14 +554,6 @@ static GetThreadDescriptionFn s_describe;   /* Windows 10 1607 on */
 static HANDLE s_sampler;
 static DWORD s_self;
 static volatile LONG s_stop;
-
-static double clock_now(void)
-{
-    LARGE_INTEGER now, hz;
-    QueryPerformanceCounter(&now);
-    QueryPerformanceFrequency(&hz);
-    return (double)now.QuadPart / (double)hz.QuadPart;
-}
 
 /* ---- the executable's functions, from its symbol table ---- */
 
@@ -795,14 +780,14 @@ static void snapshot(void)
 static DWORD WINAPI sampler(LPVOID timer)
 {
     LARGE_INTEGER due;
-    double listed = clock_now();
+    double listed = host_clock_seconds();
     due.QuadPart = -(LONGLONG)CPUPROF_SAMPLE_US * 10;      /* from now, in 100 ns */
     while (!InterlockedCompareExchange(&s_stop, 0, 0)) {
         double now;
         if (timer && SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) WaitForSingleObject(timer, INFINITE);
         else Sleep(CPUPROF_SAMPLE_US / 1000);
         sample_threads();
-        now = clock_now();
+        now = host_clock_seconds();
         /* Listed before each report too, so that every thread there at the
          * next window's start has its CPU time noted then. */
         if (now - listed >= 1.0 || now - s_window_start >= s_window_s) {
@@ -840,7 +825,7 @@ void cpuprof_start(void)
     SetThreadPriority(s_sampler, THREAD_PRIORITY_HIGHEST);
     find_threads();
     snapshot();
-    s_window_start = clock_now();
+    s_window_start = host_clock_seconds();
     atexit(cpuprof_stop);
     ResumeThread(s_sampler);
     recomp_log(RL_INFO, CPUPROF, " on: each thread that ran, looked at each %d us and weighed by the cycles "

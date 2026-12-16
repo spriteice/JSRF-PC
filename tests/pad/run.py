@@ -24,7 +24,7 @@ camera given the stick from it, or told the port has none; and, while photo
 mode holds the world, writes an empty pad, playback still told the host's.
 The input layer and the test hooks are started once, at the first read.
 Requires GCC on PATH, including MinGW on Windows, and POSIX threads there
-(winpthreads), whose clock_gettime pad.c reads.
+(winpthreads).
 CC, when set, is the compiler instead of gcc.
 Runs alone: timing
 """

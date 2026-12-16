@@ -53,6 +53,7 @@
 #include "platform/recomp_log.h"
 
 #if defined(NV2A_DISPLAY_CLOCK)
+#include "platform/host_clock.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -62,7 +63,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
-#include <time.h>
 #include <unistd.h>
 #include <drm/drm.h>          /* the kernel's own headers (linux-libc-dev) */
 #include <drm/drm_mode.h>
@@ -106,13 +106,6 @@ static struct {
 } g_dc = { .fd = -1 };
 
 typedef struct { int card; uint32_t crtc; double hz; } dc_display;
-
-static double now_s(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec + (double)t.tv_nsec * NS;
-}
 
 static void say(const char *what)
 {
@@ -245,7 +238,7 @@ static void count_again(const char *why)
 static void count(void)
 {
     struct drm_crtc_get_sequence q;
-    double t0 = now_s(), took, last;
+    double t0 = host_clock_seconds(), took, last;
     int ok, err, vrr = 0;
 
     memset(&q, 0, sizeof q);
@@ -254,7 +247,7 @@ static void count(void)
     ok = ioctl(g_dc.fd, DRM_IOCTL_CRTC_GET_SEQUENCE, &q) == 0;
     err = errno;
     if (ok) vrr = vrr_on();
-    took = now_s() - t0;
+    took = host_clock_seconds() - t0;
     g_dc.asked = t0;
     g_dc.counts++;
     if (took > g_dc.count_most) g_dc.count_most = took;

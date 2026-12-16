@@ -373,6 +373,8 @@ def test_side_by_side_leaves_out_the_tests_that_run_alone(tmp_path, monkeypatch,
 
 
 @pytest.mark.parametrize("source, text, line, what", [
+    ("clock.c", "double t = host_clock_seconds();", "",
+     "tests/t/clock.c has host_clock_seconds, and its run.py's \"Runs alone:\" line doesn't say timing"),
     ("clock.c", "clock_gettime(CLOCK_MONOTONIC, &now);", "",
      "tests/t/clock.c has clock_gettime, and its run.py's \"Runs alone:\" line doesn't say timing"),
     ("worker.c", "pthread_create(&t, 0, run, 0); usleep(10);", "Runs alone: timing\n",
