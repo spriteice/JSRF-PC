@@ -351,7 +351,7 @@ static int guard_first(int kind, const uint32_t *before, const uint32_t *now)
     key[2] = before ? before[1] : 0;
     key[3] = now ? now[0] : 0;
     key[4] = now ? now[1] : 0;
-    h = fnv1a64(FNV64_OFFSET, key, sizeof key);
+    h = fnv1a64_bytes(FNV64_OFFSET, (const uint8_t *)key, sizeof key);
     for (k = 0; k < g_guard_said_n; k++)
         if (g_guard_said[k] == h) return 0;
     if (g_guard_said_n == HEAP_GUARD_SAID) {

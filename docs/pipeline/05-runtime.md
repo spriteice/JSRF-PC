@@ -250,7 +250,9 @@ keeps its existing random seed. The reverb cost uses elapsed nanoseconds.
 The engine, port and JSRF-PC Tools use [platform/hash.h](../../src/platform/hash.h).
 Start `fnv1a32` or `fnv1a64` with the matching offset basis. To continue over
 another byte span, pass the previous result unchanged. Each skater trace
-part starts fresh. The heap guard continues across the two exposed edges.
+part starts fresh. The heap guard uses `fnv1a64_bytes` for both the exposed
+edges of a block and the five-word diagnostic key. This entry point takes
+a byte pointer directly and shares the loop with `fnv1a64` in the shader cache.
 The prompt and playback loops keep their 32-bit indices and use
 `fnv1a32_step` for each byte. The single-step and multiplicative helpers
 are unsigned expressions that evaluate each argument once. This keeps

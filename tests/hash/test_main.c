@@ -15,8 +15,10 @@ int main(void)
     for (split = 0; split <= sizeof data; split++) {
         uint32_t h32 = fnv1a32(FNV32_OFFSET, data, split);
         uint64_t h64 = fnv1a64(FNV64_OFFSET, data, split);
+        CHECK(fnv1a64_bytes(FNV64_OFFSET, data, split) == h64);
         CHECK(fnv1a32(h32, data + split, sizeof data - split) == 0xBEE9E795u);
         CHECK(fnv1a64(h64, data + split, sizeof data - split) == 0xF8E5B57D2A399515ull);
+        CHECK(fnv1a64_bytes(h64, data + split, sizeof data - split) == 0xF8E5B57D2A399515ull);
     }
 
     /* Same bits as data. The recording and draw-distance keys differ. */
