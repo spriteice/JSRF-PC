@@ -3,8 +3,11 @@ alone, as xbox_kernel_bridge_init does (test_main.c): KeTickCount must keep
 up with the host's millisecond clock with no GPU thread running, a timer
 set with KeSetTimer must fire its DPC once, and a timer at guest address 0
 is turned away with a [CHECK] line. On Linux the thread is
-src/platform/win32_compat.c's, on Windows the system's. Requires GCC on PATH,
-including MinGW on Windows.
+src/platform/win32_compat.c's, on Windows the system's. Capture mode's vblank
+handshake in kernel_timer.c is pthreads' on both, so the test links POSIX
+threads everywhere, as the runtime does (port/CMakeLists.txt's Threads on
+Windows, winpthreads, whose clock_gettime it also reads). Requires GCC on
+PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
 """
 import os
@@ -17,11 +20,9 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 sources = ["tests/kernel_clock/test_main.c", "src/kernel/kernel_timer.c"]
-if os.name == "nt":
-    flags = []
-else:
+if os.name != "nt":
     sources.append("src/platform/win32_compat.c")
-    flags = ["-pthread"]
+flags = ["-pthread"]
 
 with tempfile.TemporaryDirectory(prefix="kernel_clock-") as directory:
     exe = str(pathlib.Path(directory) / "kernel_clock.exe")

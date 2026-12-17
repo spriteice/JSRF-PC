@@ -7,8 +7,11 @@
  * Each NOP's parameter is its own address, so the executor's stand-in can
  * check DMA_GET against the command it is running. One of them takes 30 ms
  * -- a slow draw, or frame pacing at a flip -- and the game kicks again while
- * the walk is held there. Run once with RECOMP_NV2A_QUEUE=0 and once without;
- * run.py says what each must print.
+ * the walk is held there. Then a capture's drain (port/capture.c's wait for
+ * the GPU at the end of a pass), asked while that walk is still held: it may
+ * be answered only after the walk of the last PUT kicked before it. Run once
+ * with RECOMP_NV2A_QUEUE=0 and once without; run.py says what each must
+ * print.
  *
  * With QUEUE_TEST_WAKE=1 as well, D3D's wait for the GPU instead (JSRF's
  * sub_00191440): a fence is kicked, D3D turns the NOP reserved after it into
@@ -223,6 +226,7 @@ int main(void)
 {
     pthread_t gpu;
     double flush_idle, flush_busy;
+    int drained, drain_walks;
     void *guest;
 
     printf("window: KickOff's flush %s, DMA_GET %s, the pushbuffer %s\n",
@@ -257,11 +261,15 @@ int main(void)
     flush_idle = kickoff(SEG2);
     if (!wait_for(&s_walking, 1)) { printf("the walk never reached the slow command\n"); return 1; }
     flush_busy = kickoff(END);
+    drained = xbox_capture_drain();
+    drain_walks = LOAD(s_walks);
     if (!wait_for(&s_walks, 2) || !wait_get(END)) { printf("the last PUT was never walked\n"); return 1; }
 
     printf("flush with the GPU thread idle: %s\n", flush_idle < 5.0 ? "at once" : "late");
     printf("flush while the GPU thread walks: %s\n",
            flush_busy < 5.0 ? "at once" : flush_busy >= SLOW_MS / 2 ? "after the walk" : "late");
+    printf("capture drain while the GPU thread walks: %s\n",
+           !drained ? "never answered" : drain_walks >= 2 ? "after the last PUT's walk" : "before it");
     printf("commands run: %u; DMA_GET at the command each time: %s\n", LOAD(s_ran),
            !LOAD(s_get_not) ? "yes" : LOAD(s_get_at) ? "not always" : "never");
     if (nv2a_queue_on()) nv2a_queue_report();
