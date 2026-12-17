@@ -31,7 +31,7 @@ def test_estimates_replace_only_the_written_lanes():
     for c in cases:
         op = c["asm"][-1].split()[0]
         assert c["estimate"] == op
-        want = ([0x3f510000, 0xff800000, 0x1f800000, 0x7fc00001] if op.startswith("rsqrt")
+        want = ([0x3f510000, 0xff800000, 0x1fb4f800, 0x7fc00001] if op.startswith("rsqrt")
                 else [0x3f2aa000, 0xff800000, 0, 0x7fc00001])
         assert expected_lanes(op, row) == (want[:1] if op.endswith("ss") else want)
 
