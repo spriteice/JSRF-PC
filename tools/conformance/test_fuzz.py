@@ -63,6 +63,4 @@ def test_runner_accepts_flag_preserving_nop_noise(monkeypatch):
     cases = generate_cases(1, 7)
     assert "lea edi, [edi]" in cases[0]["asm"]
     monkeypatch.setattr(runner, "CASES", cases)
-    monkeypatch.setattr(runner, "_WHY", {c["name"]: c["why"] for c in cases})
-    monkeypatch.setattr(runner, "_TOL", {})
     assert runner.main_with_args(["--only", "snippets"]) == 0

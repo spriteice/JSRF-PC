@@ -1,36 +1,10 @@
-"""Differential FP/SIMD checks: lifted C against the same bytes on the CPU.
+"""Synthetic x87, SSE and MMX snippets from the original fpdiff corpus."""
 
-    python -m tools.recomp.fpdiff --out <scratch-dir> [-k substring]
-        [--include <dir> --prelude <file>]
-
-Every case is a synthetic snippet. 32-bit MSVC assembles it once; the native
-side runs those instructions and the lifted side runs the C that
-FunctionTranslator emits for the same bytes, from identical inputs. eax, the
-x87 stack, every XMM lane and the scratch buffer are compared exactly, except
-that two NaNs always match and the transcendentals carry a tolerance. No game
-bytes or addresses are involved.
-
-By default the lifted side builds against templates/runtime. A project with
-its own recomp_types.h passes that directory as --include, and a --prelude
-that includes it and supplies the register globals harness._PREAMBLE would
-otherwise declare, so the header the game really compiles is the one tested.
-"""
-
-import argparse
 import math
 import random
 import re
 import struct
-import subprocess
-from pathlib import Path
 
-from tools.conformance import __main__ as runner
-from tools.conformance import harness
-from tools.conformance.cases import Case
-from . import config
-from .translator import FunctionTranslator
-
-BASE = 0x00100000
 CC16 = ("a", "ae", "b", "be", "e", "ne", "p", "np",
         "s", "ns", "o", "no", "l", "ge", "le", "g")
 
@@ -49,20 +23,26 @@ def _cmov(cc):
     return ["mov ecx, 1", "mov eax, 0", f"cmov{cc} eax, ecx"]
 
 
-def cases():
+def cases(make_case):
     out = []
+    # Each distinct input domain becomes one shared table in the C harness.
+    rows = {"fpu": inputs("fpu"), "sse": inputs("sse")}
+    tables = {}
 
-    def add(name, asm, kind="fpu", tol=0.0, domain="1"):
-        # domain: C condition on the fpu inputs a and b. Vectors outside it
-        # are skipped, for instructions whose result Intel leaves undefined.
+    def add(name, asm, kind="fpu", tol=0.0, domain=None):
+        if (kind, domain) not in tables:
+            vectors = rows[kind]
+            if domain:
+                vectors = [v for v in vectors if domain(*struct.unpack_from("<d8xd", v))]
+            tables[kind, domain] = vectors
         # Integer-only snippets compare bit for bit: their results can look
         # like NaNs, and the NaN-payload allowance would hide differences.
         exact = not any(re.match(r"(f|cvt|u?comis|rcp|rsqrt|sqrt)|.*(ss|sd|ps|pd)$",
                                  insn.split()[0]) for insn in asm)
-        out.append(dict(Case(name, name, asm, [], kind, tol), domain=domain,
-                        exact=int(exact)))
+        case = make_case("fpdiff_" + name, name, asm, tables[kind, domain], kind, tol)
+        out.append(dict(case, whole_function=True, exact=exact))
 
-    def status(name, asm, mask=0x4500, tol=0.0, domain="1"):
+    def status(name, asm, mask=0x4500, tol=0.0, domain=None):
         # AL holds exception flags the model does not keep, and C1 is only
         # meaningful after fxam/fprem, so compare the bits code tests.
         add(name, asm + ["fnstsw ax", f"and eax, {mask:#x}"], tol=tol, domain=domain)
@@ -126,18 +106,21 @@ def cases():
             add(f"cw_pc{pc}_rc{rc}_{op.split()[0]}", cw + two + [op])
 
     # f2xm1 and fyl2xp1 are defined only on these ranges.
-    for op, tol, domain in (("fsin", 1e-9, "1"), ("fcos", 1e-9, "1"),
-                            ("fsincos", 1e-9, "1"), ("fptan", 1e-9, "1"),
-                            ("f2xm1", 1e-13, "fabs(a) <= 1")):
+    for op, tol, domain in (("fsin", 1e-9, None), ("fcos", 1e-9, None),
+                            ("fsincos", 1e-9, None), ("fptan", 1e-9, None),
+                            ("f2xm1", 1e-13, lambda a, b: abs(a) <= 1)):
         add(op, two + [op], tol=tol, domain=domain)
         status(f"{op}_sw", two + [op], 0x0400, tol, domain)
-    for op, tol, domain in (("fpatan", 1e-13, "1"), ("fyl2x", 1e-13, "1"),
-                            ("fyl2xp1", 1e-13, "fabs(a) < 0.29"), ("fscale", 0.0, "1")):
+    for op, tol, domain in (("fpatan", 1e-13, None), ("fyl2x", 1e-13, None),
+                            ("fyl2xp1", 1e-13, lambda a, b: abs(a) < 0.29), ("fscale", 0.0, None)):
         add(op, two + [op], tol=tol, domain=domain)
     # One partial step reduces by an implementation-chosen 32..63 bits, so
     # single steps are compared only where one step completes; the loops
     # (what fmod and the CRT's trig reduction run) cover the rest.
-    one_step = "!(isfinite(a) && isfinite(b) && b != 0 && fabs(a) >= ldexp(fabs(b), 62))"
+    def one_step(a, b):
+        return not (math.isfinite(a) and math.isfinite(b) and b != 0
+                    and abs(a) >= abs(b) * 2.0**62)
+
     for op in ("fprem", "fprem1"):
         add(op, two + [op], domain=one_step)
         status(f"{op}_sw", two + [op], 0x4700, domain=one_step)
@@ -353,183 +336,3 @@ def inputs(kind, random_count=96):
                                                 rng.uniform(-9, 9)))
                for _ in range(random_count))]
     return [struct.pack("<8I", *a, *b) + bytes(32) for a, b in pairs]
-
-
-def translate(code, name):
-    """C for the snippet, through the same translator recomp uses."""
-    image = bytes(code) + b"\xC3"   # ret
-    config._install([config.Section(".text", BASE, len(image), 0, len(image), True)],
-                    entry_point=BASE, kernel_thunk_addr=BASE, origin="fpdiff")
-    db = {BASE: {"start": hex(BASE), "end": BASE + len(image),
-                 "_addr": BASE, "size": len(image)}}
-    text = FunctionTranslator(image, db).translate_function(BASE, db[BASE])
-    return text.replace(f"sub_{BASE:08X}", f"fn_{name}")
-
-
-_SUPPORT = r"""
-static unsigned char saved[64], native_mem[64];
-static int unsupported, g_exact;
-void recomp_unimpl(const char *text, uint32_t va) { (void)text; (void)va; unsupported++; }
-
-static int same_d(double a, double b, double tol) {
-    if (memcmp(&a, &b, sizeof a) == 0 || (a != a && b != b)) return 1;
-    if (tol > 0.0 && a == a && b == b) {
-        double d = fabs(a - b), s = fabs(a) > fabs(b) ? fabs(a) : fabs(b);
-        return d <= tol * (s > 1.0 ? s : 1.0);
-    }
-    return 0;
-}
-static int same_f(const unsigned char *x, const unsigned char *y) {
-    float a, b;
-    if (memcmp(x, y, 4) == 0) return 1;
-    memcpy(&a, x, 4); memcpy(&b, y, 4);
-    return !g_exact && a != a && b != b;
-}
-/* Byte offset of the first scratch difference, or -1. NaN payloads match. */
-static int diff_mem(void) {
-    int i;
-    for (i = 0; i < 64; i += 4) {
-        double a, b; int j = i & ~7;
-        if (same_f(native_mem + i, g_scratch + i)) continue;
-        memcpy(&a, native_mem + j, 8); memcpy(&b, g_scratch + j, 8);
-        if (!g_exact && a != a && b != b) continue;
-        return i;
-    }
-    return -1;
-}
-static int g_total, g_fail, g_unsup;
-static void show_in(int fpu) {
-    if (fpu) {
-        double a, b; memcpy(&a, saved, 8); memcpy(&b, saved + 16, 8);
-        printf("       in a=%.17g b=%.17g ia=%d ib=%d\n", a, b,
-               *(int *)(saved + 12), *(int *)(saved + 28));
-    } else {
-        unsigned int *w = (unsigned int *)saved;
-        printf("       in %08X %08X %08X %08X | %08X %08X %08X %08X\n",
-               w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
-    }
-}
-static int check(const char *name, int vec, int fpu, double tol, int *shown) {
-    char why[160] = "";
-    int i, m;
-    if (g_out_eax != l_eax)
-        sprintf(why, "eax native=%08X lifted=%08X", g_out_eax, l_eax);
-    else if (fpu && n_depth != l_depth)
-        sprintf(why, "depth native=%d lifted=%d", n_depth, l_depth);
-    if (!why[0] && fpu)
-        for (i = 0; i < n_depth; i++)
-            if (!same_d(n_st[i], l_st[i], tol)) {
-                sprintf(why, "st(%d) native=%.17g lifted=%.17g", i, n_st[i], l_st[i]);
-                break;
-            }
-    if (!why[0] && !fpu)
-        for (i = 0; i < 32; i++)
-            if (!same_f(g_out_xmm + i * 4, l_xmm + i * 4)) {
-                sprintf(why, "xmm%d[%d] native=%08X lifted=%08X", i / 4, i % 4,
-                        *(unsigned int *)(g_out_xmm + i * 4), *(unsigned int *)(l_xmm + i * 4));
-                break;
-            }
-    if (!why[0] && (m = diff_mem()) >= 0)
-        sprintf(why, "mem[%d] native=%08X lifted=%08X", m,
-                *(unsigned int *)(native_mem + m), *(unsigned int *)(g_scratch + m));
-    if (!why[0]) return 0;
-    if (++*shown <= 3) { printf("  %s vec %d: %s\n", name, vec, why); show_in(fpu); }
-    return 1;
-}
-"""
-
-
-def source(prepared, prelude=None):
-    preamble = harness._PREAMBLE
-    if prelude:
-        preamble = prelude + preamble[preamble.index("\nextern unsigned int g_in_a"):]
-    out = [preamble, _SUPPORT]
-    for c, _, _ in prepared:
-        out.append(f"void nat_{c['name']}(void);")
-    for c, text, _ in prepared:
-        kind = c["kind"]
-        pro = harness._LIFTED_PROLOGUE[kind].replace("@FPMACROS@", "")
-        epi = harness._LIFTED_EPILOGUE[kind].replace("@FPUNDEFS@", "")
-        if kind == "fpu":
-            pro = pro.replace("g_fp_cc = 0x4000", "g_fp_cc = 0")
-        out.append(text)
-        out.append(f"static void lif_{c['name']}(void) {{\n{pro}\n"
-                   "    g_esp = (uint32_t)(uintptr_t)(g_guest_stack + sizeof(g_guest_stack) / 2);\n"
-                   f"    fn_{c['name']}();\n{epi}\n}}")
-    for kind in ("fpu", "sse"):
-        rows = ",\n".join("{" + ",".join(f"0x{v:02x}" for v in row) + "}"
-                          for row in inputs(kind))
-        out.append(f"static const unsigned char input_{kind}[][64] = {{\n{rows}\n}};")
-    body = ["int main(void) {", "    int vec, shown, fails, runs; g_scratch_ptr = g_scratch;"]
-    for c, _, unsup in prepared:
-        name, kind, fpu = c["name"], c["kind"], int(c["kind"] == "fpu")
-        body.append(f"""    shown = 0; fails = 0; unsupported = 0; runs = 0; g_exact = {c['exact']};
-    for (vec = 0; vec < (int)(sizeof input_{kind} / 64); ++vec) {{
-        double a, b;
-        memcpy(saved, input_{kind}[vec], 64); memcpy(g_scratch, saved, 64);
-        memcpy(&a, saved, 8); memcpy(&b, saved + 16, 8);
-        if (!({c['domain']})) continue;
-        runs++;
-        _mm_setcsr(0x1f80); nat_{name}(); memcpy(native_mem, g_scratch, 64);
-        {"n_depth = (8 - ((g_out_sw >> 11) & 7)) & 7; memcpy(n_st, g_out_st, sizeof n_st);" if fpu else ""}
-        _mm_setcsr(0x1f80); memcpy(g_scratch, saved, 64); lif_{name}(); g_total++;
-        fails += check("{name}", vec, {fpu}, {c['tol']!r}, &shown);
-    }}
-    g_fail += fails; if ({unsup} || unsupported) g_unsup++;
-    printf("RESULT {name} %d %d%s\\n", fails, runs, ({unsup} || unsupported) ? " UNSUPPORTED" : "");""")
-    body.append('    printf("%d vectors, %d mismatches, %d unsupported cases\\n", g_total, g_fail, g_unsup);')
-    body.append("    return g_fail != 0 || g_unsup != 0;\n}")
-    out.append("\n".join(body))
-    return "\n".join(out)
-
-
-_UNSUPPORTED = ("RECOMP_UNIMPL", "/* FPU:", "unhandled", "unsupported")
-
-
-def run(out, corpus, include=None, prelude=None):
-    vcvars = runner._find_vcvars()
-    if vcvars is None:
-        raise RuntimeError("32-bit MSVC is required (same as tools.conformance)")
-    out = Path(out).resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "native.c").write_text(harness.native_source(corpus), newline="\n")
-    built = runner._cl(vcvars, str(out), "/c /FAc /Fanative.cod native.c")
-    if built.returncode:
-        raise RuntimeError(built.stdout + built.stderr)
-    listing = (out / "native.cod").read_text()
-    prepared = []
-    for c in corpus:
-        text = translate(runner._bytes_from_listing(listing, c["name"]), c["name"])
-        prepared.append((c, text, int(any(s in text for s in _UNSUPPORTED))))
-    (out / "lifted.c").write_text(source(prepared, prelude), newline="\n")
-    include = (Path(include).resolve() if include
-               else Path(__file__).resolve().parents[2] / "templates" / "runtime")
-    built = runner._cl(vcvars, str(out),
-                       f'/O2 /fp:strict /arch:SSE2 /I"{include}" lifted.c native.obj /Fecompare.exe')
-    (out / "compile.txt").write_text(built.stdout + built.stderr, newline="\n")
-    if built.returncode:
-        raise RuntimeError(built.stdout + built.stderr)
-    checked = subprocess.run([str(out / "compare.exe")], capture_output=True,
-                             text=True, timeout=600)
-    (out / "results.txt").write_text(checked.stdout + checked.stderr, newline="\n")
-    return checked
-
-
-def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--out", required=True, type=Path)
-    ap.add_argument("-k", default="", help="only cases whose name contains this")
-    ap.add_argument("--include", type=Path, help="directory with recomp_types.h")
-    ap.add_argument("--prelude", type=Path, help="C replacing the harness register globals")
-    args = ap.parse_args()
-    corpus = [c for c in cases() if args.k in c["name"]]
-    prelude = args.prelude.read_text() if args.prelude else None
-    result = run(args.out, corpus, args.include, prelude)
-    print("\n".join(l for l in result.stdout.splitlines()
-                    if not l.startswith("RESULT") or " 0 " not in l
-                    or l.endswith("UNSUPPORTED")))
-    return result.returncode
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

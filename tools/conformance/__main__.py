@@ -15,7 +15,7 @@ The flow, per case:
      nop markers, and hands back the exact bytes it produced
      MSVC via /FAc or gcc plus objdump.
   2. Those bytes go through our real Disassembler + Lifter.
-  3. A harness runs both versions over the same inputs and compares eax.
+  3. A harness runs both versions over the same inputs and compares registers and memory.
 
 Needs a 32-bit MSVC (vcvars32), a Docker linux/386 container, or to run as
 32-bit x86 Linux Python with gcc on PATH, as in CI's conformance image
@@ -36,12 +36,9 @@ import sys
 import tempfile
 
 from .cases import CASES, trig_dropped
-from .harness import (MARK, _MARK_BYTES, harness_source, native_source)
+from .harness import _MARK_BYTES, harness_source, native_source
 from . import corpus_run, xbe_run
 from .corpus import CORPUS
-
-_WHY = {c["name"]: c["why"] for c in CASES}
-_TOL = {c["name"]: c.get("tol", 0.0) for c in CASES}
 
 
 # "  00009\t3c ff\t\t cmp\t al, -1"  ->  addr, bytes.
@@ -200,57 +197,63 @@ def _msvc(image, platform, workdir, script, mounts=()):
 _OBJ_LINE = re.compile(r"^\s*[0-9a-f]+:\t([0-9a-f]{2}(?: [0-9a-f]{2})*)")
 _OBJ_PROC = re.compile(r"^[0-9a-f]+ <([^>]+)>:")
 
-def _bytes_from_objdump(dump_text, name):
-    """Pull the bytes between the two nop markers out of one function."""
-    want, inside, chunks = f"nat_{name}", False, []
-    for line in dump_text.splitlines():
-        m = _OBJ_PROC.match(line)
-        if m:
-            if inside:
-                break
-            inside = (m.group(1) == want)
-            continue
-        if not inside:
-            continue
-        m = _OBJ_LINE.match(line)
-        if m:
-            chunks.append(m.group(1).strip())
-    stream = " ".join(chunks)
-    first = stream.find(_MARK_BYTES)
-    last = stream.rfind(_MARK_BYTES)
-    if first < 0 or last <= first:
-        raise RuntimeError(f"{name}: could not find both nop markers")
-    mid = stream[first + len(_MARK_BYTES):last].strip()
-    return bytes.fromhex(mid.replace(" ", ""))
+def _snippet_bytes(listing, *, msvc):
+    """Index the listing once, including wrapped bytes on both toolchains."""
+    proc, data = (_COD_PROC, _COD_LINE) if msvc else (_OBJ_PROC, _OBJ_LINE)
+    prefix = "_nat_" if msvc else "nat_"
+    chunks = {}
+    current = None
+    for line in listing.splitlines():
+        match = proc.match(line)
+        if match:
+            symbol = match.group(1)
+            current = None
+            if symbol.startswith(prefix):
+                current = chunks[symbol[len(prefix):]] = []
+        elif current is not None:
+            if msvc and _COD_ENDP.match(line):
+                current = None
+                continue
+            match = data.match(line)
+            if match:
+                current.append(match.group(2 if msvc else 1))
+            elif msvc and current:
+                match = _COD_CONT.match(line)
+                if match:
+                    current.append(match.group(1))
 
-def _bytes_from_listing(cod_text, name):
-    """Pull the bytes between the two nop markers out of one function."""
-    want, inside, chunks = f"_nat_{name}", False, []
-    for line in cod_text.replace(chr(13), "").splitlines():
-        m = _COD_PROC.match(line)
-        if m:
-            inside = (m.group(1) == want)
-            continue
-        if _COD_ENDP.match(line):
-            if inside:
-                break
-            continue
-        if not inside:
-            continue
-        m = _COD_LINE.match(line)
-        if m:
-            chunks.append(m.group(2).strip())
-            continue
-        m = _COD_CONT.match(line)
-        if m and chunks:
-            chunks.append(m.group(1).strip())
-    stream = " ".join(chunks)
-    first = stream.find(_MARK_BYTES)
-    last = stream.rfind(_MARK_BYTES)
-    if first < 0 or last <= first:
-        raise RuntimeError(f"{name}: could not find both nop markers")
-    mid = stream[first + len(_MARK_BYTES):last].strip()
-    return bytes.fromhex(mid.replace(" ", ""))
+    code = {}
+    marker = bytes.fromhex(_MARK_BYTES)
+    for name, parts in chunks.items():
+        stream = bytes.fromhex(" ".join(parts))
+        first, last = stream.find(marker), stream.rfind(marker)
+        if first < 0 or last <= first + len(marker):
+            raise RuntimeError(f"{name}: missing or empty nop-bracketed snippet")
+        code[name] = stream[first + len(marker):last]
+    return code
+
+
+def _lift_function(code, name):
+    """Keep branches and back edges inside one translated guest function."""
+    from tools.recomp import config
+    from tools.recomp.translator import FunctionTranslator
+
+    base = 0x00100000
+    image = code + b"\xc3"  # ret
+    info = {"start": hex(base), "end": base + len(image), "_addr": base,
+            "size": len(image), "name": "fn_" + name}
+    saved = {key: getattr(config, key) for key in corpus_run._CONFIG_GLOBALS}
+    try:
+        config._install([config.Section(".text", base, len(image), 0, len(image), True)],
+                        entry_point=base, kernel_thunk_addr=base, origin="conformance")
+        body = FunctionTranslator(image, {base: info}).translate_function(base, info)
+        if not body:
+            raise RuntimeError(f"{name}: translation failed")
+        return body.splitlines()
+    finally:
+        for key, value in saved.items():
+            setattr(config, key, value)
+
 
 def _lift(code_bytes):
     """Lift raw bytes through the real pipeline, exactly as recomp would.
@@ -373,7 +376,6 @@ def main_with_args(argv, allow_container=True):
             return 1
         with open(os.path.join(workdir, "native.cod"), errors="replace") as f:
             listing = f.read()
-        extract = _bytes_from_listing
     else:
         with open(os.path.join(workdir, "native.c"), "w") as f:
             f.write(native_source(cases, dialect="gas"))
@@ -387,28 +389,34 @@ def main_with_args(argv, allow_container=True):
                 dk.close()
             return 1
         listing = r.stdout
-        extract = _bytes_from_objdump
 
     # 2. Lift those bytes with the real pipeline.
+    snippets = _snippet_bytes(listing, msvc=backend == "msvc")
     prepared, unlifted = [], []
     for c in cases:
-        code = extract(listing, c["name"])
-        lines, mnemonics = _lift(code)
-        # NOP and identity LEA are intentionally emitted as a bare comment.
-        dropped = [l for l in lines
-                   if l.strip().startswith("/*") and l.strip() != "/* nop */"]
+        code = snippets[c["name"]]
+        if c.get("whole_function"):
+            lines = _lift_function(code, c["name"])
+            mnemonics = c["asm"]
+            unsupported = ("RECOMP_UNIMPL", "/* FPU:", "/* TODO", "unhandled", "unsupported")
+            dropped = [line for line in lines if any(tag in line for tag in unsupported)]
+        else:
+            lines, mnemonics = _lift(code)
+            # NOP and identity LEA are intentionally emitted as a bare comment.
+            dropped = [line for line in lines
+                       if line.strip().startswith("/*") and line.strip() != "/* nop */"]
         if dropped:
             unlifted.append((c["name"], mnemonics, dropped))
-        prepared.append((c["name"], c["kind"], lines, c["inputs"]))
+        prepared.append((c, lines))
         if args.verbose:
             print(f"  {c['name']:<20} {code.hex():<28} {len(lines)} C lines")
 
     # 3. Run both and compare.
     with open(os.path.join(workdir, "harness.c"), "w") as f:
-        f.write(harness_source(prepared, _WHY, _TOL))
+        f.write(harness_source(prepared))
     if backend == "msvc":
         r = _cl(vcvars, workdir,
-                f'/W3 /I"{runtime_inc}" harness.c native.obj /Feharness.exe')
+                f'/W3 /fp:strict /arch:SSE2 /I"{runtime_inc}" harness.c native.obj /Feharness.exe')
         if r.returncode != 0:
             print("harness build failed:\n" + r.stdout + r.stderr,
                   file=sys.stderr)
@@ -430,6 +438,11 @@ def main_with_args(argv, allow_container=True):
 
         run = dk.run("./harness")
     print(run.stdout.strip())
+    if run.returncode in (0, 1):
+        fp = [c for c in cases if c.get("whole_function")]
+        if fp:
+            print(f"Included fpdiff: {len(fp)} snippets, "
+                  f"{sum(len(c['inputs']) for c in fp)} vectors")
     dropped = trig_dropped(cases)
     if dropped:
         print(f"This host's x87 is AMD's: {dropped} fsin, fcos, fptan and fsincos vectors "

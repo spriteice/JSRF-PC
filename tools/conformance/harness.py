@@ -5,6 +5,7 @@ at the end, so the escape survives however this file is edited.
 """
 
 import re
+import struct
 
 MARK = ["nop", "nop", "nop"]
 _MARK_BYTES = "90 90 90"
@@ -64,7 +65,8 @@ _CAPTURE = {
         movups xmmword ptr g_out_xmm[64], xmm4
         movups xmmword ptr g_out_xmm[80], xmm5
         movups xmmword ptr g_out_xmm[96], xmm6
-        movups xmmword ptr g_out_xmm[112], xmm7""",
+        movups xmmword ptr g_out_xmm[112], xmm7
+        sfence""",
 }
 
 _SHARED_STATE = """unsigned int g_in_a, g_in_b;
@@ -85,10 +87,10 @@ _GLOBALS = ("g_scratch_ptr", "g_out_eax", "g_out_xmm", "g_out_st",
             "g_out_sw", "g_fp_cw", "g_in_a", "g_in_b")
 
 _CLOBBER = {
-    "gpr": '"eax","ecx","edx","cc","memory"',
+    "gpr": '"eax","ecx","edx","ebx","esi","edi","cc","memory"',
     "fpu": '"eax","ecx","edx","cc","memory",'
            '"st","st(1)","st(2)","st(3)","st(4)","st(5)","st(6)","st(7)"',
-    "sse": '"eax","ecx","edx","cc","memory",'
+    "sse": '"eax","ecx","edx","esi","edi","cc","memory",'
            '"xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7"',
 }
 
@@ -110,7 +112,14 @@ def _masm_to_gas(text):
                                     if len(m.group(1)) > 1 and m.group(1)[0] == "0"
                                     else m.group(1)),
                   text)
-    return text
+    # MSVC scopes inline labels to their function. GAS shares them across
+    # the file. GCC expands %= to a unique number per asm block, and .L
+    # keeps the label out of objdump's function headings.
+    for label in re.findall(r"(?m)^\s*(\w+):", text):
+        text = re.sub(rf"\b{label}\b", f".L{label}_%=", text)
+    # GAS infers the MMX memory width from the destination. MASM permits
+    # both widths for the low unpack forms (only 32 bits are consumed).
+    return re.sub(r"(punpckl(?:bw|wd|dq) mm\d, )([dq]word ptr )", r"\1", text)
 
 
 def native_source(cases, dialect="masm"):
@@ -168,7 +177,7 @@ uint32_t g_xbox_code_lo, g_xbox_code_hi;
 
 extern unsigned int g_in_a, g_in_b;
 extern unsigned int g_out_eax;
-extern unsigned short g_out_sw;
+extern unsigned short g_out_sw, g_fp_cw;
 extern double g_out_st[8];
 extern unsigned char g_out_xmm[128];
 extern unsigned char *g_scratch_ptr;
@@ -193,10 +202,14 @@ static unsigned char g_guest_stack[64 * 1024];
 #if defined(__GNUC__) && defined(__i386__)
 static void fp_restore_default(void) {
     unsigned short cw = 0x037F;
-    __asm__ __volatile__("fldcw %0" :: "m"(cw));
+    __asm__ __volatile__("fninit; fldcw %0" :: "m"(cw));
 }
 #else
-static void fp_restore_default(void) { }
+static void fp_restore_default(void) {
+    /* An FLDCW snippet may have changed rounding as well as precision. */
+    __asm { fninit }
+    __asm { fldcw word ptr g_fp_cw }
+}
 #endif
 
 /* What the lifted run produced, in the same shape as the native capture. */
@@ -208,8 +221,7 @@ static unsigned char l_xmm[128];
 
 _LIFTED_PROLOGUE = {
     "gpr": """    g_eax = g_in_a; g_ecx = g_in_b; g_edx = 0;""",
-    "fpu": """    g_fp_top = 0; g_fp_control_word = 0x027Fu; g_mxcsr = 0x1F80u; g_fp_cmp = 0; g_fp_cc = 0x4000;
-@FPMACROS@
+    "fpu": """    g_fp_top = 0; g_fp_control_word = 0x027Fu; g_mxcsr = 0x1F80u; g_fp_cmp = 0; g_fp_cc = 0;
     memset(g_fp_stack, 0, sizeof(g_fp_stack));
     g_eax = (uint32_t)(uintptr_t)g_scratch; g_ecx = 0; g_edx = 0;""",
     "sse": """    memset(&g_xmm0, 0, sizeof(g_xmm0)); memset(&g_xmm1, 0, sizeof(g_xmm1));
@@ -224,8 +236,7 @@ _LIFTED_PROLOGUE = {
 # is then the slot i above TOP.
 _LIFTED_EPILOGUE = {
     "gpr": """    l_eax = g_eax;""",
-    "fpu": """@FPUNDEFS@
-    l_eax = g_eax;
+    "fpu": """    l_eax = g_eax;
     l_depth = (8 - (g_fp_top & 7)) & 7;
     { int _i; for (_i = 0; _i < 8; _i++)
         l_st[_i] = g_fp_stack[(g_fp_top + _i) & 7]; }""",
@@ -239,6 +250,12 @@ _LIFTED_EPILOGUE = {
 
 _COMPARE = """
 static int g_total, g_fail;
+static unsigned char native_mem[sizeof g_scratch];
+
+void recomp_unimpl(const char *text, uint32_t va) {
+    if (!g_fail) printf("UNSUPPORTED %08X %s@NL@", va, text);
+    g_fail++;
+}
 
 /* Two doubles agree if they are bit-identical, or both NaN, or -- only where
    the case allows it -- within a relative tolerance. Bit-identical is the
@@ -294,7 +311,42 @@ static void cmp_fpu(const char *name, const char *why, int *shown, int vec,
     g_fail++;
 }
 
-static void cmp_sse(const char *name, const char *why, int *shown, int vec) {
+/* Integer data can have NaN bit patterns. Only FP cases may ignore
+   differences in NaN payloads, never differences in the sign of zero. */
+static int same_lane(const unsigned char *x, const unsigned char *y, int exact) {
+    float a, b;
+    if (memcmp(x, y, 4) == 0) return 1;
+    if (exact) return 0;
+    memcpy(&a, x, 4); memcpy(&b, y, 4);
+    return isnan(a) && isnan(b);
+}
+
+static void cmp_memory(const char *name, const char *why, int *shown, int vec,
+                       int exact) {
+    int i;
+    if (memcmp(native_mem, g_scratch, sizeof native_mem) == 0) return;
+    for (i = 0; i < (int)sizeof native_mem; i += 4) {
+        unsigned int nb, lb;
+        if (same_lane(native_mem + i, g_scratch + i, exact)) continue;
+        if (!exact) {
+            double a, b;
+            memcpy(&a, native_mem + (i & ~7), 8);
+            memcpy(&b, g_scratch + (i & ~7), 8);
+            if (isnan(a) && isnan(b)) continue;
+        }
+        memcpy(&nb, native_mem + i, 4);
+        memcpy(&lb, g_scratch + i, 4);
+        report(name, why, shown);
+        if (*shown <= 3)
+            printf("       vec %-3d mem[%d]  native=%08X  lifted=%08X@NL@",
+                   vec, i, nb, lb);
+        g_fail++;
+        return;
+    }
+}
+
+static void cmp_sse(const char *name, const char *why, int *shown, int vec,
+                    int exact) {
     int r, lane, bad = -1;
     if (g_out_eax != l_eax) {
         report(name, why, shown);
@@ -307,12 +359,13 @@ static void cmp_sse(const char *name, const char *why, int *shown, int vec) {
     if (memcmp(g_out_xmm, l_xmm, sizeof l_xmm) == 0) return;
     for (r = 0; r < 8 && bad < 0; r++)
         for (lane = 0; lane < 4; lane++)
-            if (memcmp(g_out_xmm + r * 16 + lane * 4,
-                       l_xmm + r * 16 + lane * 4, 4) != 0) {
+            if (!same_lane(g_out_xmm + r * 16 + lane * 4,
+                           l_xmm + r * 16 + lane * 4, exact)) {
                 bad = r * 4 + lane; break;
             }
+    if (bad < 0) return;
     report(name, why, shown);
-    if (*shown <= 3 && bad >= 0) {
+    if (*shown <= 3) {
         r = bad / 4; lane = bad % 4;
         {   unsigned int nb, lb; float nf, lf;
             memcpy(&nb, g_out_xmm + r * 16 + lane * 4, 4);
@@ -327,80 +380,126 @@ static void cmp_sse(const char *name, const char *why, int *shown, int vec) {
 """
 
 
-def harness_source(prepared, why_of, tol_of):
-    """prepared: list of (name, kind, lifted_lines, inputs)."""
+_RUN = """
+enum kind { GPR, FPU, SSE };
+struct snippet {
+    const char *name, *why;
+    enum kind kind;
+    void (*native)(void), (*lifted)(void);
+    const unsigned char (*inputs)[64];
+    int count, exact;
+    double tol;
+};
+
+static void run(const struct snippet *s) {
+    int vec, shown = 0;
+    for (vec = 0; vec < s->count; ++vec) {
+        const unsigned char *row = s->inputs[vec];
+        int before = g_fail;
+        if (s->kind == GPR) {
+            memcpy(&g_in_a, row, 4);
+            memcpy(&g_in_b, row + 4, 4);
+        } else {
+            memcpy(g_scratch, row, sizeof g_scratch);
+        }
+        _mm_setcsr(0x1f80);
+        s->native();
+        fp_restore_default();
+        if (s->kind == FPU) {
+            n_depth = (8 - ((g_out_sw >> 11) & 7)) & 7;
+            memcpy(n_st, g_out_st, sizeof n_st);
+        }
+        if (s->kind != GPR) {
+            memcpy(native_mem, g_scratch, sizeof native_mem);
+            memcpy(g_scratch, row, sizeof g_scratch);
+        }
+        _mm_setcsr(0x1f80);
+        g_mxcsr = 0x1f80;
+        g_esp = (uint32_t)(uintptr_t)(g_guest_stack + sizeof(g_guest_stack) / 2);
+        if (s->kind == GPR) lift_gpr(s->lifted);
+        else if (s->kind == FPU) lift_fpu(s->lifted);
+        else lift_sse(s->lifted);
+        g_total++;
+        if (s->kind == GPR)
+            cmp_gpr(s->name, s->why, &shown, vec);
+        else if (s->kind == FPU)
+            cmp_fpu(s->name, s->why, &shown, vec, s->tol);
+        else
+            cmp_sse(s->name, s->why, &shown, vec, s->exact);
+        if (s->kind != GPR && before == g_fail)
+            cmp_memory(s->name, s->why, &shown, vec, s->exact);
+    }
+    if (shown > 3) printf("       ... and %d more@NL@", shown - 3);
+}
+"""
+
+
+def _packed(kind, row):
+    """A little-endian input image. C zero-fills the unused tail."""
+    if isinstance(row, bytes):
+        if len(row) != 64:
+            raise ValueError("expected a 64-byte scratch image")
+        return row
+    if kind == "gpr":
+        return struct.pack("<II", *row)
+    if kind == "fpu":
+        return struct.pack("<d8xd", *row)
+    return struct.pack("<8f", *row[0], *row[1])
+
+
+def harness_source(prepared):
+    """Generate one driver for both block lifts and translated functions."""
     from tools.recomp.translator import FP_STACK_MACROS, FP_STACK_UNDEFS
-    global _LIFTED_PROLOGUE, _LIFTED_EPILOGUE
-    _LIFTED_PROLOGUE = dict(_LIFTED_PROLOGUE)
-    _LIFTED_EPILOGUE = dict(_LIFTED_EPILOGUE)
-    _LIFTED_PROLOGUE["fpu"] = _LIFTED_PROLOGUE["fpu"].replace(
-        "@FPMACROS@", chr(10).join(FP_STACK_MACROS))
-    _LIFTED_EPILOGUE["fpu"] = _LIFTED_EPILOGUE["fpu"].replace(
-        "@FPUNDEFS@", chr(10).join(FP_STACK_UNDEFS))
-    out = [_PREAMBLE]
-    for name, _, _, _ in prepared:
+
+    out = [_PREAMBLE, _COMPARE]
+    for kind in _LIFTED_PROLOGUE:
+        out.append(f"""static void lift_{kind}(void (*fn)(void)) {{
+{_LIFTED_PROLOGUE[kind]}
+    fn();
+{_LIFTED_EPILOGUE[kind]}
+}}""")
+    out.append(_RUN)
+    tables, entries = {}, []
+    for case, lines in prepared:
+        name, kind, inputs = case["name"], case["kind"], case["inputs"]
+        if not inputs:
+            raise ValueError(f"{name}: empty input domain")
+        key = (kind, id(inputs))
+        if key not in tables:
+            table = tables[key] = f"inputs_{len(tables)}"
+            out.append(f"static const unsigned char {table}[][64] = {{")
+            for row in inputs:
+                out.append("    {" + ",".join(map(str, _packed(kind, row))) + "},")
+            out.append("};")
+        table = tables[key]
         out.append(f"void nat_{name}(void);")
-    out.append("")
-    for name, kind, lines, _ in prepared:
-        body = "\n".join(f"    {l}" for l in lines) or "    /* nothing */"
-        out.append(f"""static void lif_{name}(void) {{
+        if case.get("whole_function"):
+            out.extend(lines)
+        else:
+            out.append(f"""static void fn_{name}(void) {{
     uint32_t ebp = 0; int _cf = 0; int _flags = 0;
     uint32_t _fa = 0, _fb = 0; int32_t _fas = 0, _fbs = 0;
     double _fca = 0, _fcb = 0;
     (void)ebp; (void)_cf; (void)_flags;
-    (void)_fa; (void)_fb; (void)_fas; (void)_fbs;
-{_LIFTED_PROLOGUE[kind]}
-    g_esp = (uint32_t)(uintptr_t)(g_guest_stack + sizeof(g_guest_stack) / 2);
-{body}
-{_LIFTED_EPILOGUE[kind]}
-}}""")
-    out.append(_COMPARE)
-    out.append("int main(void) {\n    g_scratch_ptr = g_scratch;\n    int shown;")
-    for name, kind, _, inputs in prepared:
-        out.append(f"    shown = 0;   /* {name} */")
-        for vec, inp in enumerate(inputs):
-            out.append(f"    {{ {_load_inputs(kind, inp)}")
-            out.append(f"      nat_{name}();"
-                       + ("\n      n_depth = (8 - ((g_out_sw >> 11) & 7)) & 7;"
-                          "\n      memcpy(n_st, g_out_st, sizeof n_st);"
-                          if kind == "fpu" else ""))
-            out.append("      fp_restore_default();"
-                   f"\n      lif_{name}(); g_total++;")
-            out.append(f"      cmp_{kind}(\"{name}\", \"{why_of[name]}\", "
-                       f"&shown, {vec}"
-                       + (f", {tol_of[name]!r}" if kind == "fpu" else "") + "); }")
-        out.append('    if (shown > 3) printf("       ... and %d more@NL@", '
-                   'shown - 3);')
-    out.append('    printf("@NL@%d vectors, %d mismatches@NL@", g_total, g_fail);'
-               "\n    return g_fail != 0;\n}")
+    (void)_fa; (void)_fb; (void)_fas; (void)_fbs;""")
+            if kind == "fpu":
+                out.extend(FP_STACK_MACROS)
+            out.extend(f"    {line}" for line in lines)
+            if kind == "fpu":
+                out.extend(FP_STACK_UNDEFS)
+            out.append("}")
+        entries.append(f'    {{"{name}", "{case["why"]}", {kind.upper()}, '
+                       f'nat_{name}, fn_{name}, {table}, {len(inputs)}, '
+                       f'{int(case.get("exact", True))}, {case["tol"]!r}}},')
+    out.append("static const struct snippet snippets[] = {")
+    out.extend(entries)
+    out.append("""};
+int main(void) {
+    size_t i;
+    g_scratch_ptr = g_scratch;
+    for (i = 0; i < sizeof snippets / sizeof snippets[0]; ++i)
+        run(&snippets[i]);
+    printf("@NL@%d snippets, %d vectors, %d mismatches@NL@", (int)i, g_total, g_fail);
+    return g_fail != 0;
+}""")
     return "\n".join(out).replace("@NL@", chr(92) + "n")
-
-
-def _load_inputs(kind, inp):
-    if kind == "gpr":
-        return f"g_in_a = 0x{inp[0]:08X}u; g_in_b = 0x{inp[1]:08X}u;"
-    if kind == "fpu":
-        return (f"memset(g_scratch, 0, sizeof g_scratch);"
-                f" {{ double _a = {_fp(inp[0], False)},"
-                f" _b = {_fp(inp[1], False)};"
-                f" memcpy(g_scratch, &_a, 8); memcpy(g_scratch + 16, &_b, 8); }}")
-    lanes_a = ", ".join(_fp(v, True) for v in inp[0])
-    lanes_b = ", ".join(_fp(v, True) for v in inp[1])
-    return (f"{{ float _a[4] = {{{lanes_a}}}, _b[4] = {{{lanes_b}}};"
-            f" memcpy(g_scratch, _a, 16); memcpy(g_scratch + 16, _b, 16); }}")
-
-
-def _fp(v, single):
-    """A C literal that round-trips exactly, including NaN and the zeroes.
-
-    NAN and INFINITY are macros, not numeric literals, so they take a cast
-    rather than an `f` suffix -- `NANf` is an identifier and compiles to an
-    int, which is how the signalling values silently became 0.
-    """
-    import math
-    if math.isnan(v):
-        return "(float)NAN" if single else "NAN"
-    if math.isinf(v):
-        sign = "" if v > 0 else "-"
-        return f"({sign}(float)INFINITY)" if single else f"({sign}INFINITY)"
-    return f"{v!r}f" if single else repr(v)

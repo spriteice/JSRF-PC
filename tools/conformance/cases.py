@@ -1,12 +1,7 @@
-"""Snippets whose net effect lands in eax.
+"""Native x86 snippets, their inputs and the observations to compare."""
 
-Each case is a short x86 sequence, written as MSVC inline-assembly text so the
-assembler -- not us -- decides the encoding. The same bytes are then executed
-natively and lifted to C, and the two eax values are compared.
+from . import fp_cases
 
-Inputs are (eax, ecx) pairs, chosen for the edges that matter: sign-bit
-boundaries at each operand width, zero, and -1.
-"""
 
 def Case(name, why, asm, inputs, kind="gpr", tol=0.0):
     """One snippet, its inputs, and what gets compared afterwards.
@@ -26,7 +21,9 @@ def Case(name, why, asm, inputs, kind="gpr", tol=0.0):
       [eax+16]   operand B
       [eax+32]   free space for the snippet to store into
     Guest addresses equal host addresses in the harness, so both sides read
-    the same bytes.
+    the same bytes. The extended FP cases supply packed 64-byte inputs,
+    use whole_function for control flow and set exact for bitwise checks
+    even when integer lanes or stores happen to encode NaNs.
 
     tol: relative tolerance for "fpu" comparisons. Zero -- bit-exact -- is the
     default and is what almost everything should use: at PC=53 the hardware
@@ -604,3 +601,5 @@ for _name, _setup, _count, _copy, _result in (
         ("rep_copy_zero", ["mov esi, eax", "lea edi, [eax+16]"], 0, "rep movsd", "mov eax, [edi]")):
     CASES.append(Case(_name, "REP copy preserves element order, direction and count",
         ["cld"] + _setup + ["mov ecx, %d" % _count, _copy, "cld", _result], _SSE, "sse"))
+
+CASES.extend(fp_cases.cases(Case))

@@ -250,8 +250,6 @@ def main(argv: list[str] | None = None) -> int:
     from . import __main__ as runner
 
     runner.CASES = cases
-    runner._WHY = {c["name"]: c["why"] for c in cases}
-    runner._TOL = {c["name"]: c.get("tol", 0.0) for c in cases}
 
     runner_args = ["--only", "snippets"]
     if args.keep:

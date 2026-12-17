@@ -59,8 +59,9 @@ recompilation pipeline gets an oracle that good.
 
 ## How it works
 
-Each case in `tools/conformance/cases.py` is a short x86 sequence whose net
-effect lands in `eax`, written as assembly *text*:
+The default snippet list in `tools/conformance/cases.py` includes the
+synthetic x87, SSE and MMX cases in `fp_cases.py`. Each case describes
+assembly text and its inputs. Here is an integer example.
 
 ```python
 Case("neg_sbb_separated",
@@ -69,15 +70,14 @@ Case("neg_sbb_separated",
       "sbb ecx, ecx", "mov eax, ecx"], _PAIRS),
 ```
 
-Per case, the runner:
-
-1. Emits that text into a C function as an MSVC `__asm` block, bracketed by
-   three-`nop` markers, and compiles with `/FAc`. **MSVC is the assembler** —
-   we never hand-encode, so the bytes cannot drift from the intent.
-2. Reads the exact bytes back out of the `.cod` listing, between the markers.
-3. Lifts those bytes through the real `Disassembler` + `lift_basic_block`.
-4. Generates a harness holding both the native function and the lifted C,
-   runs each over the same input vectors, and compares `eax`.
+1. The runner brackets each snippet with three NOPs on each side. Hosted
+   CI uses 32-bit GCC with Intel syntax and reads the bytes from `objdump`.
+   The 32-bit MSVC path uses inline assembly and the `/FAc` listing.
+2. The runner lifts the bytes between the markers through `lift_basic_block`
+   for straight-line cases. The `fpdiff_` cases use `FunctionTranslator`
+   with an appended return to preserve branches and remainder loops.
+3. A single driver runs native and lifted code from identical inputs. It
+   checks `eax` on every vector and compares the additional state below.
 
 Inputs cluster on the boundaries that separate a correct implementation from a
 plausible one: `0x7F`/`0x80`/`0xFF` at byte width, `0x7FFF`/`0x8000` at word
@@ -90,11 +90,10 @@ py -3 -m tools.conformance -k neg   # one family
 py -3 -m tools.conformance --keep   # keep the generated C to read
 ```
 
-It also reports separately on any instruction that lifted to a bare comment.
-Those are **invisible to the comparison** — an instruction that lifts to nothing
-usually leaves `eax` untouched, so the two sides can agree while the lift is
-doing nothing at all. That listing is the one part of the output that is not a
-pass/fail.
+Use `-k fpdiff_ --only snippets` to select the former standalone suite.
+These cases run in the default hosted job even when the separate MSVC
+corpus phase is skipped. Unsupported lifts fail the snippet phase even
+when the observed outputs happen to match.
 
 ## Lifting the way recomp lifts
 
@@ -123,23 +122,26 @@ and the *first* value still looks right. Depth comes from the status word's
 TOP field on the native side and from `g_fp_top` on the lifted side; both
 start at zero after `finit`, and both decrement on push, so they track.
 
-The x87 precision control is set to **double (53-bit)** rather than the
+The initial x87 precision control is set to **double (53-bit)** rather than the
 hardware default of extended (64-bit). Our model holds the stack as C
 `double`, so at extended precision the hardware carries more bits than the
 model can and add/sub/mul/div/sqrt disagree in the last place for reasons that
 have nothing to do with lifting. At PC=53 those five are correctly rounded on
 both sides and must match **bit-exactly**.
 
-That leaves the transcendentals, where the x87's polynomial and libm's are
-genuinely different implementations. Those cases carry an explicit `tol`. This
-is the whitelist pillar: the divergence is real, it is named per case rather
-than hidden behind a blanket tolerance, and a wrong *answer* still fails.
+Some snippets load their own control word to check precision and rounding
+modes. The driver restores the host control word before the lifted call.
+Transcendentals have per-case tolerances. The extended inputs restrict
+`f2xm1` and `fyl2xp1` to their defined domains. Single-step remainder tests
+exclude partial reductions, while their loop variants use the full set.
 
-**SSE** compares all eight XMM registers as raw bytes, lane by lane — the
-whole point, since modelling XMM as a scalar float made `movaps` move 4 of 16
-bytes and nothing noticed. Comparison is bit-exact, including `-0.0` vs `0.0`,
-which is precisely the difference a mis-implemented `MINPS` tie-break gets
-wrong.
+**SSE** compares all four lanes of all eight XMM registers. Both x87 and
+SSE cases compare all 64 bytes of scratch memory, including MMX stores.
+The driver saves native writes and restores the original image before
+calling the lift. Existing SSE cases and integer-only cases compare bits
+exactly. Floating-point cases from `fpdiff` accept differing NaN payloads
+in float lanes and in float or double scratch values. Signed zero stays
+distinct in bitwise comparisons.
 
 `rcpss` and `rsqrtss` are the exception: the lifted side gives the Pentium
 III's (Intel's) answers on every host (docs/pipeline/04-lifting.md, SSE/MMX),
