@@ -1,5 +1,7 @@
 """Native x86 snippets, their inputs and the observations to compare."""
 
+import struct
+
 from . import fp_cases
 
 
@@ -574,6 +576,7 @@ for _op in (
         "paddsb mm0, mm1", "paddsw mm0, mm1", "paddusb mm0, mm1",
         "psubsb mm0, mm1", "psubsw mm0, mm1", "psubusb mm0, mm1",
         "pavgb mm0, mm1", "pavgw mm0, mm1", "pminsw mm0, mm1",
+        "pmulhuw mm0, mm1", "pminub mm0, mm1", "pmaxub mm0, mm1",
         "pmaxsw mm0, mm1", "psadbw mm0, mm1",
         "cvtps2pi mm0, xmm0", "cvttps2pi mm0, xmm0",
         "pinsrw mm0, ecx, 0", "pextrw edx, mm0, 0"):
@@ -601,5 +604,16 @@ for _name, _setup, _count, _copy, _result in (
         ("rep_copy_zero", ["mov esi, eax", "lea edi, [eax+16]"], 0, "rep movsd", "mov eax, [edi]")):
     CASES.append(Case(_name, "REP copy preserves element order, direction and count",
         ["cld"] + _setup + ["mov ecx, %d" % _count, _copy, "cld", _result], _SSE, "sse"))
+
+# Signed dwords just beyond single-precision's exact integer range.
+# Exercise memory and in-place conversion under each guest rounding mode.
+for _rc in range(4):
+    _row = struct.pack("<4i32xI12x", 2**24 + 1, -(2**24 + 1), 2**31 - 1,
+                       -(2**31) + 1, 0x1f80 | (_rc << 13))
+    for _form, _src in (("mem", "xmmword ptr [eax]"), ("self", "xmm0")):
+        CASES.append(Case(
+            f"sse_cvtdq2ps_{_form}_rc{_rc}", "four signed lanes round under MXCSR",
+            ["ldmxcsr dword ptr [eax+48]", "movaps xmm0, xmmword ptr [eax]",
+             f"cvtdq2ps xmm0, {_src}"], [_row], "sse"))
 
 CASES.extend(fp_cases.cases(Case))

@@ -249,12 +249,12 @@ _LIFTED_EPILOGUE = {
 
 
 _COMPARE = """
-static int g_total, g_fail;
+static int g_total, g_fail, g_unsupported;
 static unsigned char native_mem[sizeof g_scratch];
 
 void recomp_unimpl(const char *text, uint32_t va) {
-    if (!g_fail) printf("UNSUPPORTED %08X %s@NL@", va, text);
-    g_fail++;
+    if (!g_unsupported) printf("UNSUPPORTED %08X %s@NL@", va, text);
+    g_unsupported++;
 }
 
 /* Two doubles agree if they are bit-identical, or both NaN, or -- only where
@@ -500,6 +500,7 @@ int main(void) {
     for (i = 0; i < sizeof snippets / sizeof snippets[0]; ++i)
         run(&snippets[i]);
     printf("@NL@%d snippets, %d vectors, %d mismatches@NL@", (int)i, g_total, g_fail);
-    return g_fail != 0;
+    printf("%d unsupported instruction calls@NL@", g_unsupported);
+    return g_fail != 0 || g_unsupported != 0;
 }""")
     return "\n".join(out).replace("@NL@", chr(92) + "n")

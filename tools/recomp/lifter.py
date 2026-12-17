@@ -449,7 +449,7 @@ _EFLAGS_PRESERVE = frozenset({
     "minsd", "maxsd", "sqrtsd",
     "cvtsi2ss", "cvtss2si", "cvttss2si",
     "cvtsi2sd", "cvtsd2si", "cvttsd2si",
-    "cvtss2sd", "cvtsd2ss", "cvtps2dq", "cvttps2dq",
+    "cvtss2sd", "cvtsd2ss", "cvtps2dq", "cvttps2dq", "cvtdq2ps",
     "cmpss", "cmpsd",
     "cmpltss", "cmpeqss", "cmpleps", "cmpneqss",
     # SSE packed float
@@ -470,7 +470,7 @@ _EFLAGS_PRESERVE = frozenset({
     "paddb", "paddw", "paddd", "paddq",
     "psubb", "psubw", "psubd",
     "paddsb", "paddsw", "paddusb", "psubsb", "psubsw", "psubusb",
-    "pavgb", "pavgw", "pminsw", "pmaxsw", "psadbw",
+    "pavgb", "pavgw", "pminsw", "pmaxsw", "pminub", "pmaxub", "psadbw",
     "pmullw", "pmulhw", "pmulhuw", "pmaddwd",
     "pand", "pandn", "por", "pxor",
     "pcmpeqb", "pcmpeqw", "pcmpeqd",
@@ -1761,7 +1761,7 @@ class Lifter:
                  "comiss", "comisd", "ucomiss", "ucomisd",
                  "cvtsi2ss", "cvtss2si", "cvttss2si",
                  "cvtsi2sd", "cvtsd2si", "cvttsd2si",
-                 "cvtss2sd", "cvtsd2ss", "cvtps2dq", "cvttps2dq",
+                 "cvtss2sd", "cvtsd2ss", "cvtps2dq", "cvttps2dq", "cvtdq2ps",
                  "xorps", "xorpd", "andps", "orps", "andnps",
                  "movd", "movq",
                  "shufps", "unpcklps", "unpckhps",
@@ -3215,6 +3215,22 @@ class Lifter:
 
         dst = ops[0]
 
+        if m in ("pmulhuw", "pminub", "pmaxub") and len(ops) == 2 and is_mm(dst):
+            if not (is_mm(ops[1]) or ops[1].type == "mem"):
+                return self._unimplemented(insn, m)
+            # Snapshot the source once, including when it aliases dst.
+            a = dst.reg
+            if m == "pmulhuw":
+                # Unsigned 16-bit operands promote to signed int in C.
+                # Widen before multiplying so 0xffff * 0xffff cannot overflow.
+                loop = (f"for (int i = 0; i < 4; ++i) {a}.uw[i] = "
+                        f"(uint16_t)(((uint32_t){a}.uw[i] * _src.uw[i]) >> 16);")
+            else:
+                cmp = "<" if m == "pminub" else ">"
+                loop = (f"for (int i = 0; i < 8; ++i) if (_src.ub[i] {cmp} {a}.ub[i]) "
+                        f"{a}.ub[i] = _src.ub[i];")
+            return [f"{{ RecompMmx _src = {src(ops[1])}; {loop} }} /* {m} */"]
+
         if m in self._MMX_BINARY and len(ops) >= 2:
             a, b = src(dst), src(ops[1])
             if a is None or b is None:
@@ -3547,6 +3563,22 @@ class Lifter:
         if m in ("cvtps2dq", "cvttps2dq") and nops >= 2:
             src = _packed_read(ops[1])
             return [_packed_write(ops[0], f"XMM_CVT_PS2DQ({src}, {int(m == 'cvttps2dq')})") + f" /* {m} */"]
+        if m == "cvtdq2ps" and nops == 2 and _is_xmm(ops[0]):
+            src = _packed_read(ops[1])
+            if src is None:
+                return self._unimplemented(insn, m)
+            # The host cast rounds to nearest. For a directed guest mode,
+            # move one float if that rounded to the wrong side of the input.
+            # Every int32 fits exactly in double, including near INT32_MAX
+            # where casting the rounded float back to int32 could overflow.
+            return [f"{{ RecompXmm _src = {src}; unsigned _rc = (g_mxcsr >> 13) & 3u;"
+                    " for (int i = 0; i < 4; ++i) { double _x = _src.i[i];"
+                    " float _f = (float)_x;"
+                    " if (_f > _x && (_rc == 1 || (_rc == 3 && _x > 0)))"
+                    " _f = nextafterf(_f, -INFINITY);"
+                    " if (_f < _x && (_rc == 2 || (_rc == 3 && _x < 0)))"
+                    " _f = nextafterf(_f, INFINITY);"
+                    f" {ops[0].reg}.f[i] = _f; }} }} /* cvtdq2ps */"]
         if m == "cvtss2sd":
             if nops >= 2:
                 return [_sse_write(ops[0], f"(double){_sse_read(ops[1])}") + " /* cvtss2sd */"]
