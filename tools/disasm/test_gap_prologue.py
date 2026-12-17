@@ -14,12 +14,69 @@ to gaps separates the two by construction. Half-Life 2 has 20 of these: 12 in
 gaps, 8 tails.
 """
 import os
+import struct
 import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+from tools.disasm.engine import DisasmEngine  # noqa: E402
 from tools.disasm.functions import FunctionDetector  # noqa: E402
+from tools.disasm.labels import LabelManager  # noqa: E402
+from tools.disasm.loader import BinaryImage, SectionInfo  # noqa: E402
+
+
+BASE = 0x10000
+
+
+def _detect(code, pointers=b""):
+    text = SectionInfo(".text", BASE, len(code), 0, len(code), False, True, "")
+    sections = [text]
+    if pointers:
+        sections.append(SectionInfo(".data", BASE + 0x1000, len(pointers),
+                                    len(code), len(pointers), False, False, ""))
+    image = BinaryImage("synthetic", code + pointers, 0, 0x20000, BASE, 0, sections)
+    engine = DisasmEngine(image)
+    engine.linear_sweep(text)
+    engine.resync_jump_tables()
+    # A realigned instruction may appear later in the dict than its successors.
+    engine.instructions[BASE] = engine.instructions.pop(BASE)
+    detector = FunctionDetector(engine, image, None, LabelManager())
+    detector.detect_all([text])
+    return detector.functions
+
+
+def test_table_alias_keeps_branch_after_ret_and_leaves_next_function_free():
+    code = bytes.fromhex(
+        "c3"                # previous function
+        "85c0 7401 c3"      # +1 test eax,eax / je +6 / ret
+        "b801000000 c3"     # +6 return 1 (also looks like a standalone stub)
+        "b802000000 c3")    # +12 independent stub, within the initial alias limit
+    functions = _detect(code, struct.pack("<I", BASE + 1))
+    assert functions[BASE + 1].detection_method == "tail_jump_alias"
+    assert functions[BASE + 1].end == BASE + 12
+    assert BASE + 6 not in functions
+    assert functions[BASE + 12].detection_method == "gap_prologue"
+
+
+def test_new_gap_function_keeps_later_switch_arm_in_same_sweep():
+    # Both the prologue and the second arm follow unpadded returns. Keep
+    # the table far enough from the dispatch to require following its arms.
+    code = bytes.fromhex(
+        "c3"                # previous function
+        "56 5e"             # +1 push esi / pop esi
+        "83f801 7707"       # cmp eax,1 / ja default
+        "ff2485") + struct.pack("<I", BASE + 32)
+    code += bytes.fromhex(
+        "31c0 c3"           # +15 default and case 0
+        "b801000000 c3"     # +18 case 1
+        "b802000000 c3")    # +24 independent stub
+    code += b"\x90\x90" + struct.pack("<II", BASE + 15, BASE + 18)
+    functions = _detect(code)
+    assert functions[BASE + 1].detection_method == "gap_prologue"
+    assert functions[BASE + 1].end == BASE + 24
+    assert BASE + 18 not in functions
+    assert functions[BASE + 24].detection_method == "gap_prologue"
 
 
 class _Insn:
@@ -32,6 +89,8 @@ class _Insn:
 
 class _Section:
     executable = True
+    virtual_addr = 0
+    virtual_size = 0x1000000
 
 
 class _Func:
@@ -74,11 +133,8 @@ class _Engine:
 
 
 def _detector(insns, functions, prologues):
-    det = FunctionDetector.__new__(FunctionDetector)
-    det.engine = _Engine(insns, prologues)
-    det.image = _Image()
+    det = FunctionDetector(_Engine(insns, prologues), _Image(), None, LabelManager())
     det.functions = {f.start: f for f in functions}
-    det._candidates = {}
     det.added = []
     det._add_candidate = lambda addr, conf, why: det.added.append((addr, why))
     return det

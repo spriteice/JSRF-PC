@@ -460,12 +460,9 @@ class FunctionDetector:
         pass looks for "push ebp; mov ebp, esp", which an FPO function like
         "sub esp, 0x18" does not have.
 
-        Restricted to addresses in an unclaimed gap, which makes it safe by
-        construction rather than by judgement: MSVC parks out-of-line tails
-        after a ret too, and those look identical from here. The difference is
-        that a tail belongs to the function above it, so _find_function_end has
-        already walked over it and it is not in a gap. Half-Life 2 has 20 of
-        these; 12 are in gaps and 8 are tails, and the gap test separates them.
+        MSVC also puts out-of-line tails after a ret. Check coverage from
+        ordinary functions, aliases and earlier discoveries in this sweep
+        before treating a prologue or constant return as a new function.
 
         The one that mattered was 0x00476EB0, a material-system method reached
         only through a shader's vtable. Unresolved, the call was skipped rather
@@ -491,32 +488,58 @@ class FunctionDetector:
         return added
 
     def _gap_prologue_sweep(self, past_padding_only: bool) -> bool:
-        bounds = sorted((f.start, f.end) for f in self.functions.values())
-        starts = [b[0] for b in bounds]
+        # Only ordinary starts bound _build_functions. An alias can be an
+        # alternate entry inside a body, so it must not cut the walk short.
+        starts = sorted(self._candidates)
 
-        def in_a_gap(addr: int) -> bool:
-            i = bisect.bisect_right(starts, addr) - 1
-            return not (i >= 0 and addr < bounds[i][1])
+        def body_end(addr: int, section: SectionInfo) -> int:
+            limit = section.virtual_addr + section.virtual_size
+            if addr in self._alias_entries:
+                limit = min(limit, self._alias_entries[addr])
+            i = bisect.bisect_right(starts, addr)
+            following = starts[i] if i < len(starts) else None
+            return self._find_function_end(addr, following, limit)
 
-        added = False
-        for insn in list(self.engine.instructions.values()):
+        # A gap alias's recorded limit can span several independent routines.
+        # Measure its own branches and switch arms even if an earlier pass
+        # already materialised the alias with that generous extent.
+        aliases = self._alias_entries.keys() - self._candidates.keys()
+        bounds = [(f.start, f.end) for f in self.functions.values()
+                  if f.start not in aliases]
+        for entry in aliases:
+            section = self.image.get_section_at_va(entry)
+            if section is not None:
+                bounds.append((entry, body_end(entry, section)))
+        bounds.sort()
+
+        # Realignment can insert instructions out of address order. Visit the
+        # enclosing start before any apparent starts in its return paths.
+        possible = set()
+        for insn in self.engine.instructions.values():
             if not insn.is_ret:
                 continue
             nxt = insn.end_address
             # A start past padding is aligned.
-            past_padding = False
             if past_padding_only:
                 padded = self._skip_padding(nxt)
                 if padded == nxt or padded % 16:
                     continue
-                nxt, past_padding = padded, True
-            if nxt in self._candidates or nxt in self.functions:
+                nxt = padded
+            possible.add(nxt)
+
+        added = False
+        i = covered_until = 0
+        for nxt in sorted(possible):
+            # Overlapping entries may end in either order. Keep the furthest
+            # exclusive end, including bodies found earlier in this sweep.
+            while i < len(bounds) and bounds[i][0] <= nxt:
+                covered_until = max(covered_until, bounds[i][1])
+                i += 1
+            if nxt < covered_until or nxt in self._candidates or nxt in aliases:
                 continue
             section = self.image.get_section_at_va(nxt)
             if section is None or not section.executable:
                 continue
-            if not in_a_gap(nxt):
-                continue                    # an out-of-line tail, not a start
             first = self.engine.get_instruction(nxt)
             if first and first.end_address in self.engine.jump_tables:
                 continue                    # alignment before a table, not a prologue
@@ -535,10 +558,11 @@ class FunctionDetector:
             # half -- but those are covered, so they are not in a gap.
             if not (self.engine.probes_as_prologue(nxt)
                     or self.engine.probes_as_constant_stub(nxt)
-                    or (past_padding and self._closed_body_in_gap(nxt, starts))):
+                    or (past_padding_only and self._closed_body_in_gap(nxt, starts))):
                 continue
             self._add_candidate(nxt, config.CONFIDENCE_CC_BOUNDARY,
                                 "gap_prologue")
+            covered_until = body_end(nxt, section)
             added = True
         return added
 

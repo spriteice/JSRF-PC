@@ -154,6 +154,19 @@ mov eax, [esp+4]     ; no prologue at all, just starts working
 
 The disassembler scans for these patterns at addresses not already identified as mid-function. Prologue matching catches functions that are never called directly (only through vtables or function pointers).
 
+### Function starts after a return
+
+A prologue or a constant return just after a `ret` can be another path
+through the same function. The finder checks aligned starts past padding
+first, then starts immediately after returns. Each sweep visits candidates
+in address order and tracks the furthest end of all bodies seen so far.
+
+An alias can share another function's code. Its provisional limit can also
+extend across several unrelated functions. The finder measures each alias
+with the same branch and switch walk it uses for ordinary functions. It
+measures each new start immediately, so later return paths stay inside the
+body and a separate function at its end remains eligible.
+
 ### Jump Table Analysis
 
 MSVC can embed a switch's array of case addresses in the code section.
