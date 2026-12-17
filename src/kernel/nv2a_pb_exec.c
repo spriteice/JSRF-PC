@@ -352,7 +352,7 @@ void nv2a_pb_exec_report(void)
         unsigned long reads = kernel_mmio_cache1_status_reads();
         if (reads)
             recomp_report_i(RC_FIELDS(pfifo, RC(status_reads, reads)), NV2A, " PFIFO's CACHE1_STATUS read %lu times since the last "
-                    "report (it reads empty here, always)\n", reads);
+                    "report\n", reads);
     }
     nv2a_pb_long_wait_report();
 

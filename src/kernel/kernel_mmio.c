@@ -21,16 +21,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "xbox_memory_layout.h"
+#include "nv2a_device.h"
 #include "platform/switches.h"
 #include "platform/recomp_log.h"
 
 uint32_t (*g_recomp_mmio_read_fn)(uint32_t addr, unsigned size);
 void (*g_recomp_mmio_write_fn)(uint32_t addr, uint32_t val, unsigned size);
 
-/* Reads of PFIFO's CACHE1_STATUS, which reads empty here, always
- * (nv2a_device.c's NV2A_IDLE): how often the title asks, counted for
- * the executor's report (b3's baseline), and how many since the last ask. */
-#define NV2A_CACHE1_STATUS 0xFD003214u
+/* Guest polls since the last executor report. */
 static unsigned long s_cache1_status_reads;
 unsigned long kernel_mmio_cache1_status_reads(void)
 {
@@ -45,11 +43,9 @@ static inline volatile void *plain(uint32_t addr)
 uint32_t recomp_mmio_read(uint32_t addr, unsigned size)
 {
     uint32_t v;
-    if (addr == NV2A_CACHE1_STATUS)
+    if (addr == XBOX_NV2A_BASE + NV2A_CACHE1_STATUS)
         __atomic_fetch_add(&s_cache1_status_reads, 1, __ATOMIC_RELAXED);
-    /* The NV2A's interrupt registers first (nv2a_intr.c): PMC_INTR_0 is
-     * worked out from the units', not stored. */
-    if (xbox_nv2a_intr_read(addr, size, &v))
+    if (xbox_nv2a_reg_read(addr, size, &v))
         ;
     else if (g_recomp_mmio_read_fn)
         v = g_recomp_mmio_read_fn(addr, size);
@@ -67,22 +63,14 @@ void recomp_mmio_write(uint32_t addr, uint32_t val, unsigned size)
 {
     if (sw_given(SW_RECOMP_MMIO_TRACE))
         recomp_log_i(RL_INFO, MMIO, " wr%u 0x%08X <- 0x%08X\n", size * 8, addr, val);
-    /* The NV2A's interrupt registers are written by their model
-     * (nv2a_intr.c): a status register clears the bits written as 1, as the
-     * console's do. Every other write keeps the plain-memory image current
-     * as well, so a later read of a register no model answers (and the
-     * debugger) see the value. */
-    if (!xbox_nv2a_intr_write(addr, val, size)) {
+    /* Only unclaimed registers get a plain store. */
+    if (!xbox_nv2a_reg_write(addr, val, size)) {
         switch (size) {
         case 1:  *(volatile uint8_t *)plain(addr) = (uint8_t)val; break;
         case 2:  *(volatile uint16_t *)plain(addr) = (uint16_t)val; break;
         default: *(volatile uint32_t *)plain(addr) = val; break;
         }
     }
-    /* The NV2A's other registers are plain memory but for the few the
-     * runtime answers itself: D3D's pushbuffer flush, for one
-     * (nv2a_device.c). */
-    xbox_Nv2aRegisterWritten(addr, size);
     if (g_recomp_mmio_write_fn)
         g_recomp_mmio_write_fn(addr, val, size);
 }

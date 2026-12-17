@@ -10,7 +10,8 @@
  *   1. The registers: a write of 1 to a status register clears that bit, a
  *      write of 0 doesn't, a byte write clears its byte, PMC_INTR_0 follows
  *      each unit's status and enable, a write to it changes nothing, and
- *      D3D's start-up leaves nothing pending.
+ *      D3D's start-up leaves nothing pending. Check FIFO status and
+ *      DMA pointer ownership before the first worker turn.
  *   2. A vblank is done in one pass of D3D's handler: raised by
  *      kernel_vblank_tick, claimed by D3D's interrupt routine, and handled by
  *      its DPC, whose handler's first acknowledgement ends its loop. With the
@@ -45,7 +46,11 @@ extern unsigned long g_vblank_count;
 extern void xbox_nv2a_intr_raise(uint32_t status, uint32_t bits) __attribute__((weak));
 
 #define NV2A            0xFD000000u
-#define REGS_BYTES      0x00700000u      /* up to PCRTC's, past 0x600140 */
+#define REGS_BYTES      0x00801000u      /* through the USER channel */
+#define DMA_PUT         0x00800040u
+#define DMA_GET         0x00800044u
+#define CACHE1_STATUS   0x00003214u
+#define RUNOUT_STATUS   0x00002400u
 #define PMC_INTR_0      0x00000100u
 #define PMC_INTR_EN_0   0x00000140u
 #define PMC_ENABLE      0x00000200u
@@ -78,7 +83,6 @@ ptrdiff_t g_xbox_mem_offset;
 static uint8_t *s_regs;                  /* the NV2A's registers, from 0 */
 
 ptrdiff_t xbox_GetMemoryOffset(void) { return g_xbox_mem_offset; }
-void xbox_Nv2aRegisterWritten(uint32_t addr, unsigned size) { (void)addr; (void)size; }
 uint32_t xbox_GetConnectedInterrupt(uint32_t vector) { return vector == NV2A_VECTOR; }
 
 /* The guest lock: the runtime runs guest code, and so D3D's interrupt
@@ -268,6 +272,38 @@ static void fresh_registers(void)
     memset(s_regs, 0, REGS_BYTES);
 }
 
+/* The guest observes queue state even before the worker starts. */
+static int fifo_registers(void)
+{
+    int ok = 1;
+    fresh_registers();
+    ok &= check(rd(CACHE1_STATUS) == 0x10 && rd(RUNOUT_STATUS) == 0x10,
+                "FIFO not empty at startup");
+    wr(CACHE1_STATUS, 0x80);
+    ok &= check(rd(CACHE1_STATUS) == 0x90, "guest cleared LOW_MARK or lost another bit");
+    recomp_mmio_write(NV2A + DMA_PUT + 1, 0x1234, 2);
+    wr(DMA_GET, 0x123400);
+    wr(RUNOUT_STATUS, 0x10);
+    ok &= check(rd(DMA_GET) == 0 && rd(DMA_PUT) == 0x123400 &&
+                rd(CACHE1_STATUS) == 0x80 && rd(RUNOUT_STATUS) == 0,
+                "guest advanced GET or forced the pending FIFO empty");
+
+    /* The high two bytes target GET, which only the GPU may advance. */
+    recomp_mmio_write(NV2A + DMA_PUT + 2, 0xABCD5678u, 4);
+    ok &= check(rd(DMA_PUT) == 0x56783400u && !rd(DMA_GET) &&
+                recomp_mmio_read(NV2A + DMA_PUT + 2, 4) == 0x5678,
+                "a crossing access lost PUT lanes or overwrote GET");
+    recomp_mmio_write(NV2A + DMA_PUT + 3, 0xF0, 1);
+    recomp_mmio_write(NV2A + DMA_PUT, 0, 2);
+    recomp_mmio_write(NV2A + DMA_PUT + 2, 0, 1);
+    ok &= check(rd(DMA_PUT) == 0xF0000000u &&
+                recomp_mmio_read(NV2A + CACHE1_STATUS, 1) == 0x90 &&
+                rd(RUNOUT_STATUS) == 0x10, "FIFO compared non-address bits");
+    wr(0x3220u, 0x12345678u);
+    ok &= check(rd(0x3220u) == 0x12345678u, "unmodeled word lost its value");
+    return ok;
+}
+
 /* 1 */
 static int registers(void)
 {
@@ -297,6 +333,17 @@ static int registers(void)
     wr(PMC_INTR_0, 0xFFFFFFFFu);
     ok &= check(rd(PMC_INTR_0) == PMC_PCRTC && rd(PCRTC_INTR_0) == 1u,
                 "a write to PMC_INTR_0 changed something");
+    /* Start one byte before the status word. Only its low byte is W1C. */
+    xbox_nv2a_intr_raise(PGRAPH_INTR, PGRAPH_ERROR | 3u);
+    recomp_mmio_write(NV2A + PGRAPH_INTR - 1, 0x01ABu, 2);
+    ok &= check(rd(PGRAPH_INTR) == (PGRAPH_ERROR | 2u) &&
+                recomp_mmio_read(NV2A + PGRAPH_INTR - 1, 2) == 0x02ABu,
+                "a crossing store bypassed write-1-to-clear or lost the adjacent byte");
+    wr(PGRAPH_TRAP_ADDR, 1);
+    wr(PGRAPH_TRAP_DATA, 1);
+    wr(PGRAPH_NSOURCE, 1);
+    ok &= check(!rd(PGRAPH_TRAP_ADDR) && !rd(PGRAPH_TRAP_DATA) && !rd(PGRAPH_NSOURCE),
+                "guest writes changed the GPU's trap registers");
     /* D3D's start-up, with every unit's status raised before it. */
     xbox_nv2a_intr_raise(PFIFO_INTR_0, 0xFFFFFFFFu);
     xbox_nv2a_intr_raise(PGRAPH_INTR, 0xFFFFFFFFu);
@@ -543,7 +590,8 @@ int main(void)
     g_xbox_mem_offset = (ptrdiff_t)((uintptr_t)s_regs - NV2A);
     (void)rd(PMC_INTR_0);               /* kernel_mmio.c's switches, read once here */
 
-    result("1. the registers", registers());
+    result("1a. interrupt registers", registers());
+    result("1b. FIFO status and DMA ownership", fifo_registers());
     result("2. a vblank, done in one pass of the handler", one_vblank());
     result("3a. a software method's parameter, read before the next is raised", swm_after_ack());
     result("3b. software methods from the DPC and a game thread's poll", swm_many());

@@ -207,13 +207,10 @@ void xbox_ContiguousUsage(uint32_t *live, uint32_t *peak, uint32_t *high, uint32
 /* Wake the NV2A acknowledgement thread now (D3D KickOff). */
 void xbox_nv2a_kick(void);
 void xbox_nv2a_hurry(int on);
-/* The NV2A's interrupt registers (nv2a_intr.c), which recomp_mmio_read and
- * _write ask first: 1 if the access was to one of them, and answered. */
-int xbox_nv2a_intr_read(uint32_t addr, unsigned size, uint32_t *val);
-int xbox_nv2a_intr_write(uint32_t addr, uint32_t val, unsigned size);
-/* A guest write landed in the NV2A's registers (recomp_mmio_write, after the
- * write): the register model answers what has to be answered at once. */
-void xbox_Nv2aRegisterWritten(uint32_t addr, unsigned size);
+/* NV2A register accesses handled by nv2a_intr.c return 1. Unclaimed
+ * accesses fall through to the normal device window. */
+int xbox_nv2a_reg_read(uint32_t addr, unsigned size, uint32_t *val);
+int xbox_nv2a_reg_write(uint32_t addr, uint32_t val, unsigned size);
 /* DMA_PUT as the title last wrote it: the physical address it has sent its
  * pushbuffer on to (D3D's KickOff), 0 with no register aperture. For the
  * input latency log (src/nv2a_gl/nv2a_latency.h), on the title's thread. */

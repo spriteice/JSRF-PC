@@ -60,7 +60,7 @@ static int s_scanned;                   /* a segment has come: the report says w
  *
  * GET is published before the command is read, with a full barrier between
  * the two. D3D's side is the mirror image: it patches the NOP, flushes (which
- * is a full barrier too, xbox_Nv2aRegisterWritten), and only then reads GET.
+ * is a full barrier too, PFB_WBC in nv2a_intr.c), and only then reads GET.
  * x86 lets a load overtake an earlier store to another address, so without
  * both barriers each side can read the other's old value -- D3D a GET still
  * short of the NOP, the walk the NOP before the patch -- and the wake-up is

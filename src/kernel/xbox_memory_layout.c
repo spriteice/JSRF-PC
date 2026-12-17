@@ -904,8 +904,8 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
      * Even startup reads such as 0xFD001804 need a mapped aperture.
      *
      * This mapping provides zeroed storage. kernel_mmio.c routes accesses
-     * to the register models, including interrupt status in nv2a_intr.c
-     * and the write-combine flush in nv2a_device.c.
+     * to the NV2A register table in nv2a_intr.c, including interrupt status
+     * and the write-combine flush.
      */
     {
         uintptr_t nv2a_native = XBOX_NV2A_BASE + g_memory_offset;

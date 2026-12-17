@@ -49,12 +49,6 @@
 #include "kernel.h"
 #include "recomp_types.h"
 
-/* The NV2A's registers the test uses, as D3D addresses them. */
-#define NV2A_USER_DMA_PUT  0x800040u
-#define NV2A_USER_DMA_GET  0x800044u
-#define NV2A_PFB_WBC       0x100410u
-#define NV2A_PFB_WBC_FLUSH 0x00010000u
-
 RECOMP_TLS uint32_t g_fs_base;
 
 /* What src/kernel/nv2a_intr.c needs, for interrupts no case raises. */
@@ -113,7 +107,7 @@ static uint8_t *s_guest;                 /* guest address 0 */
 static uint8_t *s_regs;                  /* the NV2A's 16 MB in it */
 /* The stand-in executor's counters, which the GPU thread writes and the test
  * reads: each read and written atomically. */
-static int s_walking, s_walks;
+static int s_walking, s_walks, s_empty_during_walk;
 static unsigned s_ran, s_get_at, s_get_not;
 static uint32_t s_woke_at;               /* GET when the walk ran a NOP(5) */
 #define LOAD(v) __atomic_load_n(&(v), __ATOMIC_ACQUIRE)
@@ -136,7 +130,7 @@ void nv2a_pb_exec_report(void) { }
 
 void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
 {
-    uint32_t get = *(volatile uint32_t *)(s_regs + NV2A_USER_DMA_GET);
+    uint32_t get = recomp_mmio_read(XBOX_NV2A_BASE + NV2A_USER_DMA_GET, 4);
     (void)subch;
     if (method != 0x100u) return;
     if (param == 5u) STORE(s_woke_at, get);
@@ -144,6 +138,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
     if (get == param) BUMP(s_get_at); else BUMP(s_get_not);
     if (param == s_slow) {
         struct timespec ts = { 0, SLOW_MS * 1000000L };
+        /* Sample on the worker before signalling the test. The result
+         * must be independent of how long the test thread takes to run. */
+        STORE(s_empty_during_walk, (recomp_mmio_read(0xFD003214u, 4) |
+                                    recomp_mmio_read(0xFD002400u, 4)) & 0x10u);
         STORE(s_walking, 1);
         nanosleep(&ts, NULL);
         STORE(s_walking, 0);
@@ -215,7 +213,7 @@ static int wait_for(int *v, int want)
 static int wait_get(uint32_t want)
 {
     double t0 = now_ms();
-    while (*(volatile uint32_t *)(s_regs + NV2A_USER_DMA_GET) != want)
+    while (recomp_mmio_read(XBOX_NV2A_BASE + NV2A_USER_DMA_GET, 4) != want)
         if (now_ms() - t0 > 2000.0) return 0;
     return 1;
 }
@@ -297,10 +295,15 @@ static void stop_gpu(void)
     xbox_Nv2aAckStop();
 }
 
-/* Test each owner separately. Before the GPU starts, only the guest MMIO
- * handler can answer the flush. With the queue on, deny the GPU even a
- * read of that page. The wrapped report proves it passed the busy-bit
- * loop before we stop it. With the queue off it must clear only FLUSH. */
+static int protect_word(uint32_t offset, int prot)
+{
+    long page = sysconf(_SC_PAGESIZE);
+    uintptr_t addr = (uintptr_t)(s_regs + offset);
+    return page <= 0 || mprotect((void *)(addr - addr % page), (size_t)page, prot);
+}
+
+/* Deny the GPU even a read of the guest's flush and status pages in both
+ * modes. The wrapped report proves the worker completed a turn. */
 static int flush_test(int queued)
 {
     const uint32_t wbc = XBOX_NV2A_BASE + NV2A_PFB_WBC;
@@ -308,18 +311,28 @@ static int flush_test(int queued)
     const uint32_t request = other | NV2A_PFB_WBC_FLUSH;
     int reported;
 
+    /* Only a write touching the FLUSH bit can request or cancel it. */
+    recomp_mmio_write(wbc + 2, 0x81, 1);
+    recomp_mmio_write(wbc, 0x1234, 2);
+    if (mem32(wbc) != (queued ? 0x00801234u : 0x00811234u) ||
+        nv2a_take_flushes() != (unsigned long)queued || nv2a_take_flushes()) {
+        fprintf(stderr, "partial PFB_WBC write lost state or counted twice\n");
+        return 1;
+    }
+    recomp_mmio_write(wbc + 2, 0, 1);
+    if (mem32(wbc) != 0x1234u) return 1;
     memw32(wbc, request);
     if (mem32(wbc) != (queued ? other : request)) {
         fprintf(stderr, "unexpected PFB_WBC after guest write: 0x%08X\n", mem32(wbc));
         return 1;
     }
-    if (queued) {
-        long page = sysconf(_SC_PAGESIZE);
-        uintptr_t addr = (uintptr_t)(s_regs + NV2A_PFB_WBC);
-        if (page <= 0 || mprotect((void *)(addr - addr % page), (size_t)page, PROT_NONE)) {
-            perror("protect PFB_WBC");
-            return 2;
-        }
+    recomp_mmio_write(wbc + 1, 0x22, 1);
+    if (mem32(wbc) != ((queued ? other : request) | 0x2200u)) return 1;
+    if (protect_word(NV2A_PFB_WBC, PROT_NONE) ||
+        protect_word(NV2A_CACHE1_STATUS, PROT_NONE) ||
+        protect_word(NV2A_RUNOUT_STATUS, PROT_NONE)) {
+        perror("protect guest registers");
+        return 2;
     }
 
     STORE(g_clock_ahead_ms, 20000u);
@@ -327,11 +340,12 @@ static int flush_test(int queued)
     reported = wait_for(&g_reported, 1);
     stop_gpu();
     if (!reported) {
-        fprintf(stderr, "GPU did not complete its register poll\n");
+        fprintf(stderr, "GPU did not complete a turn\n");
         return 1;
     }
-    if (!queued && mem32(wbc) != other) {
-        fprintf(stderr, "unexpected PFB_WBC after GPU poll: 0x%08X\n", mem32(wbc));
+    if (protect_word(NV2A_PFB_WBC, PROT_READ | PROT_WRITE)) return 2;
+    if (mem32(wbc) != (other | 0x2200u)) {
+        fprintf(stderr, "unexpected PFB_WBC after GPU turn: 0x%08X\n", mem32(wbc));
         return 1;
     }
     printf("PFB_WBC acknowledged by %s\n", queued ? "guest" : "GPU");
@@ -354,12 +368,26 @@ int main(int argc, char **argv)
                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (guest == MAP_FAILED) return 2;
     s_guest = guest;
+    g_xbox_mem_offset = xbox_GetMemoryOffset();
     s_regs = s_guest + XBOX_NV2A_BASE;
     nv2a_device_set_trace(1);                 /* the executor is on */
     write_nops(SEG1, END);
     __atomic_store_n(&g_clock_from, __real_GetTickCount(), __ATOMIC_RELEASE);
     if (argc == 2 && !strcmp(argv[1], "--flush"))
         return flush_test(!queue || strcmp(queue, "0"));
+    if (argc == 2 && !strcmp(argv[1], "--mirror")) {
+        nv2a_device_set_trace(0);
+        if (!xbox_Nv2aAckStart()) return 2;
+        kickoff(SEG1);
+        int first = wait_get(SEG1);
+        kickoff(SEG2);
+        int second = wait_get(SEG2);
+        stop_gpu();
+        if (!first || !second || LOAD(s_walks) || LOAD(s_ran) ||
+            !(mem32(0xFD003214u) & 0x10u)) return 1;
+        puts("DMA_GET followed both submissions without a walk");
+        return 0;
+    }
     if (!xbox_Nv2aAckStart()) return 2;
 
     if (getenv("QUEUE_TEST_WAKE") || getenv("QUEUE_TEST_RING")) {
@@ -375,9 +403,18 @@ int main(int argc, char **argv)
 
     flush_idle = kickoff(SEG2);
     if (!wait_for(&s_walking, 1)) { printf("the walk never reached the slow command\n"); return 1; }
+    if ((!queue || strcmp(queue, "0")) && LOAD(s_empty_during_walk)) {
+        printf("FIFO empty during the queued walk\n");
+        return 1;
+    }
     flush_busy = kickoff(END);
     if (!wait_for(&s_walks, 2) || !wait_get(END)) { printf("the last PUT was never walked\n"); return 1; }
 
+    if (xbox_Nv2aDmaPut() != END || !(mem32(0xFD003214u) & 0x10u) ||
+        !(mem32(0xFD002400u) & 0x10u)) {
+        printf("wrong DMA pointer or FIFO still busy after the last PUT\n");
+        return 1;
+    }
     printf("flush with the GPU thread idle: %s\n", flush_idle < 5.0 ? "at once" : "late");
     printf("flush while the GPU thread walks: %s\n",
            flush_busy < 5.0 ? "at once" : flush_busy >= SLOW_MS / 2 ? "after the walk" : "late");

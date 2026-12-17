@@ -21,10 +21,10 @@ static volatile LONG g_nv2a_ack_stop = 0;
 /*
  * Waking the "GPU" when the title kicks it.
  *
- * The ack thread below is the GPU: it clears D3D's handshake bits and runs
- * the pushbuffer. It used to find work by polling every 200 us, and on this
- * host a 200 us nanosleep is 200-1000 us. D3D's KickOff sets the write-
- * combine flush bit (0x100410, 0x10000) and spins until it clears, so every
+ * The GPU worker below runs the pushbuffer. It used to find work by polling
+ * every 200 us, and on this host a 200 us nanosleep is 200-1000 us.
+ * D3D's KickOff sets the write-combine flush bit (0x100410, 0x10000)
+ * and spins until it clears, so every
  * kickoff cost the game thread up to a whole sleep: sampled in the DJ K
  * scene, the game thread spent 84% of its time in that spin (sub_001912A0)
  * while the ack thread slept 65% of its time -- two threads waiting on each
@@ -43,7 +43,7 @@ static volatile LONG g_nv2a_ack_stop = 0;
 #include <sched.h>
 /* RECOMP_NV2A_KICK, on unless =0. */
 static int kick_on(void) { return sw_int(SW_RECOMP_NV2A_KICK) != 0; }
-static volatile int s_hurry;
+static int s_hurry;
 #if defined(_WIN32)
 /* On Windows the wait is Windows' own: an auto-reset event for the kick and a
  * high-resolution waitable timer (Windows 10 1803 on; a plain one before) for
@@ -116,121 +116,15 @@ void xbox_nv2a_kick(void)
 void xbox_nv2a_hurry(int on)
 {
     if (!kick_on()) return;
-    s_hurry = on;
+    __atomic_store_n(&s_hurry, on, __ATOMIC_RELAXED);
     if (on) xbox_nv2a_kick();   /* out of its sleep now, not at the end of it */
 }
 
-/*
- * NV2A busy-bit acknowledgement.
- *
- * D3D8 talks to the GPU through set-a-bit / wait-for-hardware-to-clear-it
- * handshakes. Against plain RAM the bit is set and nothing ever clears it, so
- * the title spins forever. A typical push-buffer flush looks like this.
- *
- *     mov  [eax+0x100410], edx     ; set 0x10000
- *   L: test [eax+0x100410], 0x10000
- *     jne  L                       ; wait for the GPU
- *
- * With the queue enabled, xbox_Nv2aRegisterWritten orders the guest's
- * writes and clears the flush bit on the writing thread. Only the legacy
- * queue-off path leaves this acknowledgement to the GPU thread.
- *
- * Only registers listed here are touched. Blanket-zeroing the aperture would
- * also wipe registers holding real state.
- *
- * ponytail: table-driven, extend as more handshakes turn up. A spin on a bit
- * that is not listed still hangs -- run the title and the watchdog sample will
- * name the register.
- */
-#define NV2A_PFB_WBC       0x100410u
-#define NV2A_PFB_WBC_FLUSH 0x00010000u
-
-static const struct { uint32_t offset; uint32_t busy_mask; } NV2A_ACK[] = {
-    { NV2A_PFB_WBC, NV2A_PFB_WBC_FLUSH },  /* PFB flush kick */
-    /* The interrupt status registers aren't here: they clear at the title's
-     * write, as the console's do (nv2a_intr.c). */
-};
-
-/*
- * Bits that must always read as SET. The mirror image of the table above:
- * where an interrupt-pending bit is false because nothing raises interrupts,
- * a queue-empty bit is true because nothing is queued.
- *
- * CMiniport::TilingUpdateIdle waits for empty PFIFO caches. With both status
- * words zero, tile setup in CDevice::InitializeFrameBuffers never completes.
- *
- * Note 0x003220 is deliberately absent -- that one exits on the bit being
- * CLEAR, which zeroed memory already gives.
- */
-static const struct { uint32_t offset; uint32_t idle_mask; } NV2A_IDLE[] = {
-    { 0x002400, 0x00000010u },  /* PFIFO_RUNOUT_STATUS  LOW_MARK (empty) */
-    { 0x003214, 0x00000010u },  /* PFIFO_CACHE1_STATUS  LOW_MARK (empty) */
-};
-
-/*
- * PFIFO channel DMA pointers. Software writes DMA_PUT and spins until the GPU
- * advances DMA_GET to match -- "you have consumed everything I submitted".
- *
- *   L: call BusyLoop
- *      ecx = [[dev+0x2304] + 0x44]   ; DMA_GET
- *      edx = [dev]                   ; DMA_PUT
- *      test (edx ^ ecx), 0xfffffff
- *      jne L
- *
- * [dev+0x2304] is 0xFD800000, so the channel's USER area sits at aperture
- * offset 0x800000 and the two pointers are at +0x40 / +0x44. Copying PUT to
- * GET is the acknowledgement; the commands are not executed from the push
- * buffer here -- the renderer draws -- so reporting them consumed is the
- * truthful answer.
- *
- * This was written once, removed, and restored. It was removed because
- * [dev+0x2304] read as 0x0080F7FF, i.e. no register to acknowledge -- but that
- * garbage was a downstream symptom of ordinal 47 having no stdcall arg size,
- * which walked esp 8 bytes off and made D3D initialise the DMA channel with
- * `this` = 1. With that fixed the pointer is correct and so is this.
- */
-#define NV2A_USER_DMA_PUT 0x800040u
-#define NV2A_USER_DMA_GET 0x800044u
-
-/*
- * The title running ahead of the GPU thread, as it runs ahead of the GPU.
- *
- * D3D's KickOff (JSRF's sub_001912A0) asks PFB for a write-combine flush --
- * 0x10000 in 0x100410 -- and spins until the bit clears; only then does it
- * write DMA_PUT. With the queue off the ack thread clears it at the top
- * of its loop. When the pushbuffer executor runs, that thread also renders.
- * It reaches the top of its loop only between walks and never while
- * frame pacing sleeps at a flip. So the title could never be more than one
- * kick ahead of the renderer. The two took turns, and a frame cost the game's
- * work plus the renderer's rather than the larger of the two. Profiled in
- * Shibuya Terminal's crowd on a ROG Xbox Ally X, the game's thread spent
- * 43-67% of its time in that spin, while the game's own work was about a
- * third of a core and the renderer's about half.
- *
- * So the title runs ahead, in two parts that only work together
- * (RECOMP_NV2A_QUEUE=0 for the old way, to compare):
- *
- *   - The flush is complete at the write. Nothing here buffers writes, so
- *     there is never one to wait for; xemu answers the same (its NV_PFB_WBC
- *     always reads "flush not pending"). The device window in recomp_types.h
- *     takes in the NV2A for this, and kernel_mmio.c hands each write there
- *     to xbox_Nv2aRegisterWritten, after the write.
- *   - DMA_GET says how far the walk has read. Setting it to DMA_PUT before
- *     the walk claimed every command read before any was; harmless while the
- *     flush kept the title a kick behind, but once it no longer does, GET is
- *     what keeps D3D from writing over commands not yet read -- as on the
- *     console, where D3D waits on GET for room in the ring and on the fences
- *     the executor writes before reusing a buffer. It moves with the walk,
- *     command by command (nv2a_pb_scan.c), not once a walk has ended: D3D
- *     also patches a NOP ahead of GET to be woken when the GPU reaches it,
- *     and with GET a whole walk behind, the walk had sometimes read that NOP
- *     already and the game slept for good. For the same reason GET is
- *     published before each command is read, and the flush below is a full
- *     barrier: nv2a_pb_scan.c says why.
- *
- * The title may then queue a frame or two, as it does on the console.
- * Without the executor nothing walks, so GET is set to PUT as before.
- */
+/* With the queue on, nv2a_intr.c completes PFB_WBC at the guest write.
+ * D3D can then submit more work during a walk. The walk publishes GET
+ * before each command so D3D can reuse consumed space and patch a future
+ * wake-up safely. With the queue off, each flush waits for a boundary
+ * between walks and GET mirrors PUT at that boundary. */
 
 /* On unless RECOMP_NV2A_QUEUE=0. */
 static int nv2a_queue_on(void)
@@ -239,43 +133,24 @@ static int nv2a_queue_on(void)
 }
 
 /* What the queue did, for the report every ten seconds. */
-static unsigned long s_queue_flushes;  /* guest writes, GPU takes */
 static struct {
     unsigned long walks, wraps;
     uint64_t bytes;
     uint32_t most;
 } s_queue;
 
-void xbox_Nv2aRegisterWritten(uint32_t addr, unsigned size)
-{
-    uint32_t off = addr - XBOX_NV2A_BASE;
-    if (off >= XBOX_NV2A_SIZE || !xbox_GetNv2aMemory() || !nv2a_queue_on())
-        return;
-    if (off < NV2A_PFB_WBC + 4u && off + size > NV2A_PFB_WBC) {
-        volatile uint32_t *wbc =
-            (volatile uint32_t *)((char *)xbox_GetNv2aMemory() + NV2A_PFB_WBC);
-        if (*wbc & NV2A_PFB_WBC_FLUSH) {
-            /* What the flush promises: every write before it is where the
-             * GPU will read it, before the title reads anything back. A
-             * full barrier, on the title's thread (see nv2a_pb_scan.c). */
-            __atomic_thread_fence(__ATOMIC_SEQ_CST);
-            *wbc &= ~NV2A_PFB_WBC_FLUSH;
-            __atomic_fetch_add(&s_queue_flushes, 1, __ATOMIC_RELAXED);
-        }
-    }
-}
-
 uint32_t xbox_Nv2aDmaPut(void)
 {
     char *regs = xbox_GetNv2aMemory();
     if (!regs) return 0;
-    return *(volatile uint32_t *)(regs + NV2A_USER_DMA_PUT) & 0x0FFFFFFFu;
+    return __atomic_load_n((volatile uint32_t *)(regs + NV2A_USER_DMA_PUT),
+                           __ATOMIC_ACQUIRE) & 0x0FFFFFFFu;
 }
 
 static void nv2a_queue_report(void)
 {
     static int said_stale;
-    unsigned long flushes = RC_TAKE(s_queue_flushes);
+    unsigned long flushes = nv2a_take_flushes();
     recomp_report_i(RC_FIELDS(queue, RC(flushes, flushes), RC(walks, s_queue.walks),
                               RC(bytes, s_queue.bytes), RC(max_bytes, s_queue.most),
                               RC(wraps, s_queue.wraps)), NV2A, " queue: %lu flushes complete at the write; %lu walks, "
@@ -314,8 +189,7 @@ static const uint32_t MCPX_COUNTERS[] = {
 
 /*
  * GPU completion fences the title waits on in guest memory rather than in the
- * aperture. See xbox_Nv2aMirrorFence in the header for why this is the same
- * acknowledgement the NV2A_ACK table makes, and why the address has to be
+ * aperture. See xbox_Nv2aMirrorFence in the header for why the address is
  * followed through the device struct instead of being a constant.
  */
 #define XBOX_MAX_FENCE_MIRRORS 4
@@ -612,42 +486,19 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
 {
     volatile uint32_t *regs = (volatile uint32_t *)param;
     const int queued = nv2a_queue_on();
-    if (queued) {
-        extern void nv2a_pb_scan_keep_get(volatile uint32_t *get);
-        nv2a_pb_scan_keep_get((volatile uint32_t *)((char *)regs + NV2A_USER_DMA_GET));
-    }
+    volatile uint32_t *get = &regs[NV2A_USER_DMA_GET / 4];
+    DWORD last_put_ms = 0;
+    uint32_t last_put = 0, last_start = UINT32_MAX;
+    extern void nv2a_pb_scan_keep_get(volatile uint32_t *get);
+    nv2a_pb_scan_keep_get(queued ? get : NULL);
+
     while (!InterlockedCompareExchange(&g_nv2a_ack_stop, 0, 0)) {
-        for (size_t i = 0; i < sizeof(NV2A_ACK) / sizeof(NV2A_ACK[0]); i++) {
-            /* With the queue on, xbox_Nv2aRegisterWritten owns the flush.
-             * Even polling the word races its clear. Clearing it here first
-             * could also make the guest skip the fence before reading GET. */
-            if (queued && NV2A_ACK[i].offset == NV2A_PFB_WBC)
-                continue;
-            volatile uint32_t *r =
-                (volatile uint32_t *)((char *)regs + NV2A_ACK[i].offset);
-            uint32_t mask = NV2A_ACK[i].busy_mask;
-            if (*r & mask) {
-                __atomic_fetch_and(r, ~mask, __ATOMIC_SEQ_CST);
-            }
-        }
-        for (size_t i = 0; i < sizeof(NV2A_IDLE) / sizeof(NV2A_IDLE[0]); i++) {
-            volatile uint32_t *r =
-                (volatile uint32_t *)((char *)regs + NV2A_IDLE[i].offset);
-            if ((*r & NV2A_IDLE[i].idle_mask) != NV2A_IDLE[i].idle_mask) {
-                *r |= NV2A_IDLE[i].idle_mask;
-            }
-        }
-        {
-            volatile uint32_t *put =
-                (volatile uint32_t *)((char *)regs + NV2A_USER_DMA_PUT);
-            volatile uint32_t *get =
-                (volatile uint32_t *)((char *)regs + NV2A_USER_DMA_GET);
-            /* With the queue on and the pushbuffer walked, the walk below
-             * sets GET, once it has read up to it. */
-            if (*get != *put && !(queued && s_nv2a_trace)) {
-                *get = *put;
-            }
-        }
+        if (!queued) nv2a_queue_off_boundary();
+        /* Consume one submission snapshot. A later PUT belongs to the
+         * next turn, even if the guest submits during the walk. */
+        uint32_t put = __atomic_load_n(&regs[NV2A_USER_DMA_PUT / 4], __ATOMIC_ACQUIRE);
+        if (!queued || !s_nv2a_trace)
+            __atomic_store_n(get, put, __ATOMIC_RELEASE);
         fence_mirrors_tick();
         counter_mirrors_tick();
         frame_counters_tick();
@@ -664,10 +515,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
             /* Is the title submitting GPU work at all? PUT is where the
              * title's pushbuffer writer has got to; if it never moves, nothing
              * is being drawn and the missing piece is upstream of the GPU. */
-            static DWORD  last_put_ms;
-            static uint32_t last_put;
             DWORD now_ms = GetTickCount();
-            uint32_t put = *(volatile uint32_t *)((char *)regs + NV2A_USER_DMA_PUT);
             if (put != last_put || (now_ms - last_put_ms) > 2000) {
                 int idle = put == last_put, reported = 0;
                 /* Survey the segment the title just submitted, once. */
@@ -732,7 +580,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                 last_put = put; last_put_ms = now_ms;
                 /* Read up to here: the room behind it is D3D's again. */
                 if (queued)
-                    *(volatile uint32_t *)((char *)regs + NV2A_USER_DMA_GET) = put;
+                    __atomic_store_n(get, put, __ATOMIC_RELEASE);
                 /* GET as well as PUT. A title that stops submitting has either
                  * finished or is spinning on the GPU catching up, and only GET
                  * tells those apart -- D3D waits for GET to reach PUT before it
@@ -750,8 +598,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                  * when nothing has been submitted for two seconds (the case
                  * the pair is for), or at every kick with RECOMP_NV2A_TRACE. */
                 {
-                    uint32_t g = *(volatile uint32_t *)
-                                 ((char *)regs + NV2A_USER_DMA_GET);
+                    uint32_t g = __atomic_load_n(get, __ATOMIC_ACQUIRE);
                     if (sw_given(SW_RECOMP_NV2A_TRACE) || idle || reported) {
                         recomp_log_i(RL_INFO, NV2A, " DMA_PUT = 0x%08X  DMA_GET = "
                                 "0x%08X%s\n", put, g,
@@ -761,8 +608,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
             }
         }
         if (s_nv2a_trace) {
-            static uint32_t last_start = 0xFFFFFFFFu;
-            uint32_t start = *(volatile uint32_t *)((char *)regs + 0x600800);
+            uint32_t start = __atomic_load_n(&regs[NV2A_PCRTC_START / 4], __ATOMIC_ACQUIRE);
             if (start != last_start) {
                 last_start = start;
                 recomp_log_i(RL_INFO, NV2A, " PCRTC_START = 0x%08X\n", start);
@@ -782,7 +628,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
         {
             const int us = sw_int(SW_RECOMP_ACK_SLEEP_US);   /* 200 unless set */
             if (us > 0) {
-                if (kick_on() && s_hurry) sched_yield();
+                if (kick_on() && __atomic_load_n(&s_hurry, __ATOMIC_RELAXED)) sched_yield();
                 else if (kick_on()) nv2a_ack_wait(us);
                 else { struct timespec ts = { 0, (long)us * 1000L }; nanosleep(&ts, NULL); }
             }
@@ -801,8 +647,7 @@ int xbox_Nv2aAckStart(void)
     g_nv2a_ack_thread = CreateThread(NULL, 0, nv2a_ack_thread,
                                      xbox_GetNv2aMemory(), 0, NULL);
     if (g_nv2a_ack_thread) {
-        recomp_log_text(RL_INFO, NV2A, "  NV2A busy-bit ack: %zu register(s) acknowledged\n",
-                sizeof(NV2A_ACK) / sizeof(NV2A_ACK[0]));
+        recomp_log_text(RL_INFO, NV2A, "  NV2A worker started\n");
     }
     return g_nv2a_ack_thread != NULL;
 }

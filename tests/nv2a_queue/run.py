@@ -1,23 +1,19 @@
 """Link the GPU thread and the game's side of the pushbuffer handshake, and
 drive them without the game.
 
-Links the GPU thread, its wake (xbox_nv2a_kick and _hurry), the busy-bit
-tables and the queue (RECOMP_NV2A_QUEUE), src/kernel/nv2a_device.c; the
-device window's reads and writes, src/kernel/kernel_mmio.c, through
-templates/runtime/recomp_types.h's window; and the walk,
-src/kernel/nv2a_pb_scan.c. The executor is a stand-in in which one command
+Links the GPU thread and queue in src/kernel/nv2a_device.c, the MMIO path
+in src/kernel/kernel_mmio.c through templates/runtime/recomp_types.h, and
+the walk in src/kernel/nv2a_pb_scan.c. The stand-in executor's slow command
 takes 30 ms (test_main.c, which is also the guest's memory). First check
-who answers a flush in each mode. With the queue on, protect the register
-page against any GPU access after the guest write. Then run the walk with
+register semantics and flush ownership. Protect the flush and status pages
+against GPU access after the guest write in both modes. Then run the walk with
 the queue off and on: off, KickOff's flush waits for the walk; on, the flush
 is answered at the write, and DMA_GET is at each command as it runs (D3D
 patches a NOP ahead of GET to be woken when the GPU reaches it, so GET must
 never be behind what the walk has read). Then D3D's wait for the GPU against
 the walk, and a wrap with most of a 512 KB ring behind it, all of which must
-be walked. recomp_mmio_read and _write ask the NV2A's interrupt registers
-first, so src/kernel/nv2a_intr.c is linked as it is too, and
-src/platform/win32_compat.c, which the GPU thread and it run on: none of
-these registers is one of the interrupts'. The link wraps two names
+be walked. The register model runs directly from src/kernel/nv2a_intr.c.
+The link wraps two names
 (--wrap): GetTickCount, the GPU thread's clock, which the test starts with
 itself and moves on at the end to have the queue's report, with every flush
 and walk of the run, and nv2a_pb_scan_report, which tells the test the
@@ -41,6 +37,7 @@ if os.name == "nt":
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 want = {
+    "mirror": ["DMA_GET followed both submissions without a walk"],
     "flush-on": ["PFB_WBC acknowledged by guest"],
     "flush-off": ["PFB_WBC acknowledged by GPU"],
     "off": ["window: KickOff's flush in, DMA_GET in, the pushbuffer out",
@@ -95,6 +92,8 @@ with tempfile.TemporaryDirectory(prefix="nv2a_queue-") as directory:
         if name in ("wake", "ring"):
             env["QUEUE_TEST_" + name.upper()] = "1"
         args = ["--flush"] if name.startswith("flush-") else []
+        if name == "mirror":
+            args = ["--mirror"]
         run = subprocess.run([exe, *args], env=env, capture_output=True, text=True, timeout=60)
         text = run.stdout + run.stderr
         if run.returncode != 0:
@@ -107,6 +106,6 @@ with tempfile.TemporaryDirectory(prefix="nv2a_queue-") as directory:
             if line not in text:
                 raise SystemExit(f"nv2a_queue {name}: no '{line}' in:\n{text}")
         print(f"queue {name}:", "; ".join(l for l in text.splitlines()
-                                          if l.startswith(("PFB_WBC", "flush while", "commands run", "D3D's wait",
+                                          if l.startswith(("PFB_WBC", "DMA_GET", "flush while", "commands run", "D3D's wait",
                                                            "a wrap"))))
 print(f"nv2a_queue: all {len(want)} cases pass")

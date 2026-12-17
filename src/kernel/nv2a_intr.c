@@ -1,18 +1,6 @@
-/**
- * nv2a_intr.c - The NV2A's interrupts: its interrupt registers, the display's
- * vertical blank and the GPU's software methods
- *
- * The NV2A's interrupt registers, which clear at the title's write as the
- * console's do (xbox_nv2a_intr_read and _write, which recomp_mmio_read and
- * _write in kernel_mmio.c ask first), and the two interrupts the runtime
- * raises on the NV2A's vector, on every pass of the kernel's timer thread
- * (kernel_timer.c): the vertical blank, the guest's frame clock, and the
- * software methods the push-buffer executor queues
- * (xbox_nv2a_software_method), with their counts for the freeze report.
- *
- * In a file of its own, out of kernel_bridge.c, so that it can be linked and
- * tested on its own (tests/vblank_ack).
- */
+/* NV2A register model and interrupt delivery. The guest accesses registers
+ * through kernel_mmio.c. The timer thread raises vertical blanks and
+ * delivers software methods queued by the GPU worker. */
 
 #include "kernel.h"
 #include "platform/switches.h"
@@ -21,6 +9,7 @@
 #include <string.h>
 #include "xbox_memory_layout.h"
 #include "kernel_bridge.h"
+#include "nv2a_device.h"
 #include "platform/recomp_log.h"
 
 /* The interrupt registers, as the console has them.
@@ -49,8 +38,9 @@
  * though nothing here raises it; PVIDEO's, which D3D's DPC also acknowledges,
  * isn't routed through PMC_INTR_0 by xemu and isn't here either.
  */
-#define XBOX_NV2A_REG_BASE     0xFD000000u
-#define XBOX_NV2A_REG_SPAN     0x01000000u
+#define NV2A_PGRAPH_NSOURCE    0x00400108u
+#define NV2A_PGRAPH_TRAP_ADDR  0x00400704u
+#define NV2A_PGRAPH_TRAP_DATA  0x00400708u
 #define NV2A_PMC_INTR_0        0x00000100u
 #define NV2A_PMC_INTR_EN_0     0x00000140u
 #define NV2A_PMC_INTR_PFIFO    (1u << 8)
@@ -67,104 +57,189 @@
 #define NV2A_PGRAPH_FIFO       0x00400720u
 #define NV2A_VECTOR            3u
 
-#define NV2A_REG(offset) BRIDGE_MEM32(XBOX_NV2A_REG_BASE + (offset))
+#define NV2A_REG(offset) BRIDGE_MEM32(XBOX_NV2A_BASE + (offset))
+#define NV2A_LOW_MARK 0x10u
 
-static const struct { uint32_t status, pmc; } NV2A_INTR_UNITS[] = {
-    { NV2A_PFIFO_INTR_0,  NV2A_PMC_INTR_PFIFO  },
-    { NV2A_PGRAPH_INTR,   NV2A_PMC_INTR_PGRAPH },
-    { NV2A_PTIMER_INTR_0, NV2A_PMC_INTR_PTIMER },
-    { NV2A_PCRTC_INTR_0,  NV2A_PMC_INTR_PCRTC  },
-    { NV2A_PBUS_INTR_0,   NV2A_PMC_INTR_PBUS   },
+static uint32_t intr_pending(void);
+static uint32_t fifo_empty(void);
+static uint32_t flush_pending(void);
+
+enum reg_kind { REG_RW, REG_RO, REG_W1C, REG_DERIVED, REG_FLUSH };
+struct nv2a_reg {
+    uint32_t offset;
+    uint32_t mask;                 /* bits owned by the indicated behavior */
+    enum reg_kind kind;
+    uint32_t (*read_bits)(void);
+    uint32_t pmc;                  /* interrupt source, zero for other words */
 };
-#define NV2A_INTR_UNIT_COUNT (sizeof NV2A_INTR_UNITS / sizeof NV2A_INTR_UNITS[0])
+
+#define INTR_PAIR(status, source) \
+    { status, UINT32_MAX, REG_W1C, NULL, source }, \
+    { NV2A_INTR_EN(status), UINT32_MAX, REG_RW, NULL, 0 }
+
+static const struct nv2a_reg registers[] = {
+    { NV2A_USER_DMA_GET,     UINT32_MAX, REG_RO, NULL, 0 },
+    { NV2A_USER_DMA_PUT,     UINT32_MAX, REG_RW, NULL, 0 },
+    { NV2A_PFB_WBC,          NV2A_PFB_WBC_FLUSH, REG_FLUSH, flush_pending, 0 },
+    { NV2A_CACHE1_STATUS,    NV2A_LOW_MARK, REG_DERIVED, fifo_empty, 0 },
+    { NV2A_RUNOUT_STATUS,    NV2A_LOW_MARK, REG_DERIVED, fifo_empty, 0 },
+    { NV2A_PMC_INTR_0,       UINT32_MAX, REG_DERIVED, intr_pending, 0 },
+    { NV2A_PMC_INTR_EN_0,    UINT32_MAX, REG_RW, NULL, 0 },
+    { NV2A_PGRAPH_FIFO,      UINT32_MAX, REG_RW, NULL, 0 },
+    { NV2A_PGRAPH_NSOURCE,   UINT32_MAX, REG_RO, NULL, 0 },
+    { NV2A_PGRAPH_TRAP_ADDR, UINT32_MAX, REG_RO, NULL, 0 },
+    { NV2A_PGRAPH_TRAP_DATA, UINT32_MAX, REG_RO, NULL, 0 },
+    { NV2A_PCRTC_START,      UINT32_MAX, REG_RW, NULL, 0 },
+    INTR_PAIR(NV2A_PFIFO_INTR_0,  NV2A_PMC_INTR_PFIFO),
+    INTR_PAIR(NV2A_PGRAPH_INTR,   NV2A_PMC_INTR_PGRAPH),
+    INTR_PAIR(NV2A_PTIMER_INTR_0, NV2A_PMC_INTR_PTIMER),
+    INTR_PAIR(NV2A_PCRTC_INTR_0,  NV2A_PMC_INTR_PCRTC),
+    INTR_PAIR(NV2A_PBUS_INTR_0,   NV2A_PMC_INTR_PBUS),
+};
+#undef INTR_PAIR
+#define REG_COUNT (sizeof registers / sizeof registers[0])
+
+static const struct nv2a_reg *find_reg(uint32_t offset)
+{
+    for (size_t i = 0; i < REG_COUNT; i++)
+        if (registers[i].offset == offset)
+            return &registers[i];
+    return NULL;
+}
 
 void xbox_nv2a_intr_raise(uint32_t status, uint32_t bits)
 {
     __atomic_fetch_or(&NV2A_REG(status), bits, __ATOMIC_SEQ_CST);
 }
 
-/* PMC_INTR_0, worked out. */
 static uint32_t intr_pending(void)
 {
     uint32_t pmc = 0;
-    size_t i;
-    for (i = 0; i < NV2A_INTR_UNIT_COUNT; i++) {
-        uint32_t status = NV2A_INTR_UNITS[i].status;
-        if (__atomic_load_n(&NV2A_REG(status), __ATOMIC_SEQ_CST)
-            & __atomic_load_n(&NV2A_REG(NV2A_INTR_EN(status)), __ATOMIC_SEQ_CST))
-            pmc |= NV2A_INTR_UNITS[i].pmc;
+    for (size_t i = 0; i < REG_COUNT; i++) {
+        const struct nv2a_reg *r = &registers[i];
+        if (!r->pmc) continue;
+        if (__atomic_load_n(&NV2A_REG(r->offset), __ATOMIC_SEQ_CST)
+            & __atomic_load_n(&NV2A_REG(NV2A_INTR_EN(r->offset)), __ATOMIC_SEQ_CST))
+            pmc |= r->pmc;
     }
     return pmc;
 }
 
-/* What the model does with the register at an offset. */
-enum { INTR_NOT_OURS, INTR_PMC, INTR_STATUS, INTR_STORED };
-static int intr_kind(uint32_t offset)
+/* D3D compares the low 28 bits of the channel pointers. TilingUpdateIdle
+ * must see an empty FIFO even before the first submission. */
+static uint32_t fifo_empty(void)
 {
-    size_t i;
-    if (offset == NV2A_PMC_INTR_0)
-        return INTR_PMC;
-    if (offset == NV2A_PMC_INTR_EN_0 || offset == NV2A_PGRAPH_FIFO)
-        return INTR_STORED;
-    for (i = 0; i < NV2A_INTR_UNIT_COUNT; i++) {
-        if (offset == NV2A_INTR_UNITS[i].status)
-            return INTR_STATUS;
-        if (offset == NV2A_INTR_EN(NV2A_INTR_UNITS[i].status))
-            return INTR_STORED;
+    uint32_t put = __atomic_load_n(&NV2A_REG(NV2A_USER_DMA_PUT), __ATOMIC_ACQUIRE);
+    uint32_t get = __atomic_load_n(&NV2A_REG(NV2A_USER_DMA_GET), __ATOMIC_ACQUIRE);
+    return ((put ^ get) & 0x0FFFFFFFu) ? 0 : NV2A_LOW_MARK;
+}
+
+static unsigned long s_queue_flushes;
+static uint32_t s_legacy_flush;
+
+unsigned long nv2a_take_flushes(void)
+{
+    return __atomic_exchange_n(&s_queue_flushes, 0, __ATOMIC_RELAXED);
+}
+
+static uint32_t flush_pending(void)
+{
+    return __atomic_load_n(&s_legacy_flush, __ATOMIC_ACQUIRE);
+}
+
+void nv2a_queue_off_boundary(void)
+{
+    __atomic_store_n(&s_legacy_flush, 0, __ATOMIC_RELEASE);
+}
+
+static void write_flush(uint32_t request)
+{
+    if (!sw_int(SW_RECOMP_NV2A_QUEUE)) {
+        /* Comparison mode defers completion until the next worker turn. */
+        __atomic_store_n(&s_legacy_flush, request, __ATOMIC_SEQ_CST);
+    } else if (request) {
+        /* D3D patches NOP(5), flushes, then reads GET. Pair this full
+         * barrier with the walk's GET publication before reading the NOP
+         * (nv2a_pb_scan.c). Never expose a transient busy bit. */
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        __atomic_fetch_add(&s_queue_flushes, 1, __ATOMIC_RELAXED);
     }
-    return INTR_NOT_OURS;
 }
 
-/* The bits of the 32-bit register an access of `size` bytes at `addr`
- * covers, and where they start; 0 if it crosses into the next register. */
-static uint32_t intr_lanes(uint32_t addr, unsigned size, unsigned *shift)
+static uint32_t read_word(uint32_t offset, const struct nv2a_reg *r)
 {
-    unsigned byte = addr & 3u;
-    if (size == 0 || byte + size > 4u)
-        return 0;
-    *shift = byte * 8u;
-    return size >= 4u ? 0xFFFFFFFFu : ((1u << (size * 8u)) - 1u) << *shift;
+    if (r && r->read_bits && r->mask == UINT32_MAX)
+        return r->read_bits();
+    uint32_t v = __atomic_load_n(&NV2A_REG(offset), __ATOMIC_SEQ_CST);
+    if (r && r->read_bits)
+        v = (v & ~r->mask) | (r->read_bits() & r->mask);
+    return v;
 }
 
-int xbox_nv2a_intr_read(uint32_t addr, unsigned size, uint32_t *val)
+static void write_word(uint32_t offset, const struct nv2a_reg *r,
+                       uint32_t bits, uint32_t lanes)
 {
-    uint32_t offset = (addr & ~3u) - XBOX_NV2A_REG_BASE, lanes, v;
-    unsigned shift;
-    int kind;
-    if (offset >= XBOX_NV2A_REG_SPAN || !(kind = intr_kind(offset)))
+    if (r && r->kind == REG_W1C) {
+        __atomic_fetch_and(&NV2A_REG(offset), ~(bits & lanes & r->mask), __ATOMIC_SEQ_CST);
+        return;
+    }
+    /* Preserve ordinary storage outside derived fields, including the
+     * other bits in the byte containing LOW_MARK or FLUSH. */
+    if (r && r->kind != REG_RW) {
+        if (r->kind == REG_FLUSH && (lanes & r->mask))
+            write_flush(bits & r->mask);
+        lanes &= ~r->mask;
+    }
+    if (!lanes) return;
+    if (lanes == UINT32_MAX) {
+        __atomic_store_n(&NV2A_REG(offset), bits, __ATOMIC_SEQ_CST);
+        return;
+    }
+    uint32_t old = __atomic_load_n(&NV2A_REG(offset), __ATOMIC_SEQ_CST);
+    while (!__atomic_compare_exchange_n(&NV2A_REG(offset), &old,
+                                        (old & ~lanes) | (bits & lanes),
+                                        0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+        ;
+}
+
+/* Split an unaligned access at the word boundary. A store straddling PUT
+ * and GET must still respect GET ownership. If only one word is modeled,
+ * the adjacent word retains ordinary storage semantics. */
+static int reg_access(uint32_t addr, unsigned size, uint32_t *val, int write)
+{
+    uint32_t offset = addr - XBOX_NV2A_BASE;
+    if (!size || size > 4 || offset > XBOX_NV2A_SIZE - size)
         return 0;
-    if (!(lanes = intr_lanes(addr, size, &shift)))
-        return 0;
-    v = kind == INTR_PMC ? intr_pending()
-                         : __atomic_load_n(&NV2A_REG(offset), __ATOMIC_SEQ_CST);
-    *val = (v & lanes) >> shift;
+    unsigned shift = (offset & 3u) * 8u;
+    offset &= ~3u;
+    const struct nv2a_reg *lo = find_reg(offset);
+    int crosses = shift + size * 8u > 32u;
+    const struct nv2a_reg *hi = crosses ? find_reg(offset + 4) : NULL;
+    if (!lo && !hi) return 0;
+
+    uint64_t lanes = ((UINT64_C(1) << (size * 8u)) - 1) << shift;
+    if (write) {
+        uint64_t bits = (uint64_t)*val << shift;
+        write_word(offset, lo, (uint32_t)bits, (uint32_t)lanes);
+        if (crosses)
+            write_word(offset + 4, hi, (uint32_t)(bits >> 32), (uint32_t)(lanes >> 32));
+    } else {
+        uint64_t bits = read_word(offset, lo);
+        if (crosses)
+            bits |= (uint64_t)read_word(offset + 4, hi) << 32;
+        *val = (uint32_t)((bits & lanes) >> shift);
+    }
     return 1;
 }
 
-int xbox_nv2a_intr_write(uint32_t addr, uint32_t val, unsigned size)
+int xbox_nv2a_reg_read(uint32_t addr, unsigned size, uint32_t *val)
 {
-    uint32_t offset = (addr & ~3u) - XBOX_NV2A_REG_BASE, lanes, bits, old;
-    unsigned shift;
-    int kind;
-    if (offset >= XBOX_NV2A_REG_SPAN || !(kind = intr_kind(offset)))
-        return 0;
-    if (!(lanes = intr_lanes(addr, size, &shift)))
-        return 0;
-    bits = (val << shift) & lanes;
-    switch (kind) {
-    case INTR_STATUS:
-        __atomic_fetch_and(&NV2A_REG(offset), ~bits, __ATOMIC_SEQ_CST);
-        break;
-    case INTR_STORED:
-        old = __atomic_load_n(&NV2A_REG(offset), __ATOMIC_SEQ_CST);
-        while (!__atomic_compare_exchange_n(&NV2A_REG(offset), &old, (old & ~lanes) | bits,
-                                            0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
-            ;
-        break;
-    default:
-        break;                          /* PMC_INTR_0: worked out, not stored */
-    }
-    return 1;
+    return reg_access(addr, size, val, 0);
+}
+
+int xbox_nv2a_reg_write(uint32_t addr, uint32_t val, unsigned size)
+{
+    return reg_access(addr, size, &val, 1);
 }
 
 /* The GPU's vertical blank, delivered rather than merely enabled.
@@ -315,9 +390,6 @@ void kernel_vblank_counts(unsigned long *raised, unsigned long *claimed,
  * may already stand in for what their handlers do (parameter 1's, for one,
  * counts flips). RECOMP_NV2A_SWM=all delivers every one, =0 none.
  */
-#define NV2A_PGRAPH_NSOURCE    0x00400108u
-#define NV2A_PGRAPH_TRAP_ADDR  0x00400704u
-#define NV2A_PGRAPH_TRAP_DATA  0x00400708u
 #define NV2A_PGRAPH_FIFO_ACCESS (1u << 0)
 #define NV2A_PGRAPH_INTR_ERROR (1u << 20)
 #define SWM_QUEUE 64u
@@ -376,9 +448,11 @@ void kernel_pgraph_tick(void)
     }
     if (t == __atomic_load_n(&g_swm_head, __ATOMIC_ACQUIRE)) return;
     if (!xbox_GetConnectedInterrupt(NV2A_VECTOR)) return;
-    NV2A_REG(NV2A_PGRAPH_TRAP_ADDR) = 0x100u | (g_swm_q[t % SWM_QUEUE].subch << 16);
-    NV2A_REG(NV2A_PGRAPH_TRAP_DATA) = g_swm_q[t % SWM_QUEUE].param;
-    NV2A_REG(NV2A_PGRAPH_NSOURCE) = 1u;   /* a notification */
+    __atomic_store_n(&NV2A_REG(NV2A_PGRAPH_TRAP_ADDR),
+                     0x100u | (g_swm_q[t % SWM_QUEUE].subch << 16), __ATOMIC_SEQ_CST);
+    __atomic_store_n(&NV2A_REG(NV2A_PGRAPH_TRAP_DATA),
+                     g_swm_q[t % SWM_QUEUE].param, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&NV2A_REG(NV2A_PGRAPH_NSOURCE), 1u, __ATOMIC_SEQ_CST);   /* a notification */
     g_swm_in_flight = 1;
     xbox_nv2a_intr_raise(NV2A_PGRAPH_INTR, NV2A_PGRAPH_INTR_ERROR);
     claimed = kernel_raise_interrupt(NV2A_VECTOR);

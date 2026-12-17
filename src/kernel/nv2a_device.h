@@ -10,6 +10,20 @@
 extern "C" {
 #endif
 
+/* Offsets shared by the register model, MMIO counters and GPU worker. */
+#define NV2A_USER_DMA_PUT  0x800040u
+#define NV2A_USER_DMA_GET  0x800044u
+#define NV2A_PCRTC_START   0x600800u
+#define NV2A_CACHE1_STATUS 0x003214u
+#define NV2A_RUNOUT_STATUS 0x002400u
+#define NV2A_PFB_WBC       0x100410u
+#define NV2A_PFB_WBC_FLUSH 0x00010000u
+
+/* The worker takes the queued flush count for its report. In comparison
+ * mode only, it completes pending flushes between walks. */
+unsigned long nv2a_take_flushes(void);
+void nv2a_queue_off_boundary(void);
+
 /* The acknowledgement thread started, on the NV2A's register aperture
  * (xbox_GetNv2aMemory): 1, or 0 if it couldn't be. */
 int xbox_Nv2aAckStart(void);

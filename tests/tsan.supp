@@ -15,39 +15,11 @@
 # step 4 (docs/release-checklist.md), or says it is there "By design";
 # tests/run_all.py stops if one does neither.
 
-# Known bug 20: the NV2A's registers are plain memory, which the game (in
-# recomp_mmio_read and _write, src/kernel/kernel_mmio.c, and tests/nv2a_queue's
-# DMA_GET poll) and the GPU thread (nv2a_ack_thread) read and write at once.
-# The two race_top entries hide only a race in which the game's own access is
-# made in those two functions, so a race below them on the register path
-# (the APU's registers, the NV2A's interrupt registers, the pushbuffer flush)
-# is still reported. Removed by the device register table
-# (broader-fixes/CODEBASE.md R1). Fixed by b3.
-race_top:^recomp_mmio_read$
-#   hides at most: nv2a_queue 3
-race_top:^recomp_mmio_write$
-#   hides at most: nv2a_queue 16
-race:^wait_get$
-#   hides at most: nv2a_queue 4
-
-# Known bug 20, and by design: the push buffer, in guest memory, written by
-# the game and read by the GPU thread's walk. On the console DMA_PUT orders
-# the two, and here it is plain memory (above). D3D also patches the buffer
-# just ahead of DMA_GET while the walk may be reading it, as on the console.
-# Fixed by b3, as far as known bug 20 goes; the patching is by design.
+# By design: DMA_PUT publishes initial command writes to the walk. D3D
+# can still patch a command ahead of DMA_GET while the GPU reads it.
+# The two full barriers keep the NOP(5) wake-up from being lost.
 race:^nv2a_pb_scan$
 #   hides at most: nv2a_queue 40000
-
-# Known bug 20: the GPU thread's kick (s_hurry), written by the game's
-# thread and read by the GPU thread. Removed with the kick itself
-# (CODEBASE.md R3). Fixed by b3.
-race:^s_hurry$
-#   hides at most: nv2a_queue 8
-
-# Known bug 20: the GPU queue's counts, kept by the GPU thread and read for
-# the log by the game's thread. No change planned yet. Fixed by b3.
-race:^nv2a_queue_report$
-#   hides at most: nv2a_queue 8
 
 # Known bug 25: the USB controller's registers (s_hc) are plain memory, read
 # and written at once by the controller's thread and the game's USB driver

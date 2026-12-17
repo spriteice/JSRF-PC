@@ -53,7 +53,7 @@ Linux, src/platform's `win32_compat.c` gives the same calls on POSIX.
 | `kernel_ob.c` | The object manager: reference counts, lookup by name |
 | `kernel_xbox.c` | EEPROM settings and network PHY. [kernel_settings](../../tests/kernel_settings/test_main.c) checks the raw video and audio replies through the guest bridge. |
 | `kernel_mmio.c` | The devices' registers: each guest load and store in their range, sent to the device that owns it by address |
-| `nv2a_intr.c` | The NV2A's interrupt registers, the display's vertical blank, and the GPU's software methods |
+| `nv2a_intr.c` | The NV2A register table, display vertical blank and GPU software methods |
 | `nv2a_pb_scan.c`, `nv2a_pb_exec.c`, `.h` | The game's NV2A pushbuffer: a read-only survey of it, and the part of it that decides the surface drawn into and clears it, which hands each method to the two below. Its header has the methods and the report for the survey, and where a DMA offset lands (`nv2a_dma_resolve`) |
 | `nv2a_pb_raster.c`, `.h` | The pushbuffer's software rasteriser, and the state it keeps from the methods |
 | `nv2a_pb_fence.c`, `.h` | The GPU's semaphores, and the fences the title waits on |
@@ -115,18 +115,33 @@ uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment, XboxHeapCall call);
 void     xbox_HeapFree(uint32_t xbox_va, XboxHeapCall call);
 ```
 
-### NV2A write-combine flush
+### NV2A registers and pushbuffer ordering
 
-With the GPU queue enabled, `xbox_Nv2aRegisterWritten` handles the
-`PFB_WBC` flush on the guest thread. Its full memory barrier orders a
-pushbuffer patch before the guest reads `DMA_GET` to decide whether to
-sleep. The GPU thread skips this register entirely. With
-`RECOMP_NV2A_QUEUE=0`, the guest leaves the flush pending and the GPU
-thread clears it between walks.
+[`nv2a_intr.c`](nv2a_intr.c) describes the modeled words in one table.
+Byte and word stores affect only their lanes, including when a store crosses
+a register boundary. Unmodeled words retain ordinary storage. Each interrupt
+status clears the bits written as ones. Reading `PMC_INTR_0` combines the
+enabled sources. Only the device publishes the PGRAPH trap and DMA_GET.
 
-The [queue test](../../tests/nv2a_queue/test_main.c) checks both paths.
-In queued mode it protects the register page after the guest write so
-even a GPU read during the next poll fails the test.
+D3D submits work by writing DMA_PUT. The worker acquires one PUT per turn.
+Both PFIFO status words derive LOW_MARK from the low 28 bits of GET and PUT
+at the read, including before the first kick. The guest can update other
+bits of those words. The worker never polls them.
+
+In queued mode the walk publishes GET with a full barrier **before reading
+each command header**. GET stays at a call while the walk is in its
+subroutine. On completion the worker publishes the submitted PUT as GET.
+D3D patches a reserved NOP to NOP(5), requests a `PFB_WBC` flush, then
+checks GET to decide whether to sleep. The flush completes on the writing
+thread with a full barrier. Together, the barriers prevent D3D from seeing
+an old GET while the walk sees an unpatched NOP and misses the wake-up.
+
+With `RECOMP_NV2A_QUEUE=0`, a separate pending bit clears between walks
+and the worker mirrors PUT to GET before executing. With no executor or
+scan, GET also mirrors PUT. The [queue test](../../tests/nv2a_queue/test_main.c)
+protects the flush and FIFO status pages against worker access in both modes.
+The [interrupt test](../../tests/vblank_ack/test_main.c) exercises status,
+enable, trap and interrupt delivery through the same MMIO entry points.
 
 ## Kernel Thunk Table
 
@@ -345,8 +360,7 @@ the push buffer ahead of the walk, which the game's own code sleeps out
 until the walk raises NOP(5) there. The line gives how many, how long in all
 and the longest, how far ahead each point was, and how long before the wait
 ended the walk had written the number it waited for. Then how often the
-title read PFIFO's CACHE1_STATUS, which reads empty here, always
-(`kernel_mmio.c`).
+title read PFIFO's CACHE1_STATUS, counted in `kernel_mmio.c`.
 
 ## NTSTATUS Codes
 
