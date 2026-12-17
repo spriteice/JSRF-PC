@@ -29,7 +29,7 @@ def cases(make_case):
     rows = {"fpu": inputs("fpu"), "sse": inputs("sse")}
     tables = {}
 
-    def add(name, asm, kind="fpu", tol=0.0, domain=None):
+    def add(name, asm, kind="fpu", tol=0.0, domain=None, estimate=None):
         if (kind, domain) not in tables:
             vectors = rows[kind]
             if domain:
@@ -40,7 +40,7 @@ def cases(make_case):
         exact = not any(re.match(r"(f|cvt|u?comis|rcp|rsqrt|sqrt)|.*(ss|sd|ps|pd)$",
                                  insn.split()[0]) for insn in asm)
         case = make_case("fpdiff_" + name, name, asm, tables[kind, domain], kind, tol)
-        out.append(dict(case, whole_function=True, exact=exact))
+        out.append(dict(case, whole_function=True, exact=exact, estimate=estimate))
 
     def status(name, asm, mask=0x4500, tol=0.0, domain=None):
         # AL holds exception flags the model does not keep, and C1 is only
@@ -200,8 +200,9 @@ def cases(make_case):
     for op in ("add", "sub", "mul", "div", "min", "max", "sqrt", "rcp", "rsqrt"):
         for w in ("ss", "ps"):
             mem = ("dword" if w == "ss" else "xmmword") + " ptr [eax+16]"
-            add(f"{op}{w}_reg", sse + [f"{op}{w} xmm0, xmm1"], "sse")
-            add(f"{op}{w}_mem", sse + [f"{op}{w} xmm0, {mem}"], "sse")
+            estimate = op + w if op in ("rcp", "rsqrt") else None
+            add(f"{op}{w}_reg", sse + [f"{op}{w} xmm0, xmm1"], "sse", estimate=estimate)
+            add(f"{op}{w}_mem", sse + [f"{op}{w} xmm0, {mem}"], "sse", estimate=estimate)
     for op in ("andps", "andnps", "orps", "xorps", "unpcklps", "unpckhps"):
         add(f"{op}_reg", sse + [f"{op} xmm0, xmm1"], "sse")
         add(f"{op}_mem", sse + [f"{op} xmm0, xmmword ptr [eax+16]"], "sse")

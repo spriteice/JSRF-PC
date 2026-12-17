@@ -143,10 +143,14 @@ exactly. Floating-point cases from `fpdiff` accept differing NaN payloads
 in float lanes and in float or double scratch values. Signed zero stays
 distinct in bitwise comparisons.
 
-`rcpss` and `rsqrtss` are the exception: the lifted side gives the Pentium
-III's (Intel's) answers on every host (docs/pipeline/04-lifting.md, SSE/MMX),
-so their cases match the hardware on an Intel processor and differ on an AMD
-one. tests/sse_approx checks those answers on any machine.
+**Reciprocal estimates** use the Intel results that JSRF depends on for
+consistent movement. The host executes every scalar and packed form.
+Only the written lanes use the independent Xeon measurements in
+`tools/conformance/intel_estimates.txt`. The other lanes, EAX and scratch
+still use the host capture. The summary counts host differences separately.
+An AMD estimate that differs from Intel still fails if the lift returns it.
+The reference test checks the full measured sweep and `tests/sse_approx`
+checks the production helpers independently.
 
 ## What it found
 

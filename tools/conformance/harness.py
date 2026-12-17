@@ -345,9 +345,22 @@ static void cmp_memory(const char *name, const char *why, int *shown, int vec,
     }
 }
 
+static int estimate_vectors, host_differences;
+
 static void cmp_sse(const char *name, const char *why, int *shown, int vec,
-                    int exact) {
+                    int exact, const uint32_t (*estimates)[4], int lanes) {
     int r, lane, bad = -1;
+    const unsigned char *expected = g_out_xmm;
+    unsigned char target[sizeof g_out_xmm];
+    if (estimates) {
+        /* Only the written estimate lanes are processor-specific. Keep the
+           native capture intact, including the upper lanes of scalar ops. */
+        estimate_vectors++;
+        if (memcmp(g_out_xmm, estimates[vec], lanes * 4) != 0) host_differences++;
+        memcpy(target, g_out_xmm, sizeof target);
+        memcpy(target, estimates[vec], lanes * 4);
+        expected = target;
+    }
     if (g_out_eax != l_eax) {
         report(name, why, shown);
         if (*shown <= 3)
@@ -356,10 +369,10 @@ static void cmp_sse(const char *name, const char *why, int *shown, int vec,
         g_fail++;
         return;
     }
-    if (memcmp(g_out_xmm, l_xmm, sizeof l_xmm) == 0) return;
+    if (memcmp(expected, l_xmm, sizeof l_xmm) == 0) return;
     for (r = 0; r < 8 && bad < 0; r++)
         for (lane = 0; lane < 4; lane++)
-            if (!same_lane(g_out_xmm + r * 16 + lane * 4,
+            if (!same_lane(expected + r * 16 + lane * 4,
                            l_xmm + r * 16 + lane * 4, exact)) {
                 bad = r * 4 + lane; break;
             }
@@ -368,10 +381,10 @@ static void cmp_sse(const char *name, const char *why, int *shown, int vec,
     if (*shown <= 3) {
         r = bad / 4; lane = bad % 4;
         {   unsigned int nb, lb; float nf, lf;
-            memcpy(&nb, g_out_xmm + r * 16 + lane * 4, 4);
+            memcpy(&nb, expected + r * 16 + lane * 4, 4);
             memcpy(&lb, l_xmm     + r * 16 + lane * 4, 4);
             memcpy(&nf, &nb, 4); memcpy(&lf, &lb, 4);
-            printf("       vec %-3d xmm%d lane %d  native=%08X (%g)  "
+            printf("       vec %-3d xmm%d lane %d  expected=%08X (%g)  "
                    "lifted=%08X (%g)@NL@", vec, r, lane, nb, nf, lb, lf);
         }
     }
@@ -389,6 +402,8 @@ struct snippet {
     const unsigned char (*inputs)[64];
     int count, exact;
     double tol;
+    const uint32_t (*estimates)[4];
+    int estimate_lanes;
 };
 
 static void run(const struct snippet *s) {
@@ -425,7 +440,7 @@ static void run(const struct snippet *s) {
         else if (s->kind == FPU)
             cmp_fpu(s->name, s->why, &shown, vec, s->tol);
         else
-            cmp_sse(s->name, s->why, &shown, vec, s->exact);
+            cmp_sse(s->name, s->why, &shown, vec, s->exact, s->estimates, s->estimate_lanes);
         if (s->kind != GPR && before == g_fail)
             cmp_memory(s->name, s->why, &shown, vec, s->exact);
     }
@@ -450,6 +465,7 @@ def _packed(kind, row):
 def harness_source(prepared):
     """Generate one driver for both block lifts and translated functions."""
     from tools.recomp.translator import FP_STACK_MACROS, FP_STACK_UNDEFS
+    from .estimates import expected_lanes
 
     out = [_PREAMBLE, _COMPARE]
     for kind in _LIFTED_PROLOGUE:
@@ -472,6 +488,18 @@ def harness_source(prepared):
                 out.append("    {" + ",".join(map(str, _packed(kind, row))) + "},")
             out.append("};")
         table = tables[key]
+        reference, lanes = "NULL", 0
+        op = case.get("estimate")
+        if op:
+            reference = f"{table}_{op}"
+            lanes = len(expected_lanes(op, inputs[0]))
+            if (key, op) not in tables:
+                tables[key, op] = reference
+                out.append(f"static const uint32_t {reference}[][4] = {{")
+                for row in inputs:
+                    values = ", ".join(f"0x{x:08x}u" for x in expected_lanes(op, row))
+                    out.append(f"    {{{values}}},")
+                out.append("};")
         out.append(f"void nat_{name}(void);")
         if case.get("whole_function"):
             out.extend(lines)
@@ -490,7 +518,7 @@ def harness_source(prepared):
             out.append("}")
         entries.append(f'    {{"{name}", "{case["why"]}", {kind.upper()}, '
                        f'nat_{name}, fn_{name}, {table}, {len(inputs)}, '
-                       f'{int(case.get("exact", True))}, {case["tol"]!r}}},')
+                       f'{int(case.get("exact", True))}, {case["tol"]!r}, {reference}, {lanes}}},')
     out.append("static const struct snippet snippets[] = {")
     out.extend(entries)
     out.append("""};
@@ -501,6 +529,8 @@ int main(void) {
         run(&snippets[i]);
     printf("@NL@%d snippets, %d vectors, %d mismatches@NL@", (int)i, g_total, g_fail);
     printf("%d unsupported instruction calls@NL@", g_unsupported);
+    if (estimate_vectors)
+        printf("Intel estimates: %d vectors, %d host differences@NL@", estimate_vectors, host_differences);
     return g_fail != 0 || g_unsupported != 0;
 }""")
     return "\n".join(out).replace("@NL@", chr(92) + "n")

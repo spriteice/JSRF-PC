@@ -1,10 +1,39 @@
 """The default CPU conformance run must include the original fpdiff forms."""
 
+import hashlib
 import math
 import struct
 
 from tools.conformance import __main__ as runner
 from tools.conformance import harness
+from tools.conformance.estimates import expected_lanes, intel_estimate
+
+
+def test_estimate_reference_matches_intel_capture():
+    # Reconstruct the complete mantissa sweep in measurement order, including
+    # both exponent parities for RSQRT. Hash from the original Xeon capture.
+    words = []
+    for rsqrt, exponent, shift in ((True, 127, 13), (True, 128, 13), (False, 127, 12)):
+        for fraction in range(0, 1 << 23, 1 << shift):
+            result = intel_estimate((exponent << 23) | fraction, rsqrt)
+            assert result >> 23 == 126 and result & 0x7ff == 0
+            words.append(f"0x{(result >> 11) & 0xfff:03X}")
+    assert hashlib.sha256(" ".join(words).encode()).hexdigest() == (
+        "3614302e48f6afaea2cf78b6c8d2d388a8e46f22d01c06599e6c2482dc39ad8f")
+
+
+def test_estimates_replace_only_the_written_lanes():
+    # Independent Intel vectors from tests/sse_approx, including negative
+    # subnormal, overflow of the input range for RCP, and signalling NaN.
+    row = struct.pack("<16x4I32x", 0x3fc00000, 0x80000001, 0x7f000000, 0x7f800001)
+    cases = [c for c in runner.CASES if c.get("estimate")]
+    assert len(cases) == 8
+    for c in cases:
+        op = c["asm"][-1].split()[0]
+        assert c["estimate"] == op
+        want = ([0x3f510000, 0xff800000, 0x1f800000, 0x7fc00001] if op.startswith("rsqrt")
+                else [0x3f2aa000, 0xff800000, 0, 0x7fc00001])
+        assert expected_lanes(op, row) == (want[:1] if op.endswith("ss") else want)
 
 
 def _forms():
