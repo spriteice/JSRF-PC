@@ -374,6 +374,14 @@ def test_every_error_and_not_error_is_a_line_the_engine_prints():
     assert not missing, f"no engine line matches: {missing}"
 
 
+def test_a_capture_stopped_is_an_error_and_its_frames_are_not():
+    group = "A reference capture stopped (JSRF_CAPTURE_DIR)"
+    for why in ("state snapshot failed", "vblank delivery timed out", "GPU did not finish this pass",
+                "nonconsecutive audio pass"):
+        assert logdigest.error_group(f"[CAPTURE] tick 2467: {why}") == group
+    assert logdigest.error_group("[CAPTURE] tick 2467: RGB24 frame captured") is None
+
+
 def test_a_failed_open_is_an_error_only_on_the_disc():
     assert logdigest.error_group(failed_open("D:\\Media\\Stage\\stg00.dat").strip()) == "A file not found on the disc"
     for guest in ("Z:\\Media\\Font\\jetfont.dat", "U:\\99271B32E8BB\\SaveMeta.xbx"):
