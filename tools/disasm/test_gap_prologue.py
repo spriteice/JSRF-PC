@@ -79,6 +79,17 @@ def test_table_alias_keeps_branch_after_ret_and_leaves_next_function_free():
     assert functions[BASE + 12].detection_method == "gap_prologue"
 
 
+def test_pointer_to_gap_prologue_does_not_hide_the_owner():
+    # The pointer names the function itself. Only its second return path
+    # should be excluded from promotion by the alias coverage check.
+    code = bytes.fromhex("c3 56 5e 85c0 7401 c3 b801000000 c3 b802000000 c3")
+    functions = _detect(code, struct.pack("<I", BASE + 1))
+    assert functions[BASE + 1].detection_method == "gap_prologue"
+    assert functions[BASE + 1].end == BASE + 14
+    assert BASE + 8 not in functions
+    assert functions[BASE + 14].detection_method == "gap_prologue"
+
+
 def test_new_gap_function_keeps_later_switch_arm_in_same_sweep():
     # Both the prologue and the second arm follow unpadded returns. Keep
     # the table far enough from the dispatch to require following its arms.

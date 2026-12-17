@@ -11,6 +11,8 @@ strings in came up garbage).
 """
 import struct
 
+import pytest
+
 from tools.disasm.engine import DisasmEngine
 from tools.disasm.functions import FunctionDetector
 from tools.disasm.labels import LabelManager
@@ -81,24 +83,26 @@ def test_an_epilogue_before_a_table_is_not_a_slot():
     assert BASE in engine.instructions
 
 
-def test_guard_keeps_a_nearby_ret_immediate_out_of_the_table():
-    # At +12, the three arms share an epilogue. Its last four bytes
-    # 10 c2 04 00 read as a pointer just four bytes from the first arm.
-    base = 0x4C200
-    table = base + 24
-    arms = (base + 12, base + 14, base + 16)
-    data = b"\x83\xf8\x02\x77\x07"                    # cmp eax, 2 / ja arm0
+@pytest.mark.parametrize("store", [b"", bytes.fromhex("898678040000")])
+def test_guard_keeps_a_nearby_ret_immediate_out_of_the_table(store):
+    # The optional mov [esi+disp32],eax preserves the comparison. The
+    # epilogue ends in 10 c2 10 00, itself a pointer into the switch.
+    first = 0x10C20E
+    base = first - 12 - len(store)
+    arms = tuple(range(first, first + 12, 2))
+    table = first + 18
+    data = b"\x83\xf8\x05" + store + b"\x77\x07"      # cmp eax, 5 / ja arm0
     data += b"\xff\x24\x85" + struct.pack("<I", table)
-    data += b"\xeb\x04\xeb\x02\x31\xc0"              # jmp done / jmp done / xor eax,eax
-    data += b"\x83\xc4\x10\xc2\x04\x00"              # add esp, 16 / ret 4
-    data += struct.pack("<III", *arms) + b"\xc3"
+    data += bytes.fromhex("eb0a eb08 eb06 eb04 eb02 31c0")
+    data += bytes.fromhex("83c410 c21000")            # add esp, 16 / ret 16
+    data += struct.pack("<6I", *arms) + b"\xc3"
     text = SectionInfo(".text", base, len(data), 0, len(data), False, True, "")
     image = BinaryImage("synthetic", data, base, len(data), base, 0, [text])
     engine = DisasmEngine(image)
     engine.linear_sweep(text)
     engine.resync_jump_tables()
-    assert engine.jump_tables == {table: table + 12}
+    assert engine.jump_tables == {table: table + 24}
     assert engine.jump_table_entries(table) == list(arms)
     assert engine.instructions[table - 6].mnemonic == "add"
     assert engine.instructions[table - 3].is_ret
-    assert engine.instructions[table + 12].is_ret
+    assert engine.instructions[table + 24].is_ret

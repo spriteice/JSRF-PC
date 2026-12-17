@@ -57,11 +57,11 @@ def test_late_alias_tail_chain_reaches_an_interior_alias(conditional):
     assert detector.functions[interior].detection_method == "tail_jump_alias"
     assert interior not in detector._candidates
     assert bogus not in detector.functions
-    # Both entries are in a gap. The second must still cover the return
-    # reached from the first entry and the last thunk in the chain.
-    assert detector.functions[enclosing].detection_method == "tail_jump_alias"
-    assert detector.functions[enclosing].end == interior
-    assert detector.functions[interior].end == base + 0x100
+    # The branch owns its return even though the last thunk can enter it
+    # separately. Neither entry should include the following padding.
+    assert detector.functions[enclosing].detection_method == "gap_owner"
+    assert detector.functions[enclosing].end == interior + 6
+    assert detector.functions[interior].end == interior + 6
     for addr in (base, base + 0x100, base + 0x400):
         assert detector.functions[addr].end == addr + 1
     assert not detector._pass_tail_jump_targets([text])

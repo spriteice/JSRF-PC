@@ -469,6 +469,18 @@ class DisasmEngine:
                 or branch.jump_target is None or site <= branch.jump_target < end):
             return None
         cmp = self.instruction_ending_at(branch.address)
+        # MSVC sometimes schedules a store or a register restore between
+        # cmp and ja. Both preserve the flags. A pop also writes ESP, and
+        # a narrow restore could overwrite part of the index register.
+        if cmp is not None and cmp.mnemonic in ("mov", "pop"):
+            dst = self._operands(cmp)[0]
+            if cmp.mnemonic == "mov":
+                if dst.type != CS_OP_MEM:
+                    return None
+            elif (dst.type != CS_OP_REG or dst.size != 4
+                  or index in (dst.reg, x86_const.X86_REG_ESP)):
+                return None
+            cmp = self.instruction_ending_at(cmp.address)
         if cmp is None or cmp.mnemonic != "cmp":
             return None
         reg, bound = self._operands(cmp)

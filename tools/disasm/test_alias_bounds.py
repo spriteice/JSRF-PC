@@ -1,4 +1,4 @@
-"""Alias entries share an ordinary body or stop at the next entry in a gap.
+"""Alias entries share a measured body or stop at the next independent entry.
 
 An alias that lands in a gap has no enclosing body, so its end used to be the
 next function start, measured before the other aliases existed. A run of gap
@@ -8,6 +8,7 @@ section's data. An alias inside a function keeps the enclosing end: that
 overlap is what lets a tail jump share the body's epilogue.
 """
 import os
+import struct
 import sys
 import unittest
 
@@ -17,6 +18,8 @@ from tools.disasm.engine import DisasmEngine  # noqa: E402
 from tools.disasm.functions import FunctionDetector, Function  # noqa: E402
 from tools.disasm.labels import LabelManager  # noqa: E402
 from tools.disasm.loader import BinaryImage, SectionInfo  # noqa: E402
+from tools.recomp import config  # noqa: E402
+from tools.recomp.translator import FunctionTranslator  # noqa: E402
 
 SEC_LO, SEC_HI = 0x1000, 0x1100
 
@@ -66,6 +69,18 @@ def test_gap_alias_stops_at_later_function_even_on_fallthrough():
     assert det.functions[SEC_LO + 2].end == SEC_LO + 5
 
 
+def test_short_interior_entry_does_not_shorten_other_shared_entries():
+    det, _ = _detector(bytes.fromhex("40 41 42 c3 43 c3"))
+    det._alias_entries = {SEC_LO: SEC_LO + 6, SEC_LO + 1: SEC_LO + 2,
+                          SEC_LO + 2: SEC_LO + 6, SEC_LO + 4: SEC_LO + 6}
+    det._build_alias_entries()
+    assert det.functions[SEC_LO].detection_method == "gap_owner"
+    assert det.functions[SEC_LO].end == SEC_LO + 4
+    assert det.functions[SEC_LO + 1].end == SEC_LO + 2
+    assert det.functions[SEC_LO + 2].end == SEC_LO + 4
+    assert det.functions[SEC_LO + 4].end == SEC_LO + 6
+
+
 def test_ordinary_start_supersedes_a_previous_alias_at_the_same_address():
     det, text = _detector(bytes.fromhex("40 c3 41 c3"))
     det._alias_entries[SEC_LO] = SEC_LO + 4
@@ -77,7 +92,7 @@ def test_ordinary_start_supersedes_a_previous_alias_at_the_same_address():
     assert det.functions[SEC_LO].end == SEC_LO + 2
 
 
-def test_gap_branch_across_another_alias_keeps_a_callable_target():
+def test_gap_branch_across_another_alias_keeps_its_local_target():
     # je +4 / inc eax / ret / inc ecx / ret. The fallthrough and taken
     # paths must both survive when a second entry appears at +2.
     det, text = _detector(bytes.fromhex("7402 40 c3 41 c3"))
@@ -85,11 +100,55 @@ def test_gap_branch_across_another_alias_keeps_a_callable_target():
     det._build_alias_entries()
     det._alias_entries[SEC_LO + 2] = SEC_LO + 6
     det._close_tail_jump_targets([text])
-    for offset in (0, 2, 4):
-        entry = det.functions[SEC_LO + offset]
-        assert entry.detection_method == "tail_jump_alias"
-        assert entry.end == entry.start + 2
+    assert det.functions[SEC_LO].detection_method == "gap_owner"
+    assert det.functions[SEC_LO].end == SEC_LO + 6
+    assert det.functions[SEC_LO + 2].detection_method == "tail_jump_alias"
+    assert det.functions[SEC_LO + 2].end == SEC_LO + 6
+    assert SEC_LO + 4 not in det.functions
     assert not det._pass_tail_jump_targets([text])
+
+    # A later ordinary start must also invalidate a previously measured owner.
+    det._add_candidate(SEC_LO + 2, 1.0, "known")
+    det._build_functions([text])
+    det._build_alias_entries()
+    assert det.functions[SEC_LO].end == SEC_LO + 2
+    assert det.functions[SEC_LO + 2].detection_method == "known"
+
+
+def _translate_gap(code, alternate, monkeypatch):
+    det, text = _detector(code)
+    det.engine.resync_jump_tables()
+    det._alias_entries = {SEC_LO: SEC_LO + len(code),
+                          SEC_LO + alternate: SEC_LO + len(code)}
+    det._close_tail_jump_targets([text])
+    db = {a: dict(f.to_dict(), _addr=a, end=f.end) for a, f in det.functions.items()}
+    monkeypatch.setattr(config, "_SECTIONS", [
+        config.Section(".text", SEC_LO, len(code), 0, len(code), True)])
+    translator = FunctionTranslator(code, db)
+    return translator.translate_function(SEC_LO, db[SEC_LO])
+
+
+def test_alternate_entry_at_jbe_preserves_comparison(monkeypatch):
+    # cmp ecx,0 / jbe zero / inc eax / ret / xor eax,eax / ret
+    code = bytes.fromhex("83f900 7602 40 c3 31c0 c3")
+    body = _translate_gap(code, 3, monkeypatch)
+    assert "if (CMP_BE(_fa, _fb)) goto loc_00001007;" in body
+    assert "_flags /* jbe" not in body
+
+
+def test_alternate_entry_in_outer_arm_keeps_inner_switch_local(monkeypatch):
+    # First outer arm at +12 also has its own entry. The second arm at
+    # +15 dispatches through a different table to two more local returns.
+    code = bytes.fromhex("83f801 7707 ff2485") + struct.pack("<I", SEC_LO + 64)
+    code += bytes.fromhex("31c0 c3 83f901 7707 ff248d") + struct.pack("<I", SEC_LO + 76)
+    code += bytes.fromhex("40 c3 48 c3")
+    code = code.ljust(64, b"\xcc")
+    code += struct.pack("<5I", SEC_LO + 12, SEC_LO + 15, 0, SEC_LO + 27, SEC_LO + 29)
+    body = _translate_gap(code, 12, monkeypatch)
+    for offset in (12, 15, 27, 29):
+        target = SEC_LO + offset
+        assert f"if (_jt == 0x{target:08X}u) goto loc_{target:08X};" in body
+        assert f"loc_{target:08X}:" in body
 
 
 class _Insn:

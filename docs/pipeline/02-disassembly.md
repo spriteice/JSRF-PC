@@ -165,7 +165,9 @@ An alias can share another function's code. Its provisional limit can also
 extend across several unrelated functions. The finder measures each alias
 with the same branch and switch walk it uses for ordinary functions. It
 measures each new start immediately, so later return paths stay inside the
-body and a separate function at its end remains eligible.
+body and a separate function at its end remains eligible. Only bodies that
+start earlier can exclude a candidate. A table pointer to the prologue
+itself leaves it eligible for promotion to an ordinary function.
 
 ### Final alias boundaries
 
@@ -176,9 +178,18 @@ leave it, so the body can end at a return before the new start.
 
 Each time the finder builds aliases it looks up the enclosing ordinary
 function again. Aliases inside it can overlap each other up to its current
-end. In a gap, the next ordinary or alias start bounds the entry. The
-section's backed bytes also limit it, with just enough zero fill to finish
-a crossing instruction. Neither case extends a shorter recorded limit.
+end. In a gap, the next ordinary start and the section's backed bytes
+limit the search, with just enough zero fill to finish a crossing
+instruction. The finder always respects a shorter recorded limit.
+
+When another alias occurs before that limit, the finder walks the first
+body through fallthrough, forward branches and switch arms. If the body
+ends before or at the next entry, that entry bounds the alias as usual.
+If the walk reaches through the entry, the first function becomes a
+`gap_owner` with the measured end. Interior entries remain callable and
+share that end. This keeps a comparison with its conditional branch and
+lets a nested switch reach its local labels. Ownership is recomputed on
+each pass so a later ordinary start can still shorten the body.
 
 The finder applies these bounds before following tail jumps. A reachable
 branch across a new boundary can therefore give its target a callable
@@ -231,9 +242,11 @@ jmp [eax*4 + arms]
 
 After the linear sweep, `DisasmEngine.resync_jump_tables` checks the
 comparison on the index register. A `ja` guard allows indices through the
-compared value, while `jae` excludes it. In a two-level switch the guard
-sizes a byte lookup. The highest slot selected by those bytes gives the
-last pointer in the table.
+compared value, while `jae` excludes it. Between the comparison and branch
+the finder accepts one memory store (`mov`) or a 32-bit register `pop`
+that preserves the index. Since `pop` changes ESP, it cannot preserve an
+ESP index. In a two-level switch the guard sizes a byte lookup. The highest
+slot selected by those bytes gives the last pointer in the table.
 
 The finder checks that the full table fits and its targets point into
 the same section. It removes instructions decoded over those slots and

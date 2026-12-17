@@ -205,6 +205,30 @@ def test_comparing_a_different_register_does_not_prove_two_slots():
     assert table not in engine.jump_tables
 
 
+@pytest.mark.parametrize("between", [
+    "58",      # pop eax
+    "6658",    # pop ax
+    "8bc1",    # mov eax, ecx
+    "b401",    # mov ah, 1
+    "41",      # inc ecx changes ZF
+])
+def test_guard_cannot_cross_an_index_or_flag_write(between):
+    check = bytes.fromhex(f"83f801 {between} 7707")
+    data, table, _, _ = _owner_with_table(n_arms=2, check=check)
+    engine, _ = _engine(data)
+    assert table not in engine.jump_tables
+
+
+def test_pop_before_range_branch_keeps_two_slot_byte_map():
+    index = bytes([0, 1] * 14)
+    check = bytes.fromhex("83f81b 5e 770e")  # cmp eax,27 / pop esi / ja default
+    data, table, _, _ = _owner_with_table(index, n_arms=2, check=check)
+    engine, _ = _engine(data)
+    assert engine.index_table_length(table + 8) == 28
+    assert engine.jump_tables == {table: table + 8}
+    assert engine.jump_table_entries(table) == [table - 16, table - 9]
+
+
 def test_incomplete_guarded_table_is_not_resynced_as_a_shorter_one():
     data, table, _, _ = _owner_with_table(n_arms=3, check=b"\x83\xf8\x03\x77\x07")
     engine, _ = _engine(data)

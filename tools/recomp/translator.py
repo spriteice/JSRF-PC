@@ -482,7 +482,7 @@ class FunctionTranslator:
         "entry_point", "call_target", "indirect_call_slot",
         "seed_vtable_thunk", "static_indirect_table",
         "prologue", "prologue_alt",
-        "tail_jump_target", "tail_jump_alias",
+        "tail_jump_target", "tail_jump_alias", "gap_owner",
         "imm_ref_target", "data_ptr_target",
         "external_coalescence",
     })

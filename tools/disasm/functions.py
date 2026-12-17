@@ -536,10 +536,10 @@ class FunctionDetector:
         # alternate entry inside a body, so it must not cut the walk short.
         starts = sorted(self._candidates)
 
-        def body_end(addr: int, section: SectionInfo) -> int:
+        def body_end(addr: int, section: SectionInfo, cap: Optional[int] = None) -> int:
             limit = section.virtual_addr + section.virtual_size
-            if addr in self._alias_entries:
-                limit = min(limit, self._alias_entries[addr])
+            if cap is not None:
+                limit = min(limit, cap)
             i = bisect.bisect_right(starts, addr)
             following = starts[i] if i < len(starts) else None
             return self._find_function_end(addr, following, limit)
@@ -553,7 +553,7 @@ class FunctionDetector:
         for entry in aliases:
             section = self.image.get_section_at_va(entry)
             if section is not None:
-                bounds.append((entry, body_end(entry, section)))
+                bounds.append((entry, body_end(entry, section, self._alias_entries[entry])))
         bounds.sort()
 
         # Realignment can insert instructions out of address order. Visit the
@@ -577,10 +577,12 @@ class FunctionDetector:
         for nxt in sorted(possible):
             # Overlapping entries may end in either order. Keep the furthest
             # exclusive end, including bodies found earlier in this sweep.
-            while i < len(bounds) and bounds[i][0] <= nxt:
+            # An earlier body can own this instruction. A table pointer
+            # to the prologue itself must not prevent its promotion.
+            while i < len(bounds) and bounds[i][0] < nxt:
                 covered_until = max(covered_until, bounds[i][1])
                 i += 1
-            if nxt < covered_until or nxt in self._candidates or nxt in aliases:
+            if nxt < covered_until or nxt in self._candidates:
                 continue
             section = self.image.get_section_at_va(nxt)
             if section is None or not section.executable:
@@ -1604,54 +1606,49 @@ class FunctionDetector:
         callable. The alternative -- a stub that returns immediately -- silently
         skips the epilogue and leaks the caller's frame.
 
-        Only ordinary functions can own shared tails. In a gap the next
-        entry of either kind is a hard bound. Apply it before following
-        tail jumps so branches across that bound get callable targets.
+        An entry in a gap can itself have alternate entries. Keep branches,
+        switch arms and fallthrough together before following tail jumps.
         """
-        # A previous closure pass may already have emitted aliases. Rebuild
-        # them from the current starts, keeping any promoted ordinary entry.
+        # Re-evaluate gap owners too. A new ordinary start may now own an
+        # entry, or shorten its body before the first alternate entry.
         for addr in self._alias_entries:
             previous = self.functions.get(addr)
-            if previous and previous.detection_method == "tail_jump_alias":
+            if previous and previous.detection_method in ("tail_jump_alias", "gap_owner"):
                 del self.functions[addr]
 
         bodies = sorted((f.start, f.end) for f in self.functions.values())
         body_starts = [b[0] for b in bodies]
-        starts = sorted(set(body_starts) | set(self._alias_entries))
-        for addr, end in sorted(self._alias_entries.items()):
+        aliases = sorted(self._alias_entries)
+        gap_end = 0
+        for k, addr in enumerate(aliases):
             if addr in self.functions:
                 continue
+            end = self._alias_entries[addr]
+            method = "tail_jump_alias"
             section = self.image.get_section_at_va(addr)
             i = bisect.bisect_right(body_starts, addr) - 1
             in_gap = i < 0 or addr >= bodies[i][1]
-            if in_gap:
-                k = bisect.bisect_right(starts, addr)
-                if k < len(starts):
-                    end = min(end, starts[k])
-            else:
+            if not in_gap:
                 # A later start can shorten the owner, even to a return
                 # before that start. Never extend a shorter recorded range.
                 end = min(end, bodies[i][1])
-            if in_gap and section is not None:
-                # Only the backed bytes are code; a virtual tail past them
-                # is zero-filled, and reading on reaches the next section.
-                # The section data carries just enough of that fill to finish
-                # an instruction cut by raw_size (Spartan's D3DX `ret 0x10`),
-                # and none starts in it, so its length is the bound.
-                # The file bytes that are also inside the virtual range.
-                backed_end = section.virtual_addr + min(section.virtual_size,
-                                                        section.raw_size)
-                end = min(end, section.virtual_addr
-                          + len(self.image.get_section_data(section)))
-                # An alias that runs to the section bound owns the fill only
-                # as far as the instruction it finishes, not all 14 bytes.
-                # Only an instruction starting within one instruction length
-                # of the cut can cross it.
-                if end > backed_end:
-                    lo = max(addr, backed_end - (MAX_INSN_LEN - 1))
-                    end = min(end, max([backed_end] + [
-                        insn.end_address for insn in
-                        self.engine.get_instructions_in_range(lo, backed_end)]))
+            elif addr < gap_end:
+                end = min(end, gap_end)
+            else:
+                if i + 1 < len(body_starts):
+                    end = min(end, body_starts[i + 1])
+                if section is not None:
+                    end = min(end, self._alias_section_end(addr, section))
+                if k + 1 < len(aliases) and aliases[k + 1] < end:
+                    # A second pointer can land even between a cmp and its
+                    # jcc. Only a measured body can own the later entry.
+                    following = aliases[k + 1]
+                    live_end = self._find_function_end(addr, None, end)
+                    if live_end > following:
+                        method = "gap_owner"
+                        gap_end = end = min(end, live_end)
+                    else:
+                        end = following
             insns = self.engine.get_instructions_in_range(addr, end)
             if not insns:
                 continue
@@ -1667,10 +1664,22 @@ class FunctionDetector:
                 name=name,
                 section=sec_name,
                 confidence=config.CONFIDENCE_TAIL_JUMP,
-                detection_method="tail_jump_alias",
+                detection_method=method,
                 num_instructions=len(insns),
                 has_prologue=False,
             )
+
+    def _alias_section_end(self, addr: int, section: SectionInfo) -> int:
+        """Allow zero fill only to finish an instruction cut by raw_size."""
+        backed_end = section.virtual_addr + min(section.virtual_size, section.raw_size)
+        end = section.virtual_addr + len(self.image.get_section_data(section))
+        if end <= backed_end:
+            return end
+        lo = max(addr, backed_end - (MAX_INSN_LEN - 1))
+        crossing_end = max((insn.end_address for insn in
+                            self.engine.get_instructions_in_range(lo, backed_end)),
+                           default=backed_end)
+        return min(end, max(backed_end, crossing_end))
 
     def _build_functions(self, sections: List[SectionInfo]) -> None:
         """
