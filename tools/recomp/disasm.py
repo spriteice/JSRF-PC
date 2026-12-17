@@ -5,6 +5,7 @@ Disassembles raw bytes from the XBE and organizes instructions
 into basic blocks within each function.
 """
 
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from typing import Optional
 from capstone import Cs, CS_ARCH_X86, CS_MODE_32, CS_OP_IMM, CS_OP_MEM
@@ -171,13 +172,30 @@ class Disassembler:
     every function before they walk any again.
     """
 
-    def __init__(self):
+    def __init__(self, jump_table_ranges=()):
         self._cs = Cs(CS_ARCH_X86, CS_MODE_32)
         self._cs.detail = True
         _init_reg_names(self._cs)
         # (address, the bytes there up to MAX_INSN_LEN) -> Instruction, or
         # None where Capstone decodes nothing.
         self._decoded = {}
+        # Merge overlapping or adjacent [start, end) ranges, including
+        # duplicates from aliases. Look up a bound once per walk.
+        self._table_starts = []
+        self._table_ends = []
+        for start, end in sorted(jump_table_ranges):
+            if self._table_ends and start <= self._table_ends[-1]:
+                self._table_ends[-1] = max(end, self._table_ends[-1])
+            else:
+                self._table_starts.append(start)
+                self._table_ends.append(end)
+
+    def code_end(self, addr, end):
+        """Limit a decode window to contiguous code starting at addr."""
+        i = bisect_right(self._table_ends, addr)
+        if i < len(self._table_starts):
+            return min(end, max(addr, self._table_starts[i]))
+        return end
 
     def _decode_at(self, raw_bytes, start_va, size, addr):
         """The instruction at addr, as Capstone decodes raw_bytes[:size]
@@ -203,7 +221,11 @@ class Disassembler:
         """The instructions from addr on, one after another, as Capstone's
         decode of raw_bytes[addr - start_va:size] gives them: it stops at the
         first it can't decode."""
-        while True:
+        # Bound Capstone's input too. A partial instruction just before a
+        # table must never consume a slot, even on a resync or CFG walk.
+        end = self.code_end(addr, start_va + size)
+        size = end - start_va
+        while addr < end:
             insn = self._decode_at(raw_bytes, start_va, size, addr)
             if insn is None:
                 return
@@ -268,17 +290,20 @@ class Disassembler:
         an unresolved indirect branch at run time.
 
         Decoding restarts at each such address and discards whatever instruction
-        straddled it. The garbage decoded from the table itself is left alone:
-        it is unreachable, because the block before it ends at the indirect
-        jump.
+        straddled it. Measured tables are excluded from every walk. Linear
+        decoding resumes after each table even if the preceding walk stopped
+        early. CFG walks instead require an edge to the code beyond a table.
         """
         size = end_va - start_va
         if size <= 0 or size > len(raw_bytes):
             return []
 
         decoded = {}
-        for insn in self._walk(raw_bytes, start_va, size, start_va):
-            decoded[insn.address] = insn
+        first = bisect_right(self._table_ends, start_va)
+        last = bisect_right(self._table_ends, end_va)
+        for entry in (start_va, *self._table_ends[first:last]):
+            for insn in self._walk(raw_bytes, start_va, size, entry):
+                decoded[insn.address] = insn
 
         for point in sorted(resync or ()):
             if not (start_va <= point < end_va) or point in decoded:
@@ -379,11 +404,12 @@ class Disassembler:
             bb = BasicBlock(start=leader)
             idx = addr_to_idx[leader]
 
-            # Add instructions until next leader or terminator
+            # A block cannot run across an inline table to the next arm.
             next_leader = sorted_leaders[i + 1] if i + 1 < len(sorted_leaders) else func_end
+            block_end = self.code_end(leader, next_leader)
             while idx < len(instructions):
                 insn = instructions[idx]
-                if insn.address >= next_leader and insn.address != leader:
+                if insn.address >= block_end and insn.address != leader:
                     break
                 bb.instructions.append(insn)
                 idx += 1

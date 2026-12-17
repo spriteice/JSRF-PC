@@ -509,7 +509,12 @@ class FunctionTranslator:
         self.abi_db = abi_db or {}
         self.trace_functions = set(trace_functions or ())
         self.force_returns = dict(force_returns or {})
-        self.disasm = Disassembler()
+        # Index once before discovery can reshape bodies. Aliases, recovered
+        # CFGs and resync walks all see the same measured bytes as data.
+        self.disasm = Disassembler(
+            (int(start, 16), int(end, 16))
+            for info in func_db.values()
+            for start, end in info.get("jump_table_ranges", ()))
         self.lifter = Lifter(func_db=func_db, label_db=label_db, abi_db=abi_db,
                              xbe_data=xbe_data, seh_prolog=seh_prolog,
                              setjmp_fn=setjmp_fn, longjmp_fn=longjmp_fn,
@@ -1691,7 +1696,8 @@ class FunctionTranslator:
         offset = va_to_file_offset(addr)
         if offset is None or not self.xbe_data:
             return 0
-        window = self.xbe_data[offset:offset + max_insns * 8]
+        end = self.disasm.code_end(addr, addr + max_insns * 8)
+        window = self.xbe_data[offset:offset + (end - addr)]
         if not window:
             return 0
         try:
@@ -1725,7 +1731,8 @@ class FunctionTranslator:
         offset = va_to_file_offset(addr)
         if offset is None or not self.xbe_data:
             return None
-        window = self.xbe_data[offset:offset + max_insns * 3]
+        end = self.disasm.code_end(addr, addr + max_insns * 3)
+        window = self.xbe_data[offset:offset + (end - addr)]
         regs = []
         try:
             for insn in self.disasm._cs.disasm(window, addr):
@@ -2685,6 +2692,7 @@ class FunctionTranslator:
         fallthrough_target = None
         bypasses_to_end = end in debug_slide_bypasses.values()
         if ((continues_past_end or bypasses_to_end) and end in self.func_db
+                and self.disasm.code_end(last_insn.end_address, end) == end
                 and end not in self.owned_function_starts):
             fallthrough_target = end
         # `leave` and `pop ebp` tear a frame down and in compiler output only
@@ -2988,7 +2996,9 @@ class FunctionTranslator:
                       or (last.mnemonic == "int3"
                           and last.address not in debug_slide_int3s))
             if not leaves and i + 1 < len(blocks):
-                preds[blocks[i + 1].start].add(bb.start)
+                following = blocks[i + 1].start
+                if self.disasm.code_end(last.end_address, following) == following:
+                    preds[following].add(bb.start)
 
         # Settle the flag state before emitting anything.
         #

@@ -3342,10 +3342,8 @@ class Lifter:
         runtime could say the site had even been REACHED, so an untranslated
         instruction surfaced as a subsystem failure somewhere else -- the
         Wreckless heap (`bsf`), the Half-Life 2 intro (`cvtpi2ps`) -- and cost
-        an afternoon each time. The translator's end-of-run tally lists these
-        sites but cannot say which are live: on JSRF 122 sites sit in the
-        image and the mnemonics (`bound`, `arpl`, `daa`, `hlt`...) are what a
-        linear sweep reads over data, so most are probably dead. Probably.
+        an afternoon each time. The decoder skips measured jump tables, but
+        the translator's end-of-run tally still cannot say which sites run.
 
         So the site now carries RECOMP_UNIMPL(text, va): the runtime logs the
         guest address and register state the first times it is reached, and

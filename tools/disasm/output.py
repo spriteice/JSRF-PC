@@ -95,7 +95,24 @@ class OutputWriter:
     def _write_functions_json(self) -> None:
         """Write functions.json with the complete function database."""
         funcs = sorted(self.functions.functions.values(), key=lambda f: f.start)
-        data = [f.to_dict() for f in funcs]
+        # Keep the finder's exact slot bounds. A dispatch displacement can
+        # name the last slot, or even the instruction before the first one.
+        # Emit the full range for each overlapping body (including aliases).
+        tables = sorted(self.engine.jump_tables.items())
+        first = 0
+        data = []
+        for func in funcs:
+            record = func.to_dict()
+            while first < len(tables) and tables[first][1] <= func.start:
+                first += 1
+            for i in range(first, len(tables)):
+                start, end = tables[i]
+                if start >= func.end:
+                    break
+                if end > func.start:
+                    record.setdefault("jump_table_ranges", []).append(
+                        [f"0x{start:08X}", f"0x{end:08X}"])
+            data.append(record)
         with open(self.output_dir / "functions.json", 'w', newline="\n") as f:
             json.dump(data, f, indent=2)
 

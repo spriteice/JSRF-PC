@@ -349,25 +349,33 @@ code changed the modes and they were put back.
 
 ## Jump Tables (Switch Statements)
 
-The disassembler identifies switch statement jump tables. The lifter converts them to C switch statements:
+`FunctionTranslator` indexes the [measured slot ranges](02-disassembly.md#functionsjson)
+from `functions.json` before recovering function boundaries. Linear decoding
+stops before each table and resumes at its exclusive end. Control-flow walks
+need a separate entry or branch to reach the other side. Even a decode
+restarted at a switch target cannot read a partial instruction across a
+table boundary. Older databases without ranges retain the previous decoding
+behavior until the finder runs again.
+
+The lifter still reads the pointers from the image to resolve destinations.
+For example, a two-way dispatch can produce the following branches.
 
 ```
-x86:  cmp eax, 12
+x86:  cmp eax, 1
       ja loc_default
       jmp [eax*4 + 0x0036C100]   ; jump table
-      ; table at 0x0036C100: 0x001234, 0x001250, 0x001270, ...
+      ; table at 0x0036C100: 0x001234, 0x001250
 
-C:    if (eax > 12) goto loc_default;
-      switch (eax) {
-          case 0: goto loc_001234;
-          case 1: goto loc_001250;
-          case 2: goto loc_001270;
-          ...
-          default: goto loc_default;
-      }
+C:    if (eax > 1) goto loc_default;
+      uint32_t target = MEM32(eax * 4 + 0x0036C100);
+      if (target == 0x001234) goto loc_001234;
+      if (target == 0x001250) goto loc_001250;
+      RECOMP_ITAIL(target);
+      return;
 ```
 
-This is more readable and compiles more efficiently than the original indirect jump.
+Keeping the slots out of instruction decoding prevents pointer bytes from
+creating calls, unresolved stubs or `RECOMP_UNIMPL` sites.
 
 ## Output Files
 

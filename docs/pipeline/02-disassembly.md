@@ -298,29 +298,28 @@ These must be analyzed to determine all possible targets. If the range is unknow
 
 ## Output Files
 
-The disassembler produces four JSON files:
+The disassembler writes the analysis as JSON files.
 
 ### functions.json
 
 ```json
-{
-  "functions": [
-    {
-      "address": "0x00011000",
-      "size": 74,
-      "end": "0x0001104A",
-      "type": "standard",
-      "prologue": "push_ebp",
-      "calls": ["0x00012340", "0x000156F0"],
-      "callers": ["0x001D2807"],
-      "has_jump_table": false,
-      "num_basic_blocks": 5
-    },
-    ...
-  ],
-  "count": 22095
-}
+[
+  {
+    "start": "0x00011000",
+    "end": "0x0001104A",
+    "size": 74,
+    "name": "sub_00011000",
+    "section": ".text",
+    "jump_table_ranges": [["0x00011020", "0x00011028"]]
+  }
+]
 ```
+
+This example shows selected fields. Each function or alias that overlaps
+a measured jump table carries the full slot range in `jump_table_ranges`.
+Each pair gives the first slot's address and the exclusive end in hex.
+The function keeps its original extent. Padding, guessed trailers and
+unmeasured dispatches contribute no ranges.
 
 ### labels.json
 
