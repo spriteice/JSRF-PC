@@ -519,7 +519,10 @@ def test_each_tsan_entry_hides_at_most_its_line():
     assert limits == {"race_top:^a$": {"one": 3, "two": 40000}, "race:^b$": {}, "race:^c$": {}}
     assert [p.split(":")[0] for p in problems] == ["6", "8"]
     limits, problems = run_all.supp_limits((root / "tests" / "tsan.supp").read_text(encoding="utf-8"))
-    assert problems == [] and limits["race_top:^recomp_mmio_write$"]
+    assert problems == []
+    # Fixing a race removes its entry. Check every remaining suppression
+    # without requiring any particular bug to stay on the list.
+    assert limits and all(limits.values())
 
 
 def test_tsan_hidden_reports_summed_over_a_tests_programs():
