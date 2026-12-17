@@ -317,8 +317,9 @@ class DisasmEngine:
 
         Fix it where it starts: measure each table, drop the instructions the
         sweep hallucinated over it, and decode_at() past the end to pick the
-        real code back up. A table entry must point into an executable section
-        for the table to keep growing, which is what bounds it.
+        real code back up. A guarded switch starts at the displacement and
+        has an exact extent. Only unbounded dispatches need the pointer
+        scan and its minimum entry count.
 
         Returns the number of tables resynced.
         """
@@ -334,6 +335,26 @@ class DisasmEngine:
                 continue
             lo = home.virtual_addr
             hi = lo + home.virtual_size
+            counts = {self._dispatch_entries(site)
+                      for site, _ in self._jt_sites[tbl]}
+            if counts != {None}:
+                # A partial table or conflicting guards are not evidence for
+                # a shorter table. Never extend a guarded table backwards:
+                # even a nearby code pointer can be the tail of a ret N.
+                if len(counts) != 1:
+                    continue
+                count = counts.pop()
+                if not count or count > max_entries:
+                    continue
+                end = tbl + count * 4
+                if (not self._table_fits(home, end)
+                        or any(a < end and tbl < e for a, e in self._jt_sites[tbl])
+                        or self._slots_from(tbl, lo, hi, count) != count):
+                    continue
+                self._resync_table(tbl, end)
+                resynced += 1
+                continue
+
             entries = self._slots_from(tbl, lo, hi, max_entries)
             # Nor need the displacement be a slot at all. MSVC's memcpy
             # aligns its destination through `jmp [eax*4 + TABLE]` with eax
@@ -399,18 +420,18 @@ class DisasmEngine:
                 # would delete real instructions.
                 continue
 
-            end = tbl + entries * 4
-            for insn in self.get_instructions_in_range(
-                    tbl - 16, end):
-                if insn.end_address > tbl and insn.address < end:
-                    del self.instructions[insn.address]
-            self._sorted_addrs = None
-
-            self.jump_tables[tbl] = end
-            self.decode_at(end)
+            self._resync_table(tbl, tbl + entries * 4)
             resynced += 1
 
         return resynced
+
+    def _resync_table(self, tbl: int, end: int) -> None:
+        for insn in self.get_instructions_in_range(tbl - 16, end):
+            if insn.end_address > tbl and insn.address < end:
+                del self.instructions[insn.address]
+        self._sorted_addrs = None
+        self.jump_tables[tbl] = end
+        self.decode_at(end)
 
     def _slots_from(self, start: int, lo: int, hi: int, limit: int) -> int:
         """How many dwords from `start` on are addresses in [lo, hi), up to
@@ -430,6 +451,78 @@ class DisasmEngine:
             slots += 1
         return slots
 
+    def _table_fits(self, section: SectionInfo, end: int) -> bool:
+        """A table must end within the mapped, file-backed section bytes."""
+        return (end <= section.virtual_addr + section.virtual_size
+                and end <= _file_end(section, self.image.get_section_data(section)))
+
+    def _operands(self, insn: Instruction):
+        # Recover register identities only at switch sites, without keeping
+        # Capstone detail for every instruction in the sweep.
+        return next(self._cs.disasm(bytes.fromhex(insn.bytes_hex),
+                                    insn.address, count=1)).operands
+
+    def _guarded_count(self, site: int, index: int, end: int) -> Optional[int]:
+        """Size of the unsigned range guarding [site, end), if any."""
+        branch = self.instruction_ending_at(site)
+        if (branch is None or branch.mnemonic not in ("ja", "jae")
+                or branch.jump_target is None or site <= branch.jump_target < end):
+            return None
+        cmp = self.instruction_ending_at(branch.address)
+        if cmp is None or cmp.mnemonic != "cmp":
+            return None
+        reg, bound = self._operands(cmp)
+        if (reg.type != CS_OP_REG or reg.reg != index or reg.size != 4
+                or bound.type != CS_OP_IMM or bound.imm < 0):
+            return None
+        return bound.imm + (branch.mnemonic == "ja")
+
+    def _guarded_byte_table(self, load: Instruction, end: int,
+                            dest: Optional[int] = None) -> Optional[Tuple[int, int]]:
+        """Address and byte count of a guarded load into dest."""
+        if load.mnemonic not in ("movzx", "movsx"):
+            return None
+        dst, src = self._operands(load)
+        if (src.type != CS_OP_MEM or src.size != 1
+                or (dest is not None and dst.reg != dest)):
+            return None
+        mem = src.mem
+        if mem.segment or (mem.index and (mem.base or mem.scale != 1)):
+            return None
+        count = self._guarded_count(load.address, mem.base or mem.index, end)
+        if count is None:
+            return None
+        return mem.disp & 0xFFFFFFFF, count
+
+    def _dispatch_entries(self, site: int) -> Optional[int]:
+        """Dword count, None for an unguarded jump, zero for an invalid map."""
+        jump = self.instructions.get(site)
+        if jump is None or jump.jump_table is None:
+            return None
+        op = self._operands(jump)[0]
+        if op.size != 4 or op.mem.base or op.mem.segment or op.mem.scale != 4:
+            return None
+        prev = self.instruction_ending_at(site)
+        if prev is None or prev.mnemonic not in ("movzx", "movsx"):
+            return self._guarded_count(site, op.mem.index, jump.end_address)
+
+        # A two-level guard counts bytes, not pointers. Repeated arm numbers
+        # and holes are both possible, so use the highest referenced slot.
+        mapping = self._guarded_byte_table(prev, jump.end_address, op.mem.index)
+        if mapping is None:
+            return None
+        table, length = mapping
+        section = self.image.get_section_at_va(table)
+        if not length or section is None or not self._table_fits(section, table + length):
+            return 0
+        indices = self.image.read_bytes_at_va(table, length)
+        if not indices or len(indices) != length:
+            return 0
+        highest = max(indices)
+        if prev.mnemonic == "movsx" and highest >= 0x80:
+            return 0
+        return highest + 1
+
     def index_table_length(self, table: int) -> Optional[int]:
         """Entries in the byte index table at `table`, read from the bound
         check in front of a load from it, or None when there is none.
@@ -444,20 +537,11 @@ class DisasmEngine:
         so the index is 0..N and the table holds N + 1 bytes.
         """
         for site in self.byte_tables.get(table, ()):
-            ja = self.instruction_ending_at(site)
-            if ja is None or ja.mnemonic.lower() not in ("ja", "jae"):
-                continue
-            cmp = self.instruction_ending_at(ja.address)
-            if cmp is None or cmp.mnemonic.lower() != "cmp":
-                continue
-            _, _, imm = cmp.op_str.replace(" ", "").partition(",")
-            try:
-                bound = int(imm, 0)
-            except ValueError:
-                continue
-            if bound < 0:
-                continue
-            return bound + 1 if ja.mnemonic.lower() == "ja" else bound
+            load = self.instructions.get(site)
+            if load is not None:
+                mapping = self._guarded_byte_table(load, load.end_address)
+                if mapping is not None and mapping[0] == table:
+                    return mapping[1]
         return None
 
     def instruction_ending_at(self, addr: int) -> Optional[Instruction]:
@@ -471,8 +555,7 @@ class DisasmEngine:
 
     def is_jump_table_ref(self, addr: int) -> bool:
         """Does some `jmp [reg*4 + disp]` name `addr` as its table, measured
-        or not? resync_jump_tables skips tables shorter than min_entries, but
-        they are still tables."""
+        or not? The unbounded scan can skip short tables."""
         return addr in self._jt_candidates
 
     def jump_table_entries(self, tbl: int) -> List[int]:

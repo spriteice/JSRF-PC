@@ -286,8 +286,8 @@ class FunctionDetector:
 
         The tables of several switches in one function sit together after
         its last ret. Each dword table may have a byte index table after it,
-        and padding goes between them. Some dword tables have fewer than 3
-        entries, so resync_jump_tables did not measure them, but a
+        and padding goes between them. Some unguarded dword tables are
+        too short for the scan in resync_jump_tables, but a
         `jmp [reg*4 + disp]` still names them. Returns the first address past
         all of that, or None when the bytes cannot be sized.
         """
@@ -401,10 +401,8 @@ class FunctionDetector:
         for tbl in self.engine.jump_tables:
             arms.update(self.engine.jump_table_entries(tbl))
 
-        # Every table a dispatch names. resync_jump_tables measures only
-        # those of 3 or more entries, and a function can follow a shorter one:
-        # JSRF's 0x0007BE30 sits behind a 2-entry table and its byte index
-        # table, and is otherwise reached only through a pointer.
+        # Include short tables named by a dispatch even when the sweep
+        # could not prove their extent. A function can follow one too.
         tables = set(self.engine.jump_tables)
         tables.update(insn.jump_table for insn in self.engine.instructions.values()
                       if insn.jump_table is not None)

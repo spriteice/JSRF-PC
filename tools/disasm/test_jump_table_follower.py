@@ -15,6 +15,8 @@ import struct
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from tools.disasm.engine import DisasmEngine  # noqa: E402
@@ -79,7 +81,7 @@ def _arm(value):
 FOLLOWER = b"\x8b\x54\x24\x04" + b"\x8b\x02" + b"\x83\xc0\x01" + b"\xc3"
 
 
-def _owner_with_table(index_table=b"", n_arms=4, bound=None, bias=0,
+def _owner_with_table(index_table=b"", n_arms=4, check=b"", bias=0,
                       align_after_index=True, follower_code=FOLLOWER):
     """A switch function at BASE, its table (and optional index bytes) after
     the last ret, then the follower. Returns (data, table, follower address,
@@ -88,7 +90,7 @@ def _owner_with_table(index_table=b"", n_arms=4, bound=None, bias=0,
         BASE+0:  push ebp ; mov ebp, esp
         BASE+3:  mov eax, [ebp+8]
                  nop x k                     so the table is dword aligned
-                 [cmp eax, bound ; ja arm0]  when bound is given
+                 [check]                     optional guard or mask
                  [movzx eax, byte ptr [eax + INDEX - bias]]   with index bytes
                  jmp dword ptr [eax*4 + TABLE]
                  arm0 .. armN                7 bytes each
@@ -98,12 +100,10 @@ def _owner_with_table(index_table=b"", n_arms=4, bound=None, bias=0,
                  follower
     """
     head = b"\x55\x8b\xec" + b"\x8b\x45\x08"
-    check = b"\x83\xf8" + bytes([bound]) + b"\x77" if bound is not None else b""
     load = 7 if index_table else 0
-    before_pad = len(head) + len(check) + (1 if check else 0) + load + 7 \
-        + 7 * n_arms
+    before_pad = len(head) + len(check) + load + 7 + 7 * n_arms
     head += b"\x90" * ((2 - (BASE + before_pad)) % 4)
-    dispatch_at = BASE + len(head) + len(check) + (1 if check else 0) + load
+    dispatch_at = BASE + len(head) + len(check) + load
     arms_at = dispatch_at + 7
     arms = [arms_at + 7 * i for i in range(n_arms)]
     pad_at = arms_at + 7 * n_arms
@@ -115,10 +115,7 @@ def _owner_with_table(index_table=b"", n_arms=4, bound=None, bias=0,
         tail += b"\xcc" * ((-(index_at + len(index_table))) % 16)
     follower = index_at + len(tail)
 
-    code = head
-    if check:
-        # ja rel8 to arm0, just past the load and the dispatch
-        code += check + bytes([load + 7])
+    code = head + check
     if index_table:
         code += b"\x0f\xb6\x80" + struct.pack("<I", index_at - bias)
     code += b"\xff\x24\x85" + struct.pack("<I", table)
@@ -132,6 +129,11 @@ def _owner_with_table(index_table=b"", n_arms=4, bound=None, bias=0,
     return code, table, follower, pad_at
 
 
+def _index_guard(index):
+    # cmp eax, last / ja arm0, skipping the byte load and the jump
+    return b"\x83\xf8" + bytes([len(index) - 1]) + b"\x77\x0e"
+
+
 def test_function_after_a_switch_table_is_found():
     data, table, follower, pad = _owner_with_table()
     det, engine = _detect(data)
@@ -141,14 +143,68 @@ def test_function_after_a_switch_table_is_found():
     assert det.functions[follower].end == follower + len(FOLLOWER)
 
 
+@pytest.mark.parametrize("check", [
+    b"\x83\xf8\x01\x77\x07",  # cmp eax, 1 / ja arm0
+    b"\x83\xf8\x02\x73\x07",  # cmp eax, 2 / jae arm0
+])
+def test_guarded_two_entry_switch_stops_before_another_pointer(check):
+    data, table, end, _ = _owner_with_table(
+        n_arms=2, check=check, follower_code=struct.pack("<I", BASE))
+    engine, _ = _engine(data)
+    assert engine.jump_tables == {table: end}
+    assert engine.jump_table_entries(table) == [table - 16, table - 9]
+    assert not engine.get_instructions_in_range(table, end)
+
+
+def test_comparing_a_different_register_does_not_prove_two_slots():
+    # cmp ecx, 1 / ja arm0 / jmp [eax*4 + table]
+    data, table, _, _ = _owner_with_table(n_arms=2, check=b"\x83\xf9\x01\x77\x07")
+    engine, _ = _engine(data)
+    assert table not in engine.jump_tables
+
+
+def test_incomplete_guarded_table_is_not_resynced_as_a_shorter_one():
+    data, table, _, _ = _owner_with_table(n_arms=3, check=b"\x83\xf8\x03\x77\x07")
+    engine, _ = _engine(data)
+    assert table not in engine.jump_tables
+
+
+def test_masked_dispatch_still_scans_its_slots():
+    data, table, end, _ = _owner_with_table(check=b"\x83\xe0\x03")  # and eax, 3
+    engine, _ = _engine(data)
+    assert engine.jump_tables[table] == end
+
+
 def test_function_after_a_two_entry_table_is_found():
-    # JSRF's 0x0007BE30: two arms are too few for resync_jump_tables to
-    # measure, but the jmp still names the table, and its index bytes follow.
+    # Without a guard, two arms are too few for the scan to measure.
     data, table, follower, _ = _owner_with_table(bytes([0, 1, 1, 0, 1]),
                                                  n_arms=2)
     det, engine = _detect(data)
     assert table not in engine.jump_tables
     assert follower in det.functions, sorted(hex(a) for a in det.functions)
+
+
+def test_two_level_guard_counts_index_bytes_and_selects_two_slots():
+    # The guard protects the load through eax. Its result in ecx selects
+    # a dword. Repeated indices must not lengthen the dword table.
+    index = bytes([0, 1, 1, 0, 1])
+    data, table, follower, _ = _owner_with_table(
+        index, n_arms=2, check=_index_guard(index))
+    data = data.replace(b"\x0f\xb6\x80", b"\x0f\xb6\x88", 1)
+    data = data.replace(b"\xff\x24\x85", b"\xff\x24\x8d", 1)
+    det, engine = _detect(data)
+    assert engine.index_table_length(table + 8) == len(index)
+    assert engine.jump_tables[table] == table + 8
+    assert not engine.get_instructions_in_range(table, table + 8)
+    assert follower in det.functions
+
+
+def test_unrelated_byte_load_cannot_prove_a_short_table():
+    index = bytes([0, 1, 1, 0])
+    data, table, _, _ = _owner_with_table(index, n_arms=2, check=_index_guard(index))
+    # movzx ecx, [eax + index] leaves the jump's eax unchanged.
+    engine, _ = _engine(data.replace(b"\x0f\xb6\x80", b"\x0f\xb6\x88", 1))
+    assert table not in engine.jump_tables
 
 
 def test_a_table_whose_first_slot_reads_as_padding_is_not_skipped():
@@ -251,14 +307,15 @@ def _big_index(n_arms, count=37):
 
 
 def test_a_large_switch_index_table_is_sized_by_its_bound_check():
-    # 96 arms: index bytes run up to 0x24 here, and the follower packed
+    # 96 arms: index bytes run up to 0x5f here, and the follower packed
     # straight after them opens with 0x55, which is below 96 too. The
     # `cmp eax, N; ja` in front of the load says where the table ends.
-    index = _big_index(0x60)
+    index = _big_index(0x60, count=100)
     data, table, follower, _ = _owner_with_table(
-        index, n_arms=0x60, bound=len(index) - 1, align_after_index=False,
+        index, n_arms=0x60, check=_index_guard(index), align_after_index=False,
         follower_code=FRAMED)
     det, engine = _detect(data)
+    assert engine.jump_tables[table] == table + 4 * 0x60
     assert engine.index_table_length(table + 4 * 0x60) == len(index)
     assert follower in det.functions, sorted(hex(a) for a in det.functions)
     assert follower + 1 not in det.functions

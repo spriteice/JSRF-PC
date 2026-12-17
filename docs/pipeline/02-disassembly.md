@@ -156,17 +156,28 @@ The disassembler scans for these patterns at addresses not already identified as
 
 ### Jump Table Analysis
 
-Switch statements compiled by MSVC produce jump tables -- arrays of addresses in .rdata that an indirect jump uses:
+MSVC can embed a switch's array of case addresses in the code section.
+For example, this dispatch uses 16 pointers starting at `arms`.
 
 ```asm
 cmp eax, 15              ; switch variable range check
 ja default_case
-jmp [eax*4 + 0x0036C000] ; jump table in .rdata
+jmp [eax*4 + arms]
 ```
 
-The jump table entries point to case handlers within the same function. These addresses must NOT be treated as function starts. The disassembler detects jump table patterns and marks the target addresses as intra-function labels rather than function entries.
+After the linear sweep, `DisasmEngine.resync_jump_tables` checks the
+comparison on the index register. A `ja` guard allows indices through the
+compared value, while `jae` excludes it. In a two-level switch the guard
+sizes a byte lookup. The highest slot selected by those bytes gives the
+last pointer in the table.
 
-For the lifter (Step 4), jump tables are converted to C `switch` statements. The disassembler records the table address, entry count, and all target addresses.
+The finder checks that the full table fits and its targets point into
+the same section. It removes instructions decoded over those slots and
+resumes decoding at the end. This works for two-entry switches and keeps
+the preceding return intact even when its bytes resemble another target.
+Without a recognized guard, as in masked copy loops, the finder still
+scans for at least three pointers and can recover a table indexed from
+its last slot or starting one slot past the displacement.
 
 ### Cross-Reference Building
 
