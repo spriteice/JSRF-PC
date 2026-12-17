@@ -10,13 +10,7 @@ import struct
 MARK = ["nop", "nop", "nop"]
 _MARK_BYTES = "90 90 90"
 
-# Round to nearest, all exceptions masked, and precision control = double
-# (53-bit) rather than the x87 default of extended (64-bit). Our model holds
-# the stack as C doubles, so at extended precision the hardware would carry
-# more bits than the model can and add/sub/mul/div/sqrt would disagree in the
-# last place for reasons that have nothing to do with lifting. At PC=53 those
-# five are correctly rounded to double on both sides and must match exactly;
-# only the transcendentals (hardware polynomial vs libm) still diverge.
+# Start in JSRF's PC=53, nearest-even mode. FLDCW can change both fields.
 FP_CONTROL_WORD = 0x027F
 
 _SETUP = {
@@ -159,7 +153,7 @@ _PREAMBLE = """/* generated -- both sides, same inputs, compared */
 RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp, g_ebx, g_esi, g_edi;
 RECOMP_TLS uint32_t g_seh_ebp, g_ebp;
 RECOMP_TLS int g_df;   /* EFLAGS.DF: the direction the string ops walk */
-RECOMP_TLS double g_fp_stack[8]; RECOMP_TLS int g_fp_top;
+RECOMP_TLS RecompFp g_fp_stack[8]; RECOMP_TLS int g_fp_top;
 RECOMP_TLS uint16_t g_fp_control_word = 0x027F; RECOMP_TLS uint32_t g_mxcsr = 0x1F80; RECOMP_TLS int g_fp_cmp; RECOMP_TLS uint16_t g_fp_cc = 0x4000;
 RECOMP_TLS RecompXmm g_xmm0,g_xmm1,g_xmm2,g_xmm3,g_xmm4,g_xmm5,g_xmm6,g_xmm7;
 RECOMP_TLS RecompMmx g_mm0,g_mm1,g_mm2,g_mm3,g_mm4,g_mm5,g_mm6,g_mm7;
@@ -192,13 +186,11 @@ static unsigned char g_scratch[64] __attribute__((aligned(16)));
 #endif
 static unsigned char g_guest_stack[64 * 1024];
 
-/* The native side deliberately runs at PC=53 so the hardware carries no more
-   bits than the model's C doubles can (see FP_CONTROL_WORD). That setting is
-   global CPU state, and it must not still be in force when the lifted side
-   runs: musl's i386 libm implements sin/cos/tan with x87 and needs extended
+/* Restore the host CW after native capture, including after FLDCW cases.
+   The lifted helpers set PC and RC only for the individual operation.
+   Host libm must run with its own defaults: musl's i386 libm implements sin/cos/tan with x87 and needs extended
    precision for its argument reduction, so at PC=53 cos(100.0) comes back as
-   -1.27e16 rather than 0.862. The lifted side is compiled -mfpmath=sse, so its
-   own arithmetic is unaffected by the x87 precision control either way. */
+   -1.27e16 rather than 0.862. */
 #if defined(__GNUC__) && defined(__i386__)
 static void fp_restore_default(void) {
     unsigned short cw = 0x037F;
@@ -239,7 +231,7 @@ _LIFTED_EPILOGUE = {
     "fpu": """    l_eax = g_eax;
     l_depth = (8 - (g_fp_top & 7)) & 7;
     { int _i; for (_i = 0; _i < 8; _i++)
-        l_st[_i] = g_fp_stack[(g_fp_top + _i) & 7]; }""",
+        l_st[_i] = recomp_fp_to_double(g_fp_stack[(g_fp_top + _i) & 7], g_fp_control_word); }""",
     "sse": """    l_eax = g_eax;
     memcpy(l_xmm +   0, &g_xmm0, 16); memcpy(l_xmm +  16, &g_xmm1, 16);
     memcpy(l_xmm +  32, &g_xmm2, 16); memcpy(l_xmm +  48, &g_xmm3, 16);

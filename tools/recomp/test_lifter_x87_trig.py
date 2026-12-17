@@ -42,21 +42,21 @@ def _block(instructions):
 
 class TrigEmitTest(unittest.TestCase):
     def test_each_op_calls_its_helper_inside_the_range_check(self):
-        for mnemonic, helper in (("fsin", "recomp_x87_sin(fp_top())"),
-                                 ("fcos", "recomp_x87_cos(fp_top())"),
-                                 ("fsincos", "recomp_x87_sincos(fp_top(), &_c)"),
+        for mnemonic, helper in (("fsin", "recomp_x87_sin(fp_double(fp_top()))"),
+                                 ("fcos", "recomp_x87_cos(fp_double(fp_top()))"),
+                                 ("fsincos", "recomp_x87_sincos(fp_double(fp_top()), &_c)"),
                                  ("fptan", "recomp_x87_tan(_a)")):
             with self.subTest(mnemonic=mnemonic):
                 out = _lift(mnemonic)
-                self.assertTrue(out.startswith("if (recomp_fp_trig_in_range(fp_top()))"), out)
+                self.assertTrue(out.startswith("if (recomp_fp_trig_in_range(fp_double(fp_top())))"), out)
                 self.assertIn(helper, out)
                 self.assertNotIn("= sin(", out)
                 self.assertNotIn("= tan(", out)
                 self.assertNotIn("RECOMP_FP_PC", out)
 
     def test_fsincos_and_fptan_push_only_in_range(self):
-        self.assertIn("fp_push(_c); }", _lift("fsincos"))
-        self.assertIn("fp_push(isfinite(_a) ? 1.0 : _a - _a); }", _lift("fptan"))
+        self.assertIn("fp_push_double(_c); }", _lift("fsincos"))
+        self.assertIn("fp_push_double(isfinite(_a) ? 1.0 : _a - _a); }", _lift("fptan"))
 
 
 # The jp leaves the block, so it lifts to a call of sub_00000040, which
@@ -66,7 +66,7 @@ _SOURCE = r"""
 #include "recomp_types.h"
 #include <stdio.h>
 RECOMP_TLS uint32_t g_seh_ebp, g_eflags;
-RECOMP_TLS double g_fp_stack[8]; RECOMP_TLS int g_fp_top;
+RECOMP_TLS RecompFp g_fp_stack[8]; RECOMP_TLS int g_fp_top;
 RECOMP_TLS uint16_t g_fp_control_word = 0x027F; RECOMP_TLS int g_fp_cmp;
 RECOMP_TLS uint16_t g_fp_cc;
 @MACROS@
@@ -83,34 +83,34 @@ static void op_tan(void) {
 @TAN@
 }
 static int run_sin(double x) {
-    g_fp_top = 0; fp_push(x); g_fp_cc = 0; taken = 0;
+    g_fp_top = 0; fp_push_double(x); g_fp_cc = 0; taken = 0;
     crt_sin();
     return taken;
 }
 int main(void) {
     /* Out of range: C2 set, st0 kept, jp taken to the CRT's fprem1 loop. */
     if (!run_sin(18446744073709551616.0)) return 10;
-    if (fp_top() != 18446744073709551616.0 || g_fp_top != 7) return 11;
+    if (fp_double(fp_top()) != 18446744073709551616.0 || g_fp_top != 7) return 11;
     /* 1e10: the x87's sine (model.py), not libm's -0.4875060250875107. */
     if (run_sin(1e10)) return 12;
-    if (fabs(fp_top() - -0.48750602507627) > 1e-15) return 13;
+    if (fabs(fp_double(fp_top()) - -0.48750602507627) > 1e-15) return 13;
     /* pi: Dawson's measured fsin(pi). */
     run_sin(3.141592653589793);
-    if (fabs(fp_top() - 1.2246063538223773e-16) > 1e-30) return 14;
+    if (fabs(fp_double(fp_top()) - 1.2246063538223773e-16) > 1e-30) return 14;
     /* Below pi/4: libm's value. */
     run_sin(0.5);
-    if (fp_top() != sin(0.5)) return 15;
+    if (fp_double(fp_top()) != sin(0.5)) return 15;
     /* fsincos: depth + 1 in range (fp_push counts down from 7), unchanged out
      * of range. */
-    g_fp_top = 0; fp_push(1e10); op_sincos();
-    if (g_fp_top != 6 || fabs(fp_top() - 0.8731196226831323) > 1e-15
-        || fabs(fp_st1() - -0.48750602507627) > 1e-15) return 16;
-    g_fp_top = 0; fp_push(1e300); op_sincos();
-    if (g_fp_top != 7 || fp_top() != 1e300 || !(g_fp_cc & 0x0400u)) return 17;
+    g_fp_top = 0; fp_push_double(1e10); op_sincos();
+    if (g_fp_top != 6 || fabs(fp_double(fp_top()) - 0.8731196226831323) > 1e-15
+        || fabs(fp_double(fp_st1()) - -0.48750602507627) > 1e-15) return 16;
+    g_fp_top = 0; fp_push_double(1e300); op_sincos();
+    if (g_fp_top != 7 || fp_double(fp_top()) != 1e300 || !(g_fp_cc & 0x0400u)) return 17;
     /* fptan: tan then 1.0; measured tan(1e10) on hardware. */
-    g_fp_top = 0; fp_push(1e10); op_tan();
-    if (g_fp_top != 6 || fp_top() != 1.0
-        || fabs(fp_st1() - -0.55834963779435409) > 1e-15) return 18;
+    g_fp_top = 0; fp_push_double(1e10); op_tan();
+    if (g_fp_top != 6 || fp_double(fp_top()) != 1.0
+        || fabs(fp_double(fp_st1()) - -0.55834963779435409) > 1e-15) return 18;
     puts("OK");
     return 0;
 }

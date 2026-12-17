@@ -63,7 +63,11 @@ void jsrf_snap_write(const char *dir, const char *name, uint32_t va,
     w[8] = g_esp; w[9] = g_ebp; w[10] = g_esi; w[11] = g_edi;
     w[12] = g_fs_base; w[13] = (uint32_t)g_fp_top; w[14] = flip; w[15] = idx;
     memcpy(hdr + SNAP_REGS, w, sizeof w);
-    memcpy(hdr + SNAP_FP, (const void *)g_fp_stack, sizeof g_fp_stack);
+    /* Snapshot v1 reserves eight binary64 values before the XMM block. */
+    for (i = 0; i < 8; i++) {
+        double value = recomp_fp_to_double(g_fp_stack[i], RECOMP_FP_NEAREST);
+        memcpy(hdr + SNAP_FP + sizeof value * i, &value, sizeof value);
+    }
     for (i = 0; i < 8; i++) memcpy(hdr + SNAP_XMM + sizeof(RecompXmm) * i, x[i], sizeof(RecompXmm));
     fwrite(hdr, 1, sizeof hdr, f);
     fflush(f);

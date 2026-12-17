@@ -170,7 +170,17 @@ extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
 
 /* x87 stack. Per-thread for the same reason the integer registers are:
  * arguments are passed in st(0)/st(1) across call boundaries. */
-extern RECOMP_TLS double g_fp_stack[8];
+#ifndef RECOMP_FP_DEFINED
+#define RECOMP_FP_DEFINED
+#if defined(_M_IX86) || ((defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER))
+#define RECOMP_NATIVE_X87 1
+typedef struct RecompFp { uint16_t word[5]; } RecompFp;
+#else
+/* Hosts without inline x87 retain the binary64 register model. */
+typedef double RecompFp;
+#endif
+#endif
+extern RECOMP_TLS RecompFp g_fp_stack[8];
 extern RECOMP_TLS int g_fp_top;
 
 /**
@@ -324,53 +334,7 @@ extern RECOMP_TLS uint16_t g_fp_cc;
  * CVTSS2SI/CVTSD2SI. The exception flags (bits 0-5) are not modelled and read
  * as clear, as the x87 status word's exception byte is not. */
 extern RECOMP_TLS uint32_t g_mxcsr;
-/* x87 precision control (control word bits 8-9). The stack is double-backed,
- * which matches PC=53 and is close enough for PC=64, but PC=24 -- what the
- * Xbox runs with -- rounds every arithmetic result to float. A title that
- * compares a freshly computed value against the same value stored as a float
- * relies on that: Burnout 3's sorted draw list re-inserts a node by walking
- * while `v > next` / `v < prev`, and with v left at double precision it sits
- * between its own stored copy and a neighbour and walks back and forth
- * forever, which froze every race at the start line.
- *
- * PC narrows the significand only; the exponent keeps the register's range.
- * So a plain (float) cast is right only inside float's range -- outside it,
- * it would turn a large intermediate into inf (and inf*0 into NaN) or flush a
- * tiny one to 0, where the x87 carries on. Those go the long way. */
-static inline double recomp_fp_round24(double x) {
-    double ax = fabs(x);
-    int e;
-    if ((ax <= 3.4028234663852886e38 && ax >= 1.1754943508222875e-38) || ax == 0.0
-        || x != x || ax == INFINITY)
-        return (double)(float)x;
-    x = frexp(x, &e);                      /* |x| in [0.5, 1): float-exact range */
-    return ldexp((double)(float)x, e);
-}
-#define RECOMP_FP_PC(x) ((g_fp_control_word & 0x300u) ? (double)(x) : recomp_fp_round24(x))
-#define RECOMP_FCMP_CC(c) ((uint16_t)((c)==2 ? 0x4500u : (c)<0 ? 0x0100u : (c)>0 ? 0u : 0x4000u))
-/* Values in the existing double-backed stack are all representable as normal
- * x87 extended values, including binary64 subnormals. Empty stack tags and
- * unsupported extended encodings are not represented by this stack model. */
-static inline uint16_t recomp_fxam(double value) {
-    return (uint16_t)((signbit(value) ? 0x0200u : 0u) |
-        (isnan(value) ? 0x0100u : isinf(value) ? 0x0500u :
-         value == 0.0 ? 0x4000u : 0x0400u));
-}
-
-/* Result of an x87 compare, in the shape the status word wants:
- *   -1 less, 0 equal, 1 greater, 2 unordered (either operand is NaN).
- * The unordered case is not a curiosity: `fucompp` of a value with itself
- * followed by `test ah, 0x44; jp` is how this era's CRT asks "is this a NaN",
- * and collapsing it to "equal" answers no every time. */
-#define RECOMP_FCMP(a, b)     (((a) != (a) || (b) != (b)) ? 2 : (a) < (b) ? -1 : (a) > (b) ? 1 : 0)
-/* x87 rounding to an integral value under the guest RC bits (control word
- * bits 10-11: 0 nearest-even, 1 down, 2 up, 3 toward zero). FRNDINT rounds
- * this way, and so does FIST before its store; neither may follow the HOST's
- * rounding mode, which the guest's fldcw never reaches. MSVC's CRT floor() and
- * ceil() are `fldcw RC=down/up` (via _ctrlfp) around _frnd, a bare frndint,
- * so a frndint lifted as rint() made both of them round to nearest.
- * NaN, the infinities and values already integral come back unchanged, and a
- * zero result keeps the operand's sign, as FRNDINT's does. */
+/* RC rounding for SSE conversions and binary64 tool hosts. */
 static inline double recomp_frndint(double value, uint16_t control) {
     double rounded;
     if (!isfinite(value)) return value;
@@ -387,6 +351,214 @@ static inline double recomp_frndint(double value, uint16_t control) {
     }
     return rounded == 0.0 ? copysign(0.0, value) : rounded;
 }
+
+/* PC limits the significand of arithmetic only. Even at PC=53, x87 has
+ * a wider exponent range than double, and FLDPI and register copies keep
+ * all 64 bits. Round once at the operation, then separately at FST/FIST
+ * under the control word in force at that store. */
+#define RECOMP_FP_NEAREST 0x037fu
+static inline uint16_t RECOMP_FCMP_CC(int c) {
+    return (uint16_t)(c == 2 ? 0x4500u : c < 0 ? 0x0100u : c > 0 ? 0u : 0x4000u);
+}
+
+#ifdef RECOMP_NATIVE_X87
+static inline RecompFp recomp_f80_load(uint64_t mant, uint16_t se) {
+    RecompFp v;
+    memcpy(v.word, &mant, sizeof mant);
+    v.word[4] = se;
+    return v;
+}
+static inline uint16_t recomp_f80_store(RecompFp v, uint64_t *mant) {
+    memcpy(mant, v.word, sizeof *mant);
+    return v.word[4];
+}
+
+/* Keep the guest stack in memory across C calls. Each helper borrows at
+ * most two hardware slots, masks exceptions and restores the caller's CW
+ * in the same assembly block. No guest mode leaks into C or libm. */
+#if defined(_MSC_VER)
+#define RECOMP_X87(body) \
+    __asm { fnstcw saved } \
+    __asm { fldcw mode } \
+    body \
+    __asm { fldcw saved }
+#define RECOMP_X87_LOAD(att, masm) \
+    RECOMP_X87(__asm { masm } __asm { fstp tbyte ptr result })
+#define RECOMP_X87_STORE(att, masm) \
+    RECOMP_X87(__asm { fld tbyte ptr a } __asm { masm })
+#define RECOMP_X87_CONST(op) \
+    RECOMP_X87(__asm { op } __asm { fstp tbyte ptr result })
+#define RECOMP_X87_UNARY(op) \
+    RECOMP_X87(__asm { fld tbyte ptr a } __asm { op } __asm { fstp tbyte ptr result })
+#define RECOMP_X87_BINARY(att, masm) \
+    RECOMP_X87(__asm { fld tbyte ptr a } __asm { fld tbyte ptr b } \
+               __asm { masm } __asm { fstp tbyte ptr result })
+#else
+#define RECOMP_X87(body, ...) \
+    __asm__ __volatile__("fnstcw %0\n\tfldcw %2\n\t" body "\n\tfldcw %0" \
+                         : "=&m"(saved), "=m"(result) : __VA_ARGS__ : "st", "st(1)")
+#define RECOMP_X87_LOAD(att, masm) RECOMP_X87(att " %3\n\tfstpt %1", "m"(mode), "m"(a))
+#define RECOMP_X87_STORE(att, masm) RECOMP_X87("fldt %3\n\t" att " %1", "m"(mode), "m"(a))
+#define RECOMP_X87_CONST(op) RECOMP_X87(#op "\n\tfstpt %1", "m"(mode))
+#define RECOMP_X87_UNARY(op) RECOMP_X87("fldt %3\n\t" #op "\n\tfstpt %1", "m"(mode), "m"(a))
+#define RECOMP_X87_BINARY(att, masm) \
+    RECOMP_X87("fldt %3\n\tfldt %4\n\t" att "\n\tfstpt %1", "m"(mode), "m"(a), "m"(b))
+#endif
+
+#define RECOMP_X87_RESULT(type, control) \
+    type result; uint16_t saved, mode = (uint16_t)(0x007fu | ((control) & 0x0f00u))
+
+static inline RecompFp recomp_fp_from_double(double a) {
+    RECOMP_X87_RESULT(RecompFp, RECOMP_FP_NEAREST);
+    RECOMP_X87_LOAD("fldl", fld qword ptr a);
+    return result;
+}
+static inline RecompFp recomp_fp_from_int(int64_t a) {
+    RECOMP_X87_RESULT(RecompFp, RECOMP_FP_NEAREST);
+    RECOMP_X87_LOAD("fildll", fild qword ptr a);
+    return result;
+}
+static inline double recomp_fp_to_double(RecompFp a, uint16_t control) {
+    RECOMP_X87_RESULT(double, control);
+    RECOMP_X87_STORE("fstpl", fstp qword ptr result);
+    return result;
+}
+static inline float recomp_fp_to_float(RecompFp a, uint16_t control) {
+    RECOMP_X87_RESULT(float, control);
+    RECOMP_X87_STORE("fstps", fstp dword ptr result);
+    return result;
+}
+static inline int64_t recomp_fist(RecompFp a, uint16_t control, unsigned bits) {
+    if (bits == 16) {
+        RECOMP_X87_RESULT(int16_t, control);
+        RECOMP_X87_STORE("fistps", fistp word ptr result);
+        return result;
+    }
+    if (bits == 32) {
+        RECOMP_X87_RESULT(int32_t, control);
+        RECOMP_X87_STORE("fistpl", fistp dword ptr result);
+        return result;
+    }
+    RECOMP_X87_RESULT(int64_t, control);
+    RECOMP_X87_STORE("fistpll", fistp qword ptr result);
+    return result;
+}
+
+#define RECOMP_X87_ARITH(name, att, masm) \
+    static inline RecompFp recomp_fp_##name(RecompFp a, RecompFp b, uint16_t control) { \
+        RECOMP_X87_RESULT(RecompFp, control); \
+        RECOMP_X87_BINARY(att, masm); \
+        return result; \
+    }
+/* GAS AT&T reverses the spelling of pop subtract and divide. ST(1) is a. */
+RECOMP_X87_ARITH(add, "faddp", faddp)
+RECOMP_X87_ARITH(sub, "fsubrp", fsubp)
+RECOMP_X87_ARITH(mul, "fmulp", fmulp)
+RECOMP_X87_ARITH(div, "fdivrp", fdivp)
+
+static inline RecompFp recomp_fp_sqrt(RecompFp a, uint16_t control) {
+    RECOMP_X87_RESULT(RecompFp, control);
+    RECOMP_X87_UNARY(fsqrt);
+    return result;
+}
+static inline RecompFp recomp_fp_rndint(RecompFp a, uint16_t control) {
+    RECOMP_X87_RESULT(RecompFp, control);
+    RECOMP_X87_UNARY(frndint);
+    return result;
+}
+#define RECOMP_X87_CONSTANT(op) \
+    static inline RecompFp recomp_fp_##op(uint16_t control) { \
+        RECOMP_X87_RESULT(RecompFp, control); \
+        RECOMP_X87_CONST(op); \
+        return result; \
+    }
+RECOMP_X87_CONSTANT(fldpi)
+RECOMP_X87_CONSTANT(fldln2)
+RECOMP_X87_CONSTANT(fldl2e)
+RECOMP_X87_CONSTANT(fldl2t)
+RECOMP_X87_CONSTANT(fldlg2)
+
+#undef RECOMP_X87_CONSTANT
+#undef RECOMP_X87_ARITH
+#undef RECOMP_X87_RESULT
+#undef RECOMP_X87_BINARY
+#undef RECOMP_X87_UNARY
+#undef RECOMP_X87_CONST
+#undef RECOMP_X87_STORE
+#undef RECOMP_X87_LOAD
+#undef RECOMP_X87
+
+static inline RecompFp recomp_fp_chs(RecompFp a) { a.word[4] ^= 0x8000u; return a; }
+static inline RecompFp recomp_fp_abs(RecompFp a) { a.word[4] &= 0x7fffu; return a; }
+
+static inline uint16_t recomp_fxam(RecompFp a) {
+    uint64_t m;
+    uint16_t se = recomp_f80_store(a, &m);
+    unsigned e = se & 0x7fffu, sign = (se & 0x8000u) >> 6;
+    if (!e) return (uint16_t)(sign | (m ? 0x4400u : 0x4000u));
+    if (!(m >> 63)) return (uint16_t)sign;  /* unsupported encoding */
+    if (e == 0x7fffu) return (uint16_t)(sign | ((m << 1) ? 0x0100u : 0x0500u));
+    return (uint16_t)(sign | 0x0400u);
+}
+
+/* Compare extended operands before narrowing. Return 2 for unordered. */
+static inline int RECOMP_FCMP(RecompFp a, RecompFp b) {
+    uint64_t ma, mb;
+    uint16_t sa = recomp_f80_store(a, &ma), sb = recomp_f80_store(b, &mb);
+    unsigned ea = sa & 0x7fffu, eb = sb & 0x7fffu;
+    int cmp;
+    if ((ea && !(ma >> 63)) || (eb && !(mb >> 63)) ||
+        (ea == 0x7fffu && (ma << 1)) || (eb == 0x7fffu && (mb << 1))) return 2;
+    if (!ma && !mb) return 0;
+    if ((sa ^ sb) & 0x8000u) return sa >> 15 ? -1 : 1;
+    /* Denormals and pseudo-denormals have the same scale as exponent 1. */
+    if (!ea) ea = 1;
+    if (!eb) eb = 1;
+    cmp = ea != eb ? (ea < eb ? -1 : 1) : (ma < mb ? -1 : ma > mb);
+    return sa >> 15 ? -cmp : cmp;
+}
+#else
+/* Preserve the previous binary64 implementation for tool hosts without
+ * x87 inline assembly (including 64-bit cl.exe). */
+static inline double recomp_fp_from_double(double a) { return a; }
+static inline double recomp_fp_from_int(int64_t a) { return (double)a; }
+static inline double recomp_fp_to_double(double a, uint16_t cw) { (void)cw; return a; }
+static inline float recomp_fp_to_float(double a, uint16_t cw) { (void)cw; return (float)a; }
+static inline double recomp_fp_chs(double a) { return -a; }
+static inline double recomp_fp_abs(double a) { return fabs(a); }
+#define recomp_fp_rndint recomp_frndint
+#define recomp_fp_fldpi(cw) 3.14159265358979323846
+#define recomp_fp_fldln2(cw) 0.69314718055994530942
+#define recomp_fp_fldl2e(cw) 1.44269504088896340736
+#define recomp_fp_fldl2t(cw) 3.32192809488736234787
+#define recomp_fp_fldlg2(cw) 0.30102999566398119521
+#define recomp_fp_add(a,b,cw) recomp_fp_round((a) + (b), (cw))
+#define recomp_fp_sub(a,b,cw) recomp_fp_round((a) - (b), (cw))
+#define recomp_fp_mul(a,b,cw) recomp_fp_round((a) * (b), (cw))
+#define recomp_fp_div(a,b,cw) recomp_fp_round((a) / (b), (cw))
+#define recomp_fp_sqrt(a,cw) recomp_fp_round(sqrt(a), (cw))
+static inline double recomp_fp_round(double x, uint16_t cw) {
+    if (cw & 0x300u) return x;
+    double ax = fabs(x);
+    int e;
+    if ((ax <= 3.4028234663852886e38 && ax >= 1.1754943508222875e-38) || ax == 0.0
+        || x != x || ax == INFINITY)
+        return (double)(float)x;
+    x = frexp(x, &e);                      /* |x| in [0.5, 1): float-exact range */
+    return ldexp((double)(float)x, e);
+}
+static inline uint16_t recomp_fxam(double value) {
+    return (uint16_t)((signbit(value) ? 0x0200u : 0u) |
+        (isnan(value) ? 0x0100u : isinf(value) ? 0x0500u :
+         value == 0.0 ? 0x4000u : 0x0400u));
+}
+
+/* Result of an x87 compare, in the shape the status word wants:
+ *   -1 less, 0 equal, 1 greater, 2 unordered (either operand is NaN).
+ * The unordered case is not a curiosity: `fucompp` of a value with itself
+ * followed by `test ah, 0x44; jp` is how this era's CRT asks "is this a NaN",
+ * and collapsing it to "equal" answers no every time. */
+#define RECOMP_FCMP(a, b)     (((a) != (a) || (b) != (b)) ? 2 : (a) < (b) ? -1 : (a) > (b) ? 1 : 0)
 /* x87 integer stores use the guest RC bits, independently of host rounding.
  * Masked invalid conversions store the signed integer-indefinite value. */
 static inline int64_t recomp_fist(double value, uint16_t control, unsigned bits) {
@@ -418,6 +590,8 @@ static inline uint16_t recomp_f80_store(double v, uint64_t *mant) {
     *mant = (uint64_t)(int64_t)ldexp(v, 63) << 1;
     return (uint16_t)(sign | (e + 16382));
 }
+
+#endif
 
 /* Trig range failure leaves both value and stack depth unchanged. */
 static inline int recomp_fp_trig_in_range(double value) {

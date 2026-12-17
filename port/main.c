@@ -85,7 +85,7 @@ extern RECOMP_TLS uint32_t g_seh_ebp;
  * guest routine can lift to several C functions, so a value written in one
  * body is read in the next. Defined in xbox_memory_layout.c like the rest of
  * the register file. */
-extern RECOMP_TLS double g_fp_stack[8];
+extern RECOMP_TLS RecompFp g_fp_stack[8];
 extern RECOMP_TLS int g_fp_top;
 extern RECOMP_TLS uint16_t g_fp_control_word;
 extern RECOMP_TLS int g_fp_cmp;

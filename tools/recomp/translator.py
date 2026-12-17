@@ -322,9 +322,11 @@ def _fixup_icall_esp_save(lines):
 # so tools/conformance emits byte-identical macros: a harness with its own copy
 # would still pass after these changed, which is the dangerous direction.
 FP_STACK_MACROS = [
-    "    #define fp_push(v) do { double _fp_value = (v); \\",
+    "    #define fp_push(v) do { RecompFp _fp_value = (v); \\",
     "        g_fp_top = (g_fp_top + 7u) & 7u; \\",
     "        g_fp_stack[g_fp_top] = _fp_value; } while (0)",
+    "    #define fp_push_double(v) fp_push(recomp_fp_from_double(v))",
+    "    #define fp_double(v) recomp_fp_to_double((v), RECOMP_FP_NEAREST)",
     "    #define fp_pop() (g_fp_top = (g_fp_top + 1u) & 7u)",
     "    #define fp_top() g_fp_stack[g_fp_top]",
     "    #define fp_st(i) g_fp_stack[(g_fp_top + (i)) & 7u]",
@@ -333,6 +335,8 @@ FP_STACK_MACROS = [
 
 FP_STACK_UNDEFS = [
     "    #undef fp_push",
+    "    #undef fp_push_double",
+    "    #undef fp_double",
     "    #undef fp_pop",
     "    #undef fp_top",
     "    #undef fp_st",

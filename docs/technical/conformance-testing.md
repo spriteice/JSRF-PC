@@ -122,12 +122,14 @@ and the *first* value still looks right. Depth comes from the status word's
 TOP field on the native side and from `g_fp_top` on the lifted side; both
 start at zero after `finit`, and both decrement on push, so they track.
 
-The initial x87 precision control is set to **double (53-bit)** rather than the
-hardware default of extended (64-bit). Our model holds the stack as C
-`double`, so at extended precision the hardware carries more bits than the
-model can and add/sub/mul/div/sqrt disagree in the last place for reasons that
-have nothing to do with lifting. At PC=53 those five are correctly rounded on
-both sides and must match **bit-exactly**.
+The initial x87 control word matches JSRF after CRT setup (0x027F,
+53-bit precision and round to nearest). Each side captures live registers
+as binary64 under the final guest rounding mode. Arithmetic and stores
+must agree bit for bit, with the existing NaN rule. Separate cases check
+the two widths of JSRF's immediate pi stores, cancellation after an
+80-bit spill, intermediate exponents outside binary64 and changes of
+rounding mode between stores. The optimised `tests/x87_trig` fixture
+also checks fixed register bits and restoration of the host control word.
 
 Some snippets load their own control word to check precision and rounding
 modes. The driver restores the host control word before the lifted call.

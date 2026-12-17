@@ -328,6 +328,18 @@ void xbox_WatchdogStart(void);
 #  define RECOMP_TLS _Thread_local
 #endif
 
+/* x87 stack element. Keep identical to templates/runtime/recomp_types.h. */
+#ifndef RECOMP_FP_DEFINED
+#define RECOMP_FP_DEFINED
+#if defined(_M_IX86) || ((defined(__i386__) || defined(__x86_64__)) && !defined(_MSC_VER))
+#define RECOMP_NATIVE_X87 1
+typedef struct RecompFp { uint16_t word[5]; } RecompFp;
+#else
+/* Hosts without inline x87 retain the binary64 register model. */
+typedef double RecompFp;
+#endif
+#endif
+
 /* SSE register storage, shared with the generated code. Defined in both this
  * header and templates/runtime/recomp_types.h -- a translation unit can end up
  * including both, so the guard keeps that from being a redefinition. Keep the

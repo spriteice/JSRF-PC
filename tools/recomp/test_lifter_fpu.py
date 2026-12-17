@@ -13,7 +13,7 @@ class FpuLifterTest(unittest.TestCase):
 
         self.assertEqual(
             Lifter().lift_instruction(instruction),
-            ["{ double _t = fp_top(); fp_push(_t); } /* fld st(0) */"],
+            ["{ RecompFp _t = fp_top(); fp_push(_t); } /* fld st(0) */"],
         )
 
     def test_fst_does_not_pop_and_fstp_does(self):
@@ -27,11 +27,11 @@ class FpuLifterTest(unittest.TestCase):
 
         self.assertEqual(
             Lifter().lift_instruction(store),
-            ["MEMWF(esp + 0x18, (float)fp_top()); /* fst */"],
+            ["MEMWF(esp + 0x18, recomp_fp_to_float(fp_top(), g_fp_control_word)); /* fst */"],
         )
         self.assertEqual(
             Lifter().lift_instruction(store_pop),
-            ["MEMWF(esp + 0x18, (float)fp_top()); fp_pop(); /* fstp */"],
+            ["MEMWF(esp + 0x18, recomp_fp_to_float(fp_top(), g_fp_control_word)); fp_pop(); /* fstp */"],
         )
 
     def test_qword_integer_conversion_uses_signed_64_bit_storage(self):
@@ -50,7 +50,7 @@ class FpuLifterTest(unittest.TestCase):
         )
         self.assertEqual(
             Lifter().lift_instruction(load),
-            ["fp_push((double)SMEM64(esp + 0x10)); /* fild */"],
+            ["fp_push(recomp_fp_from_int(SMEM64(esp + 0x10))); /* fild */"],
         )
 
     def test_memory_arithmetic_updates_st0_without_popping(self):
@@ -62,7 +62,7 @@ class FpuLifterTest(unittest.TestCase):
 
         self.assertEqual(
             Lifter().lift_instruction(instruction),
-            ["fp_top() = RECOMP_FP_PC(fp_top() / MEMF(0x123456)); "
+            ["fp_top() = recomp_fp_div(fp_top(), recomp_fp_from_double(MEMF(0x123456)), g_fp_control_word); "
              "/* fdiv dword ptr [0x00123456] */"],
         )
 
@@ -72,7 +72,7 @@ class FpuLifterTest(unittest.TestCase):
 
         self.assertEqual(
             Lifter().lift_instruction(instruction),
-            ["fp_top() = RECOMP_FP_PC(fp_top() * fp_st1()); /* fmul st(1) */"],
+            ["fp_top() = recomp_fp_mul(fp_top(), fp_st1(), g_fp_control_word); /* fmul st(1) */"],
         )
 
     def test_translated_functions_share_runtime_fpu_state(self):
@@ -109,10 +109,10 @@ class FpuLifterTest(unittest.TestCase):
             root / "src" / "kernel" / "xbox_memory_layout.c"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("extern RECOMP_TLS double g_fp_stack[8];", runtime_types)
+        self.assertIn("extern RECOMP_TLS RecompFp g_fp_stack[8];", runtime_types)
         self.assertIn("extern RECOMP_TLS int g_fp_top;", runtime_types)
         self.assertIn("#define SMEM64(addr)", runtime_types)
-        self.assertIn("\nRECOMP_TLS double g_fp_stack[8];", layout)
+        self.assertIn("\nRECOMP_TLS RecompFp g_fp_stack[8];", layout)
         self.assertIn("\nRECOMP_TLS int g_fp_top = 0;", layout)
         self.assertIn("extern RECOMP_TLS uint16_t g_fp_control_word;", runtime_types)
         self.assertIn("#define RECOMP_PARITY8(x)", runtime_types)

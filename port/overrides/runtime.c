@@ -172,7 +172,7 @@ uint32_t guest_call(void (*fn)(void), uint32_t ra, int nargs, const uint32_t *ar
     guest_push(ra);
     fn();
     ret = g_eax;
-    if (st0) *st0 = g_fp_stack[g_fp_top & 7];
+    if (st0) *st0 = recomp_fp_to_double(g_fp_stack[g_fp_top & 7], RECOMP_FP_NEAREST);
     g_eax = sv[0]; g_ecx = sv[1]; g_edx = sv[2]; g_ebx = sv[3];
     guest_stack_restore(stack);
     g_ebp = sv[4]; g_esi = sv[5]; g_edi = sv[6];

@@ -96,8 +96,8 @@ def cases(make_case):
             for size in sizes:
                 add(f"{op}_{size}_rc{rc}", cw + two + [f"{op} {size} ptr [eax+32]"])
         add(f"frndint_rc{rc}", cw + two + ["frndint"])
-    # Precision control 24 (the arithmetic rounds to float) and, as a known
-    # model limit, directed rounding of arithmetic.
+    # Arithmetic rounds to the guest significand width and direction before
+    # the separate qword store used to observe each live register.
     for pc, rc in ((0, 0), (0, 1), (2, 2), (3, 3)):
         cw = [f"mov word ptr [eax+48], {0x7f | pc << 8 | rc << 10:#x}",
               "fldcw word ptr [eax+48]"]

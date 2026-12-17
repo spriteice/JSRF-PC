@@ -288,33 +288,35 @@ If lookup fails, the dummy return address is popped from the stack to prevent st
 
 ## FPU (x87 Floating Point)
 
-The x87 FPU uses an 8-deep register stack (ST(0) through ST(7)). The lifter translates x87 operations to local float/double variables:
+The lifter uses eight thread-local `RecompFp` registers and a shared
+`g_fp_top`. A push decrements TOP modulo eight. A pop increments it.
+A value left in ST(0) survives a translated call.
 
+On x86 and x86-64 with GCC or Clang, and with 32-bit MSVC, the registers
+hold the ten bytes of an extended value. The helpers in
+`templates/runtime/recomp_types.h` load decoded operands onto the host
+x87 for one operation. They save and restore the host control word,
+mask exceptions and apply the guest precision and rounding fields.
+A register copy preserves every bit. Arithmetic rounds the significand
+to 24, 53 or 64 bits while retaining the extended exponent range.
+A store rounds again at the destination width, using the rounding mode
+at the store. This matters even at JSRF's usual 53-bit precision,
+especially for subnormal results.
+
+```c
+// fld dword ptr [esi+0x18]
+fp_push_double(MEMF(esi + 0x18));
+// fadd st(0), st(1)
+fp_top() = recomp_fp_add(fp_top(), fp_st1(), g_fp_control_word);
+// fstp dword ptr [edi+0x20]
+MEMWF(edi + 0x20, recomp_fp_to_float(fp_top(), g_fp_control_word));
+fp_pop();
 ```
-x86:  fld dword ptr [esi+0x18]     ; push float onto FPU stack
-C:    double _st0 = (double)MEMF(esi + 0x18);
 
-x86:  fmul dword ptr [ecx+0x1C]    ; ST(0) *= mem
-C:    _st0 = _st0 * (double)MEMF(ecx + 0x1C);
-
-x86:  fadd st(0), st(1)            ; ST(0) += ST(1)
-C:    _st0 = _st0 + _st1;
-
-x86:  fstp dword ptr [edi+0x20]    ; store and pop
-C:    MEMF(edi + 0x20) = (float)_st0;
-      _st0 = _st1; _st1 = _st2;   // shift stack down
-
-x86:  fxch st(1)                    ; swap ST(0) and ST(1)
-C:    { double _t = _st0; _st0 = _st1; _st1 = _t; }
-
-x86:  fild dword ptr [esp+4]       ; load integer as float
-C:    _st0 = (double)(int32_t)MEM32(esp + 4);
-
-x86:  fistp dword ptr [eax]        ; store as integer
-C:    MEM32(eax) = (int32_t)_st0;
-```
-
-The x87 translation is one of the trickiest parts of the lifter. The stack-based model requires tracking which `_stN` variable holds which logical value across every instruction.
+The existing transcendental, remainder and scaling helpers use a binary64
+interface. The trig helpers still use Intel's 66-bit pi for range reduction.
+Tool hosts without inline x87, including 64-bit MSVC, retain the older
+binary64 stack and its precision limits. The Windows engine uses llvm-mingw.
 
 ## SSE/MMX
 
@@ -338,7 +340,7 @@ physics and depth. The runtime doesn't run the host's instruction:
 out the Pentium III's answers in integers, the same on every processor, and
 an `[SSE]` line at the start says whether the host's own would differ.
 
-The SSE arithmetic the C compiles to, the x87's doubles included, runs under
+The SSE arithmetic the C compiles to runs under
 the host thread's MXCSR, so the kernel gives every thread that runs the
 game's code the Xbox's modes, 0x1F80 (rounding to nearest, nothing flushed
 to zero), where it takes the guest lock (src/kernel/kernel_float.c). An

@@ -607,7 +607,7 @@ OVERRIDE(0003D750)
     TextCall t;
     float width;
     sub_0003D750_gen();
-    if (ticker) s_ticker.width = (float)g_fp_stack[g_fp_top & 7];
+    if (ticker) s_ticker.width = recomp_fp_to_float(g_fp_stack[g_fp_top & 7], RECOMP_FP_NEAREST);
     if (!text_line(text, &line) || (!ticker && line.line != PROMPT_TEXT_FOUND)) return;
     memset(&t, 0, sizeof t);
     t.ra = ticker ? EDITOR_TICKER_PIECE : ra;
@@ -616,7 +616,7 @@ OVERRIDE(0003D750)
     width = prompt_text_width(&line, m, xbox_guest_ram(), text, g_esp, scale, scale, &c);
     guest_stack_restore(stack);
     if (!(width > 0.0f)) return;
-    g_fp_stack[g_fp_top & 7] = (double)width;
+    g_fp_stack[g_fp_top & 7] = recomp_fp_from_double(width);
     if (ticker) s_ticker.width = width;
 }
 /* Return 1 if the ticker handled this call. The font wrapper does the ret. */

@@ -29,8 +29,8 @@ class FrndintLiftTest(unittest.TestCase):
         insn = Instruction(0x0017EEDB, 2, "frndint", "", "")
         insn.operands = []
         out = "\n".join(Lifter().lift_instruction(insn))
-        self.assertIn("fp_top() = recomp_frndint(fp_top(), g_fp_control_word);", out)
-        self.assertNotIn("rint(fp_top())", out.replace("recomp_frndint(fp_top()", ""))
+        self.assertIn("fp_top() = recomp_fp_rndint(fp_top(), g_fp_control_word);", out)
+        self.assertNotIn("rint(fp_top())", out.replace("recomp_fp_rndint(fp_top()", ""))
 
 
 class FrndintRuntimeTest(unittest.TestCase):
@@ -51,34 +51,39 @@ ptrdiff_t g_xbox_mem_offset;
 #define UP   0x0B7Fu   /* RC=10, what ceil() loads */
 #define CHOP 0x0F7Fu   /* RC=11 */
 
+static double guest_round(double value, uint16_t control) {
+    RecompFp rounded = recomp_fp_rndint(recomp_fp_from_double(value), control);
+    return recomp_fp_to_double(rounded, control);
+}
+
 int main(void) {
     /* The defect: floor and ceil of a fraction above one half. */
-    if (recomp_frndint(59.6, DOWN) != 59.0) return __LINE__;
-    if (recomp_frndint(59.6, UP)   != 60.0) return __LINE__;
-    if (recomp_frndint(59.4, UP)   != 60.0) return __LINE__;
-    if (recomp_frndint(-2.5, DOWN) != -3.0) return __LINE__;
-    if (recomp_frndint(-2.5, UP)   != -2.0) return __LINE__;
-    if (recomp_frndint(-2.7, CHOP) != -2.0) return __LINE__;
-    if (recomp_frndint(2.7, CHOP)  !=  2.0) return __LINE__;
+    if (guest_round(59.6, DOWN) != 59.0) return __LINE__;
+    if (guest_round(59.6, UP)   != 60.0) return __LINE__;
+    if (guest_round(59.4, UP)   != 60.0) return __LINE__;
+    if (guest_round(-2.5, DOWN) != -3.0) return __LINE__;
+    if (guest_round(-2.5, UP)   != -2.0) return __LINE__;
+    if (guest_round(-2.7, CHOP) != -2.0) return __LINE__;
+    if (guest_round(2.7, CHOP)  !=  2.0) return __LINE__;
     /* Nearest-even: halves go to the even neighbour. */
-    if (recomp_frndint(2.5, NEAR)  !=  2.0) return __LINE__;
-    if (recomp_frndint(3.5, NEAR)  !=  4.0) return __LINE__;
-    if (recomp_frndint(-1.5, NEAR) != -2.0) return __LINE__;
-    if (recomp_frndint(2.4, NEAR)  !=  2.0) return __LINE__;
+    if (guest_round(2.5, NEAR)  !=  2.0) return __LINE__;
+    if (guest_round(3.5, NEAR)  !=  4.0) return __LINE__;
+    if (guest_round(-1.5, NEAR) != -2.0) return __LINE__;
+    if (guest_round(2.4, NEAR)  !=  2.0) return __LINE__;
     /* Integral values, huge values and non-finite values pass through. */
-    if (recomp_frndint(60.0, DOWN) != 60.0) return __LINE__;
-    if (recomp_frndint(60.0, UP)   != 60.0) return __LINE__;
-    if (recomp_frndint(1e300, UP) != 1e300) return __LINE__;
-    if (!isnan(recomp_frndint((double)NAN, DOWN))) return __LINE__;
-    if (recomp_frndint((double)INFINITY, CHOP) != (double)INFINITY) return __LINE__;
+    if (guest_round(60.0, DOWN) != 60.0) return __LINE__;
+    if (guest_round(60.0, UP)   != 60.0) return __LINE__;
+    if (guest_round(1e300, UP) != 1e300) return __LINE__;
+    if (!isnan(guest_round((double)NAN, DOWN))) return __LINE__;
+    if (guest_round((double)INFINITY, CHOP) != (double)INFINITY) return __LINE__;
     /* A zero result keeps the operand's sign. */
-    if (!signbit(recomp_frndint(-0.3, NEAR))) return __LINE__;
-    if (!signbit(recomp_frndint(-0.7, UP)))   return __LINE__;
-    if (signbit(recomp_frndint(0.3, DOWN)))   return __LINE__;
+    if (!signbit(guest_round(-0.3, NEAR))) return __LINE__;
+    if (!signbit(guest_round(-0.7, UP)))   return __LINE__;
+    if (signbit(guest_round(0.3, DOWN)))   return __LINE__;
     /* FIST shares the rounding, and keeps its integer indefinite. */
-    if (recomp_fist(59.6, DOWN, 32) != 59) return __LINE__;
-    if (recomp_fist(59.6, NEAR, 32) != 60) return __LINE__;
-    if (recomp_fist((double)NAN, NEAR, 32) != INT32_MIN) return __LINE__;
+    if (recomp_fist(recomp_fp_from_double(59.6), DOWN, 32) != 59) return __LINE__;
+    if (recomp_fist(recomp_fp_from_double(59.6), NEAR, 32) != 60) return __LINE__;
+    if (recomp_fist(recomp_fp_from_double(NAN), NEAR, 32) != INT32_MIN) return __LINE__;
     return 0;
 }
 '''

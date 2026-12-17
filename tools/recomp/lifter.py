@@ -7,7 +7,7 @@ patterns like cmp+jcc) into C statements using the recomp_types.h macros.
 Register model:
   - eax, ebx, ecx, edx, esi, edi, ebp: uint32_t locals
   - esp: uint32_t local (stack pointer)
-  - FPU: shared double g_fp_stack[8] with g_fp_top index
+  - FPU: shared RecompFp g_fp_stack[8] with g_fp_top index
 
 Memory model:
   - MEM8/MEM16/MEM32 macros for memory access at flat addresses
@@ -3755,31 +3755,29 @@ class Lifter:
         op = ops[0]
         if getattr(op, "type", None) == "mem":
             if getattr(op, "mem_size", 4) == 8:
-                return f"MEMD({_fmt_mem(op)})"
-            return f"MEMF({_fmt_mem(op)})"
+                return f"recomp_fp_from_double(MEMD({_fmt_mem(op)}))"
+            return f"recomp_fp_from_double(MEMF({_fmt_mem(op)}))"
         if getattr(op, "type", None) == "reg" and op.reg:
             return self._st_expr(self._st_index(op.reg))
         return "fp_st1()"
 
     def _lift_fpu(self, insn, m, ops):
-        """Basic FPU instruction translation using double locals."""
-        # FPU is complex. We translate common patterns to double operations.
-        # Full accuracy would require an x87 stack emulator.
+        """Lift against the shared x87 stack. Narrow only at explicit boundaries."""
 
         if m == "fld":
             if len(ops) >= 1:
                 if ops[0].type == "mem":
                     if ops[0].mem_size == 4:
-                        return [f"fp_push(MEMF({_fmt_mem(ops[0])})); /* fld float */"]
+                        return [f"fp_push_double(MEMF({_fmt_mem(ops[0])})); /* fld float */"]
                     elif ops[0].mem_size == 8:
-                        return [f"fp_push(MEMD({_fmt_mem(ops[0])})); /* fld double */"]
+                        return [f"fp_push_double(MEMD({_fmt_mem(ops[0])})); /* fld double */"]
                     elif ops[0].mem_size == 10:
                         # The CRT's libm loads its constants this way. Read as
                         # a float, 1.0L came back as 0.0.
                         a = _fmt_mem(ops[0])
                         return [f"fp_push(recomp_f80_load(((uint64_t)MEM32(({a}) + 4) << 32)"
                                 f" | MEM32({a}), MEM16(({a}) + 8))); /* fld tbyte */"]
-                    return [f"fp_push(MEMF({_fmt_mem(ops[0])})); /* fld */"]
+                    return [f"fp_push_double(MEMF({_fmt_mem(ops[0])})); /* fld */"]
                 if ops[0].type == "reg":
                     # fld st(i) pushes a COPY of st(i). Was a no-op comment,
                     # which silently dropped a stack slot -- sub_00109150 (the
@@ -3788,7 +3786,7 @@ class Lifter:
                     # g_fp_top, so passing fp_top() directly would read the
                     # slot after the decrement.
                     src = self._st_expr(self._st_index(ops[0].reg))
-                    return [f"{{ double _t = {src}; fp_push(_t); }}"
+                    return [f"{{ RecompFp _t = {src}; fp_push(_t); }}"
                             f" /* fld {insn.op_str} */"]
             return [f"/* fld {insn.op_str} */"]
 
@@ -3803,9 +3801,9 @@ class Lifter:
             if len(ops) >= 1 and ops[0].type == "mem":
                 pop = " fp_pop();" if m == "fstp" else ""
                 if ops[0].mem_size == 4:
-                    return [f"MEMWF({_fmt_mem(ops[0])}, (float)fp_top());{do_pop} /* {m} */"]
+                    return [f"MEMWF({_fmt_mem(ops[0])}, recomp_fp_to_float(fp_top(), g_fp_control_word));{do_pop} /* {m} */"]
                 elif ops[0].mem_size == 8:
-                    return [f"MEMWD({_fmt_mem(ops[0])}, fp_top());{do_pop} /* {m} */"]
+                    return [f"MEMWD({_fmt_mem(ops[0])}, recomp_fp_to_double(fp_top(), g_fp_control_word));{do_pop} /* {m} */"]
                 elif ops[0].mem_size == 10:
                     # Only fstp has a tbyte form. This was a comment, so the
                     # spill stored nothing and the stack kept a slot.
@@ -3834,7 +3832,7 @@ class Lifter:
         if m == "fild":
             if len(ops) >= 1 and ops[0].type == "mem":
                 smem = _smem_accessor(ops[0].mem_size)
-                return [f"fp_push((double){smem}({_fmt_mem(ops[0])})); /* fild */"]
+                return [f"fp_push(recomp_fp_from_int({smem}({_fmt_mem(ops[0])}))); /* fild */"]
             return [f"/* fild {insn.op_str} */"]
 
         if m in ("fist", "fistp", "fisttp"):
@@ -3870,22 +3868,19 @@ class Lifter:
                 base = "f" + base[2:]
             reverse = base.endswith("r")                  # fsubr / fdivr
             core = base[:-1] if reverse else base         # fsub / fdiv / fadd / fmul
-            cop = {"fadd": "+", "fsub": "-", "fmul": "*", "fdiv": "/"}[core]
             pops = m.endswith("p")
 
             def _combine(dst, src):
-                if cop in ("+", "*") or not reverse:
-                    return f"{dst} = RECOMP_FP_PC({dst} {cop} {src});"
-                return f"{dst} = RECOMP_FP_PC({src} {cop} {dst});"   # reversed sub/div
+                lhs, rhs = (src, dst) if reverse else (dst, src)
+                return f"{dst} = recomp_fp_{core[1:]}({lhs}, {rhs}, g_fp_control_word);"
 
             # Memory operand: dst is st0, no pop (memory forms never pop).
             if ops and ops[0].type == "mem":
                 if integer_operand:
                     accessor = "SMEM16" if ops[0].mem_size == 2 else "SMEM32"
-                    rhs = f"(double){accessor}({_fmt_mem(ops[0])})"
+                    rhs = f"recomp_fp_from_int({accessor}({_fmt_mem(ops[0])}))"
                 else:
-                    rhs = (f"MEMD({_fmt_mem(ops[0])})" if ops[0].mem_size == 8
-                           else f"MEMF({_fmt_mem(ops[0])})")
+                    rhs = self._fcom_rhs(ops)
                 return [f"{_combine('fp_top()', rhs)} /* {m} {insn.op_str} */"]
 
             # Two register operands: fXXX st(i), st(j).
@@ -3918,59 +3913,45 @@ class Lifter:
             code = _combine("fp_st1()", "fp_top()") + " fp_pop();"
             return [f"{code} /* {m} */"]
         if m == "fchs":
-            return [f"fp_top() = -fp_top(); /* fchs */"]
+            return [f"fp_top() = recomp_fp_chs(fp_top()); /* fchs */"]
         if m == "fabs":
-            return [f"fp_top() = fabs(fp_top()); /* fabs */"]
+            return [f"fp_top() = recomp_fp_abs(fp_top()); /* fabs */"]
         if m == "fsqrt":
-            return [f"fp_top() = RECOMP_FP_PC(sqrt(fp_top())); /* fsqrt */"]
-        # x87 transcendentals. None of these were implemented, so every one fell
-        # through to the unknown-op path and left the FP stack untouched --
-        # silently, because an unimplemented FPU op looks exactly like an
-        # instruction that only had a side effect on the status word.
-        #
-        # Halo 2276 alone has 123 fcos, 108 fsin, 31 fpatan, 8 fptan, 5 fyl2x,
-        # 3 f2xm1 and 1 fprem. Every camera matrix and rotation in the game goes
-        # through them, which is why render_camera_build_frustum asserted on
-        # valid_real_matrix4x3: the matrix was built out of tangents that were
-        # never computed, so it held whatever had been in those globals before.
-        #
-        # These are exact-enough mappings onto libm. The 80-bit intermediates of
-        # real x87 are not reproduced -- fp_stack is double -- which is the same
-        # approximation every other op here already makes. fsin, fcos, fsincos
-        # and fptan go through the recomp_x87_* helpers, which reduce with the
-        # x87's 66-bit pi as the hardware does, inside the 2^63 range check.
+            return [f"fp_top() = recomp_fp_sqrt(fp_top(), g_fp_control_word); /* fsqrt */"]
+        # Keep the existing libm and Intel pi66 models at their binary64
+        # interface. A failed range check must leave the register intact.
         if m == "fsin":
-            return ["if (recomp_fp_trig_in_range(fp_top())) fp_top() = recomp_x87_sin(fp_top()); /* fsin */"]
+            return ["if (recomp_fp_trig_in_range(fp_double(fp_top()))) fp_top() = recomp_fp_from_double(recomp_x87_sin(fp_double(fp_top()))); /* fsin */"]
         if m == "fcos":
-            return ["if (recomp_fp_trig_in_range(fp_top())) fp_top() = recomp_x87_cos(fp_top()); /* fcos */"]
+            return ["if (recomp_fp_trig_in_range(fp_double(fp_top()))) fp_top() = recomp_fp_from_double(recomp_x87_cos(fp_double(fp_top()))); /* fcos */"]
         if m == "fsincos":
             # Replaces st0 with sin, then pushes cos. Order matters: the push
             # must see the sine already stored.
-            return ["if (recomp_fp_trig_in_range(fp_top())) { double _c;"
-                    " fp_top() = recomp_x87_sincos(fp_top(), &_c); fp_push(_c); } /* fsincos */"]
+            return ["if (recomp_fp_trig_in_range(fp_double(fp_top()))) { double _c;"
+                    " fp_top() = recomp_fp_from_double(recomp_x87_sincos(fp_double(fp_top()), &_c)); fp_push_double(_c); } /* fsincos */"]
         if m == "fptan":
             # st0 = tan(st0), then push 1.0. The constant push is not decoration:
             # callers use it as the denominator of a subsequent fdiv.
             # An infinite or NaN operand pushes a NaN, not 1.0.
-            return ["if (recomp_fp_trig_in_range(fp_top())) { double _a = fp_top();"
-                    " fp_top() = recomp_x87_tan(_a); fp_push(isfinite(_a) ? 1.0 : _a - _a); } /* fptan */"]
+            return ["if (recomp_fp_trig_in_range(fp_double(fp_top()))) { double _a = fp_double(fp_top());"
+                    " fp_top() = recomp_fp_from_double(recomp_x87_tan(_a)); fp_push_double(isfinite(_a) ? 1.0 : _a - _a); } /* fptan */"]
         if m == "fpatan":
             # st1 = atan2(st1, st0), pop. Argument order is st1 over st0.
-            return [f"{{ fp_st1() = atan2(fp_st1(), fp_top()); fp_pop(); }}"
+            return [f"{{ fp_st1() = recomp_fp_from_double(atan2(fp_double(fp_st1()), fp_double(fp_top()))); fp_pop(); }}"
                     f" /* fpatan */"]
         if m == "fyl2x":
             # st1 = st1 * log2(st0), pop.
-            return [f"{{ fp_st1() = fp_st1() * log2(fp_top()); fp_pop(); }}"
+            return [f"{{ fp_st1() = recomp_fp_from_double(fp_double(fp_st1()) * log2(fp_double(fp_top()))); fp_pop(); }}"
                     f" /* fyl2x */"]
         if m == "fyl2xp1":
-            return [f"{{ fp_st1() = fp_st1() * (log1p(fp_top()) / 0.69314718055994530942); fp_pop(); }}"
+            return [f"{{ fp_st1() = recomp_fp_from_double(fp_double(fp_st1()) * (log1p(fp_double(fp_top())) / 0.69314718055994530942)); fp_pop(); }}"
                     f" /* fyl2xp1 */"]
         if m == "f2xm1":
-            return ["fp_top() = expm1(fp_top() * 0.69314718055994530942); /* f2xm1 */"]
+            return ["fp_top() = recomp_fp_from_double(expm1(fp_double(fp_top()) * 0.69314718055994530942)); /* f2xm1 */"]
         if m in ("fprem", "fprem1"):
-            return [f"fp_top() = recomp_fprem(fp_top(), fp_st1(), {int(m == 'fprem1')}); /* {m} */"]
+            return [f"fp_top() = recomp_fp_from_double(recomp_fprem(fp_double(fp_top()), fp_double(fp_st1()), {int(m == 'fprem1')})); /* {m} */"]
         if m == "fscale":
-            return ["fp_top() = recomp_fscale(fp_top(), fp_st1()); /* fscale */"]
+            return ["fp_top() = recomp_fp_from_double(recomp_fscale(fp_double(fp_top()), fp_double(fp_st1()))); /* fscale */"]
         if m in ("fnclex", "fclex"):
             return ["/* fnclex: clear x87 exception flags (nothing tracked) */"]
         if m == "frndint":
@@ -3980,20 +3961,12 @@ class Lifter:
             # both rounded to nearest: floor(2.7) returned 3. Code that indexes
             # a table with floor() then reads one entry past it (in one title,
             # a skeletal animation drew a frame of garbage bones per loop).
-            return [f"fp_top() = recomp_frndint(fp_top(), g_fp_control_word);"
+            return [f"fp_top() = recomp_fp_rndint(fp_top(), g_fp_control_word);"
                     f" /* frndint */"]
-        if m == "fldpi":
-            return [f"fp_push(3.14159265358979323846); /* fldpi */"]
-        if m == "fldl2e":
-            return [f"fp_push(1.44269504088896340736); /* fldl2e */"]
-        if m == "fldl2t":
-            return [f"fp_push(3.32192809488736234787); /* fldl2t */"]
-        if m == "fldlg2":
-            return [f"fp_push(0.30102999566398119521); /* fldlg2 */"]
-        if m == "fldln2":
-            return [f"fp_push(0.69314718055994530942); /* fldln2 */"]
+        if m in ("fldpi", "fldl2e", "fldl2t", "fldlg2", "fldln2"):
+            return [f"fp_push(recomp_fp_{m}(g_fp_control_word)); /* {m} */"]
         if m == "ftst":
-            return ["g_fp_cmp = RECOMP_FCMP(fp_top(), 0.0); "
+            return ["g_fp_cmp = RECOMP_FCMP(fp_top(), recomp_fp_from_double(0.0)); "
                     "g_fp_cc = RECOMP_FCMP_CC(g_fp_cmp); /* ftst */"]
         if m == "fxam":
             return ["g_fp_cc = recomp_fxam(fp_top()); /* fxam */"]
@@ -4010,7 +3983,7 @@ class Lifter:
             i = (self._st_index(ops[-1].reg)
                  if (ops and ops[-1].type == "reg" and ops[-1].reg) else 1)
             dst = self._st_expr(i)
-            return [f"{{ double _t = fp_top(); fp_top() = {dst}; {dst} = _t; }}"
+            return [f"{{ RecompFp _t = fp_top(); fp_top() = {dst}; {dst} = _t; }}"
                     f" /* fxch {insn.op_str} */"]
         if m in ("fcom", "fcomp", "fcompp", "fucom", "fucomp", "fucompp",
                  "ficom", "ficomp"):
@@ -4020,7 +3993,7 @@ class Lifter:
             # against a constant use a stale st1, breaking camera checks.
             rhs = self._fcom_rhs(ops)
             if m.startswith("fi") and ops and ops[0].type == "mem":
-                rhs = f"(double){_smem_accessor(ops[0].mem_size)}({_fmt_mem(ops[0])})"
+                rhs = f"recomp_fp_from_int({_smem_accessor(ops[0].mem_size)}({_fmt_mem(ops[0])}))"
             # Pop count is in the mnemonic and was being ignored: fcom/fucom pop
             # nothing, fcomp/fucomp pop once, fcompp/fucompp pop twice. Emitting
             # zero pops for every form leaked a stack slot on each fcomp -- and
@@ -4094,9 +4067,9 @@ class Lifter:
                         f" /* fldcw {insn.op_str} */"]
             return [f"/* fldcw {insn.op_str} - no source operand */"]
         if m == "fldz":
-            return [f"fp_push(0.0); /* fldz */"]
+            return [f"fp_push_double(0.0); /* fldz */"]
         if m == "fld1":
-            return [f"fp_push(1.0); /* fld1 */"]
+            return [f"fp_push_double(1.0); /* fld1 */"]
 
         if m in _FCMOV_JCC:
             # Reached only when lift_basic_block had no tracked flag setter

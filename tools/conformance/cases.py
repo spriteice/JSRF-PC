@@ -28,8 +28,7 @@ def Case(name, why, asm, inputs, kind="gpr", tol=0.0):
     even when integer lanes or stores happen to encode NaNs.
 
     tol: relative tolerance for "fpu" comparisons. Zero -- bit-exact -- is the
-    default and is what almost everything should use: at PC=53 the hardware
-    rounds add/sub/mul/div/sqrt to double exactly as C does. Only the
+    default, including arithmetic under all tested control words. Only the
     transcendentals need slack, because the x87's polynomial and libm's are
     different implementations of the same function and differ in the last
     place. That is a real divergence between the recompiled code and the
@@ -359,6 +358,22 @@ CASES = [
 
     Case("fpu_load_store", "fld then fstp round-trips and leaves the stack empty",
          ["fld qword ptr [eax]", "fstp qword ptr [eax+32]"], _FP, "fpu"),
+    Case("fpu_pi_stores", "JSRF stores the x87 pi constant at both widths",
+         ["fldpi", "fstp dword ptr [eax+32]", "fldpi", "fstp qword ptr [eax+40]"],
+         [(0.0, 0.0)], "fpu"),
+    Case("fpu_pc64_cancel", "low bits survive a spill and cancellation at PC=64",
+         ["mov word ptr [eax+48], 0x37f", "fldcw word ptr [eax+48]",
+          "fld1", "fadd qword ptr [eax]", "fstp tbyte ptr [eax+32]",
+          "fld tbyte ptr [eax+32]", "fsub qword ptr [eax+16]"],
+         [(2.0**-60, 1.0), (-2.0**-60, 1.0)], "fpu"),
+    Case("fpu_pc53_range", "register exponent survives beyond binary64 at PC=53",
+         ["fld qword ptr [eax]", "fmul qword ptr [eax+16]", "fdiv qword ptr [eax+16]"],
+         [(2.0**1023, 2.0), (2.0**-1022, 2.0**-60)], "fpu"),
+    Case("fpu_store_rc", "each store uses its own rounding mode and leaves ST0 intact",
+         ["fldpi", "mov word ptr [eax+48], 0x67f", "fldcw word ptr [eax+48]",
+          "fst dword ptr [eax+32]", "fst qword ptr [eax+40]",
+          "mov word ptr [eax+48], 0xa7f", "fldcw word ptr [eax+48]",
+          "fst dword ptr [eax+36]", "fst qword ptr [eax+56]"], [(0.0, 0.0)], "fpu"),
     Case("fpu_fst_no_pop", "fst stores WITHOUT popping; only fstp pops",
          ["fld qword ptr [eax]", "fst qword ptr [eax+32]"], _FP, "fpu"),
     Case("fpu_fld_st0_dup", "fld st(0) pushes a copy -- depth 2, not 1",
