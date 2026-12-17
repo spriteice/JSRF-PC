@@ -46,6 +46,26 @@ def _detect(code, pointers=b""):
     return detector.functions
 
 
+def test_gap_skips_mov_edi_padding_but_keeps_the_aligned_hot_patch_entry():
+    # The same instruction twice. Only the first fills to a dword boundary.
+    code = b"\x40" * 13 + bytes.fromhex("c3 8bff 8bff 31c0 c3")
+    functions = _detect(code)
+    assert BASE + 14 not in functions
+    assert functions[BASE + 16].detection_method == "gap_prologue"
+    assert functions[BASE + 16].end == BASE + len(code)
+
+
+def test_immediate_into_nops_leaves_the_real_gap_function_independent():
+    # mov eax, constant / ret. The constant happens to name a nop eight
+    # bytes before an otherwise unreferenced xor eax,eax / ret.
+    code = b"\xb8" + struct.pack("<I", BASE + 8) + b"\xc3"
+    code += b"\x90" * 10 + bytes.fromhex("31c0 c3")
+    functions = _detect(code)
+    assert BASE + 8 not in functions
+    assert functions[BASE + 16].detection_method == "gap_prologue"
+    assert functions[BASE + 16].end == BASE + len(code)
+
+
 def test_table_alias_keeps_branch_after_ret_and_leaves_next_function_free():
     code = bytes.fromhex(
         "c3"                # previous function
@@ -111,6 +131,10 @@ class _Image:
 
 class _Engine:
     jump_tables = {}
+    byte_tables = {}
+
+    def is_jump_table_ref(self, addr):
+        return addr in self.jump_tables
 
     def get_instruction(self, addr):
         return self.instructions.get(addr)
@@ -186,6 +210,7 @@ class GapPrologueTest(unittest.TestCase):
         insns = [_Insn(0x1000, 1, is_ret=True), _Insn(0x1001, 2)]
         det = _detector(insns, [_Func(0x1000, 0x1001)], {0x1001})
         det.engine.jump_tables = {0x1003: 0x1013}
+        det.image.bytes_at = {0x1013: 0xc3}
         self.assertFalse(det._pass_gap_prologues([]))
         self.assertEqual(det.added, [])
 

@@ -167,6 +167,26 @@ with the same branch and switch walk it uses for ordinary functions. It
 measures each new start immediately, so later return paths stay inside the
 body and a separate function at its end remains eligible.
 
+### Checking weak function starts
+
+The gap prologue, immediate, switch follower and data pointer passes share
+one check before accepting a start. It applies to alternate entries inside
+known bodies too. A run of padding can decode all the way to the next
+function's return, so a successful decode alone cannot establish an entry.
+
+The finder checks the original bytes for MSVC's `int3`, `nop` and no-op
+`lea` fillers. It treats `mov edi, edi` as padding only two bytes past a
+dword boundary. An aligned hot-patch prologue remains eligible. Only a
+boundary search advances past padding. An immediate or pointer naming a
+pad supplies no evidence for the code beyond it.
+
+Each pass indexes the measured switch ranges and extends them through
+the data the follower walk can identify, including byte indices, adjacent
+tables and the CRT's `VC20XC00` exception handler signature. A reference
+into the middle of that data is excluded too. The end is exclusive, so
+the handler or another function packed immediately afterwards still
+gets the usual body and coverage checks.
+
 ### Jump Table Analysis
 
 MSVC can embed a switch's array of case addresses in the code section.

@@ -61,6 +61,22 @@ def _detect(text_bytes, table_words, functions=()):
 _HEAD = _pad(b"\xc3", 16)
 
 
+@pytest.mark.parametrize("pad", [
+    "90", "8bff", "8d4900", "8d642400", "8d9b00000000", "8da42400000000",
+])
+def test_pointer_inside_owner_skips_alignment_but_keeps_callable_suffix(pad):
+    # Two inc eax instructions put mov edi,edi at the padding alignment.
+    # Both pointers name instruction boundaries with a path to the ret.
+    code = b"\x40\x40" + bytes.fromhex(pad)
+    suffix = BASE + len(code)
+    code += bytes.fromhex("31c0 c3")
+    det, engine = _detect(code, [BASE + 2, suffix])
+    assert engine.probes_as_callback_body(BASE + 2, BASE + len(code),
+                                          require_entry_frame=True)
+    assert BASE + 2 not in det._alias_entries
+    assert det._alias_entries[suffix] == det.functions[BASE].end == BASE + len(code)
+
+
 def test_guarded_vcall_tail_is_a_table_entry():
     # BASE+16: test eax, eax ; je +5 ; mov eax, [ecx] ; jmp [eax+8] ; ret
     method = b"\x85\xc0" b"\x74\x05" b"\x8b\x01" b"\xff\x60\x08" b"\xc3"

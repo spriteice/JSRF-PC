@@ -209,6 +209,15 @@ class FunctionDetector:
     _PADDING = (bytes.fromhex("8da42400000000"), bytes.fromhex("8d9b00000000"),
                 bytes.fromhex("8d642400"), bytes.fromhex("8d4900"),
                 bytes.fromhex("8bff"), b"\xcc", b"\x90")
+    _SEH_SIGNATURE = b"VC20XC00"
+
+    def _read_ahead(self, addr: int, size: int) -> bytes:
+        """Keep short suffixes at section ends. A full read can fail at EOF."""
+        section = self.image.get_section_at_va(addr)
+        if section is None:
+            return b""
+        size = min(size, section.virtual_addr + section.virtual_size - addr)
+        return self.image.read_bytes_at_va(addr, size) or b""
 
     def _skip_padding(self, addr: int, limit: int = 16) -> int:
         """First address at or after `addr` that is not alignment padding.
@@ -216,9 +225,9 @@ class FunctionDetector:
         Reads bytes rather than decoded instructions: after a table the
         sweep's decode is often out of phase, and an instruction that starts
         inside the table can swallow the padding."""
-        data = self.image.read_bytes_at_va(addr, limit + 7) or b""
+        data = self._read_ahead(addr, limit + 6)
         off = 0
-        while off < limit:
+        while off < limit and addr + off not in self.engine.jump_tables:
             for pad in self._PADDING:
                 # `mov edi, edi` is also the first instruction of a hot-patch
                 # function. As table padding it fills exactly two bytes up to
@@ -252,7 +261,7 @@ class FunctionDetector:
         known start, and otherwise is trusted only when padding or another
         dword table follows it.
         """
-        data = self.image.read_bytes_at_va(addr, 1024) or b""
+        data = self._read_ahead(addr, 1024)
         length = self.engine.index_table_length(addr)
         if length is not None:
             if length == 0 or length > len(data):
@@ -317,7 +326,12 @@ class FunctionDetector:
                     return None
                 addr += arms * 4
                 continue
-            data = self.image.read_bytes_at_va(addr, 2) or b""
+            # The CRT can put the exception handler's signature between
+            # the last table and the handler. It decodes as ordinary x86.
+            data = self._read_ahead(addr, len(self._SEH_SIGNATURE))
+            if data == self._SEH_SIGNATURE:
+                addr += len(data)
+                continue
             # An index table: one a load names, or two bytes below `arms`
             # when nothing does. Those are a table even when no instruction
             # names them: a switch whose lowest case is not 0 folds
@@ -337,6 +351,33 @@ class FunctionDetector:
                 continue
             return addr
         return None
+
+    def _switch_data_test(self) -> Callable[[int], bool]:
+        """Index the measured tables and their known trailers once per pass.
+
+        Use the follower walk so every byte it skips stays out of starts,
+        even when a reference lands partway through an index or signature.
+        If the walk is inconclusive, retain the measured slots themselves.
+        """
+        starts = []
+        ends = []
+        for table, end in sorted(self.engine.jump_tables.items()):
+            end = self._past_switch_data(table, 0) or end
+            if ends and table <= ends[-1]:
+                ends[-1] = max(ends[-1], end)
+            else:
+                starts.append(table)
+                ends.append(end)
+
+        def in_switch_data(addr: int) -> bool:
+            i = bisect.bisect_right(starts, addr) - 1
+            return i >= 0 and addr < ends[i]
+        return in_switch_data
+
+    def _is_non_code_start(self, addr: int, in_switch_data: Callable[[int], bool]) -> bool:
+        """Reject weak entries on data or the first instruction of a pad."""
+        return (in_switch_data(addr) or addr in self.engine.byte_tables
+                or self._skip_padding(addr, limit=1) != addr)
 
     def _runs_into(self, addr: int) -> bool:
         """Does the instruction the sweep decoded in front of `addr` run on
@@ -407,10 +448,11 @@ class FunctionDetector:
         tables.update(insn.jump_table for insn in self.engine.instructions.values()
                       if insn.jump_table is not None)
 
+        in_switch_data = self._switch_data_test()
         found = 0
         for tbl in sorted(tables):
             addr = self._past_switch_data(tbl, 0)
-            if addr is None or addr in arms:
+            if addr is None or addr in arms or self._is_non_code_start(addr, in_switch_data):
                 continue
             # Opcodes 0x00-0x0E are `add`, `or` and segment pushes. No function
             # starts with one, but every index table does, because its bytes
@@ -527,6 +569,7 @@ class FunctionDetector:
                 nxt = padded
             possible.add(nxt)
 
+        in_switch_data = self._switch_data_test()
         added = False
         i = covered_until = 0
         for nxt in sorted(possible):
@@ -539,6 +582,8 @@ class FunctionDetector:
                 continue
             section = self.image.get_section_at_va(nxt)
             if section is None or not section.executable:
+                continue
+            if self._is_non_code_start(nxt, in_switch_data):
                 continue
             first = self.engine.get_instruction(nxt)
             if first and first.end_address in self.engine.jump_tables:
@@ -1040,7 +1085,7 @@ class FunctionDetector:
         # JSRF: DirectSound's constant 0x0003010F names the last bytes of
         # sub_0002F7F0's table, and the decode from there ran on into
         # sub_00030120, which was then lifted four times over.
-        in_jump_table = self._jump_table_test()
+        in_switch_data = self._switch_data_test()
 
         targets = set()
         for insn in self.engine.instructions.values():
@@ -1048,8 +1093,7 @@ class FunctionDetector:
             if target is None or target in self.functions:
                 continue
             if (target in claimed or target in self._alias_entries
-                    or inside_a_function(target) or not in_code_section(target)
-                    or in_jump_table(target)):
+                    or inside_a_function(target) or not in_code_section(target)):
                 continue
             if (self.skip_library_immediates
                     and section_name(target) == ".text"
@@ -1059,7 +1103,7 @@ class FunctionDetector:
 
         found = 0
         for target in sorted(targets):
-            if target in claimed:
+            if target in claimed or self._is_non_code_start(target, in_switch_data):
                 continue
             # An immediate alone cannot justify splitting an instruction the
             # sweep already decoded. It may be an integer constant that happens
@@ -1207,18 +1251,6 @@ class FunctionDetector:
         added = self._pass_cond_branch_orphans(bodies, starts, reachable) or added
         return added
 
-    def _jump_table_test(self) -> Callable[[int], bool]:
-        """A test for an address inside a switch table the sweep measured.
-        The tables are fixed once the sweep has run, so a pass makes it once.
-        """
-        tables = sorted(self.engine.jump_tables.items())
-        table_starts = [t for t, _ in tables]
-
-        def in_jump_table(addr: int) -> bool:
-            i = bisect.bisect_right(table_starts, addr) - 1
-            return i >= 0 and addr < tables[i][1]
-        return in_jump_table
-
     def _pass_data_ptr_targets(self, sections: List[SectionInfo]) -> bool:
         """
         A code pointer stored in a data section is a function whose address is
@@ -1277,7 +1309,7 @@ class FunctionDetector:
         # a word is an operand or an instruction, not a table.
         # A switch's jump table also sits between functions, right after its
         # own; its words are case labels, not callables.
-        in_jump_table = self._jump_table_test()
+        in_switch_data = self._switch_data_test()
 
         targets = set()
         for sec in self.image.sections:
@@ -1288,7 +1320,7 @@ class FunctionDetector:
             for off in range(0, len(data) - 3, 4):
                 va = sec.virtual_addr + off
                 if is_code and (inside_a_function(va) or
-                                inside_a_function(va + 3) or in_jump_table(va)):
+                                inside_a_function(va + 3) or in_switch_data(va)):
                     continue
                 value = int.from_bytes(data[off:off + 4], "little")
                 if in_code_section(value):
@@ -1322,6 +1354,8 @@ class FunctionDetector:
         for target in sorted(targets):
             if target in self.functions or target in self._alias_entries:
                 continue
+            if self._is_non_code_start(target, in_switch_data):
+                continue
             # A table word can name an instruction suffix in any known body.
             # Require the same callable-entry proof as for recovered callbacks;
             # an instruction boundary alone does not establish an entry.
@@ -1349,14 +1383,7 @@ class FunctionDetector:
                 # sub_005C0FB0. Their `push .. call .. ret` siblings passed the
                 # strict probe and they did not, which is a distinction with no
                 # meaning: both are entry points named by the same table.
-                #
-                # Padding is what the boundary check buys: a run of int3 is not
-                # an instruction the sweep records a start for, and a table does
-                # not point into it anyway.
                 if target not in self.engine.instructions:
-                    continue
-                first = self.engine.instructions[target]
-                if first.mnemonic.lower() in ("int3", "nop"):
                     continue
                 if self._is_byte_table(target):
                     continue

@@ -143,6 +143,48 @@ def test_function_after_a_switch_table_is_found():
     assert det.functions[follower].end == follower + len(FOLLOWER)
 
 
+def test_gap_after_ret_does_not_start_on_a_guarded_table():
+    # cmp eax,1 / ja default / jmp [eax*4 + table]. The final arm ends
+    # with an unpadded ret. The low byte of its address looks like push esi.
+    table = BASE + 0x58
+    data = bytes.fromhex("83f801 7707 ff2485") + struct.pack("<I", table)
+    data = data.ljust(0x57, b"\x40") + b"\xc3"
+    data += struct.pack("<II", BASE + 0x56, BASE + 12) + FOLLOWER
+    det, engine = _detect(data)
+    assert engine.jump_tables == {table: table + 8}
+    assert engine.probes_as_prologue(table)
+    assert det.functions[BASE].end == table
+    assert table not in det._candidates
+    assert table not in det.functions
+    assert det.functions[table + 8].detection_method == "jump_table_follower"
+
+
+def test_follower_skips_seh_signature_and_pointers_into_it():
+    data, _, signature, _ = _owner_with_table(follower_code=b"VC20XC00" + FOLLOWER)
+    # Both halves decode through the handler's ret. Even a word naming
+    # the second half must not turn it into a callback alias.
+    data += b"\xcc" * (-len(data) % 4) + struct.pack("<I", signature + 4)
+    det, engine = _detect(data)
+    assert engine.probes_as_function_body(signature)
+    assert signature + 4 in engine.instructions
+    assert not set(range(signature, signature + 8)).intersection(det.functions)
+    assert det.functions[signature + 8].detection_method == "jump_table_follower"
+
+
+def test_pointer_into_guarded_index_cannot_claim_the_follower():
+    # The last two arm numbers decode as inc eax / inc eax. Neither
+    # the low-opcode check nor the load's displacement identifies them.
+    index = bytes([0, 1, 0x40, 0x40])
+    data, table, follower, _ = _owner_with_table(
+        index, n_arms=65, check=_index_guard(index), align_after_index=False)
+    data += b"\xcc" * (-len(data) % 4) + struct.pack("<I", follower - 2)
+    det, engine = _detect(data)
+    assert engine.jump_tables[table] == follower - len(index)
+    assert follower - 2 in engine.instructions
+    assert follower - 2 not in det._alias_entries
+    assert det.functions[follower].detection_method == "jump_table_follower"
+
+
 @pytest.mark.parametrize("check", [
     b"\x83\xf8\x01\x77\x07",  # cmp eax, 1 / ja arm0
     b"\x83\xf8\x02\x73\x07",  # cmp eax, 2 / jae arm0
