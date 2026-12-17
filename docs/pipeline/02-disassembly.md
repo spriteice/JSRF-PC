@@ -205,6 +205,19 @@ into the middle of that data is excluded too. The end is exclusive, so
 the handler or another function packed immediately afterwards still
 gets the usual body and coverage checks.
 
+### Address-taken tail thunks
+
+JSRF registers an exit callback that loads `ecx` and jumps directly to a
+destructor. The gap prologue pass finds the destructor after the finder
+has already scanned the immediate that names the callback.
+
+The finder saves unresolved thunk addresses with their jump destinations.
+After building late entries and following their branches, it rechecks
+only thunks whose destinations now match an exact function start. The
+thunk must still pass the weak entry checks and lie in a gap. Each new
+batch can establish destinations for another batch. A chain with no
+independently discovered destination stays unresolved.
+
 ### Jump Table Analysis
 
 MSVC can embed a switch's array of case addresses in the code section.

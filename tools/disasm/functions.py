@@ -147,10 +147,10 @@ class FunctionDetector:
         # a long body at a constant that happens to name an instruction suffix.
         self._pass_data_ptr_targets(sections)
 
-        # Function addresses taken as an immediate. Runs once, after the
-        # bodies exist: the test is whether the target lands in a gap, which
-        # needs the gaps to be known. One rebuild picks up what it finds.
-        if self._pass_imm_ref_targets(sections):
+        # Scan immediates once. A thunk may still be waiting for another
+        # pass to establish the function it jumps to.
+        pending_thunks: Dict[int, int] = {}
+        if self._pass_imm_ref_targets(sections, pending_thunks):
             self.functions.clear()
             self._build_functions(sections)
 
@@ -173,14 +173,25 @@ class FunctionDetector:
         # Seeds that landed inside a function rather than on its start.
         self._pass_seed_aliases()
 
-        # Late discoveries can introduce new tail chains, including jumps
-        # from table/seed aliases that were absent from the earlier bodies.
-        self._close_tail_jump_targets(sections)
-
-        # Check any remaining unbuilt aliases for branches into unclaimed bytes.
-        if self._pass_alias_branch_orphans():
-            # A new start can split a gap alias and expose another tail.
+        while True:
+            # Late discoveries can introduce new tail chains, including jumps
+            # from table/seed aliases that were absent from the earlier bodies.
             self._close_tail_jump_targets(sections)
+
+            if self._pass_alias_branch_orphans():
+                # A new start can split a gap alias and expose another tail.
+                self._close_tail_jump_targets(sections)
+
+            # JSRF's atexit thunk jumps to a destructor found by the gap
+            # prologue pass. A recovered thunk can itself vouch for another.
+            ready = {addr for addr, dest in pending_thunks.items()
+                     if dest in self.functions}
+            if not ready or not self._check_imm_ref_targets(sections, ready):
+                break
+            for addr in ready:
+                del pending_thunks[addr]
+            self.functions.clear()
+            self._build_functions(sections)
 
         # Populate call graph
         self._build_call_graph()
@@ -388,13 +399,6 @@ class FunctionDetector:
                     or (before.is_jump and not before.is_cond_jump)
                     or (before.is_call
                         and self.engine.call_never_returns(before)))
-
-    def _tail_calls_known_function(self, addr: int) -> bool:
-        """Does the straight-line body at `addr` end in a direct jmp to the
-        exact start of a function already built?"""
-        target = self.engine.probe_tail_call(addr)
-        return (target is not None and target != addr
-                and target in self.functions)
 
     def _pass_jump_table_followers(self, sections: List[SectionInfo]) -> bool:
         """A function that starts right after an embedded switch table.
@@ -1003,7 +1007,8 @@ class FunctionDetector:
             pending.append(tail)
         return target in proven
 
-    def _pass_imm_ref_targets(self, sections: List[SectionInfo]) -> bool:
+    def _pass_imm_ref_targets(self, sections: List[SectionInfo],
+                              pending_thunks: Optional[Dict[int, int]] = None) -> bool:
         """
         An immediate that points into unclaimed executable bytes and decodes as
         a whole function body is a function whose address was taken.
@@ -1040,16 +1045,6 @@ class FunctionDetector:
         Runs after _build_functions for that reason, and returns whether it
         added anything so the caller can rebuild.
         """
-        bounds = sorted((f.start, f.end) for f in self.functions.values())
-        starts = [b[0] for b in bounds]
-        claimed = set(self._callback_code)
-        for entry, end in self._alias_entries.items():
-            claimed.update(self.engine.recursive_descent([entry], [(entry, end)]))
-
-        def inside_a_function(addr: int) -> bool:
-            i = bisect.bisect_right(starts, addr) - 1
-            return i >= 0 and addr < bounds[i][1]
-
         # Collect distinct targets first. The instruction dict holds millions of
         # entries and the same address is taken over and over, so probing per
         # instruction rather than per address is the difference between seconds
@@ -1080,18 +1075,12 @@ class FunctionDetector:
                     return sec.name
             return ""
 
-        # JSRF: DirectSound's constant 0x0003010F names the last bytes of
-        # sub_0002F7F0's table, and the decode from there ran on into
-        # sub_00030120, which was then lifted four times over.
-        in_switch_data = self._switch_data_test()
-
         targets = set()
         for insn in self.engine.instructions.values():
             target = insn.imm_ref
             if target is None or target in self.functions:
                 continue
-            if (target in claimed or target in self._alias_entries
-                    or inside_a_function(target) or not in_code_section(target)):
+            if not in_code_section(target):
                 continue
             if (self.skip_library_immediates
                     and section_name(target) == ".text"
@@ -1099,8 +1088,31 @@ class FunctionDetector:
                 continue
             targets.add(target)
 
+        return self._check_imm_ref_targets(sections, targets, pending_thunks)
+
+    def _check_imm_ref_targets(self, sections: List[SectionInfo], targets: Set[int],
+                               pending_thunks: Optional[Dict[int, int]] = None) -> bool:
+        """Check immediate references against current bodies, including late aliases."""
+        bounds = sorted((f.start, f.end) for f in self.functions.values())
+        starts = [b[0] for b in bounds]
+        claimed = set(self._callback_code)
+        for entry, end in self._alias_entries.items():
+            claimed.update(self.engine.recursive_descent([entry], [(entry, end)]))
+
+        # JSRF: DirectSound's constant 0x0003010F names the last bytes of
+        # sub_0002F7F0's table, and the decode from there ran on into
+        # sub_00030120, which was then lifted four times over.
+        in_switch_data = self._switch_data_test()
+
         found = 0
+        i = covered_until = 0
         for target in sorted(targets):
+            # A shorter alias must not hide the rest of its owner.
+            while i < len(bounds) and bounds[i][0] <= target:
+                covered_until = max(covered_until, bounds[i][1])
+                i += 1
+            if target < covered_until or target in self._alias_entries:
+                continue
             if target in claimed or self._is_non_code_start(target, in_switch_data):
                 continue
             # An immediate alone cannot justify splitting an instruction the
@@ -1134,7 +1146,6 @@ class FunctionDetector:
             # An address-taken direct thunk is also callable when its
             # destination supplies the return; tail closure finds that body.
             section = self.image.get_section_at_va(target)
-            i = bisect.bisect_right(starts, target)
             upper = section.virtual_addr + section.virtual_size
             if i < len(starts):
                 upper = min(upper, starts[i])
@@ -1149,9 +1160,14 @@ class FunctionDetector:
                     or self.engine.probes_as_vcall_thunk(target)
                     or (self.engine.get_instruction(target) is not None
                         and self.engine.get_instruction(target).is_jump
-                        and self._probes_as_tail_body(target, starts, sections))
-                    or self._tail_calls_known_function(target)):
-                continue
+                        and self._probes_as_tail_body(target, starts, sections))):
+                dest = self.engine.probe_tail_call(target)
+                if dest is None or dest == target:
+                    continue
+                if dest not in self.functions:
+                    if pending_thunks is not None:
+                        pending_thunks[target] = dest
+                    continue
             if target not in self.engine.instructions:
                 if not self.engine.decode_at(target):
                     continue

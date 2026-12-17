@@ -124,3 +124,50 @@ def test_an_immediate_naming_padding_before_a_thunk_is_refused():
     det = _detect(code)
     assert named not in det.functions
 
+
+def _late_thunk_image(jump_offset=0, shared_tail=False):
+    # Two address-taken wrappers. The first jumps to a frameless function
+    # immediately after the caller's ret. Only the gap pass finds it.
+    dest = TEXT + 14
+    body = bytes.fromhex("56 5e")  # push esi / pop esi
+    if shared_tail:
+        body += bytes.fromhex("85c0 7401")  # test eax,eax / je first
+    body += b"\xc3"
+    first = dest + len(body)
+    second = first + 10
+    code = b"\x68" + struct.pack("<I", first)
+    code += b"\x68" + struct.pack("<I", second)
+    code += bytes.fromhex("83c408 c3") + body  # add esp,8 / ret
+    for target in (dest + jump_offset, first):
+        code += b"\xb9" + struct.pack("<I", DATA)  # mov ecx, object
+        code += b"\xe9" + struct.pack("<i", target - (TEXT + len(code) + 5))
+    return code, dest, first, second
+
+
+def test_gap_prologue_corroborates_a_chain_of_referenced_thunks():
+    code, dest, first, second = _late_thunk_image()
+    functions = _detect(code).functions
+    assert functions[dest].detection_method == "gap_prologue"
+    assert functions[dest].end == first
+    for entry in (first, second):
+        assert functions[entry].detection_method == "imm_ref_target"
+        assert functions[entry].end == entry + 10
+
+
+def test_jump_inside_late_function_corroborates_neither_thunk():
+    code, dest, first, second = _late_thunk_image(jump_offset=1)
+    functions = _detect(code).functions
+    assert functions[dest].detection_method == "gap_prologue"
+    assert dest + 1 not in functions
+    assert first not in functions
+    assert second not in functions
+
+
+def test_late_function_keeps_its_own_referenced_tail():
+    code, dest, first, second = _late_thunk_image(shared_tail=True)
+    functions = _detect(code).functions
+    assert functions[dest].detection_method == "gap_prologue"
+    assert functions[dest].end == second
+    assert first not in functions
+    assert second not in functions
+
