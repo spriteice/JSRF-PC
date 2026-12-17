@@ -1,4 +1,4 @@
-"""Alias entries in a gap end at the first entry past their body, in-section.
+"""Alias entries share an ordinary body or stop at the next entry in a gap.
 
 An alias that lands in a gap has no enclosing body, so its end used to be the
 next function start, measured before the other aliases existed. A run of gap
@@ -13,9 +13,83 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+from tools.disasm.engine import DisasmEngine  # noqa: E402
 from tools.disasm.functions import FunctionDetector, Function  # noqa: E402
+from tools.disasm.labels import LabelManager  # noqa: E402
+from tools.disasm.loader import BinaryImage, SectionInfo  # noqa: E402
 
 SEC_LO, SEC_HI = 0x1000, 0x1100
+
+
+def _detector(code):
+    text = SectionInfo(".text", SEC_LO, len(code), 0, len(code), False, True, "")
+    image = BinaryImage("synthetic", code, SEC_LO, len(code), SEC_LO, 0, [text])
+    engine = DisasmEngine(image)
+    engine.linear_sweep(text)
+    return FunctionDetector(engine, image, None, LabelManager()), text
+
+
+def test_later_start_shortens_both_aliases_to_the_earlier_return():
+    # The forward branch keeps the call at +8 in the original body. Once
+    # +7 is known, the owner ends at +6, before the new start.
+    code = bytes.fromhex("40 41 42 7403 c3 90 43 e800000000 c3")
+    det, text = _detector(code)
+    det._add_candidate(SEC_LO, 1.0, "known")
+    det._build_functions([text])
+    original = det.functions[SEC_LO].end
+    assert original == SEC_LO + len(code)
+    det._alias_entries = {SEC_LO + 1: original, SEC_LO + 2: original}
+    det._build_alias_entries()
+
+    det._add_candidate(SEC_LO + 7, 1.0, "call_target")
+    det._build_functions([text])
+    det._close_tail_jump_targets([text])
+    det._build_call_graph()
+    assert det.functions[SEC_LO].end == SEC_LO + 6
+    for offset, count in ((1, 4), (2, 3)):
+        alias = det.functions[SEC_LO + offset]
+        assert alias.end == SEC_LO + 6
+        assert alias.num_instructions == count
+        assert alias.calls_to == []
+    assert det.functions[SEC_LO + 7].calls_to == [SEC_LO + 13]
+    assert det.functions[SEC_LO + 8].calls_to == [SEC_LO + 13]
+
+
+def test_gap_alias_stops_at_later_function_even_on_fallthrough():
+    det, text = _detector(bytes.fromhex("40 41 42 43 c3"))
+    det._alias_entries[SEC_LO] = SEC_LO + 5
+    det._build_alias_entries()
+    det._add_candidate(SEC_LO + 2, 1.0, "known")
+    det._build_functions([text])
+    det._build_alias_entries()
+    assert det.functions[SEC_LO].end == SEC_LO + 2
+    assert det.functions[SEC_LO + 2].end == SEC_LO + 5
+
+
+def test_ordinary_start_supersedes_a_previous_alias_at_the_same_address():
+    det, text = _detector(bytes.fromhex("40 c3 41 c3"))
+    det._alias_entries[SEC_LO] = SEC_LO + 4
+    det._build_alias_entries()
+    det._add_candidate(SEC_LO, 1.0, "known")
+    det._build_functions([text])
+    det._build_alias_entries()
+    assert det.functions[SEC_LO].detection_method == "known"
+    assert det.functions[SEC_LO].end == SEC_LO + 2
+
+
+def test_gap_branch_across_another_alias_keeps_a_callable_target():
+    # je +4 / inc eax / ret / inc ecx / ret. The fallthrough and taken
+    # paths must both survive when a second entry appears at +2.
+    det, text = _detector(bytes.fromhex("7402 40 c3 41 c3"))
+    det._alias_entries[SEC_LO] = SEC_LO + 6
+    det._build_alias_entries()
+    det._alias_entries[SEC_LO + 2] = SEC_LO + 6
+    det._close_tail_jump_targets([text])
+    for offset in (0, 2, 4):
+        entry = det.functions[SEC_LO + offset]
+        assert entry.detection_method == "tail_jump_alias"
+        assert entry.end == entry.start + 2
+    assert not det._pass_tail_jump_targets([text])
 
 
 class _Insn:
@@ -104,15 +178,11 @@ class AliasBoundsTest(unittest.TestCase):
         self.assertEqual(ends, {0x1020: 0x1030, 0x1030: 0x1040,
                                 0x1040: 0x1080})
 
-    def test_an_alias_inside_a_gap_function_does_not_cut_it(self):
-        # 0x1020 branches over an early ret to 0x1040; a data-table hit at
-        # 0x1024 must not end it before its own branch target.
-        insns = _code(0x1020, 0x1054, rets={0x1028, 0x1040, 0x1050},
-                      jccs={0x1020: 0x1040})
-        ends = _built(insns, [(0x1000, 0x1010), (0x1080, 0x1090)],
-                      {0x1020: 0x1080, 0x1024: 0x1080, 0x1050: 0x1080})
-        self.assertEqual(ends, {0x1020: 0x1050, 0x1024: 0x1050,
-                                0x1050: 0x1080})
+    def test_shorter_limits_survive_inside_a_function_and_in_a_gap(self):
+        ends = _built(_code(0x1000, 0x1080), [(0x1000, 0x1040)],
+                      {0x1010: 0x1020, 0x1050: 0x1060, 0x1070: 0x1080})
+        self.assertEqual(ends, {0x1010: 0x1020, 0x1050: 0x1060,
+                                0x1070: 0x1080})
 
     def test_gap_alias_stops_at_its_section_end(self):
         insns = _code(0x10F0, 0x1120)       # decodes on into the next section

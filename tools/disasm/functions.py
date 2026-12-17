@@ -83,9 +83,8 @@ class FunctionDetector:
         # Final function list
         self.functions: Dict[int, Function] = {}
 
-        # Tail-jump targets landing inside another function: addr -> that
-        # function's end. Kept out of self._candidates so they cannot truncate
-        # the function they land in.
+        # Alternate entries: address -> provisional exclusive limit. Keep
+        # these out of _candidates so they cannot truncate ordinary bodies.
         self._alias_entries: Dict[int, int] = {}
         self._callback_code: Set[int] = set()
 
@@ -178,11 +177,10 @@ class FunctionDetector:
         # from table/seed aliases that were absent from the earlier bodies.
         self._close_tail_jump_targets(sections)
 
-        # Branches out of alias bodies into unclaimed bytes. Runs last, once
-        # every alias is known, because those bodies exist only from here on.
-        self._pass_alias_branch_orphans()
-
-        self._build_alias_entries()
+        # Check any remaining unbuilt aliases for branches into unclaimed bytes.
+        if self._pass_alias_branch_orphans():
+            # A new start can split a gap alias and expose another tail.
+            self._close_tail_jump_targets(sections)
 
         # Populate call graph
         self._build_call_graph()
@@ -1590,17 +1588,17 @@ class FunctionDetector:
         callable. The alternative -- a stub that returns immediately -- silently
         skips the epilogue and leaks the caller's frame.
 
-        An alias in a gap has no enclosing body; its end was "the next known
-        function start", measured before the other aliases existed. A run of
-        gap aliases -- DOA3's C++ dynamic initialisers -- then each spanned the
-        whole run, ~100 KB lifted 25 times, and one alias ran past its section
-        end into data. Measure each one as its own body, then run on to the
-        next function or alias start past that, within its section. Measuring
-        alone stops short at an inline jump table it does not recognise (the
-        CRT's backward memmove); cutting at the very next alias start splits a
-        real gap function at a data-table hit inside it, turning its own
-        branches into calls to stubs.
+        Only ordinary functions can own shared tails. In a gap the next
+        entry of either kind is a hard bound. Apply it before following
+        tail jumps so branches across that bound get callable targets.
         """
+        # A previous closure pass may already have emitted aliases. Rebuild
+        # them from the current starts, keeping any promoted ordinary entry.
+        for addr in self._alias_entries:
+            previous = self.functions.get(addr)
+            if previous and previous.detection_method == "tail_jump_alias":
+                del self.functions[addr]
+
         bodies = sorted((f.start, f.end) for f in self.functions.values())
         body_starts = [b[0] for b in bodies]
         starts = sorted(set(body_starts) | set(self._alias_entries))
@@ -1609,7 +1607,16 @@ class FunctionDetector:
                 continue
             section = self.image.get_section_at_va(addr)
             i = bisect.bisect_right(body_starts, addr) - 1
-            if not (i >= 0 and addr < bodies[i][1]) and section is not None:
+            in_gap = i < 0 or addr >= bodies[i][1]
+            if in_gap:
+                k = bisect.bisect_right(starts, addr)
+                if k < len(starts):
+                    end = min(end, starts[k])
+            else:
+                # A later start can shorten the owner, even to a return
+                # before that start. Never extend a shorter recorded range.
+                end = min(end, bodies[i][1])
+            if in_gap and section is not None:
                 # Only the backed bytes are code; a virtual tail past them
                 # is zero-filled, and reading on reaches the next section.
                 # The section data carries just enough of that fill to finish
@@ -1620,10 +1627,6 @@ class FunctionDetector:
                                                         section.raw_size)
                 end = min(end, section.virtual_addr
                           + len(self.image.get_section_data(section)))
-                body_end = self._find_function_end(addr, end, end)
-                k = bisect.bisect_left(starts, max(body_end, addr + 1))
-                if k < len(starts):
-                    end = min(end, starts[k])
                 # An alias that runs to the section bound owns the fill only
                 # as far as the instruction it finishes, not all 14 bytes.
                 # Only an instruction starting within one instruction length

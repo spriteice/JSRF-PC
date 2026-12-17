@@ -1,4 +1,4 @@
-"""Late table aliases must expose their complete tail chain without splits."""
+"""Late table aliases must expose their complete tail chain."""
 import struct
 
 import pytest
@@ -24,7 +24,7 @@ def test_late_alias_tail_chain_reaches_an_interior_alias(conditional):
 
     for addr in (base, base + 0x100, base + 0x400):
         put(addr, b"\xc3")
-    put(enclosing, b"\x74\x06")  # keep the shared return inside this body
+    put(enclosing, b"\x74\x06")  # branch to the shared return
     jump(enclosing + 2, base)
     put(interior, b"\xb8\x01\x00\x00\x00\xc3")
     for addr, target in zip(chain, chain[1:] + [interior]):
@@ -57,7 +57,11 @@ def test_late_alias_tail_chain_reaches_an_interior_alias(conditional):
     assert detector.functions[interior].detection_method == "tail_jump_alias"
     assert interior not in detector._candidates
     assert bogus not in detector.functions
-    assert detector.functions[enclosing].end == base + 0x100
+    # Both entries are in a gap. The second must still cover the return
+    # reached from the first entry and the last thunk in the chain.
+    assert detector.functions[enclosing].detection_method == "tail_jump_alias"
+    assert detector.functions[enclosing].end == interior
+    assert detector.functions[interior].end == base + 0x100
     for addr in (base, base + 0x100, base + 0x400):
         assert detector.functions[addr].end == addr + 1
     assert not detector._pass_tail_jump_targets([text])

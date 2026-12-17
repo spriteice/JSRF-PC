@@ -167,6 +167,24 @@ with the same branch and switch walk it uses for ordinary functions. It
 measures each new start immediately, so later return paths stay inside the
 body and a separate function at its end remains eligible.
 
+### Final alias boundaries
+
+The finder records an exclusive upper limit when it discovers an alternate
+entry. Later passes can add ordinary starts and shorten existing bodies.
+For example, a branch that used to keep a later block in the body may now
+leave it, so the body can end at a return before the new start.
+
+Each time the finder builds aliases it looks up the enclosing ordinary
+function again. Aliases inside it can overlap each other up to its current
+end. In a gap, the next ordinary or alias start bounds the entry. The
+section's backed bytes also limit it, with just enough zero fill to finish
+a crossing instruction. Neither case extends a shorter recorded limit.
+
+The finder applies these bounds before following tail jumps. A reachable
+branch across a new boundary can therefore give its target a callable
+entry. The translator handles fallthrough into the next entry. The finder
+counts instructions and collects calls only within the resulting ranges.
+
 ### Checking weak function starts
 
 The gap prologue, immediate, switch follower and data pointer passes share
