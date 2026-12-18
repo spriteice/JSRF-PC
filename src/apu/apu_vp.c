@@ -19,6 +19,7 @@
  * License along with this library; if not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "apu.h"
 #include "apu_state.h"
 #include "platform/switches.h"
 #include "platform/hash.h"
@@ -171,8 +172,12 @@ static void voice_set_mask(MCPXAPUState *d, uint16_t voice_handle,
  * Voice off / lock
  * ============================================================ */
 
-static void voice_off(MCPXAPUState *d, uint16_t v)
+static void voice_trace(MCPXAPUState *d, uint16_t v, const char *event, uint32_t request);
+
+static void voice_off(MCPXAPUState *d, uint16_t v, const char *reason, uint32_t request)
 {
+    if (sw_given(SW_RECOMP_APU_STATS) && v < MCPX_HW_MAX_VOICES)
+        voice_trace(d, v, reason, request);
     __atomic_fetch_add(&g_apu_voice_offs, 1, __ATOMIC_RELAXED);
     voice_set_mask(d, v, NV_PAVS_VOICE_PAR_STATE,
                    NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE, 0);
@@ -230,7 +235,7 @@ static void set_hrir_coeff_tar(MCPXAPUState *d, int channel, int coeff_idx,
  * RECOMP_APU_STATS, every ten seconds from the frame thread:
  *
  *   - the trap (row 12b's G1): how many times an idle voice trapped the
- *     front end, how many of the title's methods ran while it was trapped,
+ *     front end, how many of the title's methods queued while trapped,
  *     how often the title read FEDECPARAM while trapped and how many of
  *     those reads weren't the voice the trap was for, and how many reports each idle voice
  *     took before it left its list (upstream's #340: the first idle voice
@@ -266,14 +271,15 @@ static struct {
     unsigned long long off_us, off_longest_us;
 } s_g1;
 static uint32_t s_trap_voice;                  /* the voice the last trap was for */
-static int64_t s_off_us[MCPX_HW_MAX_VOICES];   /* the title's VOICE_OFF, when; 0 none */
+static _Thread_local uint32_t s_request;
 
-/* The frame thread's alone: each idle voice's reports, and the idle voices
- * in a list on the last frame and this one. */
-static uint32_t s_reports[MCPX_HW_MAX_VOICES];
-static uint32_t s_idle_seen[MCPX_HW_MAX_VOICES], s_active_seen[MCPX_HW_MAX_VOICES];
-static uint16_t s_idle_last[3 * MCPX_HW_MAX_VOICES], s_idle_now[3 * MCPX_HW_MAX_VOICES];
-static int s_idle_last_n, s_idle_now_n;
+uint32_t mcpx_apu_voice_request(uint32_t request)
+{
+    uint32_t previous = s_request;
+    s_request = request;
+    return previous;
+}
+
 static unsigned long s_left[4], s_left_restarted;   /* after 0, 1, 2, 3+ reports */
 static uint32_t s_left_most;
 
@@ -287,71 +293,49 @@ static int vp_trapped(MCPXAPUState *d)
 void mcpx_apu_vp_fedecparam_read(MCPXAPUState *d, uint32_t value);
 void mcpx_apu_vp_fedecparam_read(MCPXAPUState *d, uint32_t value)
 {
-    if (!sw_given(SW_RECOMP_APU_STATS) || !vp_trapped(d)) return;
+    if (!vp_trapped(d)) return;
+    bool idle = qatomic_read(&d->regs[NV_PAPU_FEDECMETH]) == SE2FE_IDLE_VOICE &&
+                value < MCPX_HW_MAX_VOICES;
+    if (idle) {
+        bool playing = voice_get_mask(d, (uint16_t)value, NV_PAVS_VOICE_PAR_STATE,
+                                      NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE) != 0;
+        RECOMP_CHECK(!playing, "idle report for active voice %u gen=%u",
+                     value, d->vp.generation[value]);
+        if (sw_given(SW_RECOMP_APU_STATS)) d->vp.life[value].reads++;
+    }
+    if (!sw_given(SW_RECOMP_APU_STATS)) return;
     __atomic_fetch_add(&s_g1.reads, 1, __ATOMIC_RELAXED);
     if (value != __atomic_load_n(&s_trap_voice, __ATOMIC_RELAXED))
         __atomic_fetch_add(&s_g1.reads_other, 1, __ATOMIC_RELAXED);
 }
 
-/* A frame's walk of the lists: voice v idle in one, reported or not. */
-static void g1_idle(uint16_t v, int reported)
+/* Close the previous use at ON even if the next walk finds the same
+ * slot idle again. Removal means observed absent, not an ISR timestamp. */
+static void g1_leave(MCPXAPUState *d, unsigned v, bool reuse)
 {
-    if (!sw_given(SW_RECOMP_APU_STATS) || v >= MCPX_HW_MAX_VOICES) return;
-    if (s_idle_seen[v] != s_vp_frame && s_idle_now_n < 3 * MCPX_HW_MAX_VOICES)
-        s_idle_now[s_idle_now_n++] = v;
-    s_idle_seen[v] = s_vp_frame;
-    if (reported) s_reports[v]++;
-}
-
-/* After the walk: the idle voices of the last frame no longer in a list
- * have left it, or were started again. */
-static void g1_walked(void)
-{
-    int i;
-    if (!sw_given(SW_RECOMP_APU_STATS)) return;
-    for (i = 0; i < s_idle_last_n; i++) {
-        uint16_t v = s_idle_last[i];
-        int64_t off;
-        if (s_idle_seen[v] == s_vp_frame) continue;
-        if (s_active_seen[v] == s_vp_frame) {
-            s_left_restarted++;
-        } else {
-            uint32_t r = s_reports[v];
-            s_left[r < 3 ? r : 3]++;
-            if (r > s_left_most) s_left_most = r;
-            off = __atomic_exchange_n(&s_off_us[v], 0, __ATOMIC_RELAXED);
-            if (off) {
-                int64_t us = qemu_clock_get_us(QEMU_CLOCK_REALTIME) - off;
-                if (us < 0) us = 0;
-                __atomic_fetch_add(&s_g1.off_retired, 1, __ATOMIC_RELAXED);
-                __atomic_fetch_add(&s_g1.off_us, (unsigned long long)us, __ATOMIC_RELAXED);
-                if ((unsigned long long)us > __atomic_load_n(&s_g1.off_longest_us, __ATOMIC_RELAXED))
-                    __atomic_store_n(&s_g1.off_longest_us, (unsigned long long)us, __ATOMIC_RELAXED);
-            }
-        }
-        s_reports[v] = 0;
+    VoiceLifetime *life = &d->vp.life[v];
+    if (!life->linked) return;
+    recomp_log(RL_INFO, VOICE, " %s v=%u gen=%u frame=%u reports=%u reads=%u\n",
+               reuse ? "reuse" : "out", v, d->vp.generation[v], s_vp_frame,
+               life->reports, life->reads);
+    life->linked = false;
+    if (reuse) {
+        if (life->idle) s_left_restarted++;
+        if (life->off_us) s_g1.off_restarted++;
+        return;
     }
-    memcpy(s_idle_last, s_idle_now, (size_t)s_idle_now_n * sizeof s_idle_now[0]);
-    s_idle_last_n = s_idle_now_n;
-    s_idle_now_n = 0;
-}
-
-/* A method of the title's (mcpx_apu_vp_write, the title's thread). */
-static void g1_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
-{
-    uint32_t v;
-    if (!sw_given(SW_RECOMP_APU_STATS)) return;
-    if (vp_trapped(d)) __atomic_fetch_add(&s_g1.trapped_methods, 1, __ATOMIC_RELAXED);
-    if (method == NV1BA0_PIO_VOICE_OFF) {
-        int64_t none = 0;
-        v = argument & NV1BA0_PIO_VOICE_OFF_HANDLE;
-        if (v < MCPX_HW_MAX_VOICES)
-            __atomic_compare_exchange_n(&s_off_us[v], &none, qemu_clock_get_us(QEMU_CLOCK_REALTIME),
-                                        0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
-    } else if (method == NV1BA0_PIO_VOICE_ON) {
-        v = argument & NV1BA0_PIO_VOICE_ON_HANDLE;
-        if (v < MCPX_HW_MAX_VOICES && __atomic_exchange_n(&s_off_us[v], 0, __ATOMIC_RELAXED))
-            __atomic_fetch_add(&s_g1.off_restarted, 1, __ATOMIC_RELAXED);
+    if (life->idle) {
+        uint32_t r = life->reports;
+        s_left[r < 3 ? r : 3]++;
+        if (r > s_left_most) s_left_most = r;
+    }
+    if (life->off_us) {
+        int64_t us = qemu_clock_get_us(QEMU_CLOCK_REALTIME) - life->off_us;
+        if (us < 0) us = 0;
+        s_g1.off_retired++;
+        s_g1.off_us += (unsigned long long)us;
+        if ((unsigned long long)us > s_g1.off_longest_us)
+            s_g1.off_longest_us = (unsigned long long)us;
     }
 }
 
@@ -433,6 +417,16 @@ static void watch_words(MCPXAPUState *d, uint16_t v, uint32_t w[4])
     w[1] = voice_get_mask(d, v, NV_PAVS_VOICE_CUR_PSH_SAMPLE, NV_PAVS_VOICE_CUR_PSH_SAMPLE_LBO);
     w[2] = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_OFFSET, NV_PAVS_VOICE_PAR_OFFSET_CBO);
     w[3] = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_NEXT, NV_PAVS_VOICE_PAR_NEXT_EBO);
+}
+
+static void voice_trace(MCPXAPUState *d, uint16_t v, const char *event, uint32_t request)
+{
+    uint32_t w[4];
+    watch_words(d, v, w);
+    recomp_log(RL_INFO, VOICE, " %s v=%u gen=%u req=%u t=%.3f frame=%u age=%u "
+               "ba=%08X lbo=%u cbo=%u ebo=%u\n",
+               event, v, d->vp.generation[v], request, watch_seconds(), s_vp_frame,
+               s_vp_frame - d->vp.life[v].start_frame, w[0], w[1], w[2], w[3]);
 }
 
 /* What follows line B in memory, to its buffer's end: decoded peak and
@@ -608,7 +602,8 @@ static void watch_after(MCPXAPUState *d, uint16_t v)
  * Front-End method dispatch
  * ============================================================ */
 
-static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
+static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument,
+                      uint32_t request, int64_t off_us)
 {
     /* Both the guest and the frame thread submit methods. The watchdog
      * samples their counts without waiting for either thread. */
@@ -749,6 +744,13 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
                        NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE, 1);
 
         /* Publish the list link only after the new voice is ready. */
+        if (sw_given(SW_RECOMP_APU_STATS)) {
+            g1_leave(d, selected_handle, true);
+            d->vp.life[selected_handle] = (VoiceLifetime){ .start_frame = s_vp_frame, .linked = true };
+        }
+        d->vp.generation[selected_handle]++;
+        if (sw_given(SW_RECOMP_APU_STATS))
+            voice_trace(d, (uint16_t)selected_handle, "start", request);
         d->vp.idle_reported[selected_handle] = false;
         list = GET_MASK(qatomic_read(&d->regs[NV_PAPU_FEAV]), NV_PAPU_FEAV_LST);
         if (list != NV1BA0_PIO_SET_ANTECEDENT_VOICE_LIST_INHERIT) {
@@ -811,7 +813,10 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
     }
 
     case NV1BA0_PIO_VOICE_OFF:
-        voice_off(d, (uint16_t)(argument & NV1BA0_PIO_VOICE_OFF_HANDLE));
+        selected_handle = argument & NV1BA0_PIO_VOICE_OFF_HANDLE;
+        if (off_us && selected_handle < MCPX_HW_MAX_VOICES && !d->vp.life[selected_handle].off_us)
+            d->vp.life[selected_handle].off_us = off_us;
+        voice_off(d, (uint16_t)selected_handle, "off", request);
         break;
 
     case NV1BA0_PIO_VOICE_PAUSE:
@@ -1081,18 +1086,24 @@ void mcpx_apu_vp_write(void *opaque, hwaddr addr, uint64_t val,
     /* Serialize whole methods with the VP, including read/modify/write.
      * Never wait for a trap here. The caller may itself run the ISR. */
     qemu_mutex_lock(&d->lock);
-    g1_method(d, (uint32_t)addr, (uint32_t)val);
+    int64_t off_us = 0;
+    if (sw_given(SW_RECOMP_APU_STATS)) {
+        if (vp_trapped(d)) s_g1.trapped_methods++;
+        if (addr == NV1BA0_PIO_VOICE_OFF) off_us = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
+    }
     if (vp_trapped(d) || d->vp.pending_count) {
         unsigned i = d->vp.pending_count;
         if (RECOMP_CHECK(i < sizeof d->vp.pending / sizeof d->vp.pending[0],
                          "APU method FIFO full (%u)", i)) {
             d->vp.pending[i].method = (uint32_t)addr;
             d->vp.pending[i].argument = (uint32_t)val;
+            d->vp.pending[i].request = s_request;
+            d->vp.pending[i].off_us = off_us;
             d->vp.pending_count++;
         }
     } else {
         watch_method(d, (uint32_t)addr, (uint32_t)val);
-        fe_method(d, (uint32_t)addr, (uint32_t)val);
+        fe_method(d, (uint32_t)addr, (uint32_t)val, s_request, off_us);
     }
     qemu_mutex_unlock(&d->lock);
 }
@@ -1102,7 +1113,7 @@ void mcpx_apu_vp_drain(MCPXAPUState *d)
     for (unsigned i = 0; i < d->vp.pending_count; i++) {
         uint32_t m = d->vp.pending[i].method, arg = d->vp.pending[i].argument;
         watch_method(d, m, arg);
-        fe_method(d, m, arg);
+        fe_method(d, m, arg, d->vp.pending[i].request, d->vp.pending[i].off_us);
     }
     d->vp.pending_count = 0;
 }
@@ -1273,7 +1284,7 @@ static float voice_step_envelope(MCPXAPUState *d, uint16_t v, uint32_t reg_0,
 
     case NV_PAVS_VOICE_PAR_STATE_EFCUR_FORCE_RELEASE:
         if (count_mask == NV_PAVS_VOICE_CUR_ECNT_EACOUNT) {
-            voice_off(d, v);
+            voice_off(d, v, "release", 0);
         }
         return 0.0f;
 
@@ -1398,7 +1409,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
             int eacur = voice_get_mask(d, (uint16_t)v, NV_PAVS_VOICE_PAR_STATE,
                                        NV_PAVS_VOICE_PAR_STATE_EACUR);
             if (eacur < NV_PAVS_VOICE_PAR_STATE_EFCUR_RELEASE) {
-                voice_off(d, (uint16_t)v);
+                voice_off(d, (uint16_t)v, "stream-stop", 0);
                 return -1;
             }
         }
@@ -1415,7 +1426,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
             d->vp.ssl[v].ssl_seg = 0;
             if (!persist) {
                 d->vp.ssl[v].ssl_index = 0;
-                voice_off(d, (uint16_t)v);
+                voice_off(d, (uint16_t)v, "stream-empty", 0);
             } else {
                 __atomic_fetch_add(&g_apu_notify_persist, 1, __ATOMIC_RELAXED);
                 set_notify_status(d, v, MCPX_HW_NOTIFIER_SSLA_DONE +
@@ -2019,9 +2030,12 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
                         float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
 {
     /* The active voices of the three lists, mixed once none is locked */
-    struct { uint16_t v; int list; } queue[3 * MCPX_HW_MAX_VOICES];
-    bool idle[MCPX_HW_MAX_VOICES] = {false};
+    struct { uint16_t v, list; uint32_t generation; } queue[3 * MCPX_HW_MAX_VOICES];
+    enum { VP_ABSENT, VP_IDLE, VP_PLAYING };
+    uint8_t seen[MCPX_HW_MAX_VOICES] = {0};
+    bool stats = sw_given(SW_RECOMP_APU_STATS);
     int queue_len = 0;
+    bool waited = false;
     int64_t wait_start = 0, wait_us = 0;
 
     memset(d->vp.sample_buf, 0, sizeof(d->vp.sample_buf));
@@ -2054,24 +2068,33 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
                     (qatomic_read(&d->regs[NV_PAPU_FETFORCE1]) & NV_PAPU_FETFORCE1_SE2FE_IDLE_VOICE) &&
                     (qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE)
                         == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING;
-                if (v < MCPX_HW_MAX_VOICES) idle[v] = true;
+                if (v < MCPX_HW_MAX_VOICES) seen[v] = VP_IDLE;
                 if (report) {
-                    fe_method(d, SE2FE_IDLE_VOICE, v);
+                    fe_method(d, SE2FE_IDLE_VOICE, v, 0, 0);
+                    if (stats) d->vp.life[v].reports++;
                     d->vp.idle_reported[v] = true;
                 }
-                g1_idle(v, report);
             } else {
-                if (v < MCPX_HW_MAX_VOICES) s_active_seen[v] = s_vp_frame;
+                if (v < MCPX_HW_MAX_VOICES) seen[v] = VP_PLAYING;
                 queue[queue_len].v = v;
-                queue[queue_len].list = list;
+                queue[queue_len].list = (uint16_t)list;
+                queue[queue_len].generation = v < MCPX_HW_MAX_VOICES ? d->vp.generation[v] : 0;
                 queue_len++;
             }
             qatomic_set(&d->regs[current], qatomic_read(&d->regs[next]));
         }
     }
-    for (unsigned v = 0; v < MCPX_HW_MAX_VOICES; v++)
-        if (!idle[v]) d->vp.idle_reported[v] = false;
-    g1_walked();
+    for (unsigned v = 0; v < MCPX_HW_MAX_VOICES; v++) {
+        if (seen[v] != VP_IDLE) d->vp.idle_reported[v] = false;
+        if (!stats) continue;
+        g_dbg.vp.v[v].active = false;  /* voice_process sets it for this frame */
+        if (seen[v] == VP_ABSENT) {
+            if (d->vp.life[v].linked) g1_leave(d, v, false);
+        } else {
+            d->vp.life[v].linked = true;
+            d->vp.life[v].idle = seen[v] == VP_IDLE;
+        }
+    }
 
     /* Mix a voice only once the title has finished changing it, as xemu
      * does (voice_work_dispatch).
@@ -2094,21 +2117,26 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
             queue_len = 0;
             break;
         }
-        if (!wait_start) wait_start = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
+        if (!waited) wait_start = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
+        waited = true;
         qemu_cond_wait(&d->cond, &d->lock);
     }
-    if (wait_start) wait_us = qemu_clock_get_us(QEMU_CLOCK_REALTIME) - wait_start;
+    if (waited) wait_us = qemu_clock_get_us(QEMU_CLOCK_REALTIME) - wait_start;
 
     for (int i = 0; i < queue_len; i++) {
-        /* OFF can have arrived while this frame waited for an unlock. */
-        if (wait_start && !voice_get_mask(d, queue[i].v, NV_PAVS_VOICE_PAR_STATE,
-                                           NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE)) continue;
-        watch_before(d, queue[i].v);
-        voice_process(d, mixbins, d->vp.sample_buf, queue[i].v, queue[i].list);
+        /* A wait releases the frame lock. OFF followed by ON can leave
+         * ACTIVE set for a different sound, possibly on another list.
+         * Let the next walk pick up that start at its own position. */
         uint16_t v = queue[i].v;
+        if (waited && v < MCPX_HW_MAX_VOICES &&
+            (queue[i].generation != d->vp.generation[v] ||
+             !voice_get_mask(d, v, NV_PAVS_VOICE_PAR_STATE,
+                             NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE))) continue;
+        watch_before(d, v);
+        voice_process(d, mixbins, d->vp.sample_buf, v, queue[i].list);
         if (v < MCPX_HW_MAX_VOICES && d->vp.filters[v].rs_done) {
             d->vp.filters[v].rs_done = false;
-            voice_off(d, v);
+            voice_off(d, v, "source-end", 0);
         }
         watch_after(d, v);
     }
@@ -2121,7 +2149,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
         static int waits;
         if (sw_given(SW_RECOMP_APU_STATS)) {
             int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
-            if (wait_start) {
+            if (waited) {
                 waits++;
                 total_us += wait_us;
                 if (wait_us > longest_us) longest_us = wait_us;
@@ -2187,6 +2215,7 @@ void mcpx_apu_vp_finalize(MCPXAPUState *d)
 void mcpx_apu_vp_reset(MCPXAPUState *d)
 {
     d->vp.pending_count = 0;
+    memset(d->vp.life, 0, sizeof d->vp.life);
     memset(d->vp.idle_reported, 0, sizeof d->vp.idle_reported);
     d->vp.ssl_base_page = 0;
     d->vp.hrtf_headroom = 0;

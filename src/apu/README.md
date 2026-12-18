@@ -191,6 +191,38 @@ releases the decode lock before taking a voice lock. The
 public MMIO path and the [trap cases](../../tests/apu_trap_lines/test_main.c)
 check an idle report across another method.
 
+### Following a sound through slot reuse
+
+Each executed VOICE_ON advances the slot's generation. A VP frame
+waiting for an unlock must recheck both ACTIVE and the generation.
+A replacement starts on the next list walk. Reading FEDECPARAM during
+an idle trap checks ACTIVE under both locks. The first violation logs
+`[CHECK] ... idle report for active voice` even with statistics off.
+It leaves the report and the game's handling unchanged.
+
+With `RECOMP_APU_STATS=1`, join `[VOICE]` lines within one process.
+
+* `play` and `stop` identify the guest caller's return address and game
+  handle. `where` is the guest position address. A nonzero `req` tags
+  methods submitted on that thread inside the call, even if the FIFO
+  drains later. Zero leaves the caller unknown. A play can issue an OFF
+  before an ON when the game's buffer is busy.
+* Match `start` and `off` by hardware slot `v` and `gen`. The latter is
+  the title's VOICE_OFF. Other endings are `release`, `source-end`,
+  `stream-stop` and `stream-empty`. Age counts 32-sample VP frames.
+  BA, LBO, CBO and EBO are the buffer base, loop, fetch and end positions.
+  The fetch position can lead audible output.
+* `handler` records the DirectSound owner table entry if the guest
+  reaches the per-voice handler for this trap. `out` means a walk saw
+  the slot absent. `reuse` means another start arrived first. Both give
+  the previous start's idle reports and parameter reads. A handle, an
+  owner or a slot alone cannot identify an individual sound.
+
+[apu_fe_race](../../tests/apu_fe_race/test_main.c) runs 20 independent
+three-thread checks and injects an active voice at parameter read.
+[apu_mix](../../tests/apu_mix/test_main.c) replaces a locked voice during
+the wait and checks its first sample and position.
+
 ## The QEMU shim
 
 xemu's code is written for QEMU's types, and `qemu_shim.h` gives it those,

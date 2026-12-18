@@ -33,6 +33,8 @@ KEPT = ("[APU] effects: the characters' voice lines kept on them as they move, a
 LINE = "[APU] effects: a voice line kept on its speaker for "
 # case: (lines the log must have, in order, and lines it must not)
 cases = {
+    "requests": (["play req=1 from=00000000 bank=13 sound=2 where=00010CA4 handle=000D0002",
+                  "stop req=2 from=00123456 handle=000D0002 result=00000001"], []),
     "protected": ([], ["kept"]),
     "false_match": ([], ["kept"]),
     "follow": ([KEPT, LINE + "1.5 s, who went up to 180 from where it began\n",
@@ -85,7 +87,9 @@ with tempfile.TemporaryDirectory(prefix="voice_follow-") as directory:
     for name, (case, switches, line) in quiet.items():
         run = subprocess.run([exe, case], env=dict(env, **switches), capture_output=True,
                              text=True, timeout=60)
-        ok = (run.returncode == 0 and not run.stderr and "FAILED" not in run.stdout
+        expected = [] if name == "follow_quiet" else [
+            "[VOICE] play req=1 from=00000000 bank=13 sound=2 where=00010CA4 handle=000D0002"]
+        ok = (run.returncode == 0 and run.stderr.splitlines() == expected and "FAILED" not in run.stdout
               and line in run.stdout)
         print(f"{name}: {'ok' if ok else 'FAILED'}")
         failed += not ok

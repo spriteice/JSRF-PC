@@ -244,14 +244,32 @@ static uint32_t apu_read_word(void *opaque, uint32_t off)
     if (r && r->kind == APU_STATUS)
         return apu_interrupt_status(d);
     if (r && r->kind == APU_DECODE) {
+        /* The handler check also samples the voice word. Keep the same
+         * lock order as the frame and guest control writes. */
+        if (off == NV_PAPU_FEDECPARAM) qemu_mutex_lock(&d->lock);
         qemu_mutex_lock(&d->decode_lock);
         uint32_t value = qatomic_read(&d->regs[off]);
         if (off == NV_PAPU_FEDECPARAM)
             mcpx_apu_vp_fedecparam_read(d, value);
         qemu_mutex_unlock(&d->decode_lock);
+        if (off == NV_PAPU_FEDECPARAM) qemu_mutex_unlock(&d->lock);
         return value;
     }
     return qatomic_read(&d->regs[off]);
+}
+
+void mcpx_apu_voice_owner(uint32_t voice, uint32_t owner)
+{
+    MCPXAPUState *d = g_apu_state;
+    if (!d || voice >= MCPX_HW_MAX_VOICES) return;
+    qemu_mutex_lock(&d->lock);
+    if ((qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE) ==
+            NV_PAPU_FECTL_FEMETHMODE_TRAPPED &&
+        qatomic_read(&d->regs[NV_PAPU_FEDECMETH]) == SE2FE_IDLE_VOICE &&
+        qatomic_read(&d->regs[NV_PAPU_FEDECPARAM]) == voice)
+        recomp_log(RL_INFO, VOICE, " handler v=%u gen=%u owner=%08X\n",
+                   voice, d->vp.generation[voice], owner);
+    qemu_mutex_unlock(&d->lock);
 }
 
 static void apu_write_control(MCPXAPUState *d, uint32_t off, uint32_t bits, uint32_t lanes)

@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory(prefix="apu_mix-") as directory:
            if not k.startswith("RECOMP_APU_") and k != "RECOMP_MUTE"}
     subprocess.run([exe, "ends"], env=env, check=True, timeout=60)
     subprocess.run([exe, "stop"], env=env, check=True, timeout=60)
+    subprocess.run([exe, "reuse"], env=env, check=True, timeout=60)
     capture = pathlib.Path(directory) / "mix.raw"
     subprocess.run([exe, "capture"], env=dict(env, RECOMP_APU_WAV=str(capture)), check=True, timeout=60)
     pcm = capture.read_bytes()

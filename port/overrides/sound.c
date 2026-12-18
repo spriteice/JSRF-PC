@@ -11,6 +11,7 @@
 #include "pad.h"
 #include "adx_err.h"
 #include "voice_follow.h"
+#include "apu/apu.h"
 
 /* ---- sub_00143240: CRI ADX error reporter (ADXERR) -- print what it says */
 #define ADXERR_MESSAGE 0x0026A280u   /* the message the reporter writes */
@@ -147,6 +148,7 @@ OVERRIDE(00144F60)
 #define VOICE_MOVE_RET     0x000803B7u /* and its sub_00118BD0 */
 extern size_t xbox_GetMappedSize(void);   /* the heap runs to its end */
 extern void sub_00084200_gen(void);
+extern void sub_001186D0_gen(void);
 extern void sub_00119540_gen(void);
 extern void sub_001185B0_gen(void);
 extern void sub_0007E830_gen(void);
@@ -166,10 +168,42 @@ OVERRIDE(00084200)
     sub_00084200_gen();
     voice_follow_created(g_eax);
 }
+/* The manager can stop a busy buffer inside a play call (001192AF).
+ * Tag only synchronous submissions from this thread, including those
+ * queued behind a trap. A game handle can recur across requests. */
+static uint32_t sound_request(void)
+{
+    static uint32_t serial;
+    return __atomic_add_fetch(&serial, 1, __ATOMIC_RELAXED);
+}
+
+OVERRIDE(001186D0)
+{
+    if (!sw_given(SW_RECOMP_APU_STATS)) {
+        sub_001186D0_gen();
+        return;
+    }
+    uint32_t id = sound_request(), from = GARG(0), handle = GARG(1);
+    uint32_t previous = mcpx_apu_voice_request(id);
+    sub_001186D0_gen();
+    mcpx_apu_voice_request(previous);
+    recomp_log(RL_INFO, VOICE, " stop req=%u from=%08X handle=%08X result=%08X\n",
+               id, from, handle, g_eax);
+}
+
 OVERRIDE(00119540)
 {
     uint32_t bank = GARG(1), where = GARG(3);
-    sub_00119540_gen();
+    if (sw_given(SW_RECOMP_APU_STATS)) {
+        uint32_t id = sound_request(), from = GARG(0), sound = GARG(2);
+        uint32_t previous = mcpx_apu_voice_request(id);
+        sub_00119540_gen();
+        mcpx_apu_voice_request(previous);
+        recomp_log(RL_INFO, VOICE, " play req=%u from=%08X bank=%u sound=%u where=%08X handle=%08X\n",
+                   id, from, bank, sound, where, g_eax);
+    } else {
+        sub_00119540_gen();
+    }
     voice_follow_played((const uint8_t *)g_xbox_mem_offset, (uint32_t)xbox_GetMappedSize(), g_eax,
                         bank, where, g_esp);
 }
@@ -322,6 +356,7 @@ OVERRIDE(001A200D)
     const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
     uint32_t hw = GARG(1);
     uint32_t owner = *(const uint32_t *)(m + (uint32_t)(g_ecx + DSOUND_VOICE_OWNERS + hw * 4u));
+    if (sw_given(SW_RECOMP_APU_STATS)) mcpx_apu_voice_owner(hw, owner);
     if (owner < XBOX_GUEST_LOW) {
         unsigned n = ++drops;
         if (n <= 8 || (n & (n - 1)) == 0) {

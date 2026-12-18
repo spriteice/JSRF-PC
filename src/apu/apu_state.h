@@ -419,6 +419,12 @@ typedef struct VoiceWorkDispatch {
     int queue_len;
 } VoiceWorkDispatch;
 
+typedef struct VoiceLifetime {
+    uint32_t start_frame, reports, reads;
+    int64_t off_us;
+    bool linked, idle;
+} VoiceLifetime;
+
 typedef struct MCPXAPUVPState {
     MemoryRegion mmio;
     VoiceWorkDispatch voice_work_dispatch;
@@ -431,9 +437,12 @@ typedef struct MCPXAPUVPState {
     uint8_t submix_headroom[NUM_MIXBINS];
     float sample_buf[NUM_SAMPLES_PER_FRAME][2];
     uint64_t voice_locked[4];
+    uint32_t generation[MCPX_HW_MAX_VOICES];  /* advances at VOICE_ON execution */
     bool idle_reported[MCPX_HW_MAX_VOICES];
-    /* PIO_FREE advertises 4096 bytes of arguments. */
-    struct { uint32_t method, argument; } pending[1024];
+    VoiceLifetime life[MCPX_HW_MAX_VOICES];  /* RECOMP_APU_STATS */
+    /* PIO_FREE advertises 4096 bytes of arguments. Keep the issuing
+     * request and stop timestamp even when the ISR drains the FIFO. */
+    struct { uint32_t method, argument, request; int64_t off_us; } pending[1024];
     unsigned pending_count;
 
     struct {

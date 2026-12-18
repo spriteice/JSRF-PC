@@ -53,7 +53,7 @@ static void put(uint32_t addr, uint32_t value)
 static struct {
     MCPXAPUState *d;
     QemuCond cond;                  /* with d->lock */
-    int locked, frame_started, in_frame, waited, stop;
+    int locked, frame_started, in_frame, waited, stop, reuse;
 } t;
 
 static void *title_thread(void *arg)
@@ -69,9 +69,16 @@ static void *title_thread(void *arg)
         qemu_cond_wait(&t.cond, &t.d->lock);
     t.waited = t.in_frame;
     qemu_mutex_unlock(&t.d->lock);
-    if (t.stop)
+    if (t.stop) {
         mcpx_apu_vp_write(t.d, NV1BA0_PIO_VOICE_OFF, 68, 4);
-    else
+        if (t.reuse) {
+            qatomic_set(&t.d->regs[NV_PAPU_TVL2D], 0xffff);
+            mcpx_apu_vp_write(t.d, NV1BA0_PIO_SET_ANTECEDENT_VOICE,
+                              NV1BA0_PIO_SET_ANTECEDENT_VOICE_LIST_2D_TOP << 16, 4);
+            mcpx_apu_vp_write(t.d, NV1BA0_PIO_VOICE_ON, 68, 4);
+            mcpx_apu_vp_write(t.d, NV1BA0_PIO_SET_VOICE_BUF_CBO, 37, 4);
+        }
+    } else
         mcpx_apu_vp_write(t.d, NV1BA0_PIO_SET_VOICE_CFG_VBIN, 0 | 1 << 5, 4);
     mcpx_apu_vp_write(t.d, NV1BA0_PIO_VOICE_LOCK, 0, 4);
     return NULL;
@@ -150,7 +157,8 @@ static int done(MCPXAPUState *d, int status)
 
 int main(int argc, char **argv)
 {
-    t.stop = argc > 1 && !strcmp(argv[1], "stop");
+    t.reuse = argc > 1 && !strcmp(argv[1], "reuse");
+    t.stop = t.reuse || (argc > 1 && !strcmp(argv[1], "stop"));
     int lock = t.stop || (argc > 1 && !strcmp(argv[1], "lock"));
     int capture = argc > 1 && !strcmp(argv[1], "capture");
     unsigned right_bin = lock ? 10 : 1;
@@ -258,11 +266,17 @@ int main(int argc, char **argv)
             if (t.stop) {
                 /* OFF arrived after list traversal. The stale queue entry
                  * must not enter voice_process or contribute any audio. */
-                if (!t.waited || g_dbg.vp.v[68].active ||
-                    (ldl_le_phys(NULL, voice + NV_PAVS_VOICE_PAR_STATE) &
-                     NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE)) return done(d, 6);
+                int active = !!(ldl_le_phys(NULL, voice + NV_PAVS_VOICE_PAR_STATE) &
+                                NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
+                if (!t.waited || g_dbg.vp.v[68].active || active != t.reuse) return done(d, 6);
                 for (int j = 0; j < NUM_SAMPLES_PER_FRAME; j++)
                     if (mixbins[0][j] != 0.0f) return done(d, 7);
+                if (t.reuse) {
+                    if ((ldl_le_phys(NULL, voice + NV_PAVS_VOICE_PAR_OFFSET) &
+                         NV_PAVS_VOICE_PAR_OFFSET_CBO) != 37) return done(d, 8);
+                    mcpx_apu_vp_frame(d, mixbins);
+                    if (!g_dbg.vp.v[68].active || mixbins[0][0] != 0.5f) return done(d, 9);
+                }
             }
             return done(d, 0);
         }

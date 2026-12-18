@@ -202,6 +202,7 @@
     X(0x00084200u, "sound.c", "a character constructed", "identify live speakers (voice_follow.c)", 20) \
     X(0x00116E30u, "sound.c", "the sound manager's update", "the frames counted for the sound's checks (adx_err.c)", 4) \
     X(0x001185B0u, "sound.c", "a voice line's place set", "voice lines kept on the characters (voice_follow.c)", 4) \
+    X(0x001186D0u, "sound.c", "a sound stopped by handle", "trace explicit stops with APU statistics", 4) \
     X(0x00119540u, "sound.c", "a voice line played", "voice lines kept on the characters (voice_follow.c)", 4) \
     X(0x0013A6B0u, "sound.c", "ADXT_Stop", "the sound watchdog's recoveries checked (adx_err.c)", 4) \
     X(0x0013A9A0u, "sound.c", "a track's samples decoded", "the slots kept to the game's passes while playback runs (sound_keep.c)", 4) \

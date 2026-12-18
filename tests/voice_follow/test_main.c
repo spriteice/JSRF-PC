@@ -16,6 +16,8 @@
 
 void sub_00084200(void);
 void sub_00119540(void);
+void sub_001186D0(void);
+void sub_001A200D(void);
 void sub_001185B0(void);
 void sub_0007E830(void);
 
@@ -68,8 +70,29 @@ void sub_00084200_gen(void) { g_eax = g_ecx; g_ecx = 0; g_esp += 20; }
 void sub_0007E830_gen(void) { g_ecx = 0; g_esp += 4; }
 void sub_001185B0_gen(void) { g_esp += 4; }
 
+static uint32_t request, seen, owner_seen;
+uint32_t mcpx_apu_voice_request(uint32_t id)
+{
+    uint32_t previous = request;
+    request = id;
+    return previous;
+}
+void mcpx_apu_voice_owner(uint32_t v, uint32_t owner)
+{
+    check("handler slot", v == 3);
+    owner_seen = owner;
+}
+void sub_001A200D_gen(void) { g_esp += 8; }
+void sub_001186D0_gen(void)
+{
+    seen = request;
+    g_eax = 1;
+    g_esp += 4;
+}
+
 void sub_00119540_gen(void)
 {
+    seen = request;
     s_plays++;
     g_eax = (GARG(1) << 16) | GARG(2);
     g_esp += 4;
@@ -182,7 +205,24 @@ int main(int argc, char **argv)
     for (n = 0; n < KEPT + 2; n++)
         make_chr(n);
     s_plays_for = FRAMES;
-    if (!strcmp(c, "protected") || !strcmp(c, "false_match")) {
+    if (!strcmp(c, "requests")) {
+        request = 47;
+        g_esp = ESP;
+        GARG(0) = 0;
+        sound(BANK, where(0));
+        check("play scope restored", seen == 1 && request == 47);
+        g_esp = ESP;
+        GARG(0) = 0x123456;
+        GARG(1) = handle(0);
+        sub_001186D0();
+        check("stop scope restored", seen == 2 && request == 47 && g_eax == 1 && g_esp == ESP + 4);
+        g_ecx = CHR;
+        g_esp = ESP;
+        GARG(1) = 3;
+        put(CHR + 0x2C4 + 3 * 4, 0x80101234);
+        sub_001A200D();
+        check("owner passed through", owner_seen == 0x80101234 && g_esp == ESP + 8);
+    } else if (!strcmp(c, "protected") || !strcmp(c, "false_match")) {
         pedestrian(!strcmp(c, "protected"));
     } else if (!strcmp(c, "follow")) {   /* a line moved with its speaker until it ends */
         play(0);
