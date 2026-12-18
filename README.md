@@ -1,6 +1,6 @@
 # JSRF-PC
 
-**Status: JSRF-PC is currently being ported to a decompilation project, with a scratch written host layer, to make it truly native. There will be no more updates here for now, and the new version will be released in a separate repo when it is ready.**
+**Status: JSRF-PC is currently being ported to a decompilation project, with a scratch written host layer, to make it truly native. I am still working on b3 slowly as I have time, and the new version will be released in a separate repo when it is ready.**
 
 JSRF-PC is built on
 [JSRF Unleashed](https://github.com/JuMatt/JetSetRadioFuture-Unleashed) by
