@@ -157,7 +157,11 @@ An unlisted main register retains ordinary storage. VP writes queue while trappe
 PIO_FREE reports the available space in bytes. RECOMP_APU_STATS logs the
 first four writes to each of 0x2008 and 0x200C before applying masks.
 The same trace reports the count, limit, wrap count, waits with the
-sequencer off and the state of both experiments.
+sequencer off and the state of both experiments. The guest totals count
+SECTL transitions into and out of counter mode, XGSCNT writes and arrivals
+of PIO methods 0x104 and 0x10C. Totals include changes between VP frames.
+A queued method counts once on arrival. These methods appear in the DSP
+recovery path. Their hardware effects remain unknown.
 
 JSRF sets a limit of 2,048 samples and clears the count before enabling
 the sequencer. Each full VP frame advances XGSCNT by 32 samples, including

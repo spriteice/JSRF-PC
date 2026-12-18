@@ -179,6 +179,27 @@ static int sequencer_cases(bool irq, bool hold)
     WR(NV_PAPU_XGSCNT, UINT32_MAX);
     CHECK(step(&seq, 53000, false, false) == APU_FRAME_RUN);
     CHECK(!RD(NV_PAPU_XGSLIM) && RD(NV_PAPU_XGSCNT) == 31 && !RD(NV_PAPU_ISTS));
+
+    /* Stop and resume entirely between frames. Ignore redundant writes,
+     * unrelated lanes and transitions between two enabled modes. */
+    unsigned starts = d.sequencer_stats.starts, stops = d.sequencer_stats.stops;
+    CHECK(d.sequencer_stats.count_writes == 5);
+    WR(NV_PAPU_SECTL, 0x17);
+    mcpx_apu_mmio_write(&d, NV_PAPU_SECTL, 7, 1);
+    WR(NV_PAPU_SECTL, 7);
+    mcpx_apu_mmio_write(&d, NV_PAPU_SECTL + 1, 0, 1);
+    WR(NV_PAPU_SECTL, 0xf);
+    CHECK(d.sequencer_stats.starts == starts + 1 && d.sequencer_stats.stops == stops + 1);
+    CHECK(RD(NV_PAPU_XGSCNT) == 31);
+
+    WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_TRAPPED);
+    WR(0x2010c, 0);
+    WR(0x20104, 2);
+    WR(0x2010c, 1);
+    CHECK(d.sequencer_stats.pio104 == 1 && d.sequencer_stats.pio10c == 2);
+    WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING);
+    CHECK(d.sequencer_stats.pio104 == 1 && d.sequencer_stats.pio10c == 2);
+    CHECK(d.sequencer_stats.starts == starts + 1 && d.sequencer_stats.stops == stops + 1);
     return 0;
 }
 

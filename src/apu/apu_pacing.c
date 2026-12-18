@@ -266,6 +266,11 @@ void *mcpx_apu_frame_thread(void *arg)
                            seq.wraps, seq.off_waits,
                            sw_given(SW_RECOMP_APU_SEQUENCER_HOLD) ? "on" : "off",
                            sw_given(SW_RECOMP_APU_SAMPLE_IRQ) ? "on" : "off");
+                recomp_log(RL_INFO, APU, " sequencer guest totals: starts %u stops %u count writes %u "
+                           "PIO 0x104 %u 0x10C %u\n",
+                           d->sequencer_stats.starts, d->sequencer_stats.stops,
+                           d->sequencer_stats.count_writes, d->sequencer_stats.pio104,
+                           d->sequencer_stats.pio10c);
                 seq.wraps = seq.off_waits = 0;
                 st_gap_longest_us = st_gap_idle_longest_us = 0;
                 st_gap_over = st_gap_idle = 0;

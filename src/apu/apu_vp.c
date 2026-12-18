@@ -1093,6 +1093,11 @@ void mcpx_apu_vp_write(void *opaque, hwaddr addr, uint64_t val,
     qemu_mutex_lock(&d->lock);
     int64_t off_us = 0;
     if (sw_given(SW_RECOMP_APU_STATS)) {
+        /* DirectSound writes these PIO methods around DSP recovery.
+         * Count arrivals once, independently of queuing or SECTL writes.
+         * Their hardware effects are unknown. */
+        if (addr == 0x104) d->sequencer_stats.pio104++;
+        if (addr == 0x10c) d->sequencer_stats.pio10c++;
         if (vp_trapped(d)) s_g1.trapped_methods++;
         if (addr == NV1BA0_PIO_VOICE_OFF) off_us = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
     }

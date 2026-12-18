@@ -506,6 +506,13 @@ struct MCPXAPUState {
     QemuMutex decode_lock;
     uint32_t regs[0x20000];
 
+    /* Cumulative guest writes under the frame lock, including pulses
+     * that begin and end between two VP frames. */
+    struct {
+        unsigned starts, stops, count_writes;
+        unsigned pio104, pio10c;
+    } sequencer_stats;
+
     int ep_frame_div;
     int sleep_acc_us;
     int frame_count;

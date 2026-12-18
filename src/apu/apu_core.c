@@ -278,9 +278,16 @@ static void apu_write_control(MCPXAPUState *d, uint32_t off, uint32_t bits, uint
      * Publish the change and wake it in the same critical section. */
     qemu_mutex_lock(&d->lock);
     qemu_mutex_lock(&d->decode_lock);
-    mmio_replace(&d->regs[off], bits, lanes);
+    uint32_t before = qatomic_read(&d->regs[NV_PAPU_SECTL]);
+    uint32_t value = mmio_replace(&d->regs[off], bits, lanes);
     qemu_mutex_unlock(&d->decode_lock);
-    uint32_t sectl = qatomic_read(&d->regs[NV_PAPU_SECTL]);
+    uint32_t sectl = off == NV_PAPU_SECTL ? value : before;
+    if (off == NV_PAPU_SECTL && sw_given(SW_RECOMP_APU_STATS)) {
+        bool was_on = (before & NV_PAPU_SECTL_XCNTMODE) != 0;
+        bool is_on = (sectl & NV_PAPU_SECTL_XCNTMODE) != 0;
+        if (was_on && !is_on) d->sequencer_stats.stops++;
+        if (!was_on && is_on) d->sequencer_stats.starts++;
+    }
     uint32_t fectl = qatomic_read(&d->regs[NV_PAPU_FECTL]);
     uint32_t mode = fectl & NV_PAPU_FECTL_FEMETHMODE;
     if (off == NV_PAPU_FECTL && mode == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING)
@@ -322,6 +329,8 @@ static void apu_write_word(void *opaque, uint32_t off, uint32_t bits, uint32_t l
         /* Serialize guest resets and limit changes with a whole VP step. */
         qemu_mutex_lock(&d->lock);
         mmio_replace(&d->regs[off], bits, lanes);
+        if (off == NV_PAPU_XGSCNT && sw_given(SW_RECOMP_APU_STATS))
+            d->sequencer_stats.count_writes++;
         qemu_mutex_unlock(&d->lock);
         return;
     case APU_STATUS:
