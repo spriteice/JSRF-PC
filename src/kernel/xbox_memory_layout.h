@@ -415,7 +415,7 @@ extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi, g_ebp, g_seh_ebp;
  * The default model runs the game's entry routine inline. A host-driven tick
  * needs a guest stack on the host's message-loop thread because its g_esp
  * starts at zero. These slices use the low end of the fixed stack region. The
- * thread stacks from xbox_AllocThreadStack come from the heap.
+ * thread stacks from xbox_AllocThreadStack have their own guarded region.
  */
 #define XBOX_WORKER_STACK_SIZE   (256 * 1024)
 #define XBOX_WORKER_STACK_BASE   XBOX_STACK_BASE             /* 0x00780000 */
@@ -485,8 +485,7 @@ void xbox_HeapInit(void);
 /**
  * The call a heap block is allocated or released through, so that the guard
  * (RECOMP_HEAP_GUARD, xbox_heap.c) can say when a block is released through
- * another call than the one it came from. The runtime's own are its thread
- * stacks, TIBs and launch page; the pool's include the string buffers
+ * another call than the one it came from. The pool includes the string buffers
  * RtlAnsiStringToUnicodeString and its twin allocate, as on the console.
  * MmFreeContiguousMemory releases into the heap only what is not the
  * contiguous window's, and allocates nothing from it.
@@ -577,6 +576,13 @@ HANDLE xbox_GetMappingHandle(void);
 #endif
 
 
+/* xbox_runtime.c reserves space below the loader's fixed main TLS area. */
+#define XBOX_MAIN_TLS_DATA       0x00700000u
+#define XBOX_TLS_TEMPLATE        0x00770000u
+#define XBOX_TLS_TEMPLATE_BYTES  0x200u
+int xbox_RuntimeInit(uint32_t image_end, uint32_t tls_size);
+uint32_t xbox_LaunchDataPage(void);
+
 /* Carve a simulated stack for a spawned thread. Returns the Xbox VA of the
  * stack top, or 0 when the pool is exhausted. */
 uint32_t xbox_AllocThreadStack(void);
@@ -586,13 +592,12 @@ uint32_t xbox_ThreadStackSize(void);
 /* A TIB and TLS block for a newly spawned guest thread, copied from the
  * template the loader built. Returns the new TIB's Xbox VA, or 0. */
 uint32_t xbox_AllocThreadTib(void);
+void xbox_FreeThreadTib(uint32_t tib);
 
 /**
  * Return a worker's stack when the worker ends. Takes the value
- * xbox_AllocThreadStack returned. Without this the pool counts threads ever
- * created rather than threads alive, and a title that cycles workers exhausts
- * it -- after which PsCreateSystemThreadEx runs them inline, which deadlocks
- * any caller that then waits for the worker it thought it had spawned.
+ * xbox_AllocThreadStack returned. A thread that exits through
+ * PsTerminateSystemThread releases its slots before leaving the host thread.
  */
 void xbox_FreeThreadStack(uint32_t stack_top);
 

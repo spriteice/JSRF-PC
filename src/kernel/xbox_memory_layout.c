@@ -158,12 +158,6 @@ uint32_t g_xbox_code_hi = 0;
  * a spawned thread gets its own from xbox_AllocThreadTib(). */
 RECOMP_TLS uint32_t g_fs_base = XBOX_TIB_MAIN;
 
-/* The shape of the TLS block the loader built, so a new thread can be
- * given one just like it: where the initialised image data starts, how
- * big the block is, and how big the per-thread structure slot 0 points
- * at is. Zero total means the image had no TLS directory. */
-static uint32_t g_tls_template_va, g_tls_total, g_tls_thread_size = 64;
-
 RECOMP_TLS uint32_t g_eax = 0, g_ecx = 0, g_edx = 0, g_esp = 0;
 RECOMP_TLS uint32_t g_ebx = 0, g_esi = 0, g_edi = 0;
 
@@ -654,7 +648,8 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                 sec_name = (const char *)(xbe + name_off);
 
             /* Validate: section must fit within our 64MB mapped region */
-            if (sec_va < XBOX_BASE_ADDRESS || sec_va + sec_vsize > XBOX_TOTAL_RAM)
+            if (sec_va < XBOX_BASE_ADDRESS || sec_va > XBOX_TOTAL_RAM ||
+                sec_vsize > XBOX_TOTAL_RAM - sec_va)
                 continue;
 
             /* Determine copy size (raw_size may exceed vsize due to alignment) */
@@ -753,6 +748,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
 
     #undef XBOX_VA
 
+    /* Check the loaded extent before writing the fixed TLS and kernel pages. */
+    if (!g_xbox_image_hi || g_xbox_image_hi > XBOX_MAIN_TLS_DATA) {
+        recomp_log_text(RL_ERROR, MEMORY, "  Invalid runtime image end 0x%08X\n", g_xbox_image_hi);
+        xbox_MemoryLayoutShutdown();
+        return FALSE;
+    }
     /* Set the global offset for recompiled code MEM macros */
     g_xbox_mem_offset = g_memory_offset;
 
@@ -786,7 +787,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
         /* The inline PrcbData.CurrentThread is per thread. Its KTHREAD
          * points at separate storage from the image TLS block below. */
         #define MAIN_KTHREAD_VA  0x00760000
-        #define MAIN_TLS_DATA_VA 0x00700000
+        #define MAIN_TLS_DATA_VA XBOX_MAIN_TLS_DATA
         MEM32_INIT(XBOX_FS_BASE + GUEST_OFFSET(XBOX_KPCR_PREFIX, PrcbData.CurrentThread),
                    MAIN_KTHREAD_VA);
         MEM32_INIT(MAIN_KTHREAD_VA + GUEST_OFFSET(XBOX_KTHREAD_PREFIX, TlsData), MAIN_TLS_DATA_VA);
@@ -814,10 +815,11 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          * than being left NULL, which had SetLastError writing the error code
          * over fs:[4] itself and the next call faulting at guest 0xFFFFFFEF.
          */
-        #define FAKE_TLS_BLOCK_VA  0x00770000  /* image TLS data          */
-        #define FAKE_TLS_THREAD_VA 0x00770200  /* what slot 0 points at   */
+        #define FAKE_TLS_BLOCK_VA  XBOX_TLS_TEMPLATE
+        #define FAKE_TLS_THREAD_VA (XBOX_TLS_TEMPLATE + XBOX_TLS_TEMPLATE_BYTES)
         {
             DWORD tls_dir_va = *(const DWORD *)(xbe + XBE_TLS_ADDR_OFFSET);
+            uint32_t total = 0;
 
             if (tls_dir_va) {
                 const uint32_t *tls = (const uint32_t *)XBOX_VA(tls_dir_va);
@@ -826,7 +828,13 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                 uint32_t zero_fill  = tls[4];
                 uint32_t init_size  = (data_end > data_start)
                                     ? data_end - data_start : 0;
-                uint32_t total      = ((init_size + zero_fill + 0xF) & ~0xFu) + 4;
+                uint64_t bytes = (((uint64_t)init_size + zero_fill + 15) & ~UINT64_C(15)) + 4;
+                if (bytes > XBOX_TLS_TEMPLATE_BYTES) {
+                    recomp_log_text(RL_ERROR, MEMORY, "  TLS template exceeds its reserved space\n");
+                    xbox_MemoryLayoutShutdown();
+                    return FALSE;
+                }
+                total = (uint32_t)bytes;
 
                 memset(XBOX_VA(FAKE_TLS_BLOCK_VA), 0, total);
                 memset(XBOX_VA(FAKE_TLS_THREAD_VA), 0, 64);
@@ -838,13 +846,16 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
                 MEM32_INIT(XBOX_FS_BASE + GUEST_OFFSET(XBOX_KPCR_PREFIX, NtTib.StackBase),
                            FAKE_TLS_BLOCK_VA + total);
 
-                g_tls_template_va = FAKE_TLS_BLOCK_VA;
-                g_tls_total       = total;
-
                 recomp_log_text(RL_INFO, MEMORY, "  TLS: %u-byte block at 0x%08X,"
                         " fs:[4] = 0x%08X (index will be %d)\n",
                         total, FAKE_TLS_BLOCK_VA, FAKE_TLS_BLOCK_VA + total,
                         -(int)(total / 4));
+            }
+            if (!xbox_RuntimeInit(g_xbox_image_hi, total)) {
+                recomp_log_text(RL_ERROR, MEMORY, "  Cannot reserve guarded runtime memory after 0x%08X\n",
+                                g_xbox_image_hi);
+                xbox_MemoryLayoutShutdown();
+                return FALSE;
             }
         }
         #undef FAKE_TLS_BLOCK_VA
@@ -1240,6 +1251,8 @@ void xbox_MemoryLayoutShutdown(void)
         UnmapViewOfFile(g_memory_base);
         g_memory_base = NULL;
         g_memory_size = 0;
+        g_xbox_image_lo = g_xbox_image_hi = 0;
+        g_xbox_code_lo = g_xbox_code_hi = 0;
     }
     /* Close file mapping handle */
     if (g_mapping_handle) {
@@ -1283,135 +1296,6 @@ void *xbox_McpxPlainAt(uint32_t va, uint32_t bytes)
         return NULL;
     return (char *)g_mcpx_memory + off;
 }
-
-/*
- * Simulated stacks for spawned threads.
- *
- * The main thread owns the top of the XBOX_STACK region and grows down; worker
- * stacks are carved from the bottom upward so the two cannot meet until the
- * whole 8 MB is gone. Xbox VAs, not host memory: recompiled code addresses its
- * stack through MEM32() like any other Xbox pointer.
- */
-#define XBOX_THREAD_STACK_SIZE  (512 * 1024)
-#define XBOX_MAX_THREAD_STACKS  8
-
-static int g_thread_stacks_used = 0;
-
-/* A TIB and TLS block for a newly spawned guest thread.
- *
- * A TIB is per-thread on the console and was per-process here: one address,
- * 0x1000, for everyone. Two things live in it that must not be shared. fs:[0]
- * is the SEH chain head, so two threads unwinding at once walk each other's
- * frames. fs:[4] points at the image's TLS block, whose slot 0 is the CRT's
- * per-thread data -- errno, the locale, and the bookkeeping _lock() uses to
- * decide who owns which lock.
- *
- * Sharing that bookkeeping can deadlock two threads in _lock(), each holding
- * a CRT lock needed by the other.
- *
- * The new block is a copy of the template the loader built, so a thread starts
- * with the image's initialised thread-local data rather than zeros, and its
- * own per-thread structure behind slot 0.
- */
-uint32_t xbox_AllocThreadTib(void)
-{
-    /* XBOX_VA is scoped to the loader; the same arithmetic, spelled here. */
-    #define TIB_VA(va) ((void *)((uintptr_t)(va) + g_memory_offset))
-    /* Preserve the loader's reservations and allocation order. Only the
-     * fields through CurrentThread and TlsData are described by the prefixes. */
-    enum { tib_size = 0x40, kthread_size = 0x100, tls_data_size = 0x1000 };
-    _Static_assert(sizeof(XBOX_KPCR_PREFIX) <= tib_size, "KPCR backing");
-    _Static_assert(sizeof(XBOX_KTHREAD_PREFIX) <= kthread_size, "KTHREAD backing");
-    uint32_t tib, block, thread_data, total, kthread, tls_data;
-
-    if (!g_tls_total)
-        return 0;                    /* image has no TLS; nothing to copy */
-
-    total = g_tls_total;
-    tib = xbox_HeapAlloc(tib_size + total + g_tls_thread_size
-                         + kthread_size + tls_data_size, 16, XBOX_HEAP_RUNTIME);
-    if (!tib)
-        return 0;
-    block       = tib + tib_size;
-    thread_data = block + total;
-    kthread     = thread_data + g_tls_thread_size;
-    tls_data    = kthread + kthread_size;
-
-    /* Copy the template before replacing the per-thread fields. */
-    memcpy(TIB_VA(tib), TIB_VA(XBOX_TIB_MAIN), tib_size);
-    memcpy(TIB_VA(block), TIB_VA(g_tls_template_va), total);
-    memset(TIB_VA(thread_data), 0, g_tls_thread_size);
-
-    *(uint32_t *)TIB_VA(tib + GUEST_OFFSET(XBOX_KPCR_PREFIX, NtTib.ExceptionList)) = 0xFFFFFFFFu;
-    *(uint32_t *)TIB_VA(block)      = thread_data;   /* slot 0           */
-    *(uint32_t *)TIB_VA(tib + GUEST_OFFSET(XBOX_KPCR_PREFIX, NtTib.StackBase)) = block + total;
-
-    /* Inherit the main KTHREAD contents, then give this thread its own
-     * TlsData and replace the CurrentThread pointer inherited with the TIB. */
-    {
-        const uint32_t current = GUEST_OFFSET(XBOX_KPCR_PREFIX, PrcbData.CurrentThread);
-        uint32_t main_thread = *(const uint32_t *)TIB_VA(XBOX_TIB_MAIN + current);
-        memset(TIB_VA(kthread), 0, kthread_size);
-        if (main_thread)
-            memcpy(TIB_VA(kthread), TIB_VA(main_thread), kthread_size);
-        memset(TIB_VA(tls_data), 0, tls_data_size);
-        *(uint32_t *)TIB_VA(kthread + GUEST_OFFSET(XBOX_KTHREAD_PREFIX, TlsData)) = tls_data;
-        *(uint32_t *)TIB_VA(tib + current) = kthread;
-    }
-
-    return tib;
-    #undef TIB_VA
-}
-
-uint32_t xbox_ThreadStackSize(void)
-{
-    return XBOX_THREAD_STACK_SIZE;
-}
-
-uint32_t xbox_AllocThreadStack(void)
-{
-    uint32_t base;
-
-    if (g_thread_stacks_used >= XBOX_MAX_THREAD_STACKS) {
-        return 0;
-    }
-
-    /* From the heap, not from XBOX_STACK_BASE.
-     *
-     * A fixed worker stack at 0x00780000 can overlap a large image. Its
-     * frames would silently overwrite writable static data.
-     *
-     * The heap already starts above the image and knows how big it is, so
-     * taking slices from it is correct for any image size instead of only
-     * for small ones.
-     */
-    base = xbox_HeapAlloc(XBOX_THREAD_STACK_SIZE, 4096, XBOX_HEAP_RUNTIME);
-    if (!base)
-        return 0;
-    g_thread_stacks_used++;
-
-    /* Top of the slice, 16-byte aligned, growing down. */
-    return base + XBOX_THREAD_STACK_SIZE - 16;
-}
-
-/* Give a worker's stack back when the worker ends.
- *
- * Count live stacks. Counting every stack ever allocated exhausts the pool
- * after XBOX_MAX_THREAD_STACKS sequential workers, even if they all exited.
- * PsCreateSystemThreadEx then runs the next worker inline. If that worker
- * waits for a request from its creator, neither thread can make progress.
- *
- * Takes the value AllocThreadStack returned, so callers never do the arithmetic.
- */
-void xbox_FreeThreadStack(uint32_t stack_top)
-{
-    if (!stack_top)
-        return;
-    xbox_HeapFree(stack_top + 16 - XBOX_THREAD_STACK_SIZE, XBOX_HEAP_RUNTIME);
-    if (g_thread_stacks_used > 0)
-        g_thread_stacks_used--;
-}
-
 
 HANDLE xbox_GetMappingHandle(void)
 {

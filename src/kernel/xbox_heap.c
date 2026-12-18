@@ -3,7 +3,7 @@
  *
  * The allocator behind the kernel's memory calls: NtAllocateVirtualMemory,
  * the pool, system memory, kernel stacks, device objects and I/O mappings,
- * and the runtime's own thread stacks and TIBs. Best fit over an
+ * with runtime stacks and TIBs kept separately in xbox_runtime.c. Best fit over an
  * address-ordered block table, with a bump pointer above it, under a lock of
  * its own. Reservations larger than the heap come from the mapped space above
  * RAM (xbox_ReserveAlloc).

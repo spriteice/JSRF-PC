@@ -41,6 +41,7 @@ uint32_t g_xbox_code_lo, g_xbox_code_hi;
 uint32_t xbox_AllocThreadStack(void) { stand_in_called(__func__); return 0; }
 uint32_t xbox_ThreadStackSize(void) { stand_in_called(__func__); return 0; }
 uint32_t xbox_AllocThreadTib(void) { stand_in_called(__func__); return 0; }
+void xbox_FreeThreadTib(uint32_t tib) { (void)tib; stand_in_called(__func__); }
 void xbox_FreeThreadStack(uint32_t stack_top)
 {
     (void)stack_top;

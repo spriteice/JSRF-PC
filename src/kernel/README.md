@@ -36,7 +36,8 @@ Linux, src/platform's `win32_compat.c` gives the same calls on POSIX.
 | `xbox_contig.c` | The allocator over the contiguous window |
 | `nv2a_device.c`, `.h` | The NV2A's side of the address space: the kick, the register queue, the fence and counter mirrors, and the acknowledgement thread, which the header starts and stops |
 | `recomp_abi.c` | The recompiled code's ABI check, and the native half of the guest's setjmp and longjmp |
-| `xbox_heap.c` | The guest heap, behind the kernel's memory calls and the runtime's own stacks |
+| `xbox_heap.c` | The guest heap behind the kernel's memory calls |
+| `xbox_runtime.c` | Guarded worker stacks, private thread data and launch data outside the game heap |
 | `kernel_memory.c` | Memory: MmQueryStatistics, NtFreeVirtualMemory, NtQueryVirtualMemory, page protection |
 | `kernel_file.c` | File I/O: NtCreateFile, NtReadFile, and the rest |
 | `kernel_path.c` | The Xbox's device paths (`\Device\CdRom0\`, `D:\`, `T:\` ...) as host paths |
@@ -256,13 +257,20 @@ the host thread. `PsCreateSystemThreadEx` allocates each worker's stack
 and then its TIB while it still holds the guest lock. `kernel_timer_start`
 and `xbox_OhciInit` also allocate their threads' TIBs before launch.
 
-The heap lock prevents overlapping allocations, but the order matters too.
-When a worker allocated its own TIB, it could lose the race with the next
-page-aligned stack. Two adjacent TIBs saved a page and shifted later guest
-pointers. This could change the skater trace from the first compared frame
-even when the route completed (known bug 101). `tests/thread_start_memory`
-compares guest addresses with workers starting immediately and in reverse
-order after all spawns.
+The runtime region starts at the next 64 KiB boundary at or above the end
+of all loaded sections and fits below the main TLS data at `0x00700000`.
+Virtual allocations on the game heap retain their 4 KiB base alignment.
+Eight 512 KiB worker stacks each have an inaccessible 4 KiB page below
+them in the primary mapping. Ten 8 KiB slots hold private thread state
+for the workers, timer and USB controller. The last 8 KiB hold launch data.
+The timer and USB interrupt stacks still use their existing slices.
+
+A worker releases both slots on return or explicit termination. A failed
+spawn returns its slots and reports insufficient resources. The heap no
+longer counts this storage in its runtime totals. Sharing the heap once
+let the order of stack and TIB allocations move guest objects by a page
+(known bug 101). `tests/thread_start_memory` compares both worker start
+orders and checks that the first game allocation stays at the heap base.
 
 A thread that suspends itself (NtSuspendThread) stops at once and gives the
 guest lock up. A suspend aimed at another thread is counted, and that thread

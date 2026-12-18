@@ -89,6 +89,12 @@ uint32_t xbox_AllocThreadTib(void)
     __atomic_add_fetch(&s_tibs, 1, __ATOMIC_RELAXED);
     return s_no_tib ? 0 : TIB;
 }
+void xbox_FreeThreadTib(uint32_t tib)
+{
+    (void)tib;
+    fprintf(stderr, "kernel_clock: timer thread creation failed\n");
+    _exit(1);
+}
 
 /* The worker stack slices, as xbox_memory_layout.c hands them out. */
 static volatile LONG s_slots;
@@ -104,6 +110,11 @@ int xbox_worker_stack_alloc(void)
             return i;
     }
     return -1;
+}
+
+void xbox_worker_stack_free(int slot)
+{
+    __atomic_fetch_and(&s_slots, ~(1L << slot), __ATOMIC_ACQ_REL);
 }
 
 /* The slice the calling thread tells the kernel it runs on (kernel_thread.c's,
@@ -339,6 +350,8 @@ static void the_timer_thread_cannot_start(void)
            tick, runs);
     if (passes)
         fail("the timer thread ran with nothing to run on");
+    if (__atomic_load_n(&s_slots, __ATOMIC_RELAXED))
+        fail("failed timer startup kept its worker slice");
     if (tick)
         fail("KeTickCount moved with no timer thread");
     if (runs)

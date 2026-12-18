@@ -27,6 +27,7 @@ set(KERNEL_SOURCES
     kernel_float.c
     nv2a_intr.c
     xbox_memory_layout.c
+    xbox_runtime.c
     nv2a_device.c
     recomp_abi.c
     xbox_contig.c

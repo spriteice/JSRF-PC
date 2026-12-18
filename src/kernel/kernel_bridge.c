@@ -104,14 +104,14 @@ static void kernel_data_init(void)
         const char *cmdline = sw_text(SW_RECOMP_CMDLINE);
 
         if (cmdline && *cmdline) {
-            /* Preserve the extra payload-sized reservation in the guest heap. */
+            /* The loader reserved the launch page outside the game's heap. */
             const uint32_t capacity = sizeof(((XBOX_LAUNCH_DATA_PAGE *)0)->LaunchData);
-            uint32_t page = xbox_HeapAlloc((uint32_t)sizeof(XBOX_LAUNCH_DATA_PAGE) + capacity,
-                                           4096, XBOX_HEAP_RUNTIME);
+            uint32_t page = xbox_LaunchDataPage();
             if (page) {
                 size_t n = strlen(cmdline);
                 size_t i;
 
+                memset(XBOX_TO_NATIVE_NONNULL(page), 0, sizeof(XBOX_LAUNCH_DATA_PAGE));
                 if (n >= capacity)
                     n = capacity - 1;
                 BRIDGE_FIELD32(page, XBOX_LAUNCH_DATA_PAGE, LaunchDataType) = 3;

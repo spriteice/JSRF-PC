@@ -117,9 +117,9 @@ uint32_t xbox_AllocThreadTib(void)
     s_tib_taken = 1;
     return CONTROLLER_TIB;
 }
-void xbox_HeapFree(uint32_t va, XboxHeapCall call)
+void xbox_FreeThreadTib(uint32_t va)
 {
-    (void)va; (void)call;
+    (void)va;
     fprintf(stderr, "usb_interrupt: controller thread creation failed\n");
     _exit(1);
 }

@@ -879,8 +879,7 @@ void xbox_OhciInit(void)
      * report that never arrives. CreateThread is provided by the platform
      * layer on every host here, so this is not Windows-only.
      *
-     * Allocate the TIB before starting the thread so host scheduling can't
-     * change the order of allocations on the guest heap (known bug 101). */
+     * Reserve the controller's runtime TIB before starting its thread. */
     {
         uint32_t tib = xbox_AllocThreadTib();
         HANDLE th;
@@ -893,7 +892,7 @@ void xbox_OhciInit(void)
         if (th)
             CloseHandle(th);
         else {
-            xbox_HeapFree(tib, XBOX_HEAP_RUNTIME);
+            xbox_FreeThreadTib(tib);
             recomp_log_i(RL_ERROR, OHCI0, " failed to start the controller thread\n");
         }
     }

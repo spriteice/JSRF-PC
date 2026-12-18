@@ -605,9 +605,20 @@ struct bridge_thread_start {
     recomp_func_t fn;
     uint32_t routine;   /* fn's guest address, for the [THREADS] report */
     uint32_t ctx1, ctx2, stack_top;
-    uint32_t tib;       /* zero keeps the default XBOX_TIB_MAIN */
+    uint32_t tib;
 };
 
+/* Keep ownership separate from the guest's current FS register. */
+static RECOMP_TLS uint32_t g_thread_tib;
+
+static void release_worker_memory(void)
+{
+    xbox_FreeThreadTib(g_thread_tib);
+    g_thread_tib = 0;
+    g_fs_base = XBOX_TIB_MAIN;
+    xbox_FreeThreadStack(g_thread_stack_top);
+    g_thread_stack_top = 0;
+}
 
 static void bridge_run_thread_inline(recomp_func_t fn, uint32_t ctx1,
                                      uint32_t ctx2)
@@ -640,11 +651,7 @@ static DWORD WINAPI bridge_thread_main(LPVOID param)
     g_is_spawned_thread = 1;
     g_esp = s->stack_top;
     g_thread_stack_top = s->stack_top;
-    if (s->tib)
-        g_fs_base = s->tib;
-    else
-        recomp_log_i(RL_WARN, KERNEL, " worker thread has no TIB of its own;"
-                   " it shares the main thread's\n");
+    g_fs_base = g_thread_tib = s->tib;
     free(s);
 
     xbox_guest_lock_acquire();
@@ -654,8 +661,7 @@ static DWORD WINAPI bridge_thread_main(LPVOID param)
     recomp_log_i(RL_INFO, KERNEL, " worker thread returned (eax=0x%08X)\n", g_eax);
     /* The routine returned instead of calling PsTerminateSystemThread; the
      * stack is still ours to give back. */
-    xbox_FreeThreadStack(g_thread_stack_top);
-    g_thread_stack_top = 0;
+    release_worker_memory();
     xbox_thread_suspend_forget();
     return 0;
 }
@@ -772,15 +778,21 @@ void bridge_PsCreateSystemThreadEx(void)
                 stack_top = xbox_AllocThreadStack();
 
                 if (!stack_top) {
-                    recomp_log_i(RL_INFO, KERNEL, " PsCreateSystemThreadEx: out of "
-                            "thread stacks, running worker 0x%08X inline\n",
-                            start_routine);
-                    bridge_run_thread_inline(fn, start_context1, start_context2);
-                } else {
+                    if (xbox_handle_ptr) BRIDGE_MEM32(xbox_handle_ptr) = 0;
+                    g_eax = STATUS_INSUFFICIENT_RESOURCES;
+                    return;
+                }
+                {
                     /* Keep each stack and TIB together under the guest lock.
                      * Allocating on the child raced the next stack and shifted
                      * later guest addresses by a page (known bug 101). */
                     uint32_t tib = xbox_AllocThreadTib();
+                    if (!tib) {
+                        xbox_FreeThreadStack(stack_top);
+                        if (xbox_handle_ptr) BRIDGE_MEM32(xbox_handle_ptr) = 0;
+                        g_eax = STATUS_INSUFFICIENT_RESOURCES;
+                        return;
+                    }
 
                     /* The child takes the lock: give it up for the spawn, so
                      * that the child can start. Only here: every other way
@@ -790,10 +802,13 @@ void bridge_PsCreateSystemThreadEx(void)
                                                     start_context2, stack_top, tib);
                     xbox_guest_lock_retake(held);
                     if (!th) {
-                        if (tib) xbox_HeapFree(tib, XBOX_HEAP_RUNTIME);
+                        xbox_FreeThreadTib(tib);
                         xbox_FreeThreadStack(stack_top);
                         recomp_log_i(RL_ERROR, KERNEL, " failed to spawn worker 0x%08X\n",
                                    start_routine);
+                        if (xbox_handle_ptr) BRIDGE_MEM32(xbox_handle_ptr) = 0;
+                        g_eax = STATUS_INSUFFICIENT_RESOURCES;
+                        return;
                     } else {
                         recomp_log_i(RL_INFO, KERNEL, " PsCreateSystemThreadEx: spawned "
                                 "worker 0x%08X (ctx=0x%08X, stack top 0x%08X)\n",
@@ -910,8 +925,7 @@ void bridge_PsTerminateSystemThread(void)
         /* The normal exit for a worker, and therefore the one that has to
          * return the stack -- ExitThread never comes back to bridge_thread_main
          * to do it. */
-        xbox_FreeThreadStack(g_thread_stack_top);
-        g_thread_stack_top = 0;
+        release_worker_memory();
         xbox_thread_suspend_forget();   /* a suspend counted against it */
         ExitThread(exit_status);
     }

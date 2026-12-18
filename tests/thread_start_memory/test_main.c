@@ -15,8 +15,9 @@
 #include "kernel_bridge.h"
 
 #define WORKERS     5
-#define STACK_SIZE  (512u * 1024u)   /* XBOX_THREAD_STACK_SIZE, a worker's guest stack */
-#define TIB_SIZE    4500u            /* a TIB with JSRF's TLS, as the logs give it */
+#define STACK_SIZE  (512u * 1024u)
+#define IMAGE_END   0x00288620u
+#define TLS_SIZE    20u
 #define GAME_VA     0x00010000u      /* the routines' guest addresses, made up */
 #define WORKER_VA   0x00010010u
 #define WAIT_MS     15000
@@ -66,10 +67,9 @@ void xbox_guest_lock_mark_idle(void) { }
 void guest_lock_hand_over_to_resumed(void) { }
 uint32_t gcs_caller(void) { return 0; }
 
-/* Stand in for xbox_memory_layout.c's loader with the same allocation
- * sizes and alignments. Let the production heap choose every address. */
+/* The synthetic image supplies the main TLS template. The production
+ * allocator chooses every address, including both host threads' TIBs. */
 static DWORD s_creator;
-static int s_spawning;
 static struct {
     uint32_t top, tib;
     HANDLE gate, thread;
@@ -78,34 +78,46 @@ static HANDLE s_ready, s_finish;
 static int s_reverse;
 static uint32_t s_next;
 
-uint32_t xbox_AllocThreadStack(void)
+static uint32_t stacks[8], tibs[10];
+
+/* Inspect the host mapping without intentionally crashing a worker.
+ * The POSIX compatibility layer's VirtualQuery reports every page as RW. */
+static int guard_present(uint32_t top)
 {
-    uint32_t base;
-    if (GetCurrentThreadId() != s_creator || !t_holds || s_workers[s_spawning].top)
-        fail("expected one stack on the creator under the guest lock");
-    base = xbox_HeapAlloc(STACK_SIZE, PAGE_BYTES, XBOX_HEAP_RUNTIME);
-    if (!base) fail("stack allocation failed");
-    s_workers[s_spawning].top = base + STACK_SIZE - 16;
-    return s_workers[s_spawning].top;
+    uintptr_t guard = (uintptr_t)XBOX_TO_NATIVE_NONNULL(top + 16 - STACK_SIZE - PAGE_BYTES);
+#ifdef _WIN32
+    MEMORY_BASIC_INFORMATION info;
+    return VirtualQuery((void *)guard, &info, sizeof info) == sizeof info &&
+           info.Protect == PAGE_NOACCESS;
+#else
+    FILE *maps = fopen("/proc/self/maps", "r");
+    char line[512], permissions[5];
+    unsigned long lo, hi;
+    int found = 0;
+    if (!maps) fail("cannot inspect guest stack guard");
+    while (fgets(line, sizeof line, maps)) {
+        if (sscanf(line, "%lx-%lx %4s", &lo, &hi, permissions) == 3 &&
+            lo <= guard && guard + PAGE_BYTES <= hi) {
+            found = !strncmp(permissions, "---", 3);
+            break;
+        }
+    }
+    fclose(maps);
+    return found;
+#endif
 }
 
-uint32_t xbox_ThreadStackSize(void) { return STACK_SIZE; }
-
-void xbox_FreeThreadStack(uint32_t top)
+static void check_tib(uint32_t tib)
 {
-    xbox_HeapFree(top + 16 - STACK_SIZE, XBOX_HEAP_RUNTIME);
-}
-
-uint32_t xbox_AllocThreadTib(void)
-{
-    uint32_t tib;
-    if (GetCurrentThreadId() != s_creator || !t_holds || s_workers[s_spawning].tib)
-        fail("expected one TIB on the creator under the guest lock");
-    tib = xbox_HeapAlloc(TIB_SIZE, 16, XBOX_HEAP_RUNTIME);
-    if (!tib || tib != s_workers[s_spawning].top + 16)
-        fail("TIB did not immediately follow its stack");
-    s_workers[s_spawning].tib = tib;
-    return tib;
+    uint32_t block = tib + 0x40, data = block + TLS_SIZE;
+    uint32_t current = BRIDGE_FIELD32(tib, XBOX_KPCR_PREFIX, PrcbData.CurrentThread);
+    if (BRIDGE_FIELD32(tib, XBOX_KPCR_PREFIX, NtTib.Self) != tib ||
+        BRIDGE_FIELD32(tib, XBOX_KPCR_PREFIX, NtTib.StackBase) != data ||
+        BRIDGE_MEM32(block) != data || BRIDGE_MEM32(block + 4) != 0x12345678 ||
+        BRIDGE_MEM32(data) || current != data + 64 ||
+        BRIDGE_FIELD32(current, XBOX_KTHREAD_PREFIX, TlsData) != current + 0x100 ||
+        BRIDGE_MEM32(current + 0x100))
+        fail("incorrect or stale private thread state");
 }
 
 static void wait_for(HANDLE event, const char *what)
@@ -128,9 +140,17 @@ static void worker(void)
     /* Two context words and a return address on the guest stack. */
     if (g_esp + 12 != s_workers[n].top || g_fs_base != s_workers[n].tib)
         fail("worker received the wrong guest stack or TIB");
+    check_tib(g_fs_base);
+    BRIDGE_MEM32(g_fs_base + 0x40 + TLS_SIZE) = 1;
+    BRIDGE_MEM32(s_workers[n].top + 16 - STACK_SIZE) = 1;
     xbox_guest_lock_release();
     SetEvent(s_ready);
     wait_for(s_finish, "worker finish gate");
+    if (n & 1) {
+        /* Terminate without holding the fixture's guest lock. */
+        bridge_PsTerminateSystemThread();
+        fail("worker termination returned");
+    }
     xbox_guest_lock_acquire();
 }
 
@@ -159,13 +179,24 @@ static void start_worker(int n)
 /* The first bridge call runs the game inline. Subsequent calls spawn. */
 static void game(void)
 {
-    /* On this fresh heap the next page after each 4,500-byte TIB is two
-     * pages past its start. Check that footprint even if both runs agree. */
-    const uint32_t stride = STACK_SIZE + 2 * PAGE_BYTES;
     int n;
+    /* Exhaust one resource at a time. No inline fallback, leaked stack,
+     * or placeholder handle on failure. */
+    spawn(WORKER_VA, 0);
+    if (g_eax != (uint32_t)STATUS_INSUFFICIENT_RESOURCES || BRIDGE_MEM32(HANDLE_VA))
+        fail("accepted a worker without a stack");
+    for (n = 0; n < 8; n++) xbox_FreeThreadStack(stacks[n]);
+    spawn(WORKER_VA, 0);
+    if (g_eax != (uint32_t)STATUS_INSUFFICIENT_RESOURCES || BRIDGE_MEM32(HANDLE_VA))
+        fail("accepted a worker without a TIB");
+    for (n = 2; n < 10; n++) xbox_FreeThreadTib(tibs[n]);
     for (n = 0; n < WORKERS; n++) {
-        s_spawning = n;
+        s_workers[n].top = stacks[n];
+        s_workers[n].tib = tibs[n + 2];
+        BRIDGE_FIELD32(tibs[n + 2], XBOX_KPCR_PREFIX, NtTib.Self) = 0;
         spawn(WORKER_VA, (uint32_t)n);
+        if (g_eax || !t_holds) fail("spawn failed or lost guest lock");
+        check_tib(tibs[n + 2]);  /* worker still held at its start gate */
         s_workers[n].thread = bridge_take_handle(BRIDGE_MEM32(HANDLE_VA));
         if (!s_workers[n].thread) fail("missing worker handle");
         if (!s_reverse) start_worker(n);
@@ -174,7 +205,7 @@ static void game(void)
         for (n = WORKERS - 1; n >= 0; n--) start_worker(n);
 
     s_next = xbox_HeapAlloc(PAGE_BYTES, PAGE_BYTES, XBOX_HEAP_VIRTUAL);
-    if (s_next != XBOX_HEAP_BASE + WORKERS * stride)
+    if (s_next != XBOX_HEAP_BASE)
         fail("unexpected page for the allocation after the workers");
 }
 
@@ -186,7 +217,7 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va) { (void)xbox_va; return NUL
 
 int main(int argc, char **argv)
 {
-    void *ram = calloc(1, XBOX_HEAP_TOP);
+    void *ram = VirtualAlloc(NULL, XBOX_HEAP_TOP, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     int i;
 
     if (argc != 2 || (strcmp(argv[1], "early") && strcmp(argv[1], "reverse")))
@@ -195,6 +226,30 @@ int main(int argc, char **argv)
     if (!ram) fail("no memory for the guest");
     g_xbox_mem_offset = (ptrdiff_t)(uintptr_t)ram;
     xbox_HeapInit();
+    BRIDGE_MEM32(XBOX_TLS_TEMPLATE + 4) = 0x12345678;
+    if (xbox_RuntimeInit(0xFFFFFFFFu, TLS_SIZE) ||
+        xbox_RuntimeInit(XBOX_MAIN_TLS_DATA - PAGE_BYTES, TLS_SIZE) ||
+        xbox_RuntimeInit(IMAGE_END, XBOX_TLS_TEMPLATE_BYTES + 1) ||
+        !xbox_RuntimeInit(IMAGE_END, TLS_SIZE))
+        fail("runtime layout bounds");
+    for (i = 0; i < 8; i++) {
+        stacks[i] = xbox_AllocThreadStack();
+        if (!stacks[i] || stacks[i] >= XBOX_MAIN_TLS_DATA ||
+            stacks[i] + 16 < IMAGE_END + PAGE_BYTES + STACK_SIZE ||
+            (i && stacks[i] - stacks[i - 1] != PAGE_BYTES + STACK_SIZE))
+            fail("worker stack overlaps image, guard or TLS");
+        if (!guard_present(stacks[i])) fail("worker stack lacks a guard page");
+    }
+    for (i = 0; i < 10; i++) {
+        tibs[i] = xbox_AllocThreadTib();
+        if (tibs[i] < stacks[7] + 16 || tibs[i] >= XBOX_MAIN_TLS_DATA ||
+            (i && tibs[i] - tibs[i - 1] != 2 * PAGE_BYTES))
+            fail("bad TIB placement");
+        check_tib(tibs[i]);
+    }
+    if (xbox_LaunchDataPage() < tibs[9] + 2 * PAGE_BYTES ||
+        xbox_LaunchDataPage() + 2 * PAGE_BYTES > XBOX_MAIN_TLS_DATA)
+        fail("launch data outside runtime region");
     InitializeCriticalSection(&s_guest_lock);
     s_creator = GetCurrentThreadId();
     s_ready = CreateEventA(NULL, FALSE, FALSE, NULL);
@@ -218,7 +273,19 @@ int main(int argc, char **argv)
     CloseHandle(s_ready);
     CloseHandle(s_finish);
     DeleteCriticalSection(&s_guest_lock);
-    free(ram);
+    for (i = 0; i < 8; i++) {
+        if (xbox_AllocThreadStack() != stacks[i] || BRIDGE_MEM32(stacks[i] + 16 - STACK_SIZE))
+            fail("stack not released and cleared");
+        if (xbox_AllocThreadTib() != tibs[i + 2]) fail("TIB not released");
+        check_tib(tibs[i + 2]);
+    }
+    check_tib(tibs[0]);
+    check_tib(tibs[1]);
+#ifdef _WIN32
+    VirtualFree(ram, 0, MEM_RELEASE);
+#else
+    VirtualFree(ram, XBOX_HEAP_TOP, MEM_RELEASE);
+#endif
 
     printf("guest addresses");
     for (i = 0; i < WORKERS; i++)

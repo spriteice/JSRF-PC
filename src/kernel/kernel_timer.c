@@ -176,13 +176,7 @@ void kernel_timer_start(void)
     InitializeCriticalSection(&g_timer_lock);
     g_timer_started = 1;
 
-    /* Its guest stack and TIB are taken here, before it runs, not by the
-     * thread itself. It starts just as the thread that starts the title
-     * writes its first lines, and on Windows two threads' lines in the log
-     * mix character by character, so the TIB's line from the heap, written
-     * by the new thread, would come out mixed with "Entry point". Taken
-     * here, the lines come in order, and the TIB is always the heap's first
-     * block. */
+    /* Reserve the worker slice and private TIB on the creator. */
     slot = xbox_worker_stack_alloc();
     if (slot < 0) {
         recomp_log_i(RL_WARN, KERNEL, " timer thread has no worker stack; "
@@ -196,11 +190,22 @@ void kernel_timer_start(void)
      * routine runs. */
     g_timer_tib = xbox_AllocThreadTib();
     if (!g_timer_tib) {
+        xbox_worker_stack_free(slot);
+        g_timer_esp = 0;
         recomp_log_i(RL_WARN, KERNEL, " timer thread has no TIB; "
                         "it doesn't start: no clock, timers or DPCs\n");
         return;
     }
-    CloseHandle(CreateThread(NULL, 0, kernel_timer_thread, NULL, 0, NULL));
+    HANDLE thread = CreateThread(NULL, 0, kernel_timer_thread, NULL, 0, NULL);
+    if (!thread) {
+        xbox_FreeThreadTib(g_timer_tib);
+        g_timer_tib = 0;
+        xbox_worker_stack_free(slot);
+        g_timer_esp = 0;
+        recomp_log_i(RL_WARN, KERNEL, " timer thread creation failed\n");
+        return;
+    }
+    CloseHandle(thread);
     recomp_log_text(RL_INFO, KERNEL, "  Kernel timer thread: KeTickCount, timers, DPCs and "
                     "device interrupts every millisecond\n");
 }
