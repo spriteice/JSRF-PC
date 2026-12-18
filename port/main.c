@@ -813,6 +813,7 @@ static int host_main(void)
          * write-back land in the title's heap -- the scene graph corrupted
          * the moment the title music started. */
         g_apu_state = mcpx_apu_init_standalone((uint8_t *)(g_xbox_mem_offset + 0x80000000u));
+        if (g_apu_state) atexit(mcpx_apu_stop_output);
         /* DirectSound reads the effects' state back through the APU's
          * window onto the GP's memory: keep the effects' copy there too
          * (apu_gpfx.c), where that window is plain memory. */
@@ -854,6 +855,7 @@ static int host_main(void)
     recomp_log_text(RL_INFO, BOOT, "Game returned. Cleaning up...\n");
 
     /* Cleanup */
+    mcpx_apu_stop_output();
     xbox_kernel_shutdown();
     xbox_MemoryLayoutShutdown();
     free(xbe_data);

@@ -4,9 +4,11 @@
 #include "apu.h"
 
 int mcpx_apu_irq_pending(MCPXAPUState *d);
-int xa2_init(void) { return 0; }
-void xa2_shutdown(void) {}
-int xa2_is_active(void) { return 0; }
+int xa2_lost(void) { return 0; }
+static int opens, closes;
+int xa2_init(void) { opens++; return 1; }
+void xa2_shutdown(void) { closes++; }
+int xa2_is_active(void) { return opens != closes; }
 int xa2_submit_samples(const int16_t *samples, int count) { (void)samples; return count; }
 int xa2_target_frames(void) { return 0; }
 int xa2_fill_error(void) { return 0; }
@@ -174,6 +176,15 @@ int main(void)
     mcpx_apu_vp_finalize(&d);
     qemu_cond_destroy(&d.cond);
     qemu_mutex_destroy(&d.lock);
+    MCPXAPUState *live = mcpx_apu_init_standalone((uint8_t *)ram);
+    CHECK(live && opens == 1);
+    mcpx_apu_stop_output();
+    mcpx_apu_stop_output();
+    CHECK(closes == 1);
+    mcpx_apu_restore_output();
+    CHECK(opens == 2);
+    mcpx_apu_shutdown(live);
+    CHECK(closes == 2);
     puts("apu_registers: all cases pass");
     return 0;
 }

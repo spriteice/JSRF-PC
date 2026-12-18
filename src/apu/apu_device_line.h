@@ -3,7 +3,7 @@
  *
  * apu_sdl.c opens the system's default device through SDL asking for 48 kHz
  * stereo s16 in 512-frame pulls, and lets SDL convert to whatever the device
- * really runs at, so what SDL hands back is always what was asked and the
+ * really runs at. Older builds also fixed the callback period, so the
  * back-end line read "48000 Hz stereo, 512-frame pulls" on every device (the
  * sound audit's O4, row 12b's G10). This line adds what the device itself
  * mixes at, as SDL says of the default device, once at the open:

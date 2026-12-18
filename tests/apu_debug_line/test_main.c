@@ -19,6 +19,7 @@ void mcpx_apu_debug_print(const char *group, const char *prefix);
 void mcpx_apu_music_watchdog(int count);
 
 /* apu_output.c's sound output, apu_sdl.c, which needs SDL: none here. */
+int xa2_lost(void) { return 0; }
 int xa2_init(void) { return 0; }
 void xa2_shutdown(void) {}
 int xa2_is_active(void) { return 0; }

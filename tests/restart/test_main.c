@@ -21,6 +21,9 @@
 #include "restart.h"
 #include "platform/switches.h"
 
+static int sound_stopped;
+void mcpx_apu_stop_output(void) { sound_stopped = 1; }
+void mcpx_apu_restore_output(void) { sound_stopped = sound_stopped ? 0 : -1; }
 void developer_restart(void) { }
 void playback_restart(void) { }
 
@@ -149,7 +152,7 @@ static int first(const char *dir, int fail)
             printf("FAIL first run: descriptor %d closed by a restart that failed\n", fds[i]);
             return 1;
         }
-    if (!parent_switches()) return 1;
+    if (sound_stopped || !parent_switches()) return 1;
     printf("first run: all still open\n");
     return 0;
 }
@@ -186,7 +189,7 @@ int main(int argc, char **argv)
     switches_restart(SW_JSRF_RECORD, "2");
     switches_restart(SW_JSRF_PLAY, "discard");
     recomp_restart_self();    /* before restart_init: cancel only this attempt */
-    if (!parent_switches()) return 1;
+    if (sound_stopped || !parent_switches()) return 1;
     restart_init(argv);
     switches_restart(SW_JSRF_PLAY, "new path=\u96ea");
     switches_restart(SW_JSRF_START_PHOTO, "");

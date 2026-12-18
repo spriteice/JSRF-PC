@@ -40,6 +40,7 @@ with tempfile.TemporaryDirectory(prefix="apu_backend_line-") as directory:
     else:
         command += ["-lwinmm"]  # apu_core.c's waveOut output, as src/apu/CMakeLists.txt links it
     subprocess.run(command, cwd=root, check=True)
+    subprocess.run([exe, "recover"], check=True, timeout=60)
     for arg, want in cases:
         run = subprocess.run([exe, arg], capture_output=True, text=True, timeout=60)
         lines = run.stderr.splitlines()

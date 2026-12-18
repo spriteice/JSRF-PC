@@ -68,8 +68,13 @@ stops. A short pull measures the ring, not speaker output.
 
 Always on: at the open, `[APU] the sound device as opened:` the driver, what
 the default device itself mixes at as SDL says, and what SDL hands the ring,
-which is always what was asked, as SDL converts (`apu_sdl.c`). SDL 2 doesn't
-give the device's period, so the pulls below are how it shows. In the
+including the negotiated callback size. This can differ from the physical
+device period. Once a second the running monitor checks SDL for a stopped
+device and retries missing output. A successful reopen retires waveOut.
+Normal exit and restart join the frame thread before closing output.
+The MMIO state survives until teardown so a failed relaunch can restart
+the same device model.
+In the
 10-second `[APU]` status line, the music's watchdog: the highest count in the
 last ten seconds at +0x68 of the sound library's stream handles, which stops
 the music at 300 (`apu_core.c`, from port/overrides/sound.c's hook on the

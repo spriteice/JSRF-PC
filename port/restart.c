@@ -17,6 +17,7 @@
 #include "platform/recomp_log.h"
 #include "platform/switches.h"
 #include "restart.h"
+#include "apu/apu.h"
 
 /* Kept so the process can relaunch itself. Changing the render resolution
  * means rebuilding every render target, the depth buffer and the texture
@@ -216,6 +217,7 @@ void recomp_restart_self(void)
     fflush(stdout);
     /* What the rings hold, written before the next run starts on the same
      * log; if it can't start, this run's lines go on, each at once. */
+    mcpx_apu_stop_output();
     recomp_log_end();
 #if defined(_WIN32)
     /* _execv would split a path with spaces in it ("JSRF - Jet Set Radio
@@ -254,5 +256,6 @@ void recomp_restart_self(void)
     execve(restart_argv[0], restart_argv, env);  /* only returns on failure */
     recomp_log_i(RL_ERROR, WIN, " could not relaunch: %s\n", strerror(errno));
 #endif
+    mcpx_apu_restore_output();
     free(env);
 }

@@ -17,6 +17,7 @@ void xa2_shutdown(void);
 
 /* Returns 1 if the device is open. */
 int xa2_is_active(void);
+int xa2_lost(void);
 
 /* Submit interleaved stereo 16-bit samples. Returns 1 if accepted. */
 int xa2_submit_samples(const int16_t *samples, int num_samples);

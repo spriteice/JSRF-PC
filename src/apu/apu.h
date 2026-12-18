@@ -18,6 +18,11 @@ typedef struct MCPXAPUState MCPXAPUState;
  * Returns the APU state, or NULL on failure. */
 MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr);
 
+/* Stop and join before process exit or replacement. Retain the MMIO
+ * state for other guest threads and for recovery if relaunch fails. */
+void mcpx_apu_stop_output(void);
+void mcpx_apu_restore_output(void);
+
 /* Shut down and free the APU state. */
 void mcpx_apu_shutdown(MCPXAPUState *d);
 

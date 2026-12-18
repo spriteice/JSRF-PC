@@ -317,6 +317,28 @@ static void apu_write_word(void *opaque, uint32_t off, uint32_t bits, uint32_t l
  * Public API: Init / Shutdown
  * ============================================================ */
 
+static void start_output(MCPXAPUState *d)
+{
+    /* Init monitor (waveOut output) */
+    Error *local_err = NULL;
+    mcpx_apu_monitor_init(d, &local_err);
+    if (local_err) {
+        warn_reportf_err(local_err, "mcpx_apu_monitor_init failed: ");
+    }
+
+    /* Start background frame thread */
+    qemu_thread_create(&d->apu_thread, "mcpx.apu_thread",
+                       mcpx_apu_frame_thread, d, QEMU_THREAD_JOINABLE);
+#if defined(_WIN32)
+    /* It makes the sound the device plays, a millisecond or so at a time
+     * (throttle), and sleeps in between: above the game's own threads, so
+     * that a busy moment delays the picture rather than the music (SDL's
+     * device thread, which takes what it makes, is at TIME_CRITICAL
+     * already). */
+    SetThreadPriority(d->apu_thread.thread, THREAD_PRIORITY_HIGHEST);
+#endif
+}
+
 MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
 {
     MCPXAPUState *d = (MCPXAPUState *)calloc(1, sizeof(MCPXAPUState));
@@ -348,24 +370,7 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
     /* Init software mixer for DirectSound bridge */
     apu_mixer_init();
 
-    /* Init monitor (waveOut output) */
-    Error *local_err = NULL;
-    mcpx_apu_monitor_init(d, &local_err);
-    if (local_err) {
-        warn_reportf_err(local_err, "mcpx_apu_monitor_init failed: ");
-    }
-
-    /* Start background frame thread */
-    qemu_thread_create(&d->apu_thread, "mcpx.apu_thread",
-                       mcpx_apu_frame_thread, d, QEMU_THREAD_JOINABLE);
-#if defined(_WIN32)
-    /* It makes the sound the device plays, a millisecond or so at a time
-     * (throttle), and sleeps in between: above the game's own threads, so
-     * that a busy moment delays the picture rather than the music (SDL's
-     * device thread, which takes what it makes, is at TIME_CRITICAL
-     * already). */
-    SetThreadPriority(d->apu_thread.thread, THREAD_PRIORITY_HIGHEST);
-#endif
+    start_output(d);
     mcpx_apu_wait_for_idle(d);
     /* On hosts without MMIO trapping nothing will ever resume the APU from
      * the register path, and a paused frame thread cannot answer the DSP
@@ -382,22 +387,48 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
     return d;
 }
 
+static void stop_output(MCPXAPUState *d)
+{
+    if (!d) return;
+    qemu_mutex_lock(&d->lock);
+    if (qatomic_read(&d->exiting)) {
+        qemu_mutex_unlock(&d->lock);
+        return;
+    }
+    qatomic_set(&d->exiting, true);
+    qemu_cond_broadcast(&d->cond);
+    qemu_mutex_unlock(&d->lock);
+    qemu_thread_join(&d->apu_thread);
+    mcpx_apu_monitor_finalize(d);
+}
+
+void mcpx_apu_stop_output(void)
+{
+    stop_output(g_state);
+}
+
+void mcpx_apu_restore_output(void)
+{
+    MCPXAPUState *d = g_state;
+    if (!d || !qatomic_read(&d->exiting)) return;
+    qemu_mutex_lock(&d->lock);
+    qatomic_set(&d->exiting, false);
+    d->next_frame_thirds = 0;
+    start_output(d);
+    qemu_mutex_unlock(&d->lock);
+}
+
 void mcpx_apu_shutdown(MCPXAPUState *d)
 {
     if (!d) return;
-
-    recomp_log(RL_INFO, APU, " Shutting down MCPX APU...\n");
-
-    qemu_mutex_lock(&d->lock);
-    mcpx_apu_wait_for_idle(d);
-    qatomic_set(&d->exiting, true);
-    qemu_cond_signal(&d->cond);
-    qemu_mutex_unlock(&d->lock);
-
-    qemu_thread_join(&d->apu_thread);
+    stop_output(d);
     mcpx_apu_vp_finalize(d);
-    mcpx_apu_monitor_finalize(d);
-
+    free(d->gp.dsp);
+    free(d->ep.dsp);
+    qemu_cond_destroy(&d->idle_cond);
+    qemu_cond_destroy(&d->cond);
+    qemu_mutex_destroy(&d->lock);
+    if (g_apu_state == d) g_apu_state = NULL;
     free(d);
     g_state = NULL;
     recomp_log(RL_INFO, APU, " Shutdown complete\n");

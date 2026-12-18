@@ -132,13 +132,8 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
             WAVEOUT_NUM_BUFS);
 }
 
-void mcpx_apu_monitor_finalize(MCPXAPUState *d)
+static void close_waveout(void)
 {
-    (void)d;
-    if (xa2_is_active()) {
-        xa2_shutdown();
-        return;
-    }
     if (!g_waveout.initialized) return;
 
     waveOutReset(g_waveout.hwo);
@@ -151,10 +146,44 @@ void mcpx_apu_monitor_finalize(MCPXAPUState *d)
             g_waveout.frames_written);
 }
 
+void mcpx_apu_monitor_finalize(MCPXAPUState *d)
+{
+    (void)d;
+    xa2_shutdown();
+    close_waveout();
+}
+
+/* SDL can keep issuing callbacks after disconnect. The frame thread
+ * checks device status independently of callback cadence. */
+void mcpx_apu_monitor_service(MCPXAPUState *d, int64_t now)
+{
+    static unsigned losses;
+    if (now < d->monitor.next_check_ms) return;
+    d->monitor.next_check_ms = now + 1000;
+    if (xa2_is_active()) {
+        if (!xa2_lost()) return;
+        recomp_log(RL_WARN, APU, " audio device lost (%u total)\n", ++losses);
+        xa2_shutdown();
+    }
+    if (xa2_init()) {
+        close_waveout();
+        d->next_frame_thirds = 0;
+        recomp_log(RL_INFO, APU, " audio output recovered\n");
+    }
+}
+
 void mcpx_apu_monitor_frame(MCPXAPUState *d)
 {
     if ((d->ep_frame_div + 1) % 8) {
         return;
+    }
+
+    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+    if (now >= d->monitor.next_check_ms) {
+        /* Opening the default device can block in the host driver. */
+        qemu_mutex_unlock(&d->lock);
+        mcpx_apu_monitor_service(d, now);
+        qemu_mutex_lock(&d->lock);
     }
 
     /* The sound back end's path: submit the frame the APU just finished.

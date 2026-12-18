@@ -63,18 +63,15 @@ int xa2_init(void)
     want.channels = SA_CHANNELS;
     want.samples  = SA_BUF_FRAMES;
     want.callback = sa_callback;
-    /* Whatever the device really runs at, SDL converts: the ring and the
-     * APU's pacing stay in 48 kHz stereo frames. */
-    g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    /* Negotiate callback size while keeping the ring at 48 kHz stereo. */
+    g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
     if (!g_dev) {
         recomp_log(RL_ERROR, APU, " SDL_OpenAudioDevice failed: %s\n", SDL_GetError());
         return 0;
     }
+    sa_set_period(have.samples);
     SDL_PauseAudioDevice(g_dev, 0);
     sa_set_active(1);
-    recomp_log(RL_INFO, APU, " SDL audio output (%s): %d Hz stereo, %d-frame pulls\n",
-            SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?",
-            SA_RATE, (int)have.samples);
     /* What the device itself mixes at, beside what SDL hands the ring
      * (apu_device_line.h): the default device's, as the one opened is. */
     {   char line[400];
@@ -93,6 +90,11 @@ int xa2_init(void)
     return 1;
 }
 
+int xa2_lost(void)
+{
+    return g_dev && SDL_GetAudioDeviceStatus(g_dev) == SDL_AUDIO_STOPPED;
+}
+
 void xa2_shutdown(void)
 {
     if (!xa2_is_active()) return;
@@ -100,6 +102,7 @@ void xa2_shutdown(void)
         SDL_CloseAudioDevice(g_dev);
         g_dev = 0;
     }
+    sa_stop_fake_sink();
     sa_set_active(0);
     recomp_log(RL_INFO, APU, " SDL audio output stopped (%u underruns)\n",
             (unsigned)sa_underrun_count());
