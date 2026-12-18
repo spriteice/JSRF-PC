@@ -193,6 +193,14 @@ static int inside(uint32_t slot, uint32_t base, uint32_t size)
     return slot >= base && slot - base < size;
 }
 
+int xbox_vm_writable(uint32_t va, uint32_t bytes, const char *call)
+{
+    xbox_heap_lock();
+    int ok = writable(va, bytes, call);
+    xbox_heap_unlock();
+    return ok;
+}
+
 void bridge_NtAllocateVirtualMemory(void)
 {
     uint32_t b = STACK_ARG(0), s = STACK_ARG(2), type = STACK_ARG(3), p = STACK_ARG(4);

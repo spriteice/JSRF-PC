@@ -164,6 +164,52 @@ static void pool_and_bounds(void)
     bridge_ExFreePool();
 }
 
+static void stats_are(unsigned reserved, unsigned committed, unsigned used,
+                      unsigned pool, unsigned extra_stack)
+{
+    ARG(0) = INFO;
+    bridge_MmQueryStatistics();
+    XBOX_MM_STATISTICS s;
+    memcpy(&s, XBOX_TO_NATIVE_NONNULL(INFO), sizeof s);
+    CHECK_VM(!g_eax && s.Length == sizeof s);
+    CHECK_VM(s.TotalPhysicalPages == 16384 && s.ImagePagesCommitted == 19);
+    CHECK_VM(s.AvailablePages == (xbox_guest_ram() - XBOX_HEAP_BASE) / P - used);
+    CHECK_VM(s.VirtualMemoryBytesReserved == reserved * P);
+    CHECK_VM(s.VirtualMemoryBytesCommitted == committed * P);
+    CHECK_VM(s.PoolPagesCommitted == pool && !s.CachePagesCommitted);
+    CHECK_VM(s.StackPagesCommitted == XBOX_STACK_SIZE / P + extra_stack);
+}
+
+static void statistics(void)
+{
+    CHECK_VM(xbox_RuntimeInit(g_xbox_image_hi, 0));
+    stats_are(0, 0, 0, 0, 0);
+    uint32_t a = allocate(0, 3 * P, MEM_RESERVE);
+    CHECK_VM(a && allocate(a + P, P, MEM_COMMIT) == a + P);
+    CHECK_VM(protect(a + P, P, PAGE_NOACCESS) == RW);
+    stats_are(3, 1, 1, 0, 0);
+    ARG(0) = a + P;
+    bridge_MmQueryStatistics();
+    CHECK_VM(g_eax == (uint32_t)STATUS_INVALID_PARAMETER);
+    uint32_t b = xbox_PoolAlloc(16, XBOX_HEAP_POOL);
+    uint32_t c = xbox_PoolAlloc(32, XBOX_HEAP_DEVICE);
+    CHECK_VM(b && c && b / P == c / P);
+    uint32_t stack = xbox_AllocThreadStack();
+    CHECK_VM(stack);
+    stats_are(3, 1, 2, 1, xbox_ThreadStackSize() / P);
+    xbox_FreeThreadStack(stack);
+    xbox_HeapFree(b, XBOX_HEAP_POOL);
+    CHECK_VM(!release(a + P, P, MEM_DECOMMIT));
+    stats_are(3, 0, 1, 1, 0);
+    xbox_HeapFree(c, XBOX_HEAP_DEVICE);
+    CHECK_VM(!release(a, 0, MEM_RELEASE));
+    uint32_t high = XBOX_HEAP_TOP - P;
+    CHECK_VM(allocate(high, P, MEM_RESERVE | MEM_COMMIT) == high);
+    stats_are(1, 1, 0, 0, 0);
+    CHECK_VM(!release(high, 0, MEM_RELEASE));
+    stats_are(0, 0, 0, 0, 0);
+}
+
 int main(void)
 {
     void *ram = VirtualAlloc(NULL, g_xbox_map_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -174,6 +220,7 @@ int main(void)
     alignment();
     page_states();
     pool_and_bounds();
+    statistics();
 #ifdef _WIN32
     VirtualFree(ram, 0, MEM_RELEASE);
 #else

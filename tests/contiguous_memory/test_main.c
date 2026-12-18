@@ -59,6 +59,14 @@ static void startup(void)
     CHECK_VM(a[2] == START_VA + 0x84000 && a[3] == START_VA + 0x11C000);
     CHECK_VM(a[4] == START_VA + 0x248000 && a[5] == START_VA + 0x81000);
     CHECK_VM(protection(a[1]) == WRITE_COMBINE_RW && host_page(a[1]) == RW);
+    ARG(0) = a[1];
+    bridge_MmQueryStatistics();
+    XBOX_MM_STATISTICS stats;
+    memcpy(&stats, window + (a[1] - START_VA), sizeof stats);
+    CHECK_VM(!g_eax && stats.AvailablePages == (xbox_guest_ram() - XBOX_HEAP_BASE) / P);
+    ARG(0) = a[1] - 4;
+    bridge_MmQueryStatistics();
+    CHECK_VM(g_eax == (uint32_t)STATUS_INVALID_PARAMETER);
     CHECK_VM(xbox_ContiguousAllocatedBytes() == 0x374000);
     usage_is(3532 * 1024, 6);
     ARG(0) = a[0] + 96;

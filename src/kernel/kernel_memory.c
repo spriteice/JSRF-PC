@@ -51,25 +51,18 @@ static DWORD xbox_protect_to_win32(ULONG xbox_protect)
 
 NTSTATUS __stdcall xbox_MmQueryStatistics(PXBOX_MM_STATISTICS MemoryStatistics)
 {
-    MEMORYSTATUSEX ms;
-    ms.dwLength = sizeof(ms);
-
     if (!MemoryStatistics)
         return STATUS_INVALID_PARAMETER;
 
-    if (!GlobalMemoryStatusEx(&ms))
-        return STATUS_UNSUCCESSFUL;
-
-    memset(MemoryStatistics, 0, sizeof(XBOX_MM_STATISTICS));
-    MemoryStatistics->Length = sizeof(XBOX_MM_STATISTICS);
-
-    /* Xbox has 64MB RAM. Report plausible values. */
-    ULONG page_size = 4096;
-    MemoryStatistics->TotalPhysicalPages = 64 * 1024 * 1024 / page_size; /* 16384 pages */
-    MemoryStatistics->AvailablePages = (ULONG)(ms.ullAvailPhys / page_size);
-    if (MemoryStatistics->AvailablePages > MemoryStatistics->TotalPhysicalPages)
-        MemoryStatistics->AvailablePages = MemoryStatistics->TotalPhysicalPages / 2;
-
+    /* Assemble in host memory. Writing the guest output can itself fault. */
+    XBOX_MM_STATISTICS stats = {0};
+    stats.Length = sizeof stats;
+    xbox_heap_statistics(&stats);
+    stats.StackPagesCommitted += xbox_runtime_stack_bytes() / VM_PAGE_BYTES;
+    if (g_xbox_image_hi > g_xbox_image_lo)
+        stats.ImagePagesCommitted = (g_xbox_image_hi - 1) / VM_PAGE_BYTES + 1
+                                  - g_xbox_image_lo / VM_PAGE_BYTES;
+    memcpy(MemoryStatistics, &stats, sizeof stats);
     return STATUS_SUCCESS;
 }
 
@@ -390,6 +383,23 @@ void bridge_ExAllocatePoolWithTag(void)
 void bridge_MmQueryStatistics(void)
 {
     uint32_t stats_ptr = STACK_ARG(0);
+    uint32_t offset = stats_ptr - XBOX_CONTIG_BASE;
+    if (offset < XBOX_CONTIG_SIZE) {
+        uint32_t last = stats_ptr + sizeof(XBOX_MM_STATISTICS) - 1;
+        if (xbox_ContiguousBlockSize(stats_ptr) < sizeof(XBOX_MM_STATISTICS) ||
+            host_access(xbox_ContiguousProtection(stats_ptr)) != PAGE_READWRITE ||
+            host_access(xbox_ContiguousProtection(last)) != PAGE_READWRITE) {
+            g_eax = STATUS_INVALID_PARAMETER;
+            return;
+        }
+        void *out = (uint8_t *)xbox_GetContiguousMemory() + offset;
+        g_eax = (uint32_t)xbox_MmQueryStatistics(out);
+        return;
+    }
+    if (!xbox_vm_writable(stats_ptr, sizeof(XBOX_MM_STATISTICS), "MmQueryStatistics")) {
+        g_eax = STATUS_INVALID_PARAMETER;
+        return;
+    }
     g_eax = (uint32_t)xbox_MmQueryStatistics(XBOX_TO_NATIVE(stats_ptr));
 }
 

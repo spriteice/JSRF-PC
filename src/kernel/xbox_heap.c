@@ -1190,6 +1190,57 @@ uint32_t xbox_heap_page_run(uint32_t page, int *occupied)
     return (*occupied ? end : XBOX_HEAP_TOP) - page;
 }
 
+/* Count the union of page ranges in address order. Small pool blocks
+ * can share pages, including across holes left by an intervening free. */
+static uint32_t new_pages(uint32_t first, uint32_t end, uint32_t *through)
+{
+    if (end <= *through) return 0;
+    if (first < *through) first = *through;
+    *through = end;
+    return end - first;
+}
+
+/* AvailablePages counts uncommitted physical pages in the game heap.
+ * The extra virtual mapping can hold reservations and committed bytes,
+ * but does not add RAM. The contiguous window has its own backing. */
+void xbox_heap_statistics(XBOX_MM_STATISTICS *stats)
+{
+    const uint32_t ram = xbox_guest_ram() / VM_PAGE_BYTES;
+    const uint32_t base = XBOX_HEAP_BASE / VM_PAGE_BYTES;
+    uint32_t used = 0, heap_end = 0, pool_end = 0, stack_end = 0;
+    stats->TotalPhysicalPages = ram;
+    xbox_heap_lock();
+    for (int i = 0; i < g_heap_block_count; i++) {
+        if (g_heap_blocks[i].state != HEAP_LIVE) continue;
+        uint32_t addr = g_heap_blocks[i].addr, size = g_heap_blocks[i].size;
+        uint32_t first = addr / VM_PAGE_BYTES;
+        uint32_t end = (addr + size - 1) / VM_PAGE_BYTES + 1;
+        XboxVirtualRegion *r = g_heap_blocks[i].region;
+        if (r) {
+            stats->VirtualMemoryBytesReserved += r->size;
+            for (uint32_t p = first; p < end; p++) {
+                if (!r->protection[p - first]) continue;
+                stats->VirtualMemoryBytesCommitted += VM_PAGE_BYTES;
+                if (p < ram) used++;
+            }
+            continue;
+        }
+        if (first < ram)
+            used += new_pages(first, end < ram ? end : ram, &heap_end);
+        switch (g_heap_blocks[i].call) {
+        case XBOX_HEAP_POOL:
+        case XBOX_HEAP_DEVICE:
+            stats->PoolPagesCommitted += new_pages(first, end, &pool_end);
+            break;
+        case XBOX_HEAP_KERNEL_STACK:
+            stats->StackPagesCommitted += new_pages(first, end, &stack_end);
+            break;
+        }
+    }
+    xbox_heap_unlock();
+    stats->AvailablePages = ram > base + used ? ram - base - used : 0;
+}
+
 void xbox_HeapFree(uint32_t xbox_va, XboxHeapCall call)
 {
     uint32_t size = 0;

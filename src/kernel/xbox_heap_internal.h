@@ -33,7 +33,11 @@ XboxVirtualRegion *xbox_heap_region(uint32_t va);
 void xbox_heap_release(XboxVirtualRegion *region);
 void xbox_heap_invalid_release(uint32_t va);
 uint32_t xbox_heap_page_run(uint32_t page, int *occupied);
+struct _XBOX_MM_STATISTICS;
+void xbox_heap_statistics(struct _XBOX_MM_STATISTICS *stats);
+uint32_t xbox_runtime_stack_bytes(void);
 
 uint32_t xbox_pool_size(uint32_t va);
 uint32_t xbox_vm_protection(uint32_t va);
+int xbox_vm_writable(uint32_t va, uint32_t bytes, const char *call);
 uint32_t xbox_vm_protect(uint32_t base, uint32_t size, uint32_t protection);

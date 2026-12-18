@@ -3,6 +3,7 @@
  * the upper bound. None of these pages may be lent to the game heap. */
 #include "kernel.h"
 #include "kernel_bridge.h"
+#include "xbox_heap_internal.h"
 #include <string.h>
 
 enum {
@@ -71,6 +72,16 @@ static void release(unsigned char *used, unsigned count, uint32_t first,
 }
 
 uint32_t xbox_ThreadStackSize(void) { return STACK_BYTES; }
+
+/* Timer and USB slices are inside the fixed stack. Exclude unused
+ * worker slots and the inaccessible page below each live stack. */
+uint32_t xbox_runtime_stack_bytes(void)
+{
+    uint32_t bytes = XBOX_STACK_SIZE;
+    for (int i = 0; i < STACK_COUNT; i++)
+        if (__atomic_load_n(&stack_used[i], __ATOMIC_ACQUIRE)) bytes += STACK_BYTES;
+    return bytes;
+}
 
 uint32_t xbox_AllocThreadStack(void)
 {

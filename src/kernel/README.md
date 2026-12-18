@@ -111,6 +111,18 @@ serial per page and a high-water mark that survives releases.
 `tests/contiguous_memory` checks startup placements, bounds, protection,
 reuse, GPU claims and concurrent allocation through the production code.
 
+### Memory statistics
+
+`MmQueryStatistics` reports guest pages. Available pages are the pages
+in the game heap inside RAM without a live physical commitment. Reserved
+virtual bytes include committed bytes. A committed inaccessible page still
+counts until decommit or release. Extra mapped space and the contiguous
+window do not increase physical RAM. The pool includes device objects and
+counts shared pages once. Stack pages cover the fixed stack region, live
+worker stacks and kernel stacks. The image figure covers the loaded
+section span. There is no separate guest page cache. With `RECOMP_MMTRACE`
+the minute report includes these figures for comparison across JSRF plays.
+
 ### Physical addresses and write watches
 
 `platform/xbox_physical.h` keeps the window tag in guest physical addresses.

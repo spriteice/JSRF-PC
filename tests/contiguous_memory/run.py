@@ -11,7 +11,7 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[2]
 cc = shlex.split(os.environ.get("CC", "gcc"))
 sources = ["tests/contiguous_memory/test_main.c", "src/kernel/xbox_virtual.c",
-           "src/kernel/kernel_memory.c", "src/kernel/kernel_handle.c",
+           "src/kernel/kernel_memory.c", "src/kernel/kernel_handle.c", "src/kernel/xbox_runtime.c",
            "src/kernel/xbox_heap.c", "src/kernel/xbox_contig.c", "src/kernel/guest_callers.c",
            "src/platform/recomp_log.c", "src/platform/switches.c"]
 if os.name != "nt":

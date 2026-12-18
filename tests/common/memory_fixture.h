@@ -9,6 +9,7 @@
 RECOMP_TLS uint32_t g_esp, g_eax;
 ptrdiff_t g_xbox_mem_offset;
 uint32_t g_xbox_code_lo = 0x10000, g_xbox_code_hi = 0x20000;
+uint32_t g_xbox_image_lo = 0x10000, g_xbox_image_hi = 0x22001;
 size_t g_xbox_total_ram = 64u << 20, g_xbox_map_size = 80u << 20;
 size_t xbox_GetMappedSize(void) { return g_xbox_map_size; }
 void *xbox_GetMemoryBase(void) { return (void *)(uintptr_t)g_xbox_mem_offset; }

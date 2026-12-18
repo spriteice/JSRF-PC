@@ -1410,6 +1410,16 @@ static void kernel_memory_minute(void)
     if (!recomp_report_due(&memory, tick)) return;
 
     xbox_heap_report(host_info_seconds());
+    if (xbox_mmtrace_on()) {
+        XBOX_MM_STATISTICS s;
+        if (xbox_MmQueryStatistics(&s) == STATUS_SUCCESS)
+            recomp_log_i(RL_INFO, MEM, " guest pages: %u of %u available, %u pool, %u stack,"
+                         " %u image, virtual bytes %u committed of %u reserved\n",
+                         (unsigned)s.AvailablePages, (unsigned)s.TotalPhysicalPages,
+                         (unsigned)s.PoolPagesCommitted, (unsigned)s.StackPagesCommitted,
+                         (unsigned)s.ImagePagesCommitted, (unsigned)s.VirtualMemoryBytesCommitted,
+                         (unsigned)s.VirtualMemoryBytesReserved);
+    }
     xbox_ContiguousUsage(&live, &peak, &high, &blocks);
     recomp_report_i(RC_FIELDS(contiguous, RC(live_bytes, live), RC(peak_bytes, peak),
                               RC(blocks, blocks), RC(high_bytes, high)), MEM, " contiguous: %u KB live (peak %u) in %u, %u KB of the window "
