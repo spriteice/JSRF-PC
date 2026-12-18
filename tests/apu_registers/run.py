@@ -25,14 +25,15 @@ with tempfile.TemporaryDirectory(prefix="apu_registers-") as directory:
     else:
         command += ["-lwinmm"]  # apu_core.c's waveOut output, as src/apu/CMakeLists.txt links it
     subprocess.run(command, cwd=root, check=True)
-    for irq in (False, True):
+    for irq, hold in ((0, 0), (1, 0), (0, 1), (1, 1)):
         env = dict(os.environ, RECOMP_APU_STATS="1")
-        env.pop("RECOMP_APU_SAMPLE_IRQ", None)
-        if irq:
-            env["RECOMP_APU_SAMPLE_IRQ"] = "1"
-        run = subprocess.run([exe, "irq"] if irq else [exe], env=env,
+        for name, enabled in (("RECOMP_APU_SAMPLE_IRQ", irq), ("RECOMP_APU_SEQUENCER_HOLD", hold)):
+            env.pop(name, None)
+            if enabled:
+                env[name] = "1"
+        run = subprocess.run([exe, str(irq), str(hold)], env=env,
                              capture_output=True, text=True, timeout=60)
         if (run.returncode or run.stderr.count("sequencer write 0x2008 data 0x00000800") != 4
                 or "sequencer write 0x200C data 0x00000000" not in run.stderr):
-            sys.exit(f"apu_registers: {irq=} exit {run.returncode}\n{run.stdout}{run.stderr}")
-        print(f"{irq=} {run.stdout.strip()}")
+            sys.exit(f"apu_registers: {irq=} {hold=} exit {run.returncode}\n{run.stdout}{run.stderr}")
+        print(f"{irq=} {hold=} {run.stdout.strip()}")

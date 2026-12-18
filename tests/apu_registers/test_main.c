@@ -106,7 +106,7 @@ static enum apu_frame_path step(struct apu_sequencer *seq, int64_t now, bool ton
     return path;
 }
 
-static int sequencer_cases(bool irq)
+static int sequencer_cases(bool irq, bool hold)
 {
     struct apu_sequencer seq = {0};
     const uint32_t sample = NV_PAPU_ISTS_SSLINTSTS;
@@ -139,10 +139,13 @@ static int sequencer_cases(bool irq)
     CHECK(RD(NV_PAPU_ISTS) == (global | notify_bit));
     WR(NV_PAPU_ISTS, notify_bit);
 
-    /* A short OFF keeps the same frame due. Wakes do not extend the hold. */
+    /* OFF takes effect immediately unless the hold experiment is set.
+     * Enabling the sample IRQ alone must never introduce a wait. */
+    enum apu_frame_path off = hold ? APU_FRAME_WAIT : APU_FRAME_OUTPUT;
+    CHECK(seq.hold_until_us == (hold ? 47667 : 0));
     WR(NV_PAPU_SECTL, 0);
-    CHECK(step(&seq, 43333, false, false) == APU_FRAME_WAIT);
-    CHECK(step(&seq, 43500, false, false) == APU_FRAME_WAIT);
+    CHECK(step(&seq, 43333, false, false) == off);
+    CHECK(step(&seq, 43500, false, false) == off);
     CHECK(!RD(NV_PAPU_XGSCNT) && !RD(NV_PAPU_ISTS));
     WR(NV_PAPU_SECTL, 0xf);
     WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_TRAPPED);
@@ -150,9 +153,9 @@ static int sequencer_cases(bool irq)
     WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_HALTED);
     CHECK(step(&seq, 44300, false, false) == APU_FRAME_WAIT);
     WR(NV_PAPU_SECTL, 0);
-    CHECK(step(&seq, 48599, false, false) == APU_FRAME_WAIT);
+    CHECK(step(&seq, 48599, false, false) == off);
     CHECK(step(&seq, 48600, false, false) == APU_FRAME_OUTPUT);
-    CHECK(seq.off_waits == 3 && RD(NV_PAPU_XGSCNT) == 32);
+    CHECK(seq.off_waits == (hold ? 3u : 0u) && RD(NV_PAPU_XGSCNT) == 32);
     WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING);
     WR(NV_PAPU_SECTL, 0xf);
     CHECK(step(&seq, 49000, true, false) == APU_FRAME_OUTPUT);
@@ -181,7 +184,7 @@ static int sequencer_cases(bool irq)
 
 int main(int argc, char **argv)
 {
-    (void)argv;
+    CHECK(argc == 3);
     QemuThread thread;
     const uint32_t global = NV_PAPU_ISTS_GINTSTS;
     const uint32_t trap = NV_PAPU_ISTS_FETINTSTS;
@@ -228,7 +231,7 @@ int main(int argc, char **argv)
     WR(NV_PAPU_FEMEMDATA, 0x12345678u);
     mcpx_apu_mmio_write(&d, NV_PAPU_FEMEMDATA + 1, 0xABCD, 2);
     CHECK(ram[1] == 0x12ABCD78u && RD(NV_PAPU_FEMEMDATA) == ram[1]);
-    CHECK(sequencer_cases(argc == 2) == 0);
+    CHECK(sequencer_cases(argv[1][0] == '1', argv[2][0] == '1') == 0);
     WR(select_voice, 5);
     WR(NV_PAPU_FEDECPARAM, 9);
     WR(0x20000 + NV1BA0_PIO_FREE, 0);

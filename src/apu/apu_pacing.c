@@ -85,8 +85,8 @@ static int64_t throttle(MCPXAPUState *d)
 }
 
 /* Decide after throttle releases and reacquires the lock. Even a short
- * counter stop can straddle that wait. Keep the due slot for resume,
- * without replaying the previous output or advancing the encoder. */
+ * counter stop can straddle that wait. By default OFF takes effect on
+ * the first due frame. Only the hold experiment reserves it for resume. */
 enum apu_frame_path apu_sequencer_step(MCPXAPUState *d, struct apu_sequencer *seq,
                                        int64_t now_us, bool tone, bool mixer)
 {
@@ -97,7 +97,7 @@ enum apu_frame_path apu_sequencer_step(MCPXAPUState *d, struct apu_sequencer *se
     if (tone || !enabled || !running) {
         if (!tone && !mixer) {
             if (enabled) return APU_FRAME_WAIT; /* HALTED */
-            if (now_us < seq->hold_until_us) {
+            if (seq->hold_until_us && now_us < seq->hold_until_us) {
                 seq->off_waits++;
                 return APU_FRAME_WAIT;
             }
@@ -107,7 +107,7 @@ enum apu_frame_path apu_sequencer_step(MCPXAPUState *d, struct apu_sequencer *se
     }
 
     /* Use the last real frame as the bound. Wakes cannot renew a hold. */
-    seq->hold_until_us = now_us + 5000;
+    seq->hold_until_us = sw_given(SW_RECOMP_APU_SEQUENCER_HOLD) ? now_us + 5000 : 0;
     uint32_t limit = qatomic_read(&d->regs[NV_PAPU_XGSLIM]);
     uint64_t next = (uint64_t)qatomic_read(&d->regs[NV_PAPU_XGSCNT]) + NUM_SAMPLES_PER_FRAME;
     bool wrap = limit && next >= limit;
@@ -280,9 +280,11 @@ void *mcpx_apu_frame_thread(void *arg)
                         "pause (the longest %.1f ms)\n",
                         st_gap_longest_us / 1000.0, st_gap_over, st_gap_idle,
                         st_gap_idle_longest_us / 1000.0);
-                recomp_log(RL_INFO, APU, " sequencer count %u limit %u wraps %u off waits %u sample IRQ %s\n",
+                recomp_log(RL_INFO, APU, " sequencer count %u limit %u wraps %u off waits %u hold %s sample IRQ %s\n",
                            qatomic_read(&d->regs[NV_PAPU_XGSCNT]), qatomic_read(&d->regs[NV_PAPU_XGSLIM]),
-                           seq.wraps, seq.off_waits, sw_given(SW_RECOMP_APU_SAMPLE_IRQ) ? "on" : "off");
+                           seq.wraps, seq.off_waits,
+                           sw_given(SW_RECOMP_APU_SEQUENCER_HOLD) ? "on" : "off",
+                           sw_given(SW_RECOMP_APU_SAMPLE_IRQ) ? "on" : "off");
                 seq.wraps = seq.off_waits = 0;
                 st_gap_longest_us = st_gap_idle_longest_us = 0;
                 st_gap_over = st_gap_idle = 0;

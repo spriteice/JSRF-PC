@@ -157,15 +157,16 @@ An unlisted main register retains ordinary storage. VP writes queue while trappe
 PIO_FREE reports the available space in bytes. RECOMP_APU_STATS logs the
 first four writes to each of 0x2008 and 0x200C before applying masks.
 The same trace reports the count, limit, wrap count, waits with the
-sequencer off and whether the sample interrupt experiment is enabled.
+sequencer off and the state of both experiments.
 
 JSRF sets a limit of 2,048 samples and clears the count before enabling
 the sequencer. Each full VP frame advances XGSCNT by 32 samples, including
 when the front end is trapped. At the limit the counter keeps any remainder.
-A zero limit lets the 32-bit count run freely. A brief counter stop holds
-the due frame until resume or 5 ms after the last full frame. The worker
-continues acknowledging DSP commands during the wait. Startup, test tones,
-software mixer output and longer stops retain the output path.
+A zero limit lets the 32-bit count run freely. Turning the counter off takes
+effect at the next due frame. DSP command acknowledgements continue.
+Only the optional RECOMP_APU_SEQUENCER_HOLD=1 experiment defers that
+frame until resume or 5 ms after the last full frame. Startup, test tones
+and software mixer output bypass it.
 
 The model draws on xboxrecomp's [sample counter](https://github.com/sp00nznet/xboxrecomp/commit/5e40efb)
 and [sequencer hold](https://github.com/sp00nznet/xboxrecomp/pull/264).
@@ -174,7 +175,7 @@ reprograms the sequencer, restarts DSP processing and requests a 10 ms
 stall. There is no evidence this should happen every 42.67 ms.
 `RECOMP_APU_SAMPLE_IRQ=1` enables that experiment by latching ISTS bit 3
 on wrap. The ordinary IEN mask and write-one-to-clear rules apply.
-Leave it unset for normal play.
+The two switches are independent. Leave both unset for normal play.
 
 The timer's vector 5 query and guest reads use the same interrupt
 calculation. Writing a one acknowledges a latched notification. The trap
