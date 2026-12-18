@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "kernel_guest.h"
+#include "guest_callers.h"
 #include "xbox_memory_layout.h"
 #include "platform/switches.h"
 #include "platform/hash.h"
@@ -437,6 +438,7 @@ void recomp_trace_enter(const char *name, uint32_t va)
 
         if (n <= 0 || n > 32)
             n = 8;
+        while (n && !xbox_guest_stack_word(g_esp, n)) n--;
         recomp_log_text(RL_INFO, TRACE, "         args:");
         for (i = 1; i <= n; i++)
             recomp_log_more(" %d=%08X", i,

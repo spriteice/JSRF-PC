@@ -71,6 +71,33 @@ int xbox_is_return_address(uint32_t va)
     return 0;
 }
 
+static uint32_t stack_start, stack_stride, stack_bytes, stack_guard;
+
+void xbox_guest_stack_layout(uint32_t start, uint32_t stride, uint32_t count, uint32_t guard)
+{
+    stack_start = start;
+    stack_stride = stride;
+    stack_bytes = stride * count;
+    stack_guard = guard;
+}
+
+/* The next slot's guard lies immediately above a worker stack. A diagnostic
+ * may request more words than remain, including in a later chunk of a
+ * crash dump. Bound every chunk relative to the original stack pointer. */
+int xbox_guest_stack_word(uint32_t esp, int index)
+{
+    int64_t delta = (int64_t)index * 4;
+    int64_t addr = esp + delta;
+    if (addr < 0 || addr > UINT32_MAX - 3u) return 0;
+    uint32_t offset = esp - stack_start;
+    if (offset < stack_bytes) {
+        uint32_t in_slot = offset % stack_stride;
+        return in_slot >= stack_guard && in_slot + delta >= stack_guard &&
+               in_slot + delta + 4 <= stack_stride;
+    }
+    return addr + 4 <= stack_start || addr >= (int64_t)stack_start + stack_bytes;
+}
+
 int xbox_guest_callers(uint32_t esp, int first, int words, uint32_t *va, int *at, int most)
 {
     int n = 0, k;
@@ -79,6 +106,10 @@ int xbox_guest_callers(uint32_t esp, int first, int words, uint32_t *va, int *at
         return 0;
     for (k = first; k < first + words && n < most; k++) {
         uint32_t v, word = esp + 4u * (uint32_t)k;   /* k may be -1: esp - 4 */
+        if (!xbox_guest_stack_word(esp, k)) {
+            if (k < 0) continue;
+            break;
+        }
         memcpy(&v, (const uint8_t *)((uintptr_t)word + g_xbox_mem_offset), sizeof v);
         if (xbox_is_return_address(v)) {
             va[n] = v;

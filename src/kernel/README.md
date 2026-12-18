@@ -111,6 +111,13 @@ serial per page and a high-water mark that survives releases.
 `tests/contiguous_memory` checks startup placements, bounds, protection,
 reuse, GPU claims and concurrent allocation through the production code.
 
+### Worker stack diagnostics
+
+Worker stack guards also bound the guest caller scan. A lock contention
+report can request 256 words even when the worker has just started and
+its stack pointer is only a few words below the next guard. The scan
+keeps callers through the last readable word and stops at the boundary.
+
 ### Memory statistics
 
 `MmQueryStatistics` reports guest pages. Available pages are the pages

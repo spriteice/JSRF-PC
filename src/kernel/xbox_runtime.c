@@ -4,6 +4,7 @@
 #include "kernel.h"
 #include "kernel_bridge.h"
 #include "xbox_heap_internal.h"
+#include "guest_callers.h"
 #include <string.h>
 
 enum {
@@ -40,6 +41,7 @@ int xbox_RuntimeInit(uint32_t image_end, uint32_t tls_size)
         }
     }
     stacks = start;
+    xbox_guest_stack_layout(start, STACK_STRIDE, STACK_COUNT, PAGE_BYTES);
     tibs = start + STACK_COUNT * STACK_STRIDE;
     tls_bytes = tls_size;
     memset(stack_used, 0, sizeof stack_used);

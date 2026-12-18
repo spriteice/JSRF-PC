@@ -13,6 +13,7 @@
 #endif
 #include "xbox_memory_layout.h"
 #include "kernel_bridge.h"
+#include "guest_callers.h"
 
 #define WORKERS     5
 #define STACK_SIZE  (512u * 1024u)
@@ -257,6 +258,26 @@ int main(int argc, char **argv)
             (i && stacks[i] - stacks[i - 1] != PAGE_BYTES + STACK_SIZE))
             fail("worker stack overlaps image, guard or TLS");
         if (!guard_present(stacks[i])) fail("worker stack lacks a guard page");
+    }
+    /* Contention on a just-started worker asks for a 256-word backtrace
+     * with only 27 words left. Keep the last valid caller, including
+     * when the diagnostic starts a word below the stack or in a guard. */
+    {
+        uint32_t end = stacks[3] + 16, low = end - STACK_SIZE;
+        uint32_t callers[16];
+        int at[16];
+        g_xbox_code_lo = 0x11000;
+        g_xbox_code_hi = 0x12000;
+        BRIDGE_MEM8(0x11010) = 0xE8;
+        BRIDGE_MEM32(end - 4) = 0x11015;
+        BRIDGE_MEM32(low) = 0x11015;
+        if (xbox_guest_callers(end - 108, 0, 256, callers, at, 16) != 1 ||
+            at[0] != 26 || callers[0] != 0x11015 ||
+            xbox_guest_callers(end - 108, 32, 32, callers, at, 16) ||
+            xbox_guest_callers(end, 0, 256, callers, at, 16) ||
+            xbox_guest_callers(low, -1, 2, callers, at, 16) != 1 || at[0] != 0)
+            fail("backtrace crossed worker stack guard");
+        g_xbox_code_lo = g_xbox_code_hi = 0;
     }
     for (i = 0; i < 10; i++) {
         tibs[i] = xbox_AllocThreadTib();
