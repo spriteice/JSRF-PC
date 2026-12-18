@@ -19,6 +19,8 @@
 void sa_pull(int16_t (*out)[SA_CHANNELS], uint32_t want);
 /* The ring emptied, before the output opens (xa2_init). */
 void sa_reset(void);
+void sa_set_period(int frames);
+void sa_stop_fake_sink(void);
 /* Whether the output is open, which the ring's counts depend on: set by
  * apu_sdl.c as it opens and shuts the device, read by xa2_is_active. */
 void sa_set_active(int on);

@@ -23,6 +23,9 @@ int xa2_submit_samples(const int16_t *samples, int num_samples);
 
 /* Get the preferred buffer size in samples. */
 int xa2_get_buffer_size(void);
+/* Fill error at the last pull, in 48 kHz stereo frames. */
+int xa2_fill_error(void);
+int xa2_target_frames(void);
 
 /* Frames waiting in the output ring, or -1 if this backend has no ring the
  * APU can pace itself on. */

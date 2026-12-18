@@ -54,6 +54,16 @@ The sound goes out through SDL2's audio (`apu_sdl.c`), on Linux and Windows, at 
 | `apu_debug.h` | Debug logging macros |
 | `fpconv.h` | IEEE 754 float/int conversion utilities |
 
+## Output timing
+
+Each 32-sample VP frame has a monotonic deadline. The fill error at a
+pull trims the rate by at most 0.5%. The ring target defaults to 40 ms
+with a minimum of two callback periods, bounded by the ring capacity.
+After three periods of production without a pull the ring retains the
+latest target of sound. The normal output report separates short pulls
+before the first audio from later ones, counts missing frames and reports
+stops. A short pull measures the ring, not speaker output.
+
 ## What the log says
 
 Always on: at the open, `[APU] the sound device as opened:` the driver, what

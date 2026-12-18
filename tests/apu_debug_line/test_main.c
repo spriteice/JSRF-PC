@@ -23,6 +23,8 @@ int xa2_init(void) { return 0; }
 void xa2_shutdown(void) {}
 int xa2_is_active(void) { return 0; }
 int xa2_submit_samples(const int16_t *samples, int num_samples) { (void)samples; return num_samples; }
+int xa2_target_frames(void) { return 0; }
+int xa2_fill_error(void) { return 0; }
 int xa2_get_buffer_size(void) { return 0; }
 int xa2_ring_level(void) { return 0; }
 int xa2_ms_since_pull(void) { return 0; }

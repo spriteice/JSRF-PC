@@ -182,6 +182,42 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_
 }
 void mcpx_apu_dsp_ack_tick(MCPXAPUState *d) { (void)d; }
 
+/* Feed the production ring and deadline controller exact device clocks.
+ * A half-second outage must neither build a backlog nor delay a frame. */
+static int periods(void)
+{
+    static const int sizes[] = {480, 512, 1024, 2048};
+    static int16_t out[2048][SA_CHANNELS];
+    sa_set_active(1);
+    for (unsigned k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
+        int period = sizes[k];
+        sa_reset();
+        sa_set_period(period);
+        if (xa2_get_buffer_size() != period) return 1;
+        int target = xa2_target_frames();
+        if (target < 2 * period) return 2;
+        for (int j = 0; j < target; j += 256) xa2_submit_samples(eight, 256);
+        uint32_t start = sa_underrun_count();
+        int64_t due = 0, pull = 0;
+        for (int i = 0; i < 4500; i++) {
+            if (due >= pull) {
+                if (due < 3000000 || due >= 4500000) {
+                    if (due >= 4500000 && due < 4500000 + period * 125 / 2 && xa2_ring_level() != target)
+                        return 3;
+                    sa_pull(out, period);
+                }
+                pull += period * 125 / 2;
+            }
+            if (i % 8 == 7) xa2_submit_samples(eight, 256);
+            int step = apu_frame_step();
+            if (step < 1980 || step > 2020) return 4;
+            due += step;
+        }
+        if (sa_underrun_count() != start) return 5;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static MCPXAPUState state;
@@ -196,6 +232,7 @@ int main(int argc, char **argv)
     pthread_t holding, frames;
 
     for (i = 0; i < (int)(sizeof eight / sizeof eight[0]); i++) eight[i] = SENT;
+    if (argc > 1 && !strcmp(argv[1], "periods")) return periods();
     xa2_set_mute(mute);
     if (xa2_muted() != mute) return 4;
     qemu_mutex_init(&d->lock);
@@ -215,6 +252,7 @@ int main(int argc, char **argv)
     t0 = now_us();
     if (pthread_create(&frames, NULL, mcpx_apu_frame_thread, d) != 0) return 2;
     if (pthread_join(frames, NULL) != 0) return 2;
+    if (!wall) sa_stop_fake_sink();
     if (first < 0 || n - first < 100) return 3;
 
     for (i = 1; i < n; i++) {

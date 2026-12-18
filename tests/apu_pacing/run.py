@@ -129,6 +129,7 @@ with tempfile.TemporaryDirectory(prefix="apu_pacing-") as directory:
                "src/platform/switches.c", "-Wl,--wrap=SleepConditionVariableCS",
                "-lm", "-o", exe]
     subprocess.run(command, cwd=root, check=True)
+    subprocess.run([exe, "periods"], check=True, timeout=10)
     raw = pathlib.Path(directory) / "sink.raw"
     for name, args, stalled in CASES:
         control = args == ["hold"]

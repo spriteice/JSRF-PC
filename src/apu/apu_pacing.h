@@ -27,6 +27,9 @@
 
 #include "apu_state.h"
 
+/* VP interval in thirds of a microsecond. */
+int apu_frame_step(void);
+
 /* The frame thread (apu_core.c starts it). */
 void *mcpx_apu_frame_thread(void *arg);
 /* Ask the frame thread to pause, and wait until it has; the APU's lock is
