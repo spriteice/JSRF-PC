@@ -786,6 +786,10 @@ running while it is open, but your input goes to the menu.
     the glare doesn't flick in and out as the line passes an edge, a pole
     or a gap. It also hides the dim sprite the game draws in the glare's
     place while the sun is blocked.
+    **Skate push overlap** (`JSRF_SKATE_OVERLAP=1`) lets up to four short
+    pushes with the same sound play at once. Try it when racing alongside
+    other skaters if one push seems to cut the previous one short. Restart
+    after changing it. The rolling and grinding loops stay as they were.
   - **Far buildings test:** Finds which area Far buildings adds draws
     something out of place, such as buildings floating in the sky. Stand
     where it shows, and press + on Leave out area: each press leaves out the

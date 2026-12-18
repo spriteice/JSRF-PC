@@ -30,7 +30,7 @@ source = """
 # case: (settings file, developer.cfg, environment, lines the log must have,
 # lines it must not)
 switches = ("RECOMP_GL_PROFILE", "RECOMP_LOCK_WATCH", "RECOMP_GL_STENCILVIS",
-            "RECOMP_GL_VCACHE", "RECOMP_APU_MIX", "JSRF_SUN_FIX")
+            "RECOMP_GL_VCACHE", "RECOMP_APU_MIX", "JSRF_SUN_FIX", "JSRF_SKATE_OVERLAP")
 cases = {
     "none": (None, None, {},
              [f"{when}: {name}=-" for when in ("started", "restarting") for name in switches],
@@ -147,6 +147,8 @@ cases["timeline_retired"] = (None, "RECOMP_GL_TIMELINE=1\n", {}, ["started:"], [
 # The last experiment must be omitted from the next process too.
 cases["sun_log"] = (None, "JSRF_SUN_LOG=1\n", {},
                     ["[DEV] JSRF_SUN_LOG=1 from developer.cfg", "started:"], [])
+cases["skate_overlap"] = (None, "JSRF_SKATE_OVERLAP=1\n", {},
+                          ["started: JSRF_SKATE_OVERLAP=1", "restarting: JSRF_SKATE_OVERLAP=-"], [])
 cases["sun_fix"] = (None, "JSRF_SUN_FIX=1\n", {},
                     ["[DEV] JSRF_SUN_FIX=1 from developer.cfg", "started: JSRF_SUN_FIX=1",
                      "restarting: JSRF_SUN_FIX=-"], [])
@@ -253,7 +255,7 @@ with tempfile.TemporaryDirectory(prefix="developer-") as directory:
             or ticks["Experimental"]):
         raise SystemExit(f"menu: with nothing changed, the ticks are {ticks}")
     # Experimental's rows, each with a name of its own, unticked until asked for.
-    if pages["Experimental"] != ["Sun flare fix (Restart)"]:
+    if pages["Experimental"] != ["Sun flare fix (Restart)", "Skate push overlap (Restart)"]:
         raise SystemExit(f"menu: Experimental's rows are {pages['Experimental']}")
     queue = 1 << len(perf)
     pages, ticks = menu("RECOMP_NV2A_QUEUE=0\n")
@@ -279,9 +281,9 @@ with tempfile.TemporaryDirectory(prefix="developer-") as directory:
     # order puts it.
     ticked = {"Logging": ["JSRF_ADX_ERR_LOG (Restart)", "RECOMP_LOCK_WATCH (Restart)"],
               "Engine switches": ["RECOMP_GL_VCACHE=0 (Restart)"],
-              "Experimental": ["Sun flare fix (Restart)"]}
+              "Experimental": ["Skate push overlap (Restart)"]}
     pages, ticks = menu("JSRF_ADX_ERR_LOG=1\nRECOMP_LOCK_WATCH=1\nRECOMP_GL_VCACHE=0\n"
-                        "JSRF_SUN_FIX=1\n")
+                        "JSRF_SKATE_OVERLAP=1\n")
     for page, rows in ticked.items():
         want = sum(1 << pages[page].index(row) for row in rows)
         if ticks[page] != want:

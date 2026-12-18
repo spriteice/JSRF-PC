@@ -119,13 +119,13 @@ void xbox_MenuAdd(const XBOX_MENU_ITEM *items, int count)
 
 /* Two of Logging's switches, three of Engine switches': one that is set to
  * 1, one that is set to 0, and RECOMP_APU_MIX, set to a word, xemu; and
- * Experimental's last, the last switch of all. A line each, "-" when it is
+ * Experimental's two switches. A line each, "-" when it is
  * not set. */
 static void show(const char *when)
 {
     static const RecompSwitch ids[] = { SW_RECOMP_GL_PROFILE, SW_RECOMP_LOCK_WATCH,
                                         SW_RECOMP_GL_STENCILVIS, SW_RECOMP_GL_VCACHE,
-                                        SW_RECOMP_APU_MIX, SW_JSRF_SUN_FIX };
+                                        SW_RECOMP_APU_MIX, SW_JSRF_SUN_FIX, SW_JSRF_SKATE_OVERLAP };
     size_t i;
     for (i = 0; i < sizeof ids / sizeof ids[0]; i++) {
         const char *name = switch_name(ids[i]), *v = getenv(name);

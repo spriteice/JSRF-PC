@@ -207,6 +207,14 @@ With `RECOMP_APU_STATS=1`, join `[VOICE]` lines within one process.
   methods submitted on that thread inside the call, even if the FIFO
   drains later. Zero leaves the caller unknown. A play can issue an OFF
   before an ON when the game's buffer is busy.
+* `push` samples the single-copy positional buffer's status before play
+  on the skater's animation path. For a successful query (`hr=00000000`),
+  bits in `0x80000001` are the game's busy test. With Skate push overlap
+  enabled, `copy=1` through `3` select alternate buffers. Zero keeps the
+  original, including on exhaustion or setup failure. Match by `req` to
+  see whether a stop actually followed. Status alone cannot prove a cut.
+  [skate_sound](../../tests/skate_sound/test_main.c) drives these overrides
+  with synthetic service calls. Live allocation and audibility need a game run.
 * Match `start` and `off` by hardware slot `v` and `gen`. The latter is
   the title's VOICE_OFF. Other endings are `release`, `source-end`,
   `stream-stop` and `stream-empty`. Age counts 32-sample VP frames.

@@ -50,6 +50,7 @@ SWITCH(JSRF_RECORD,                TEXT, NULL,  "records the pad from the start 
 SWITCH(JSRF_RO_RDATA,              FLAG, NULL,  "the game's .rdata made read-only, so a stray write faults")
 SWITCH(JSRF_SAVE_DIR,              TEXT, NULL,  "the folder the engine keeps its cache in")
 SWITCH(JSRF_SETTINGS_FILE,         TEXT, NULL,  "the settings file, the launchers' data/settings.cfg")
+SWITCH(JSRF_SKATE_OVERLAP,         FLAG, NULL,  "separate buffers for overlapping skate pushes", DEV(EXPERIMENTAL, "1", 2, "Skate push overlap"))
 SWITCH(JSRF_SKIP_PROMPT_AT,        TEXT, NULL,  "test only: the cutscene skip prompt tried once at t seconds")
 SWITCH(JSRF_SNAP,                  TEXT, NULL,  "a snapshot of guest RAM around one call, at a flip, flip[:k]")
 SWITCH(JSRF_SNAP_ARG,              TEXT, NULL,  "only snapshot calls whose n-th argument is val, n=val")

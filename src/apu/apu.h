@@ -35,6 +35,7 @@ void mcpx_apu_mmio_write(MCPXAPUState *d, uint64_t addr, uint64_t val, unsigned 
 /* Optional JSRF diagnostics. Exchange the current thread's sound request
  * tag (zero outside a request). Record the owner seen by the guest ISR. */
 uint32_t mcpx_apu_voice_request(uint32_t request);
+uint32_t mcpx_apu_current_request(void);
 void mcpx_apu_voice_owner(uint32_t voice, uint32_t owner);
 
 /* Play a 440Hz test tone through the APU pipeline to verify audio output.

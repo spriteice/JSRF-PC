@@ -196,6 +196,10 @@
     X(0x00149F5Eu, "runtime.c", "RtlFreeHeap", "a block freed twice found (recomp_check.h)", 16) \
     X(0x0014A12Eu, "runtime.c", "RtlReAllocateHeap", "a block freed twice found (recomp_check.h)", 20) \
     X(0x0017CAB0u, "runtime.c", "_chkstk", "a frame size past reason logged", 4) \
+    /* skate_sound.c */ \
+    X(0x000A2200u, "skate_sound.c", "a skater's push", "scope overlapping one-shots to the animation event", 8) \
+    X(0x001189D0u, "skate_sound.c", "place a sound", "position the selected push copy", 20) \
+    X(0x001191D0u, "skate_sound.c", "play a sound in a bank", "give simultaneous pushes separate buffers", 24) \
     /* sound.c */ \
     X(0x0006F730u, "sound.c", "the disc error screen raised", "the sound's error code logged first (adx_err.c)", 4) \
     X(0x0007E830u, "sound.c", "a character destroyed", "release its voice lines (voice_follow.c)", 4) \

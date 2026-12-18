@@ -273,6 +273,11 @@ static struct {
 static uint32_t s_trap_voice;                  /* the voice the last trap was for */
 static _Thread_local uint32_t s_request;
 
+uint32_t mcpx_apu_current_request(void)
+{
+    return s_request;
+}
+
 uint32_t mcpx_apu_voice_request(uint32_t request)
 {
     uint32_t previous = s_request;
