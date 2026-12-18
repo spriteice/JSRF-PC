@@ -187,7 +187,7 @@ void xbox_guest_lock_release(void)
 
 /* Only the SDL side is synthetic. The first pad is present even without
  * hardware. Drive four different inputs, then unplug player two. */
-static unsigned host_mask = 15, motors;
+static unsigned host_mask = 7, motors;
 static unsigned removed;
 static void unplugged(unsigned slot) { removed |= 1u << slot; }
 static int s_claimed_list;
@@ -324,8 +324,9 @@ static void drive_pads(unsigned frame)
         if (!(pending & INTR_RHSC) || xbox_OhciRead(b + HC_RH_DESCRIPTOR_A, 1) != 4)
             fail("expected four root ports and an arrival interrupt");
         for (unsigned i = 0; i < 4; ++i) {
-            if ((xbox_OhciRead(ROOT(i), 4) & 0x10001) != 0x10001)
-                fail("missing connection or change bit");
+            unsigned expected = i == 1 ? 0x10001 : 1;
+            if ((xbox_OhciRead(ROOT(i), 4) & 0x10001) != expected)
+                fail("only player four should arrive after the initial scan");
             xbox_OhciWrite(ROOT(i) + 2, 1, 1);
         }
     }
@@ -697,6 +698,16 @@ static void routines_not_in_dispatch(void)
  * other controller must still be at reset when the driver starts it. */
 static void check_ohci_registers(void)
 {
+    if (ohci_frame_interrupts(0x7fff) != INTR_SF ||
+        ohci_frame_interrupts(0x8000) != (INTR_SF | 0x20) ||
+        ohci_frame_interrupts(0xffff) != INTR_SF ||
+        ohci_frame_interrupts(0) != (INTR_SF | 0x20))
+        fail("XPP frame extension needs both transitions of bit 15");
+    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, 1, 4);
+    for (unsigned i = 0; i < 4; ++i)
+        if (xbox_OhciRead(ROOT(i), 4) != (i == 1 ? 0x100u : 0x101u))
+            fail("startup pads must survive reset without a hotplug change");
+    host_mask = 15;
     UsbGamepad pad = { .slot = 2 };
     UsbSetup request = { 0xC1, 1, 0x0100, 0, 20 };
     uint8_t reply[20];

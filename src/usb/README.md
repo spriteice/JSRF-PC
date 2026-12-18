@@ -16,8 +16,10 @@ HC1 has separate registers and carries no player input.
 Slot zero stays present for the keyboard, scripts and playback. Slots
 one through three follow SDL attachment. The input layer scans for new
 devices about once a second even before XPP starts polling. Existing
-controllers keep their slots. After the driver first enables hub interrupts,
-changes latch in the port and interrupt status registers. Removing a pad
+controllers keep their slots. XPP reads current connections at 001BD2F1
+before enabling hub interrupts at 001BD31F. Pads present at reset are
+visible in that scan. Later changes latch in the port and interrupt status
+registers. Removing a pad
 invalidates its address and releases the free camera's last stick sample.
 
 XPP resets one port at a time. That pad answers at address zero until
@@ -29,6 +31,8 @@ carry two little-endian motor strengths after the ID and length.
 The worker targets the endpoint's 4 ms interval. The guest lock protects
 host input and descriptor walks. The kernel delivers vector 1 after the
 walk. The XPP DPC consumes the HCCA done chain before acknowledging WDH.
+The ISR at 001C288F extends the frame count on each transition of bit 15.
+This keeps XPP's next-frame waits valid across the 16-bit HCCA wrap.
 
 The recompiler must regenerate the game bodies when moving from the old
 pad overrides. XPP handles discovery, handles, polling and feedback.

@@ -26,6 +26,14 @@
 #define XBOX_OHCI1_BASE   0xFED08000u
 #define XBOX_OHCI_SIZE    0x00001000u   /* 4 KB, the length XAPI registers */
 
+/* XPP extends the HCCA frame number on both transitions of bit 15.
+ * Include StartOfFrame on every tick, even at the two boundaries. */
+static inline uint32_t ohci_frame_interrupts(uint16_t frame)
+{
+    enum { start_of_frame = 0x04u, frame_overflow = 0x20u };
+    return start_of_frame | ((frame & 0x7fffu) == 0 ? frame_overflow : 0);
+}
+
 /* Start once unless RECOMP_USB=0. The optional removal callback runs
  * under the guest lock with the zero-based logical slot. */
 void xbox_OhciInit(void (*disconnected)(unsigned slot));

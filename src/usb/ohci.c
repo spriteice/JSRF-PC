@@ -83,10 +83,8 @@ extern OHCI_TLS uint32_t g_fs_base;
 /* HcInterruptStatus / Enable */
 #define INTR_SO                 0x00000001u   /* scheduling overrun          */
 #define INTR_WDH                0x00000002u   /* writeback done head         */
-#define INTR_SF                 0x00000004u   /* start of frame              */
 #define INTR_RD                 0x00000008u   /* resume detected             */
 #define INTR_UE                 0x00000010u   /* unrecoverable error         */
-#define INTR_FNO                0x00000020u   /* frame number overflow       */
 #define INTR_RHSC               0x00000040u   /* root hub status change      */
 #define INTR_MIE                0x80000000u   /* master interrupt enable     */
 
@@ -110,6 +108,9 @@ extern OHCI_TLS uint32_t g_fs_base;
 #define OHCI_PORTS 4
 #define PORT_REG(i) (HcRhPortStatus1 + (i) * 4u)
 
+/* XPP 001C0757, no internal hub. Both indices are zero-based. */
+static unsigned logical_slot(unsigned root) { return root ^ 2u; }
+
 typedef struct {
     uint32_t base;                      /* Xbox VA of the register block   */
     uint32_t reg[OHCI_REG_MAX / 4];
@@ -117,7 +118,6 @@ typedef struct {
     int      index;
     UsbGamepad pads[OHCI_PORTS];  /* indexed by physical root port */
     unsigned default_port;        /* last port reset, until SET_ADDRESS */
-    int listening;
 } OhciController;
 
 static OhciController s_hc[2];
@@ -223,7 +223,7 @@ static void port_request(OhciController *hc, uint32_t off, uint32_t bits)
      * zero. MMIO from the guest and the list walker share the guest lock. */
     if ((bits & PORT_W_PRS_SET_RESET) && (next & PORT_CCS)) {
         unsigned port = (off - HcRhPortStatus1) / 4;
-        hc->pads[port] = (UsbGamepad){ .slot = port ^ 2u };
+        hc->pads[port] = (UsbGamepad){ .slot = logical_slot(port) };
         hc->default_port = port;
     }
     /* Only the controller thread may call the guest ISR. */
@@ -243,9 +243,13 @@ static void ohci_write_word(void *dev, uint32_t off, uint32_t bits, uint32_t lan
     case HC_COMMAND:
         if (bits & CS_HCR) {
             hc_clear(hc, HcControl, 0xC0u);
-            hc->listening = 0;
-            for (unsigned i = 0; i < (hc->index ? 2u : OHCI_PORTS); ++i)
-                hc_store(hc, PORT_REG(i), PORT_PPS);
+            /* Reset the bus, keeping physical attachments visible to
+             * XPP's initial scan before RHSC is enabled (001BD2F1). */
+            for (unsigned i = 0; i < (hc->index ? 2u : OHCI_PORTS); ++i) {
+                hc_clear(hc, PORT_REG(i), ~(PORT_PPS | PORT_CCS));
+                hc->pads[i] = (UsbGamepad){ .slot = logical_slot(i) };
+            }
+            hc_store(hc, HcFmNumber, 0);
             hc_store(hc, HcInterruptStatus, 0);
             hc_store(hc, HcInterruptEnable, 0);
             hc_store(hc, off, 0);  /* HCR completes synchronously */
@@ -341,7 +345,7 @@ static void ohci_write(OhciController *hc, uint32_t off, uint32_t v, int size)
 static void update_ports(OhciController *hc)
 {
     for (unsigned i = 0; i < OHCI_PORTS; ++i) {
-        unsigned slot = i ^ 2u;
+        unsigned slot = logical_slot(i);
         int present = usb_gamepad_present(slot);
         uint32_t status = hc_load(hc, PORT_REG(i));
         if (!!(status & PORT_CCS) == present) continue;
@@ -645,8 +649,12 @@ static void ohci_reset(OhciController *hc, uint32_t base, int index)
     hc->reg[HcRhDescriptorB / 4]  = 0x00000000u;
     hc->reg[HcRhStatus / 4]       = 0x00000000u;
 
-    for (unsigned i = 0; i < (index ? 2u : OHCI_PORTS); ++i)
+    for (unsigned i = 0; i < (index ? 2u : OHCI_PORTS); ++i) {
         hc->reg[PORT_REG(i) / 4] = PORT_PPS;
+        hc->pads[i].slot = logical_slot(i);
+        if (!index && usb_gamepad_present(logical_slot(i)))
+            hc->reg[PORT_REG(i) / 4] |= PORT_CCS;
+    }
 }
 
 /* The controller, running on its own thread.
@@ -687,9 +695,7 @@ static DWORD WINAPI ohci_thread(LPVOID param)
             xbox_guest_lock_release();
             continue;
         }
-        if ((enable & (INTR_RHSC | INTR_MIE)) == (INTR_RHSC | INTR_MIE))
-            hc->listening = 1;
-        if (hc->listening) update_ports(hc);
+        update_ports(hc);
 
         /* Be the bus master. ControlListEnable in HcControl says the driver
          * wants the list walked; ControlListFilled says it has put something
@@ -761,7 +767,7 @@ static DWORD WINAPI ohci_thread(LPVOID param)
             hc_store(hc, HcFmNumber, frame);
             if (guest_ok(hcca, 0x100))
                 wr32(hcca + 0x80, frame);
-            hc_set(hc, HcInterruptStatus, INTR_SF);
+            hc_set(hc, HcInterruptStatus, ohci_frame_interrupts((uint16_t)frame));
         }
 
         /* Consecutive frames may raise the same source indefinitely.
