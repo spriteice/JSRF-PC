@@ -42,6 +42,7 @@ source = ((here / "prelude.c").read_text(encoding="utf-8")
           + cut(sched, "#define KTHREAD_SLOTS 32", "/* Exposed so the crash handler")
           + "void kthread_report(void);\n"
           + cut(sched, "#define KERNEL_REPORT_MS 20", "void xbox_guest_lock_release(void)")
+          + cut(sched, "static uint64_t last_apu_interrupt;", "\n") + "\n"
           + cut(sched, "/* Say so when the picture stops", "/* How long the guest has been stuck")
           + (here / "test_main.c").read_text(encoding="utf-8"))
 

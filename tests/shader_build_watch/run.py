@@ -43,6 +43,7 @@ renderer = ((here / "gl_prelude.c").read_text(encoding="utf-8") + "\n"
             + cut(gl, "uint32_t nv2a_gl_flips(void) {", "\n") + "\n"
             + (here / "test_main.c").read_text(encoding="utf-8"))
 kernel = ((here / "kernel_prelude.c").read_text(encoding="utf-8") + "\n"
+          + cut(sched, "static uint64_t last_apu_interrupt;", "\n") + "\n"
           + cut(sched, "/* Say so when the picture stops", "void kthread_report(void)\n{")
           + "void test_watch(void);\n"
           + "void test_watch(void) { kernel_freeze_watch(); }\n")

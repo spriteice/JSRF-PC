@@ -334,8 +334,11 @@ int main(void)
     pthread_mutex_lock(&guest_lock);
     frame();
     last = (long long)GetTickCount64();
+    __atomic_store_n(&last_apu_interrupt, ((uint64_t)42 << 32) | 0x123456, __ATOMIC_RELAXED);
     at = find_out(0, "[FROZEN] nothing has been presented", 10000);
     said_at = (long long)GetTickCount64();
+    if (find_out(0, "last APU interrupt at a back edge: tid 42, 0x00123456", 1000) < 0)
+        fail("missing interrupted thread and loop");
     if (at < 0) {
         fail("no [FROZEN] in 10 s with the picture stopped and the lock held");
     } else {
