@@ -22,7 +22,7 @@ int xbox_ContiguousFree(uint32_t va) { abort(); }
     fprintf(stderr, "virtual_memory:%d: %s (eax=%08X)\n", __LINE__, #test, g_eax); \
     exit(1); } } while (0)
 
-enum { P = 4096, BASE = 0x2010, SIZE = 0x2014, OLD = 0x2018, INFO = 0x2020 };
+enum { P = 4096, BASE = 0x2010, SIZE_VA = 0x2014, OLD = 0x2018, INFO = 0x2020 };
 #define ARG(i) BRIDGE_MEM32(g_esp + 4u * (i))
 #define RW PAGE_READWRITE
 #define RO PAGE_READONLY
@@ -54,11 +54,11 @@ static DWORD host_page(uint32_t va)
 static uint32_t allocate(uint32_t base, uint32_t size, uint32_t type)
 {
     BRIDGE_MEM32(BASE) = base;
-    BRIDGE_MEM32(SIZE) = size;
-    ARG(0) = BASE; ARG(1) = 0; ARG(2) = SIZE; ARG(3) = type; ARG(4) = RW;
+    BRIDGE_MEM32(SIZE_VA) = size;
+    ARG(0) = BASE; ARG(1) = 0; ARG(2) = SIZE_VA; ARG(3) = type; ARG(4) = RW;
     bridge_NtAllocateVirtualMemory();
     if (g_eax) {
-        CHECK_VM(BRIDGE_MEM32(BASE) == base && BRIDGE_MEM32(SIZE) == size);
+        CHECK_VM(BRIDGE_MEM32(BASE) == base && BRIDGE_MEM32(SIZE_VA) == size);
         return 0;
     }
     return BRIDGE_MEM32(BASE);
@@ -67,19 +67,19 @@ static uint32_t allocate(uint32_t base, uint32_t size, uint32_t type)
 static uint32_t release(uint32_t base, uint32_t size, uint32_t type)
 {
     BRIDGE_MEM32(BASE) = base;
-    BRIDGE_MEM32(SIZE) = size;
-    ARG(0) = BASE; ARG(1) = SIZE; ARG(2) = type;
+    BRIDGE_MEM32(SIZE_VA) = size;
+    ARG(0) = BASE; ARG(1) = SIZE_VA; ARG(2) = type;
     bridge_NtFreeVirtualMemory();
-    if (g_eax) CHECK_VM(BRIDGE_MEM32(BASE) == base && BRIDGE_MEM32(SIZE) == size);
+    if (g_eax) CHECK_VM(BRIDGE_MEM32(BASE) == base && BRIDGE_MEM32(SIZE_VA) == size);
     return g_eax;
 }
 
 static uint32_t protect(uint32_t base, uint32_t size, uint32_t p)
 {
     BRIDGE_MEM32(BASE) = base;
-    BRIDGE_MEM32(SIZE) = size;
+    BRIDGE_MEM32(SIZE_VA) = size;
     BRIDGE_MEM32(OLD) = 0;
-    ARG(0) = BASE; ARG(1) = SIZE; ARG(2) = p; ARG(3) = OLD;
+    ARG(0) = BASE; ARG(1) = SIZE_VA; ARG(2) = p; ARG(3) = OLD;
     bridge_NtProtectVirtualMemory();
     if (g_eax) CHECK_VM(!BRIDGE_MEM32(OLD));
     return BRIDGE_MEM32(OLD);
@@ -109,7 +109,7 @@ static void alignment(void)
     CHECK_VM(gap == left + P - 8 && right == gap + P + 16);
     xbox_HeapFree(gap, XBOX_HEAP_POOL);
     uint32_t a = allocate(0, 380, MEM_COMMIT);
-    CHECK_VM(a == left + P && BRIDGE_MEM32(SIZE) == P && xbox_HeapBlockSize(a) == P);
+    CHECK_VM(a == left + P && BRIDGE_MEM32(SIZE_VA) == P && xbox_HeapBlockSize(a) == P);
     CHECK_VM(!release(a, 0, MEM_RELEASE));
     xbox_HeapFree(right, XBOX_HEAP_POOL);
     xbox_HeapFree(left, XBOX_HEAP_POOL);
@@ -118,19 +118,19 @@ static void alignment(void)
 static void page_states(void)
 {
     uint32_t a = allocate(0, 4 * P - 1, MEM_RESERVE);
-    CHECK_VM(a == XBOX_HEAP_BASE && BRIDGE_MEM32(SIZE) == 4 * P);
+    CHECK_VM(a == XBOX_HEAP_BASE && BRIDGE_MEM32(SIZE_VA) == 4 * P);
     uint32_t b = allocate(0, 380, MEM_RESERVE | MEM_COMMIT);
-    CHECK_VM(b == a + 4 * P && BRIDGE_MEM32(SIZE) == P);
+    CHECK_VM(b == a + 4 * P && BRIDGE_MEM32(SIZE_VA) == P);
     check_run(a + 1, a, 4 * P, MEM_RESERVE, 0);
     CHECK_VM(host_page(a) == PAGE_NOACCESS);
-    CHECK_VM(allocate(a + 2 * P - 1, 2, MEM_COMMIT) == a + P && BRIDGE_MEM32(SIZE) == 2 * P);
+    CHECK_VM(allocate(a + 2 * P - 1, 2, MEM_COMMIT) == a + P && BRIDGE_MEM32(SIZE_VA) == 2 * P);
     check_run(a, a, P, MEM_RESERVE, 0);
     check_run(a + P + 8, a, 2 * P, MEM_COMMIT, RW);
     CHECK_VM(!protect(a, 2 * P, RO) && host_page(a + P) == RW);
     BRIDGE_MEM32(a + P) = 55;
     BRIDGE_MEM32(a + 2 * P) = 66;
     CHECK_VM(protect(a + P + 1, 1, RO) == RW && host_page(a + P) == RO);
-    CHECK_VM(BRIDGE_MEM32(BASE) == a + P && BRIDGE_MEM32(SIZE) == P);
+    CHECK_VM(BRIDGE_MEM32(BASE) == a + P && BRIDGE_MEM32(SIZE_VA) == P);
     CHECK_VM(allocate(a, 4 * P, MEM_COMMIT) == a);
     CHECK_VM(host_page(a + P) == RO && BRIDGE_MEM32(a + P) == 55);
     check_run(a + P, a, P, MEM_COMMIT, RO);
@@ -140,7 +140,7 @@ static void page_states(void)
     CHECK_VM(g_eax == RO);
     CHECK_VM(protect(a + P, P, RW) == RO);
     CHECK_VM(!release(a + P + 1, 1, MEM_DECOMMIT));
-    CHECK_VM(BRIDGE_MEM32(BASE) == a + P && BRIDGE_MEM32(SIZE) == P);
+    CHECK_VM(BRIDGE_MEM32(BASE) == a + P && BRIDGE_MEM32(SIZE_VA) == P);
     CHECK_VM(host_page(a + P) == PAGE_NOACCESS);
     check_run(a + P, a, P, MEM_RESERVE, 0);
     CHECK_VM(allocate(a + P, 2 * P, MEM_COMMIT) == a + P);
@@ -154,7 +154,7 @@ static void page_states(void)
     CHECK_VM(release(b - 1, 2, MEM_DECOMMIT) && host_page(b - 1) == RW);
     CHECK_VM(!release(a, 0, MEM_DECOMMIT));
     CHECK_VM(!release(a, 0, MEM_RELEASE));
-    CHECK_VM(!BRIDGE_MEM32(BASE) && BRIDGE_MEM32(SIZE) == 4 * P);
+    CHECK_VM(!BRIDGE_MEM32(BASE) && BRIDGE_MEM32(SIZE_VA) == 4 * P);
     CHECK_VM(release(a, 0, MEM_RELEASE) == 0xC00000A0u);
     check_run(a, 0, 4 * P, 0x10000, 0);
     CHECK_VM(!release(b, 0, MEM_RELEASE));
@@ -185,7 +185,7 @@ static void pool_and_bounds(void)
     CHECK_VM(!release(a, 0, MEM_RELEASE));
 
     uint32_t fixed = XBOX_HEAP_TOP - 2 * P;
-    CHECK_VM(allocate(fixed + 1, P, MEM_RESERVE) == fixed && BRIDGE_MEM32(SIZE) == 2 * P);
+    CHECK_VM(allocate(fixed + 1, P, MEM_RESERVE) == fixed && BRIDGE_MEM32(SIZE_VA) == 2 * P);
     CHECK_VM(allocate(fixed, P, MEM_COMMIT) == fixed);
     check_run(fixed + P, fixed, P, MEM_RESERVE, 0);
     CHECK_VM(!allocate(fixed, 3 * P, MEM_COMMIT));
