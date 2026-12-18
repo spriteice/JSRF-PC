@@ -16,6 +16,7 @@ down by three quarters of a quarter's 12 dB, 9 dB, and the left is as loud
 as with no setting; without, both sides have it alike. Requires GCC on
 PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
+Runs alone: threads
 """
 import os
 import pathlib
@@ -47,6 +48,11 @@ with tempfile.TemporaryDirectory(prefix="apu_mix-") as directory:
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("RECOMP_APU_") and k != "RECOMP_MUTE"}
     subprocess.run([exe, "ends"], env=env, check=True, timeout=60)
+    capture = pathlib.Path(directory) / "mix.raw"
+    subprocess.run([exe, "1"], env=dict(env, RECOMP_APU_WAV=str(capture)), check=True, timeout=60)
+    pcm = capture.read_bytes()
+    if len(pcm) != 20 * 32 * 4 or pcm[-4:] != bytes.fromhex("ff 3f 01 e0"):
+        raise SystemExit("apu_mix: capture length or final stereo sample differs")
     for (mix, right_bin), want in cases.items():
         run_env = dict(env, RECOMP_APU_MIX=mix) if mix == "xemu" else env
         run = subprocess.run([exe, str(right_bin)], env=run_env, capture_output=True,

@@ -400,6 +400,7 @@ static void stop_output(MCPXAPUState *d)
     qemu_mutex_unlock(&d->lock);
     qemu_thread_join(&d->apu_thread);
     mcpx_apu_monitor_finalize(d);
+    mcpx_apu_capture_end();
 }
 
 void mcpx_apu_stop_output(void)

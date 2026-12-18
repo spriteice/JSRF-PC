@@ -29,6 +29,7 @@
 #include "apu_gpfx.h"
 
 #include <stdio.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include "platform/recomp_log.h"
@@ -140,6 +141,89 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
     /* In the real xemu, this reads settings to decide whether
      * GP/EP should run in realtime or cached mode. We ignore it. */
     (void)d;
+}
+
+/* The diagnostic raw mix is 192 kB/s. Buffer over a second of frames,
+ * and never hold the queue lock during file I/O. A full queue loses
+ * diagnostic frames, never speaker samples or producer time. */
+enum { CAPTURE_FRAMES = 2048 };
+typedef int16_t CaptureFrame[NUM_SAMPLES_PER_FRAME][2];
+static struct {
+    pthread_mutex_t lock;
+    pthread_cond_t ready;
+    pthread_t thread;
+    int tried, running, stop;
+    unsigned head, count, dropped;
+    CaptureFrame frames[CAPTURE_FRAMES];
+} capture = { .lock = PTHREAD_MUTEX_INITIALIZER, .ready = PTHREAD_COND_INITIALIZER };
+
+static void *write_capture(void *unused)
+{
+    (void)unused;
+    const char *path = sw_text(SW_RECOMP_APU_WAV);
+    /* A failed exec resumes the same process and capture. */
+    static int append;
+    FILE *raw = fopen(path, append ? "ab" : "wb");
+    if (raw) append = 1;
+    if (raw) recomp_log_i(RL_INFO, APU, " writing raw 48 kHz stereo s16 to %s\n", path);
+    else recomp_log(RL_ERROR, APU, " cannot open raw mix capture\n");
+    for (;;) {
+        CaptureFrame batch[32];
+        unsigned n = 0;
+        pthread_mutex_lock(&capture.lock);
+        while (!capture.count && !capture.stop)
+            pthread_cond_wait(&capture.ready, &capture.lock);
+        while (capture.count && n < sizeof batch / sizeof batch[0]) {
+            memcpy(batch[n++], capture.frames[capture.head], sizeof(CaptureFrame));
+            capture.head = (capture.head + 1) % CAPTURE_FRAMES;
+            capture.count--;
+        }
+        pthread_mutex_unlock(&capture.lock);
+        if (!n) break;
+        if (raw && fwrite(batch, sizeof(CaptureFrame), n, raw) != n) {
+            recomp_log(RL_ERROR, APU, " raw mix write failed\n");
+            fclose(raw);
+            raw = NULL;
+        }
+    }
+    if (raw && fclose(raw)) recomp_log(RL_ERROR, APU, " raw mix close failed\n");
+    return NULL;
+}
+
+static void capture_frame(const int16_t samples[][2])
+{
+    if (!capture.tried) {
+        capture.tried = 1;
+        if (sw_text(SW_RECOMP_APU_WAV)) {
+            capture.running = !pthread_create(&capture.thread, NULL, write_capture, NULL);
+            if (!capture.running) recomp_log(RL_ERROR, APU, " cannot start raw mix writer\n");
+        }
+    }
+    if (!capture.running) return;
+    pthread_mutex_lock(&capture.lock);
+    if (capture.count == CAPTURE_FRAMES) {
+        capture.dropped++;
+    } else {
+        unsigned tail = (capture.head + capture.count) % CAPTURE_FRAMES;
+        memcpy(capture.frames[tail], samples, sizeof(CaptureFrame));
+        if (++capture.count == 32) pthread_cond_signal(&capture.ready);
+    }
+    pthread_mutex_unlock(&capture.lock);
+}
+
+/* Called after the producer has exited. Flush even a partial batch. */
+void mcpx_apu_capture_end(void)
+{
+    if (!capture.running) return;
+    pthread_mutex_lock(&capture.lock);
+    capture.stop = 1;
+    pthread_cond_signal(&capture.ready);
+    pthread_mutex_unlock(&capture.lock);
+    pthread_join(capture.thread, NULL);
+    if (capture.dropped)
+        recomp_log(RL_WARN, APU, " raw mix omitted %u VP frames\n", capture.dropped);
+    capture.running = capture.tried = capture.stop = 0;
+    capture.dropped = 0;
 }
 
 void mcpx_apu_dsp_frame(MCPXAPUState *d,
@@ -271,39 +355,7 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
      * fold above or from the voices themselves (RECOMP_APU_MIX=xemu). */
     apu_ch_frame(&d->monitor.frame_buf[off], mixbins);
 
-    /* RECOMP_APU_WAV=<path>: the encode processor's output, as raw 16-bit
-     * stereo at 48 kHz.
-     *
-     * "It makes a horrible noise" is not a diagnosis. A voice decoded in the
-     * wrong format and a voice decoded correctly but played at the wrong rate
-     * both sound wrong and need different fixes, and both are obvious the
-     * moment the samples can be looked at rather than listened to. */
-    {
-        static FILE *wav = NULL;
-        static int tried;
-        if (!tried) {
-            const char *path = sw_text(SW_RECOMP_APU_WAV);
-            tried = 1;
-            if (path) {
-                wav = fopen(path, "wb");
-                if (wav) recomp_log_i(RL_INFO, APU, " writing raw 48 kHz stereo "
-                                         "s16 to %s\n", path);
-            }
-        }
-        if (wav) {
-            fwrite(&d->monitor.frame_buf[off][0], 2 * sizeof(int16_t),
-                   NUM_SAMPLES_PER_FRAME, wav);
-            /* Buffered, not flushed.
-             *
-             * This runs once per 32-sample encode-processor frame -- about
-             * 1,500 times a second -- and an fflush each time is a write
-             * syscall on the audio thread. With it on, the ADX decode rate
-             * fell from 44,100 samples/s to zero after eighteen seconds and
-             * the music collapsed into a one-second loop: the probe was
-             * causing the fault it was there to measure. The file is closed
-             * at exit, so nothing is lost that matters. */
-        }
-    }
+    capture_frame(&d->monitor.frame_buf[off]);
 
     /* RECOMP_APU_STATS: is the encode processor producing anything?
      *

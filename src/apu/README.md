@@ -64,6 +64,10 @@ latest target of sound. The normal output report separates short pulls
 before the first audio from later ones, counts missing frames and reports
 stops. A short pull measures the ring, not speaker output.
 
+The optional raw mix writer runs on its own thread. It drains on normal
+exit or restart and reports any omitted 32-sample frames. Treat a capture
+with omissions or write errors as incomplete.
+
 ## What the log says
 
 Always on: at the open, `[APU] the sound device as opened:` the driver, what

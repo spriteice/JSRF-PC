@@ -130,6 +130,7 @@ static int hrtf_case(MCPXAPUState *d)
 static int done(MCPXAPUState *d, int status)
 {
     if (d) {
+        mcpx_apu_capture_end();
         if (g_apu_ram_ptr) mcpx_apu_vp_finalize(d);
         free(d->gp.dsp);
         free(d->ep.dsp);
