@@ -32,6 +32,13 @@ void recomp_fp_report(void) {}
 RECOMP_TLS uint32_t g_esp;
 double host_info_seconds(void) { return 0.0; }
 void xbox_heap_report(double seconds) { (void)seconds; }
+/* This fixture exercises thread reporting without a mapped guest heap. */
+int xbox_mmtrace_on(void) { return 0; }
+NTSTATUS __stdcall xbox_MmQueryStatistics(PXBOX_MM_STATISTICS stats)
+{
+    (void)stats;
+    return STATUS_UNSUCCESSFUL;
+}
 void xbox_ContiguousUsage(uint32_t *live, uint32_t *peak, uint32_t *high, uint32_t *blocks)
 {
     *live = 0; *peak = 0; *high = 0; *blocks = 0;
