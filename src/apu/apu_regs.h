@@ -54,6 +54,7 @@
 #define NV_PAPU_SECTL                                    0x00002000
 #   define NV_PAPU_SECTL_XCNTMODE                           0x00000018
 #       define NV_PAPU_SECTL_XCNTMODE_OFF                       0
+#define NV_PAPU_XGSLIM                                   0x00002008
 #define NV_PAPU_XGSCNT                                   0x0000200C
 #define NV_PAPU_VPVADDR                                  0x0000202C
 #define NV_PAPU_VPSGEADDR                                0x00002030

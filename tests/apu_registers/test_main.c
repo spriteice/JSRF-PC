@@ -145,6 +145,9 @@ int main(void)
     WR(NV_PAPU_FEMEMDATA, 0x12345678u);
     mcpx_apu_mmio_write(&d, NV_PAPU_FEMEMDATA + 1, 0xABCD, 2);
     CHECK(ram[1] == 0x12ABCD78u && RD(NV_PAPU_FEMEMDATA) == ram[1]);
+    for (unsigned i = 0; i < 6; i++) WR(NV_PAPU_XGSLIM, 2048);
+    CHECK(RD(NV_PAPU_XGSLIM) == 2048);
+    WR(NV_PAPU_XGSCNT, 0);
     WR(NV_PAPU_XGSCNT, UINT32_MAX);
     CHECK(!d.regs[NV_PAPU_XGSCNT]);
     WR(select_voice, 5);

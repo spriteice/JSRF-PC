@@ -141,6 +141,7 @@ Offset      Name                   Description
 0x1324      NV_PAPU_FEMEMADDR      Completion address
 0x1334      NV_PAPU_FEMEMDATA      Completion write
 0x2000      NV_PAPU_SECTL          Synth engine control
+0x2008      NV_PAPU_XGSLIM         Stored limit, no periodic IRQ
 0x200C      NV_PAPU_XGSCNT         Read-only clock
 0x202C      NV_PAPU_VPVADDR        VP voice address base
 0x3000+     NV_PAPU_GP*            Global Processor registers
@@ -152,8 +153,11 @@ Offset      Name                   Description
 method window at 0x20000. The addresses are byte offsets into the APU
 aperture. Each aligned word has one atomic storage location. Partial
 writes update only their lanes, including when an access spans two words.
-An unlisted main register retains ordinary storage. VP writes issue
-methods synchronously and PIO_FREE reports the available space.
+An unlisted main register retains ordinary storage. VP writes queue while trapped.
+PIO_FREE reports the available space in bytes. RECOMP_APU_STATS logs the
+first four writes to each of 0x2008 and 0x200C before applying masks.
+The counter still reads the host clock. An enabled bit 3 alone does not
+establish that the title expects a periodic interrupt.
 
 The timer's vector 5 query and guest reads use the same interrupt
 calculation. Writing a one acknowledges a latched notification. The trap
@@ -163,7 +167,7 @@ enable and an enabled source.
 
 The frame lock protects pause and wake decisions. The decode lock covers
 publication of an idle voice's method, argument and trap mode. Guest
-methods can execute during the trap without replacing those words.
+methods wait in the FIFO until the guest returns to free running.
 When both locks are needed, take the frame lock first. Method dispatch
 releases the decode lock before taking a voice lock. The
 [register cases](../../tests/apu_registers/test_main.c) exercise the

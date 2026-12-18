@@ -222,6 +222,7 @@ static const struct apu_register apu_registers[] = {
     { NV_PAPU_FEDECPARAM, 0, APU_DECODE },
     { NV_PAPU_FEMEMADDR,  UINT32_MAX, APU_RW },
     { NV_PAPU_FEMEMDATA,  UINT32_MAX, APU_NOTIFY },
+    { NV_PAPU_XGSLIM,    UINT32_MAX, APU_RW },
     { NV_PAPU_XGSCNT,     0, APU_COUNTER },
     { APU_PIO_BASE + NV1BA0_PIO_FREE, 0, APU_FIFO_SPACE },
 };
@@ -287,6 +288,15 @@ static void apu_write_word(void *opaque, uint32_t off, uint32_t bits, uint32_t l
     if (!r && off >= APU_PIO_BASE) {
         mcpx_apu_vp_write(d, off - APU_PIO_BASE, bits, 4);
         return;
+    }
+    /* Observe actual writes before applying the read-only counter mask.
+     * IEN alone does not establish the meaning or cadence of bit 3. */
+    if ((off == NV_PAPU_XGSLIM || off == NV_PAPU_XGSCNT) && sw_given(SW_RECOMP_APU_STATS)) {
+        static unsigned writes[2];
+        unsigned *count = &writes[off == NV_PAPU_XGSCNT];
+        if (__atomic_fetch_add(count, 1, __ATOMIC_RELAXED) < 4)
+            recomp_log(RL_INFO, APU, " sequencer write 0x%04X data 0x%08X mask 0x%08X SECTL 0x%08X\n",
+                       off, bits, lanes, qatomic_read(&d->regs[NV_PAPU_SECTL]));
     }
     if (r) lanes &= r->mask;
     switch (r ? r->kind : APU_RW) {
