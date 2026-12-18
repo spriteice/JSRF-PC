@@ -96,7 +96,7 @@ void xbox_FreeThreadTib(uint32_t tib)
     _exit(1);
 }
 
-/* The worker stack slices, as xbox_memory_layout.c hands them out. */
+/* The worker stack slices, as xbox_runtime.c hands them out. */
 static volatile LONG s_slots;
 int xbox_worker_stack_alloc(void)
 {
@@ -330,6 +330,8 @@ static void a_null_timer_is_turned_away(void)
  * and a timer set never fires. */
 static void the_timer_thread_cannot_start(void)
 {
+    /* Main already owns a slice. Failed startup must leave it alone. */
+    const LONG before = __atomic_load_n(&s_slots, __ATOMIC_RELAXED);
     long long due = -(long long)TIMER_DUE_MS * 10000;
     const uint32_t init[] = { TIMER, 0 };
     const uint32_t set[] = { TIMER, (uint32_t)due, (uint32_t)((unsigned long long)due >> 32), DPC };
@@ -350,8 +352,8 @@ static void the_timer_thread_cannot_start(void)
            tick, runs);
     if (passes)
         fail("the timer thread ran with nothing to run on");
-    if (__atomic_load_n(&s_slots, __ATOMIC_RELAXED))
-        fail("failed timer startup kept its worker slice");
+    if (__atomic_load_n(&s_slots, __ATOMIC_RELAXED) != before)
+        fail("failed timer startup changed the occupied worker slices");
     if (tick)
         fail("KeTickCount moved with no timer thread");
     if (runs)
