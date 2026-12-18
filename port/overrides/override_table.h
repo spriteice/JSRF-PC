@@ -211,7 +211,6 @@
     X(0x0013D300u, "sound.c", "the sound library's watchdog check", "the watchdog's count for the [APU] line", 4) \
     X(0x00143240u, "sound.c", "CRI ADX's error report", "what it says logged", 4) \
     X(0x00144F60u, "sound.c", "ADX's block decode", "an output pointer into .data found (recomp_check.h)", 4) \
-    X(0x001A1769u, "sound.c", "DirectSound's DSP doorbell", "no spin for the DSP's answer", 8) \
     X(0x001A200Du, "sound.c", "the APU's per-voice step", "a voice nobody owns passed over", 8) \
     /* widescreen.c */ \
     X(0x001060B0u, "widescreen.c", "the health bar's draw", "the HUD at the screen's edges (widescreen_hud.c)", 8) \

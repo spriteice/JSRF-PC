@@ -41,22 +41,16 @@
  * that. Without an acknowledgement JSRF stalls in DirectSound initialisation
  * before the first frame.
  *
- * JSRF's hook in port/overrides/sound.c finds the doorbell through the
- * DirectSound object. The allocation can move when the heap layout changes.
+ * GPSADDR and the entries in its table carry the contiguous window
+ * tag. The first page contains the command block.
  * RECOMP_APU_DSP_ACK=<addr>[,<addr>...] supplies addresses for diagnostics.
  * RECOMP_WATCHDOG_SECS shows the spin at ebx plus the poll offset.
  *
  * Each frame, dsp_ack_frame passes pending commands to apu_gpfx_command
  * before clearing the doorbell. This tracks effect image and state loads
  * for guest readback without executing the DSP program.
- *
- * GPSADDR points to a page table. Comparing the doorbell with the raw
- * scratch and frame register values misses that indirection. See g3_compare
- * below for the check against the first scratch page plus 0x810.
  */
 #define APU_DSP_ACK_MAX 8
-/* The contiguous window d->ram_ptr points at (XBOX_CONTIG_SIZE, kernel.h). */
-#define APU_DSP_WINDOW_SIZE 0x04000000u
 static uint32_t s_dsp_ack[APU_DSP_ACK_MAX];
 static int s_dsp_ack_count = -1;
 
@@ -83,85 +77,37 @@ static void dsp_ack_init(void)
                 s_dsp_ack_count, s_dsp_ack[0]);
 }
 
-/* G3's comparison (row 12b): whether the device could find the doorbell
- * itself, as the first page of the GP's scratch memory plus 0x810, read from
- * the table GPSADDR points at, in place of port/'s hook on sub_001A1769.
- * Compare once per registered address on the frame thread when GPSADDR is
- * set, or after ten seconds if it stays unset. */
-static uint32_t s_g3_addr;      /* registered, not compared yet; atomic */
-static unsigned s_g3_frames;
-
-static void g3_compare(MCPXAPUState *d)
+static void dsp_command(MCPXAPUState *d, uint32_t addr)
 {
-    uint32_t addr = __atomic_load_n(&s_g3_addr, __ATOMIC_RELAXED), table, first;
-    if (!addr) return;
-    table = qatomic_read(&d->regs[NV_PAPU_GPSADDR]);
-    if (!table && ++s_g3_frames < 15000) return;   /* 1,500 frames a second */
-    __atomic_store_n(&s_g3_addr, 0, __ATOMIC_RELAXED);
-    s_g3_frames = 0;
-    if (!table) {
-        recomp_log(RL_INFO, APU, " DSP doorbell against the GP's scratch table: GPSADDR still 0 "
-                "about ten seconds after the title's 0x%08X\n", addr);
-    } else if (!d->ram_ptr || table > APU_DSP_WINDOW_SIZE - 8) {
-        recomp_log(RL_INFO, APU, " DSP doorbell against the GP's scratch table: GPSADDR 0x%08X, "
-                "outside the window; the title's 0x%08X\n", table, addr);
-    } else {
-        memcpy(&first, d->ram_ptr + table, 4);
-        recomp_log(RL_INFO, APU, " DSP doorbell against the GP's scratch table: GPSADDR 0x%08X, its "
-                "first page 0x%08X, plus 0x810 0x%08X: %s the title's 0x%08X\n", table, first,
-                first + 0x810u, first + 0x810u == addr ? "the same as" : "not", addr);
+    static unsigned shown;
+    if ((addr & 3) || addr < GPFX_DOORBELL || addr > XBOX_CONTIG_SIZE - 4) return;
+    uint32_t *slot = (uint32_t *)(d->ram_ptr + addr);
+    uint32_t command = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (!command) return;
+    if (shown < 3) {
+        shown++;
+        recomp_log(RL_INFO, APU, " DSP doorbell 0x%08X: command 0x%08X acknowledged\n",
+                   addr, command);
     }
+    apu_gpfx_command(d->ram_ptr, XBOX_CONTIG_SIZE, addr);
+    __atomic_store_n(slot, 0, __ATOMIC_RELEASE);
 }
 
 static void dsp_ack_frame(MCPXAPUState *d)
 {
-    int i;
+    if (!d->ram_ptr) return;
+    if (s_dsp_ack_count < 0) dsp_ack_init();
+    for (int i = 0; i < s_dsp_ack_count; i++)
+        dsp_command(d, s_dsp_ack[i]);
 
-    g3_compare(d);
-
-    if (s_dsp_ack_count < 0)
-        dsp_ack_init();
-    if (!d->ram_ptr)
-        return;
-    for (i = 0; i < s_dsp_ack_count; i++) {
-        uint32_t *slot = (uint32_t *)(d->ram_ptr + s_dsp_ack[i]);
-        if (*slot) {
-            static int shown[APU_DSP_ACK_MAX];
-            if (shown[i]++ < 3)
-                recomp_log(RL_INFO, APU, " DSP doorbell 0x%08X: command 0x%08X"
-                                " acknowledged\n", s_dsp_ack[i], *slot);
-            /* What the GP would copy in before clearing it (apu_gpfx.c). */
-            apu_gpfx_command(d->ram_ptr, APU_DSP_WINDOW_SIZE, s_dsp_ack[i]);
-            *slot = 0;
-        }
-    }
-}
-
-/* Register a doorbell address discovered at runtime.
- *
- * Use the address computed by DirectSound. The comparison with the GP
- * scratch page is diagnostic only and never selects the address to clear.
- *
- * Idempotent: a call site inside a per-frame function may register the same
- * address thousands of times.
- */
-void mcpx_apu_dsp_ack_add(uint32_t addr)
-{
-    int i;
-
-    if (s_dsp_ack_count < 0)
-        dsp_ack_init();
-    addr &= 0x0FFFFFFFu;                  /* physical: strip the 0x80000000 VA */
-    if (!addr)
-        return;
-    for (i = 0; i < s_dsp_ack_count; i++)
-        if (s_dsp_ack[i] == addr)
-            return;
-    if (s_dsp_ack_count >= APU_DSP_ACK_MAX)
-        return;
-    s_dsp_ack[s_dsp_ack_count++] = addr;
-    recomp_log(RL_INFO, APU, " DSP doorbell registered by the title: 0x%08X\n", addr);
-    __atomic_store_n(&s_g3_addr, addr, __ATOMIC_RELAXED);
+    /* GP scratch resides in the contiguous allocation. Validate both
+     * tags before removing them, without aliasing arbitrary guest RAM. */
+    uint32_t table = qatomic_read(&d->regs[NV_PAPU_GPSADDR]) - XBOX_CONTIG_BASE;
+    if ((table & 7) || table > XBOX_CONTIG_SIZE - 8) return;
+    uint32_t first = __atomic_load_n((uint32_t *)(d->ram_ptr + table), __ATOMIC_ACQUIRE);
+    uint32_t page = first - XBOX_CONTIG_BASE;
+    if ((page & (TARGET_PAGE_SIZE - 1)) || page >= XBOX_CONTIG_SIZE) return;
+    dsp_command(d, page + GPFX_DOORBELL);
 }
 
 /* Doorbell ack independent of the APU register state: on hosts without MMIO

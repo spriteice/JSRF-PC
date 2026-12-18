@@ -77,7 +77,6 @@
 
 /* DirectSound's command block, at byte offsets in the GP's scratch memory. */
 #define GPFX_BLOCK       0x800u   /* the block's six words */
-#define GPFX_DOORBELL    0x810u   /* the doorbell: the block's word GPFX_COMMAND */
 #define GPFX_IMAGE       0x818u   /* the image, after the block: code, state, table */
 enum {                            /* the block's words */
     GPFX_DEST,                    /* where the state goes, from GPFX_X_STATE */

@@ -217,7 +217,6 @@ extern unsigned s_loop_passes;
 void sub_00030490(void);
 extern int xbox_HeapIsFreeSpace(uint32_t xbox_va);
 void auto_step(const float *camf, const float *chf);
-extern void mcpx_apu_dsp_ack_add(uint32_t addr);
 void jsrf_snap_write(const char *dir, const char *name, uint32_t va, uint32_t phase, uint32_t flip, uint32_t idx);
 extern double jsrf_t0;
 int jsrf_snap_begin(uint32_t va);

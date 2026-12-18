@@ -63,9 +63,9 @@ give the device's period, so the pulls below are how it shows. In the
 10-second `[APU]` status line, the music's watchdog: the highest count in the
 last ten seconds at +0x68 of the sound library's stream handles, which stops
 the music at 300 (`apu_core.c`, from port/overrides/sound.c's hook on the
-check). Once, when the title registers the DSP's doorbell, the doorbell
-against the first page of the table GPSADDR points at, plus 0x810: whether
-the device could find it itself (`apu_dsp.c`).
+check). The GP reads the first scratch page through GPSADDR and
+acknowledges commands at offset 0x810. The first three acknowledgements
+include the resolved doorbell offset.
 
 Under Developer > Logging's `RECOMP_APU_STATS`, beside the once-a-second
 lines it had: how many times the device pulled and the longest time between

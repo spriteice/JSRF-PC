@@ -287,48 +287,6 @@ OVERRIDE(0013A9A0)
     }
 }
 
-/* ---- DirectSound DSP doorbell (sub_001A1769) ----------------------------
- * The XDK's DirectSound sends a command to the APU's GP DSP and then spins:
- *
- *     add  ebx, 0x810
- *     rep  movsb                  ; the command block
- *     mov  dword ptr [ebx], eax   ; ring the doorbell
- *     cmp  dword ptr [ebx], 0
- *     jne  0x1A18D0               ; ... until the DSP clears it
- *
- * Nothing here runs DSP56300 code, so the word never clears and the title's
- * audio thread spins for ever -- and in JSRF that thread is the one the whole
- * engine is created on, so the title never reaches its first frame.
- *
- * The APU can clear it (that is what RECOMP_APU_DSP_ACK does), but the address
- * is a DirectSound heap allocation: it moves whenever the heap layout changes,
- * and hunting for it again with a debugger after every build is not a fix. It
- * is derivable from the object this method is called on, so derive it, and
- * hand it to the APU the first time through.
- *
- *     doorbell = *(*(*(this + 8) + 0x10)) + 0x810
- */
-#define DSOUND_APU       0x08u   /* this's APU object, */
-#define APU_DSP          0x10u   /*   -> the pointer to the DSP's memory, */
-#define DSP_DOORBELL     0x810u  /*   and the doorbell in it */
-extern void sub_001A1769_gen(void);
-extern void mcpx_apu_dsp_ack_add(uint32_t addr);
-OVERRIDE(001A1769)
-{
-    static uint32_t registered;
-    const uint8_t *m = (const uint8_t *)g_xbox_mem_offset;
-    uint32_t p = g_ecx;
-
-    if (p) p = *(const uint32_t *)(m + p + DSOUND_APU);
-    if (p) p = *(const uint32_t *)(m + p + APU_DSP);
-    if (p) p = *(const uint32_t *)(m + p);
-    if (p && p != registered) {
-        registered = p;
-        mcpx_apu_dsp_ack_add(p + DSP_DOORBELL);
-    }
-    sub_001A1769_gen();
-}
-
 /* ---- DirectSound: a voice-done notification for a voice nobody owns ---------
  *
  * sub_001A200D is the APU interrupt handler's per-voice step: it looks the

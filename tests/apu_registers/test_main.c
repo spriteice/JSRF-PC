@@ -154,6 +154,20 @@ int main(void)
     WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING);
     CHECK(RD(NV_PAPU_FECV) == 7);
     CHECK(voice_cases() == 0);
+    /* Both table and page are physical window addresses. Do not cache
+     * the first mapping or mistake the table for the scratch page. */
+    d.ram_ptr = (uint8_t *)ram;
+    WR(NV_PAPU_GPSADDR, 0x80001000);
+    ram[0x1810/4] = ram[0x3810/4] = ram[0x5810/4] = 1;
+    ram[0x1000/4] = 0x80003000;
+    mcpx_apu_dsp_ack_tick(&d);
+    CHECK(!ram[0x3810/4] && ram[0x1810/4] && ram[0x5810/4]);
+    ram[0x1000/4] = 0x90005000;
+    mcpx_apu_dsp_ack_tick(&d);
+    CHECK(ram[0x5810/4]);
+    ram[0x1000/4] = 0x80005000;
+    mcpx_apu_dsp_ack_tick(&d);
+    CHECK(!ram[0x5810/4]);
     CHECK(!mcpx_apu_mmio_read(&d, 0x30000, 4));
     mcpx_apu_vp_finalize(&d);
     qemu_cond_destroy(&d.cond);

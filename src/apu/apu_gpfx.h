@@ -4,6 +4,8 @@
 
 #include <stdint.h>
 
+#define GPFX_DOORBELL    0x810u   /* the doorbell: the block's word GPFX_COMMAND */
+
 /* DirectSound has rung the GP's doorbell: `doorbell` is its offset in the
  * window at `ram`, which is `ram_size` bytes. Copies what the GP's kernel
  * would copy into the GP's memory. Called before the doorbell is cleared. */
