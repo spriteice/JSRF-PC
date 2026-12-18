@@ -143,7 +143,7 @@ static int done(MCPXAPUState *d, int status)
 int main(int argc, char **argv)
 {
     int lock = argc > 1 && !strcmp(argv[1], "lock");
-    unsigned right_bin = lock ? 10 : argc > 1 ? (unsigned)atoi(argv[1]) : 1;
+    unsigned right_bin = lock ? 10 : argc > 1 && strcmp(argv[1], "ends") ? (unsigned)atoi(argv[1]) : 1;
     MCPXAPUState *d = calloc(1, sizeof *d);
     float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME];
     uint32_t voice = VOICES + 68 * NV_PAVS_SIZE;
@@ -179,6 +179,32 @@ int main(int argc, char **argv)
     put(voice + NV_PAVS_VOICE_TAR_VOLC, 0xFFFFFFFF);            /* 4 and 5 off */
     put(voice + NV_PAVS_VOICE_TAR_PITCH_LINK, 0x0000FFFF);      /* 48 kHz, the last voice */
 
+    if (argc > 1 && !strcmp(argv[1], "ends")) {
+        const unsigned sizes[] = {1, 31, 32, 33, 127, 128, 129};
+        unsigned state = voice + NV_PAVS_VOICE_PAR_STATE;
+        unsigned active = NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE;
+        for (unsigned k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
+            unsigned n = sizes[k];
+            memset(g_apu_ram_ptr + DATA, 0, 4 * (n - 1));
+            memcpy(g_apu_ram_ptr + DATA + 4 * (n - 1), frame, 4);
+            put(voice + NV_PAVS_VOICE_CFG_FMT, 0x5A01E000 & ~NV_PAVS_VOICE_CFG_FMT_LOOP);
+            put(voice + NV_PAVS_VOICE_PAR_NEXT, n - 1);
+            d->regs[NV_PAPU_TVL2D] = 0xffff;
+            mcpx_apu_vp_write(d, NV1BA0_PIO_SET_ANTECEDENT_VOICE,
+                              NV1BA0_PIO_SET_ANTECEDENT_VOICE_LIST_2D_TOP << 16, 4);
+            mcpx_apu_vp_write(d, NV1BA0_PIO_VOICE_ON, 68, 4);
+            for (unsigned pos = 0; pos < n; pos += NUM_SAMPLES_PER_FRAME) {
+                memset(mixbins, 0, sizeof mixbins);
+                mcpx_apu_vp_frame(d, mixbins);
+                for (unsigned j = 0; j < NUM_SAMPLES_PER_FRAME; j++)
+                    if (mixbins[0][j] != (pos + j == n - 1 ? 0.5f : 0.0f))
+                        return done(d, 2);
+                if (!!(ldl_le_phys(NULL, state) & active) != (pos + NUM_SAMPLES_PER_FRAME < n))
+                    return done(d, 3);
+            }
+        }
+        return done(d, 0);
+    }
     mcpx_apu_dsp_init(d);
     for (i = 0; i < 20; i++) {
         memset(mixbins, 0, sizeof mixbins);

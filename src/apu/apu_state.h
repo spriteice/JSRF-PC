@@ -390,6 +390,7 @@ typedef struct MCPXAPUVoiceFilter {
     float rs_prev[2], rs_cur[2];
     float rs_phase;
     int   rs_primed;
+    bool  rs_end, rs_last, rs_done; /* fetched, interpolating, consumed */
 } MCPXAPUVoiceFilter;
 
 typedef struct VoiceWorkItem {

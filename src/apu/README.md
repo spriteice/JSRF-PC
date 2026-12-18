@@ -102,6 +102,7 @@ The VP processes 256 hardware voices per frame:
 
 - **ADPCM decode**: Xbox ADPCM (4-bit, 64-sample blocks)
 - **PCM formats**: 8-bit unsigned, 16-bit signed, 24-bit
+- **Buffer end** — EBO includes the final source sample. One-shots retire after the resampler mixes the final output frame, including short buffers.
 - **Pitch**: Log2 fixed-point (4.12 format). Pitch 0 = 48kHz native rate.
 - **Envelopes**: Multi-segment amplitude envelopes (attack, decay, sustain, release)
 - **HRTF**: Head-Related Transfer Function for 3D positional audio

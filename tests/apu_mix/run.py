@@ -46,6 +46,7 @@ with tempfile.TemporaryDirectory(prefix="apu_mix-") as directory:
     subprocess.run(command, cwd=root, check=True)
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("RECOMP_APU_") and k != "RECOMP_MUTE"}
+    subprocess.run([exe, "ends"], env=env, check=True, timeout=60)
     for (mix, right_bin), want in cases.items():
         run_env = dict(env, RECOMP_APU_MIX=mix) if mix == "xemu" else env
         run = subprocess.run([exe, str(right_bin)], env=run_env, capture_output=True,

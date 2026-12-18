@@ -114,6 +114,9 @@ static void voice_reset_filters(MCPXAPUState *d, uint16_t v)
     /* A voice starting again starts its resampler again: the two source
      * frames it was interpolating between belong to whatever it was playing
      * before. */
+    d->vp.filters[v].rs_end = false;
+    d->vp.filters[v].rs_last = false;
+    d->vp.filters[v].rs_done = false;
     d->vp.filters[v].rs_primed = 0;
     d->vp.filters[v].rs_phase = 0.0f;
     d->vp.filters[v].rs_have = 0;
@@ -1564,7 +1567,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
         }
     }
 
-    if (cbo >= ebo) {
+    if (cbo > ebo) { /* EBO is inclusive, even at a fetch boundary. */
         if (stream) {
             __atomic_fetch_add(&g_apu_seg_done, 1, __ATOMIC_RELAXED);
             d->vp.ssl[v].ssl_seg += 1;
@@ -1584,7 +1587,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
                 cbo = lbo;
             } else {
                 cbo = ebo;
-                voice_off(d, (uint16_t)v);
+                d->vp.filters[v].rs_end = true;
             }
         }
     }
@@ -1624,7 +1627,7 @@ static int rs_next_frame(MCPXAPUState *d, uint16_t v,
     if (filter->rs_pos >= filter->rs_have) {
         filter->rs_have = 0;
         filter->rs_pos = 0;
-        while (filter->rs_have < RS_CHUNK) {
+        while (!filter->rs_end && filter->rs_have < RS_CHUNK) {
             int active = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_STATE,
                                         NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
             int n;
@@ -1656,8 +1659,12 @@ static int voice_resample(MCPXAPUState *d, uint16_t v, float samples[][2],
     if (step < 1.0f / 64.0f) step = 1.0f / 64.0f;
 
     if (!filter->rs_primed) {
-        if (!rs_next_frame(d, v, filter, filter->rs_prev)) return -1;
+        if (!rs_next_frame(d, v, filter, filter->rs_prev)) {
+            filter->rs_done = filter->rs_end;
+            return -1;
+        }
         if (!rs_next_frame(d, v, filter, filter->rs_cur)) {
+            filter->rs_last = filter->rs_end;
             filter->rs_cur[0] = filter->rs_prev[0];
             filter->rs_cur[1] = filter->rs_prev[1];
         }
@@ -1671,11 +1678,17 @@ static int voice_resample(MCPXAPUState *d, uint16_t v, float samples[][2],
         samples[i][1] = filter->rs_prev[1] + (filter->rs_cur[1] - filter->rs_prev[1]) * t;
         filter->rs_phase += step;
         while (filter->rs_phase >= 1.0f) {
+            if (filter->rs_last) {
+                filter->rs_done = true;
+                return i + 1;
+            }
             filter->rs_prev[0] = filter->rs_cur[0];
             filter->rs_prev[1] = filter->rs_cur[1];
             if (!rs_next_frame(d, v, filter, filter->rs_cur)) {
-                /* Out of source: hand back what was produced. */
-                return i > 0 ? i : -1;
+                if (!filter->rs_end) return i + 1;
+                /* Hold the last sample for its whole source period. */
+                filter->rs_last = true;
+                memcpy(filter->rs_cur, filter->rs_prev, sizeof filter->rs_cur);
             }
             filter->rs_phase -= 1.0f;
         }
@@ -1760,7 +1773,7 @@ static void voice_process(MCPXAPUState *d,
             if (!active) return;
             int count = voice_resample(d, v, &samples[sample_count],
                                        NUM_SAMPLES_PER_FRAME - sample_count, rate);
-            if (count < 0) break;
+            if (count < 0 || d->vp.filters[v].rs_done) break;
             sample_count += count;
         }
     }
@@ -2092,7 +2105,12 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
                                            NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE)) continue;
         watch_before(d, queue[i].v);
         voice_process(d, mixbins, d->vp.sample_buf, queue[i].v, queue[i].list);
-        watch_after(d, queue[i].v);
+        uint16_t v = queue[i].v;
+        if (v < MCPX_HW_MAX_VOICES && d->vp.filters[v].rs_done) {
+            d->vp.filters[v].rs_done = false;
+            voice_off(d, v);
+        }
+        watch_after(d, v);
     }
     g1_report();
 
