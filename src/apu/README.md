@@ -164,6 +164,12 @@ the sequencer. Each full VP frame advances XGSCNT by 32 samples, including
 when the front end is trapped. At the limit the counter keeps any remainder.
 A zero limit lets the 32-bit count run freely. Turning the counter off takes
 effect at the next due frame. DSP command acknowledgements continue.
+Every output slot gets 32 fresh stereo samples. When the DSP does not
+run, the monitor clears just that slot before adding the test tone or
+software mixer to the finished 256-sample batch. This prevents old
+samples from leaking through a stop or accumulating across batches.
+A waiting worker consumes no slot.
+
 Only the optional RECOMP_APU_SEQUENCER_HOLD=1 experiment defers that
 frame until resume or 5 ms after the last full frame. Startup, test tones
 and software mixer output bypass it.

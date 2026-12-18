@@ -162,8 +162,9 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
 
 /* The encode processor's 256 samples to the ring every eighth frame, as the
  * real one does (src/apu/apu_output.c). */
-void mcpx_apu_monitor_frame(MCPXAPUState *d)
+void mcpx_apu_monitor_frame(MCPXAPUState *d, bool dsp_written)
 {
+    if (!dsp_written) abort(); /* This fixture runs continuously. */
     if ((d->ep_frame_div + 1) % 8 == 0)
         xa2_submit_samples(eight, 8 * NUM_SAMPLES_PER_FRAME);
 }

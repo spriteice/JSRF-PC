@@ -172,11 +172,18 @@ void mcpx_apu_monitor_service(MCPXAPUState *d, int64_t now)
     }
 }
 
-void mcpx_apu_monitor_frame(MCPXAPUState *d)
+void mcpx_apu_monitor_frame(MCPXAPUState *d, bool dsp_written)
 {
-    if ((d->ep_frame_div + 1) % 8) {
-        return;
+    /* The DSP normally replaces one 32-sample stereo slot per turn. If
+     * it didn't run, that slot still contains the previous batch, including
+     * any tone or software mix. Preserve the other slots in this batch. */
+    _Static_assert(8 * NUM_SAMPLES_PER_FRAME == MIXER_FRAME_SAMPLES, "unexpected APU batch size");
+    unsigned slot = (unsigned)d->ep_frame_div % 8;
+    if (!dsp_written) {
+        memset(&d->monitor.frame_buf[slot * NUM_SAMPLES_PER_FRAME], 0,
+               NUM_SAMPLES_PER_FRAME * sizeof d->monitor.frame_buf[0]);
     }
+    if (slot != 7) return;
 
     int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
     if (now >= d->monitor.next_check_ms) {
@@ -186,24 +193,8 @@ void mcpx_apu_monitor_frame(MCPXAPUState *d)
         qemu_mutex_lock(&d->lock);
     }
 
-    /* The sound back end's path: submit the frame the APU just finished.
-     *
-     * This used to memset frame_buf before filling it -- which erased the
-     * only thing in it that the title had actually produced. The voice
-     * processor decodes JSRF's four active voices into mixbins, the encode
-     * processor writes those mixbins into frame_buf across its eight
-     * sub-frames, and this function then ran a moment later and zeroed all 256
-     * samples of it before submitting them. What reached the speakers was the
-     * software mixer alone, which serves the DirectSound shim and is empty for
-     * a title that drives the hardware APU: the emulated console was making
-     * sound correctly and every sample of it was being thrown away.
-     *
-     * So: submit what is there, and add the test tone and the software mixer
-     * on top rather than in place of it. apu_mixer_render already accumulates.
-     *
-     * The length is the frame the encode processor fills, not the output
-     * device's buffer size -- submitting 512 samples from a 256-sample buffer
-     * sent the second half twice. */
+    /* All eight slots are ready. Add the tone and software mix once,
+     * then submit the 256 samples regardless of device buffer size. */
     if (xa2_is_active()) {
         int chunk = MIXER_FRAME_SAMPLES;
 

@@ -30,9 +30,9 @@
 
 void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp);
 void mcpx_apu_monitor_finalize(MCPXAPUState *d);
-/* One voice processor frame to the output (the frame thread's). */
 void mcpx_apu_monitor_service(MCPXAPUState *d, int64_t now);
-void mcpx_apu_monitor_frame(MCPXAPUState *d);
+/* Complete one output slot. Only a DSP frame supplies fresh samples. */
+void mcpx_apu_monitor_frame(MCPXAPUState *d, bool dsp_written);
 /* Whether the test tone plays (apu.h's mcpx_apu_play_test_tone): the frame
  * thread doesn't pause while it does. */
 bool apu_test_tone_on(void);

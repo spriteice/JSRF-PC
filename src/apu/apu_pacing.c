@@ -157,7 +157,7 @@ static void se_frame(MCPXAPUState *d)
 
     if (!sw_given(SW_RECOMP_APU_NO_VP)) mcpx_apu_vp_frame(d, mixbins);
     mcpx_apu_dsp_frame(d, mixbins);
-    mcpx_apu_monitor_frame(d);
+    mcpx_apu_monitor_frame(d, true);
 
     d->ep_frame_div++;
 
@@ -174,9 +174,8 @@ void *mcpx_apu_frame_thread(void *arg)
 {
     MCPXAPUState *d = MCPX_APU_DEVICE(arg);
     /* RECOMP_APU_STATS: what the loop did each second -- frames through
-     * the whole pipeline, and frames where the APU was not running (counter
-     * mode off, front end halted), which re-send the previous output (see
-     * the lightweight branch). A trapped front end runs the pipeline. */
+     * the whole pipeline and output-only frames. A trapped front end
+     * runs the pipeline. A wait consumes no output slot. */
     struct apu_sequencer seq = {0};
     int st_on = sw_given(SW_RECOMP_APU_STATS);
     struct report_window stats = REPORT_WINDOW(1000, REPORT_DELAY);
@@ -203,27 +202,9 @@ void *mcpx_apu_frame_thread(void *arg)
             continue;
         }
 
-        /*
-         * The front end trapped or halted, with the counter running.
-         *
-         * A trap is the front end asking the title's interrupt handler to
-         * do something -- above all, retire a voice that went idle -- and
-         * here that handler runs only once it gets the guest lock: traps
-         * of 10 to 60 ms are ordinary. The whole pipeline used to stop for
-         * them (as in xemu) and fall into the lightweight branch below,
-         * which re-sends the previous output frame: the same 5 ms of sound
-         * over and over for as long as the trap lasted, heard as a stutter
-         * or a pop -- every time a sound effect ended.
-         *
-         * On the console only the front end stops; the setup engine and the
-         * voice processor keep running and their messages to the front end
-         * queue up. So a TRAPPED front end now leaves the pipeline running
-         * (the voice processor holds its idle-voice reports until the trap
-         * clears, apu_vp.c). HALTED is the title stopping the front end on
-         * purpose, and waits: nothing is produced until it resumes (the
-         * output ring covers the gap and the throttle makes the frames up),
-         * instead of repeats.
-         */
+        /* TRAPPED queues front-end work while the VP runs. HALTED with
+         * the counter on waits for the title, unless independent output
+         * (tone or mixer) needs a slot. */
         int64_t due_us = throttle(d);
         if (qatomic_read(&d->exiting)) break;
         bool tone = apu_test_tone_on();
@@ -265,7 +246,7 @@ void *mcpx_apu_frame_thread(void *arg)
                                         RC(off, st_off), RC(halt, st_halt), RC(longest, st_longest),
                                         RC(halt_us, st_halt_us), RC(max_halt_us, st_longest_us),
                                         RC(resets, g_apu_throttle_resets), RC(lost_us, g_apu_throttle_lost_us)),
-                        APU, " loop: %d full (%d of them trapped), %d re-sent (off %d, "
+                        APU, " loop: %d full (%d of them trapped), %d output-only (off %d, "
                         "halted %d; longest %d frames); waited out halts %.1f ms "
                         "(longest %.1f ms); %d throttle resets losing %.1f ms; "
                         "ring %d frames\n",
@@ -314,7 +295,7 @@ void *mcpx_apu_frame_thread(void *arg)
         } else {
             /* Lightweight: just monitor frame (test tone + software mixer) */
             mcpx_apu_dsp_ack_tick(d);
-            mcpx_apu_monitor_frame(d);
+            mcpx_apu_monitor_frame(d, false);
             d->ep_frame_div++;
             st_gap_was_idle = 1;
         }
