@@ -1,10 +1,25 @@
-/* Private interface between the virtual memory manager and its backing
- * allocator. Hold the heap lock across lookup, protection and writeback. */
+/* Shared by the virtual and contiguous allocators. Hold the heap lock
+ * across lookup, protection and changes to the allocation tables. */
 #pragma once
 
 #include <stdint.h>
+#include "platform/xbox_winnt.h"
 
 #define VM_PAGE_BYTES 4096u
+
+/* Guest code runs through the recompiler. Never make the backing executable. */
+static inline DWORD host_access(uint32_t p)
+{
+    switch (p & 0xFF) {
+    case PAGE_NOACCESS: return PAGE_NOACCESS;
+    case PAGE_READONLY:
+    case PAGE_EXECUTE:
+    case PAGE_EXECUTE_READ: return PAGE_READONLY;
+    case PAGE_READWRITE:
+    case PAGE_EXECUTE_READWRITE: return PAGE_READWRITE;
+    default: return 0;
+    }
+}
 
 typedef struct {
     uint32_t base, size, initial;

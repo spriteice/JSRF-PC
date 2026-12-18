@@ -195,12 +195,11 @@ static RECOMP_TLS uintptr_t t_retried;  /* xbox_HeapGuardFault's one retry */
 static const char *const k_alloc_name[XBOX_HEAP_CALLS] = {
     "the runtime", "ExAllocatePool", "NtAllocateVirtualMemory",
     "MmAllocateSystemMemory", "MmCreateKernelStack", "MmMapIoSpace",
-    "IoCreateDevice", "MmAllocateContiguousMemory"
+    "IoCreateDevice"
 };
 static const char *const k_free_name[XBOX_HEAP_CALLS] = {
     "the runtime", "ExFreePool", "NtFreeVirtualMemory", "MmFreeSystemMemory",
-    "MmDeleteKernelStack", "MmUnmapIoSpace", "IoDeleteDevice",
-    "MmFreeContiguousMemory"
+    "MmDeleteKernelStack", "MmUnmapIoSpace", "IoDeleteDevice"
 };
 
 /* The findings, for guard_first. */
@@ -941,7 +940,7 @@ static void heap_usage(char *out, size_t n, struct report_counter *fields)
     } pool[] = {
         POOL(runtime, "the runtime"), POOL(pool, "pool"), POOL(virtual, "virtual"),
         POOL(system, "system"), POOL(stacks, "kernel stacks"), POOL(io, "io space"),
-        POOL(devices, "devices"), POOL(contiguous, "contiguous (heap)")
+        POOL(devices, "devices")
     };
 #undef POOL
     _Static_assert(sizeof pool / sizeof pool[0] == XBOX_HEAP_CALLS, "every heap call");

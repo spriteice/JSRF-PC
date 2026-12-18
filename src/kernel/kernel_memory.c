@@ -281,57 +281,19 @@ void bridge_MmAllocateSystemMemory(void)
  * PVOID MmAllocateContiguousMemoryEx(SIZE_T size, ULONG_PTR low, ULONG_PTR high,
  *                                     ULONG alignment, ULONG protect)
  */
-/* Contiguous memory is addressed through the physical-memory mirror: physical
- * page P is visible at 0x80000000 + P. Titles that pin buffers at fixed
- * physical addresses check the returned pointer against that, so the address
- * has to be honoured rather than satisfied from the general heap. */
-#define XBOX_PHYSICAL_MIRROR_BASE 0x80000000u
-
 void bridge_MmAllocateContiguousMemoryEx(void)
 {
-    uint32_t size = STACK_ARG(0);
-    uint32_t low = STACK_ARG(1);
-    uint32_t high = STACK_ARG(2);
-    uint32_t align = STACK_ARG(3);
-    uint32_t prot = STACK_ARG(4);
-    uint32_t xbox_va;
-
-    (void)prot;
-
-    /*
-     * A caller that constrains the range to exactly one allocation's worth is
-     * demanding a specific physical address, not expressing a preference.
-     * XPhysicalAlloc can pass highest = lowest + size - 1 and expect
-     * 0x80000000 | lowest back. An arbitrary heap address breaks that map.
-     */
-    if (low && high >= low && (high - low + 1) <= size + 0x1000) {
-        xbox_va = XBOX_PHYSICAL_MIRROR_BASE + low;
-
-        /* The console hands out zeroed pages here, and titles rely on it:
-         * pool headers and free-list roots are assumed clear, so whatever the
-         * backing view happened to contain shows up later as structures that
-         * are "allocated" but full of garbage. */
-        memset((void *)((uintptr_t)xbox_va + g_xbox_mem_offset), 0, size);
-        if (xbox_mmtrace_on())
-            xbox_mmtrace("MmAllocateContiguousMemoryEx (a fixed address)", size, 0, xbox_va);
-
-        if (KERNEL_LOG_ON_HALF()) {
-            recomp_log_i(RL_INFO, KERNEL, " MmAllocateContiguousMemoryEx: size=%u "
-                    "pinned phys 0x%08X -> Xbox VA 0x%08X (zeroed)\n",
-                    size, low, xbox_va);
-        }
-        g_eax = xbox_va;
-        return;
-    }
-
+    uint32_t size = STACK_ARG(0), low = STACK_ARG(1), high = STACK_ARG(2);
+    uint32_t align = STACK_ARG(3), prot = STACK_ARG(4);
     if (align < 4096) align = 4096;
-    xbox_va = xbox_ContiguousAlloc(size, align);
+    uint32_t xbox_va = xbox_ContiguousAllocEx(size, low, high, align, prot);
     contig_trace("allocEx", xbox_va, size);
     if (xbox_mmtrace_on()) xbox_mmtrace("MmAllocateContiguousMemoryEx", size, align, xbox_va);
 
     if (KERNEL_LOG_ON_HALF()) {
-        recomp_log_i(RL_INFO, KERNEL, " MmAllocateContiguousMemoryEx: size=%u align=%u → Xbox VA 0x%08X\n",
-                size, align, xbox_va);
+        recomp_log_i(RL_INFO, KERNEL, " MmAllocateContiguousMemoryEx: size=%u align=%u"
+                     " phys=0x%08X..0x%08X prot=0x%X → Xbox VA 0x%08X\n",
+                     size, align, low, high, prot, xbox_va);
     }
 
     g_eax = xbox_va;
@@ -343,15 +305,9 @@ void bridge_MmAllocateContiguousMemoryEx(void)
 void bridge_MmFreeContiguousMemory(void)
 {
     uint32_t addr = STACK_ARG(0);
-    uint32_t size = xbox_ContiguousBlockSize(addr);
+    uint32_t size = xbox_ContiguousFree(addr);
     contig_trace("free", addr, size);
-    /* Contiguous blocks go back to the contiguous allocator. This used to call
-     * the general heap's free, which does not know these addresses and
-     * silently kept every one of them: JSRF's D3D frees its textures here on
-     * every stage change, and after the tutorial the window was full. */
-    if (!xbox_ContiguousFree(addr))
-        xbox_HeapFree(addr, XBOX_HEAP_CONTIGUOUS);   /* its own [MMTRACE] line */
-    else if (xbox_mmtrace_on())
+    if (xbox_mmtrace_on())
         xbox_mmtrace("MmFreeContiguousMemory", size, 0, addr);
     g_eax = 0;
 }
@@ -440,6 +396,10 @@ void bridge_MmQueryAddressProtect(void)
 {
     uint32_t address = STACK_ARG(0);
 
+    if (address - XBOX_CONTIG_BASE < XBOX_CONTIG_SIZE) {
+        g_eax = xbox_ContiguousProtection(address);
+        return;
+    }
     if (address >= XBOX_HEAP_BASE && address < XBOX_HEAP_TOP) {
         g_eax = xbox_vm_protection(address);
         return;
@@ -465,8 +425,20 @@ void bridge_MmSetAddressProtect(void)
     uint32_t size = STACK_ARG(1);
     uint32_t prot = STACK_ARG(2);
 
+    if (addr - XBOX_CONTIG_BASE < XBOX_CONTIG_SIZE) {
+        g_eax = xbox_ContiguousProtect(addr, size, prot) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+        return;
+    }
     if (addr >= XBOX_HEAP_BASE && addr < XBOX_HEAP_TOP) {
         g_eax = xbox_vm_protect(addr, size, prot);
+        return;
+    }
+    if (addr < XBOX_HEAP_BASE && (uint64_t)addr + size > XBOX_HEAP_BASE) {
+        g_eax = STATUS_INVALID_PARAMETER;
+        return;
+    }
+    if (addr < XBOX_CONTIG_BASE && (uint64_t)addr + size > XBOX_CONTIG_BASE) {
+        g_eax = STATUS_INVALID_PARAMETER;
         return;
     }
     xbox_MmSetAddressProtect(XBOX_TO_NATIVE(addr), size, prot);
@@ -490,13 +462,12 @@ void bridge_MmClaimGpuInstanceMemory(void)
     uint32_t bytes      = STACK_ARG(0);
     uint32_t padding_va = STACK_ARG(1);
 
-    if (bytes == 0xFFFFFFFFu) {
-        bytes = XBOX_GPU_INSTANCE_DEFAULT;
+    if (padding_va && !bridge_out_ok(padding_va, 4, "MmClaimGpuInstanceMemory")) {
+        g_eax = 0;
+        return;
     }
-    if (padding_va) {
-        BRIDGE_MEM32(padding_va) = 0;
-    }
-    g_eax = XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE - bytes;
+    g_eax = xbox_ClaimGpuInstance(bytes);
+    if (g_eax && padding_va) BRIDGE_MEM32(padding_va) = 0;
 }
 
 /* ExQueryPoolBlockSize (ordinal 24) takes the start of a pool block. */

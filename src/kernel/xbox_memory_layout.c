@@ -132,10 +132,6 @@ static size_t xbox_TiledApertureSize(void)
     return g_memory_size < max ? g_memory_size : max;
 }
 
-/* Separate allocation for Xbox kernel address space (0x80010000+).
- * Some RenderWare code reads the kernel PE header to detect features. */
-static void *g_kernel_memory = NULL;
-
 /* Global offset accessible by recompiled code (via recomp_types.h) */
 ptrdiff_t g_xbox_mem_offset = 0;
 
@@ -895,14 +891,16 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
             MEM_RESERVE | MEM_COMMIT,
             PAGE_READWRITE
         );
-        if (g_contig_memory) {
-            recomp_log_text(RL_INFO, MEMORY, "  Contiguous window: %u MB at Xbox VA 0x%08X\n",
-                    XBOX_CONTIG_SIZE / (1024 * 1024), XBOX_CONTIG_BASE);
-        } else {
-            recomp_log_text(RL_ERROR, MEMORY, "  WARNING: contiguous window at 0x%08X failed "
-                    "(error %lu); pinned physical allocations will fault\n",
+        if (!g_contig_memory) {
+            /* Both the APU and D3D use this view directly. */
+            recomp_log_text(RL_ERROR, MEMORY, "xbox_MemoryLayoutInit: contiguous window at 0x%08X failed "
+                    "(error %lu)\n",
                     XBOX_CONTIG_BASE, (unsigned long)GetLastError());
+            xbox_MemoryLayoutShutdown();
+            return FALSE;
         }
+        recomp_log_text(RL_INFO, MEMORY, "  Contiguous window: %u MB at Xbox VA 0x%08X\n",
+                XBOX_CONTIG_SIZE / (1024 * 1024), XBOX_CONTIG_BASE);
     }
 
     /*
@@ -1037,40 +1035,13 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
         xbox_Nv2aAckStart();
     }
 
-    /*
-     * Allocate a page at Xbox kernel address space (0x80010000).
-     *
-     * RenderWare's Xbox driver code (xbcache.c) reads MEM32(0x8001003C)
-     * to parse the Xbox kernel's PE header and find the INIT section for
-     * CPU cache line sizing. On PC, we provide a minimal fake PE header
-     * with 0 sections so the function gracefully skips the cache init.
-     *
-     * The actual native address is 0x80010000 + g_memory_offset.
-     */
+    /* Keep the startup PE probe in the zeroed window until D3D claims
+     * these pages. This is an interior address, never a separate mapping. */
     {
-        #define XBOX_KERNEL_BASE 0x80010000u
-        #define KERNEL_PAGE_SIZE 4096
-        uintptr_t kernel_native = XBOX_KERNEL_BASE + g_memory_offset;
-        /* Already committed if the contiguous window above succeeded -
-         * 0x80010000 sits inside it - so just use that storage. */
-        g_kernel_memory = g_contig_memory
-            ? (void *)kernel_native
-            : VirtualAlloc((LPVOID)kernel_native, KERNEL_PAGE_SIZE,
-                           MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-        if (g_kernel_memory) {
-            /* Zero-fill then set e_lfanew = 0x80 (offset to PE header).
-             * With the rest zeroed, NumberOfSections = 0 and the INIT
-             * section search finds nothing, which is the safe path. */
-            memset(g_kernel_memory, 0, KERNEL_PAGE_SIZE);
-            *(uint32_t *)((uint8_t *)g_kernel_memory + 0x3C) = 0x80;  /* e_lfanew */
-            recomp_log_text(RL_INFO, MEMORY, "  Kernel: fake PE header at Xbox VA 0x%08X (native %p)\n",
-                    XBOX_KERNEL_BASE, g_kernel_memory);
-        } else {
-            recomp_log_text(RL_ERROR, MEMORY, "  WARNING: could not map Xbox kernel VA 0x%08X\n",
-                    XBOX_KERNEL_BASE);
-        }
-        #undef XBOX_KERNEL_BASE
-        #undef KERNEL_PAGE_SIZE
+        uint8_t *header = (uint8_t *)g_contig_memory + 0x10000;
+        *(uint32_t *)(header + 0x3C) = 0x80;  /* e_lfanew, zero sections */
+        recomp_log_text(RL_INFO, MEMORY, "  Kernel: fake PE header at Xbox VA 0x%08X (native %p)\n",
+                        XBOX_CONTIG_BASE + 0x10000u, (void *)header);
     }
 
     /* Initialize the dynamic heap. */
@@ -1230,10 +1201,7 @@ void xbox_ProtectMirrorsForDebug(void)
 
 void xbox_MemoryLayoutShutdown(void)
 {
-    if (g_kernel_memory) {
-        VirtualFree(g_kernel_memory, 0, MEM_RELEASE);
-        g_kernel_memory = NULL;
-    }
+    /* The APU frame thread retains the contiguous window until process exit. */
     xbox_Nv2aAckStop();
     if (g_nv2a_memory) {
         VirtualFree(g_nv2a_memory, 0, MEM_RELEASE);

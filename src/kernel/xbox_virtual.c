@@ -30,20 +30,6 @@ static int page_range(uint32_t *base, uint32_t *size)
     return 1;
 }
 
-/* Guest code runs through the recompiler. Never make the backing executable. */
-static DWORD host_access(uint32_t p)
-{
-    switch (p & 0xFF) {
-    case PAGE_NOACCESS: return PAGE_NOACCESS;
-    case PAGE_READONLY:
-    case PAGE_EXECUTE:
-    case PAGE_EXECUTE_READ: return PAGE_READONLY;
-    case PAGE_READWRITE:
-    case PAGE_EXECUTE_READWRITE: return PAGE_READWRITE;
-    default: return 0;
-    }
-}
-
 static int access_pages(uint32_t base, uint32_t size, DWORD access)
 {
     DWORD old;

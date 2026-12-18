@@ -1,17 +1,9 @@
-/* The allocator over the contiguous window at XBOX_CONTIG_BASE. Moved from
- * xbox_memory_layout.c as it was. */
-
-#include "xbox_memory_layout.h"
-#include "platform/switches.h"
-#include <stdlib.h>
-#include <unistd.h>
+/* The allocator over the contiguous window at XBOX_CONTIG_BASE. */
 #include "kernel.h"
-#include <stdio.h>
-#include <time.h>
-#include <string.h>
-#include <setjmp.h>
-#include <signal.h>
+#include "xbox_memory_layout.h"
+#include "xbox_heap_internal.h"
 #include "platform/recomp_log.h"
+#include <string.h>
 
 /* Allocator over the contiguous window mapped at XBOX_CONTIG_BASE.
  *
@@ -38,231 +30,263 @@
  * vertex buffer of the next scene missing, and the DJ K scene drew one quad a
  * frame on a black screen.
  *
- * Same shape as the heap: an address-ordered block table, best fit, and
- * coalescing on free. Whole pages, because that is what the console hands
- * out and what MmQueryAllocationSize reports. */
-#define XBOX_CONTIG_MAX_BLOCKS 16384
-static struct { uint32_t addr, size, serial; uint8_t free; }
-    g_contig_blocks[XBOX_CONTIG_MAX_BLOCKS];
-static uint32_t g_contig_serial;   /* numbers each allocation, see BlockSerial */
-static int      g_contig_block_count = 0;
-static uint32_t g_contig_next = XBOX_CONTIG_BASE;   /* bump pointer          */
-static uint32_t g_contig_high = XBOX_CONTIG_BASE;   /* never moves back down */
-static uint32_t g_contig_live = 0;                  /* bytes handed out now  */
-static uint32_t g_contig_peak = 0;                  /* the most live at once */
-static uint32_t g_contig_nalloc, g_contig_nfree, g_contig_nreuse;
+ * Keep only live intervals, in physical offset order. Gaps include alignment
+ * slack and coalesce automatically on removal. Search them by best fit before
+ * extending the top. Even a pinned request goes through this table. */
+#define PAGE_COUNT (XBOX_CONTIG_SIZE / VM_PAGE_BYTES)
+#define PAGE_BITS (VM_PAGE_BYTES - 1u)
 
-static void contig_insert(int idx, uint32_t addr, uint32_t size, int is_free)
+typedef struct { uint32_t offset, size; } Block;
+typedef struct {
+    uint32_t live, peak, allocs, frees, reused;
+} Usage;
+
+static Block blocks[PAGE_COUNT];
+static uint32_t count, serial;
+static Usage usage;
+static uint32_t instance = XBOX_GPU_INSTANCE_DEFAULT;
+static uint32_t protection[PAGE_COUNT];
+
+/* Renderer lookups run without the allocator lock. Publish a serial only
+ * once the contents and protection are ready. Zero denotes a free page. */
+static uint32_t page_serial[PAGE_COUNT], high_water;
+
+static uint32_t top(void)
 {
-    if (g_contig_block_count >= XBOX_CONTIG_MAX_BLOCKS) return;
-    memmove(&g_contig_blocks[idx + 1], &g_contig_blocks[idx],
-            (size_t)(g_contig_block_count - idx) * sizeof g_contig_blocks[0]);
-    g_contig_blocks[idx].addr = addr;
-    g_contig_blocks[idx].size = size;
-    g_contig_blocks[idx].free = (uint8_t)is_free;
-    g_contig_blocks[idx].serial = is_free ? 0 : ++g_contig_serial;
-    g_contig_block_count++;
+    return count ? blocks[count - 1].offset + blocks[count - 1].size : 0;
 }
 
-static void contig_remove(int idx)
+static Block *find_block(uint32_t offset)
 {
-    memmove(&g_contig_blocks[idx], &g_contig_blocks[idx + 1],
-            (size_t)(g_contig_block_count - idx - 1) * sizeof g_contig_blocks[0]);
-    g_contig_block_count--;
-}
-
-/* Index of the block containing va, or -1. Blocks are in address order. */
-static int contig_find(uint32_t va)
-{
-    int lo = 0, hi = g_contig_block_count - 1;
-    while (lo <= hi) {
-        int mid = (lo + hi) / 2;
-        uint32_t a = g_contig_blocks[mid].addr;
-        if (va < a) hi = mid - 1;
-        else if (va >= a + g_contig_blocks[mid].size) lo = mid + 1;
-        else return mid;
+    uint32_t lo = 0, hi = count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        Block *b = &blocks[mid];
+        if (offset < b->offset) hi = mid;
+        else if (offset >= b->offset + b->size) lo = mid + 1;
+        else return b;
     }
-    return -1;
+    return NULL;
 }
 
-static void contig_log(const char *what, uint32_t va, uint32_t size)
+/* Snapshot while locked. Logging can take locks of its own. */
+static void finish(const char *what, uint32_t offset, uint32_t size)
 {
-    uint32_t n = g_contig_nalloc + g_contig_nfree;
-    if (n <= 24 || (n % 512) == 0) {
+    Usage u = usage;
+    uint32_t high = xbox_ContiguousAllocatedBytes(), n = u.allocs + u.frees;
+    xbox_heap_unlock();
+    if (n <= 24 || n % 512 == 0)
         recomp_log_i(RL_INFO, CONTIG, " %s 0x%08X %u bytes -- live %u KB, high-water %u KB,"
-                        " %u allocs (%u reused) %u frees, %d blocks\n",
-                what, va, size, g_contig_live / 1024,
-                (g_contig_high - XBOX_CONTIG_BASE) / 1024,
-                g_contig_nalloc, g_contig_nreuse, g_contig_nfree,
-                g_contig_block_count);
+                     " %u allocs (%u reused) %u frees, %u blocks\n",
+                     what, XBOX_CONTIG_BASE + offset, size, u.live / 1024, high / 1024,
+                     u.allocs, u.reused, u.frees, u.allocs - u.frees);
+}
+
+/* Restrict each candidate to the caller's inclusive physical bounds. The
+ * exclusive end is first clipped to the window, so UINT32_MAX is safe. */
+static int place(uint32_t size, uint32_t low, uint32_t high, uint32_t alignment,
+                 uint32_t *offset)
+{
+    uint32_t limit = XBOX_CONTIG_SIZE - instance;
+    if (high < limit) limit = high + 1;
+    if (low >= limit || size > limit - low) return -1;
+    int best = -1;
+    uint32_t smallest = UINT32_MAX, previous = 0;
+    for (uint32_t i = 0; i <= count && previous < limit; i++) {
+        if (i == count && best >= 0) break;  /* prefer an existing gap */
+        uint32_t end = i < count && blocks[i].offset < limit ? blocks[i].offset : limit;
+        uint32_t start = previous < low ? low : previous;
+        start = (start + alignment - 1) & ~(alignment - 1);
+        if (start < end && size <= end - start && end - previous < smallest) {
+            best = (int)i;
+            smallest = end - previous;
+            *offset = start;
+            if (smallest == size) break;
+        }
+        if (i == count || end == limit) break;
+        previous = blocks[i].offset + blocks[i].size;
     }
+    return best;
+}
+
+static int set_access(uint32_t offset, uint32_t size, DWORD access)
+{
+    DWORD old;
+    uint8_t *window = xbox_GetContiguousMemory();
+    return window && VirtualProtect(window + offset, size, access, &old);
+}
+
+uint32_t xbox_ContiguousAllocEx(uint32_t size, uint32_t low, uint32_t high,
+                                uint32_t alignment, uint32_t prot)
+{
+    uint8_t *window = xbox_GetContiguousMemory();
+    DWORD access = host_access(prot);
+    if (!window || !size || size > XBOX_CONTIG_SIZE || !access) return 0;
+    if (alignment < VM_PAGE_BYTES) alignment = VM_PAGE_BYTES;
+    if (alignment & (alignment - 1)) return 0;
+    size = (size + PAGE_BITS) & ~PAGE_BITS;
+
+    xbox_heap_lock();
+    uint32_t offset = 0;
+    int idx = place(size, low, high, alignment, &offset);
+    if (idx < 0 || count == PAGE_COUNT) {
+        uint32_t used = top();
+        Usage u = usage;
+        xbox_heap_unlock();
+        recomp_log_i(RL_INFO, CONTIG, " no fit for %u bytes at 0x%08X..0x%08X aligned to %u"
+                     " (%u used, %u KB live, %u allocs %u frees)\n",
+                     size, low, high, alignment, used, u.live / 1024, u.allocs, u.frees);
+        return 0;
+    }
+
+    /* A freed range may include read-only or inaccessible pages, even
+     * when it was at the top. Restore access before the first host write. */
+    uint32_t high_before = xbox_ContiguousAllocatedBytes();
+    if (offset < high_before && !set_access(offset, size, PAGE_READWRITE)) {
+        xbox_heap_unlock();
+        return 0;
+    }
+    memset(window + offset, 0, size);
+    if (access != PAGE_READWRITE && !set_access(offset, size, access)) {
+        xbox_heap_unlock();
+        return 0;
+    }
+
+    int reused = (uint32_t)idx < count;
+    memmove(&blocks[idx + 1], &blocks[idx], (count - idx) * sizeof blocks[0]);
+    blocks[idx] = (Block){offset, size};
+    count++;
+    usage.live += size;
+    if (usage.live > usage.peak) usage.peak = usage.live;
+    usage.allocs++;
+    if (reused) usage.reused++;
+    if (++serial == 0) serial++;
+    if (offset + size > high_before)
+        __atomic_store_n(&high_water, offset + size, __ATOMIC_RELEASE);
+    for (uint32_t i = offset / VM_PAGE_BYTES; i < (offset + size) / VM_PAGE_BYTES; i++) {
+        protection[i] = prot;
+        __atomic_store_n(&page_serial[i], serial, __ATOMIC_RELEASE);
+    }
+    finish(reused ? "alloc (reused)" : "alloc", offset, size);
+    return XBOX_CONTIG_BASE + offset;
 }
 
 uint32_t xbox_ContiguousAlloc(uint32_t size, uint32_t alignment)
 {
-    uint32_t result, limit;
-    int i, best = -1;
-    uint32_t best_waste = 0xFFFFFFFFu;
-
-    if (alignment < 4096) alignment = 4096;
-    if (alignment & (alignment - 1)) alignment = 4096;   /* not a power of two */
-    if (!size) size = 1;
-    if (size > XBOX_CONTIG_SIZE) {
-        recomp_log_i(RL_ERROR, CONTIG, " refused %u bytes: larger than the window\n", size);
-        return 0;
-    }
-    size = (size + 4095u) & ~4095u;
-
-    /* Best fit over the freed blocks first. */
-    for (i = 0; i < g_contig_block_count; i++) {
-        uint32_t a, e, start, waste;
-        if (!g_contig_blocks[i].free) continue;
-        a = g_contig_blocks[i].addr;
-        e = a + g_contig_blocks[i].size;
-        start = (a + alignment - 1) & ~(alignment - 1);
-        if (start < a || start >= e || e - start < size) continue;
-        waste = g_contig_blocks[i].size - size;
-        if (waste < best_waste) { best_waste = waste; best = i; if (!waste) break; }
-    }
-    if (best >= 0 && g_contig_block_count + 2 <= XBOX_CONTIG_MAX_BLOCKS) {
-        uint32_t a = g_contig_blocks[best].addr;
-        uint32_t e = a + g_contig_blocks[best].size;
-        uint32_t start = (a + alignment - 1) & ~(alignment - 1);
-        int idx = best;
-        if (start > a) {                 /* leading slack stays free */
-            g_contig_blocks[best].size = start - a;
-            contig_insert(best + 1, start, e - start, 1);
-            idx = best + 1;
-        }
-        if (e - start > size)            /* trailing remainder stays free */
-            contig_insert(idx + 1, start + size, e - start - size, 1);
-        g_contig_blocks[idx].addr = start;
-        g_contig_blocks[idx].size = size;
-        g_contig_blocks[idx].free = 0;
-        g_contig_blocks[idx].serial = ++g_contig_serial;
-        g_contig_live += size;
-        if (g_contig_live > g_contig_peak) g_contig_peak = g_contig_live;
-        g_contig_nalloc++; g_contig_nreuse++;
-        memset((void *)((uintptr_t)start + xbox_GetMemoryOffset()), 0, size);
-        contig_log("alloc (reused)", start, size);
-        return start;
-    }
-
-    /* Otherwise from the top. */
-    result = (g_contig_next + alignment - 1) & ~(alignment - 1);
-    limit = XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE - XBOX_GPU_INSTANCE_DEFAULT;
-    if (result < g_contig_next || result > limit || limit - result < size
-     || g_contig_block_count + 2 > XBOX_CONTIG_MAX_BLOCKS) {
-        recomp_log_i(RL_INFO, CONTIG, " arena exhausted (%u requested, %u of %u used;"
-                        " %u KB live, %u allocs %u frees, %d blocks)\n",
-                size, g_contig_next - XBOX_CONTIG_BASE,
-                (unsigned)XBOX_CONTIG_SIZE, g_contig_live / 1024,
-                g_contig_nalloc, g_contig_nfree, g_contig_block_count);
-        return 0;
-    }
-    /* The alignment gap in front of an aligned block becomes a free block of
-     * its own, so a later small allocation can use it, where the old bump
-     * allocator left gaps unused. (For a while this defaulted to unused, on
-     * the suspicion that the audio side wrote past its blocks into the gaps
-     * and silenced the tutorial; the silence came from a file-size query
-     * failing -- see xbox_dir_context_release -- and happened with the gaps
-     * unused too.) */
-    if (result > g_contig_next)
-        contig_insert(g_contig_block_count, g_contig_next, result - g_contig_next, 1);
-    contig_insert(g_contig_block_count, result, size, 0);
-    g_contig_next = result + size;
-    if (g_contig_next > g_contig_high) g_contig_high = g_contig_next;
-    g_contig_live += size;
-    if (g_contig_live > g_contig_peak) g_contig_peak = g_contig_live;
-    g_contig_nalloc++;
-    memset((void *)((uintptr_t)result + xbox_GetMemoryOffset()), 0, size);
-    contig_log("alloc", result, size);
-    return result;
+    return xbox_ContiguousAllocEx(size, 0, UINT32_MAX, alignment, PAGE_READWRITE);
 }
 
-/* Give a block back. Returns 1 if va is a block this allocator handed out
- * (and it is now free), 0 if it is not one of ours -- the caller then knows
- * to try the general heap. */
-int xbox_ContiguousFree(uint32_t va)
+uint32_t xbox_ContiguousFree(uint32_t va)
 {
-    int i;
-    uint32_t size;
-
-    if (va < XBOX_CONTIG_BASE || va >= XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE)
-        return 0;
-    i = contig_find(va);
-    if (i < 0 || g_contig_blocks[i].free || g_contig_blocks[i].addr != va) {
-        static int said;
-        if (said++ < 16)
+    uint32_t offset = va - XBOX_CONTIG_BASE;
+    xbox_heap_lock();
+    Block *b = find_block(offset);
+    if (!b || b->offset != offset) {
+        static unsigned said;
+        int report = said < 16;
+        if (report) said++;
+        xbox_heap_unlock();
+        if (report)
             recomp_log_i(RL_INFO, CONTIG, " free of 0x%08X: not the start of a live block\n", va);
-        return i >= 0;   /* inside the window: not the heap's either */
+        return 0;
     }
-    size = g_contig_blocks[i].size;
-    g_contig_blocks[i].free = 1;
-    g_contig_blocks[i].serial = 0;
-    g_contig_live -= size;
-    g_contig_nfree++;
-    if (i + 1 < g_contig_block_count && g_contig_blocks[i + 1].free
-     && g_contig_blocks[i].addr + g_contig_blocks[i].size == g_contig_blocks[i + 1].addr) {
-        g_contig_blocks[i].size += g_contig_blocks[i + 1].size;
-        contig_remove(i + 1);
+    uint32_t size = b->size;
+    for (uint32_t i = offset / VM_PAGE_BYTES; i < (offset + size) / VM_PAGE_BYTES; i++) {
+        __atomic_store_n(&page_serial[i], 0, __ATOMIC_RELEASE);
+        protection[i] = 0;
     }
-    if (i > 0 && g_contig_blocks[i - 1].free
-     && g_contig_blocks[i - 1].addr + g_contig_blocks[i - 1].size == g_contig_blocks[i].addr) {
-        g_contig_blocks[i - 1].size += g_contig_blocks[i].size;
-        contig_remove(i);
-        i--;
-    }
-    /* A free block at the very top gives its space back to the bump pointer. */
-    if (i == g_contig_block_count - 1
-     && g_contig_blocks[i].addr + g_contig_blocks[i].size == g_contig_next) {
-        g_contig_next = g_contig_blocks[i].addr;
-        contig_remove(i);
-    }
-    contig_log("free", va, size);
-    return 1;
+    count--;
+    memmove(b, b + 1, (count - (b - blocks)) * sizeof *b);
+    usage.live -= size;
+    usage.frees++;
+    finish("free", offset, size);
+    return size;
 }
 
-/* For the minute's [MEM] line (kernel_sched.c): the bytes live now, the
- * most live at once, how far into the window anything has gone, and the
- * blocks live. Read without a lock, as a log line's figures: a moment apart
- * at worst, and the allocator is never stopped for them. */
-void xbox_ContiguousUsage(uint32_t *live, uint32_t *peak, uint32_t *high, uint32_t *blocks)
+/* Keep at least the default GPU carve-out across claims. A larger claim
+ * can extend down only into unused pages. Return the exact requested tail. */
+uint32_t xbox_ClaimGpuInstance(uint32_t bytes)
 {
-    *live = g_contig_live;
-    *peak = g_contig_peak;
-    *high = g_contig_high - XBOX_CONTIG_BASE;
-    *blocks = g_contig_nalloc - g_contig_nfree;
+    if (bytes == UINT32_MAX) bytes = XBOX_GPU_INSTANCE_DEFAULT;
+    if (!bytes || bytes > XBOX_CONTIG_SIZE || !xbox_GetContiguousMemory()) return 0;
+    uint32_t rounded = (bytes + PAGE_BITS) & ~PAGE_BITS;
+    xbox_heap_lock();
+    uint32_t va = 0;
+    if (rounded <= XBOX_CONTIG_SIZE - top() &&
+        (rounded <= instance || set_access(XBOX_CONTIG_SIZE - rounded,
+                                           rounded - instance, PAGE_READWRITE))) {
+        if (rounded > instance) instance = rounded;
+        va = XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE - bytes;
+    }
+    xbox_heap_unlock();
+    return va;
 }
 
-/* Which allocation the address belongs to right now: a number no other
- * allocation has had, or 0 for memory nobody holds. A GPU backend that
- * cached something about this memory -- a render target it drew into --
- * keeps the number, and a different one later means the title freed that
- * memory and it now holds something else. */
+/* Track the guest flags, including JSRF's write-combine bit, separately
+ * from host page permissions. A change cannot span two live blocks. */
+int xbox_ContiguousProtect(uint32_t va, uint32_t bytes, uint32_t prot)
+{
+    uint32_t offset = va - XBOX_CONTIG_BASE;
+    DWORD access = host_access(prot);
+    if (!bytes || offset >= XBOX_CONTIG_SIZE || !access) return 0;
+    xbox_heap_lock();
+    Block *b = find_block(offset);
+    int ok = 0;
+    if (b && bytes <= b->size - (offset - b->offset)) {
+        uint32_t lo = offset & ~PAGE_BITS;
+        uint32_t hi = (offset + bytes + PAGE_BITS) & ~PAGE_BITS;
+        if (set_access(lo, hi - lo, access)) {
+            for (uint32_t i = lo / VM_PAGE_BYTES; i < hi / VM_PAGE_BYTES; i++)
+                protection[i] = prot;
+            ok = 1;
+        }
+    }
+    xbox_heap_unlock();
+    return ok;
+}
+
+uint32_t xbox_ContiguousProtection(uint32_t va)
+{
+    uint32_t offset = va - XBOX_CONTIG_BASE;
+    if (offset >= XBOX_CONTIG_SIZE) return PAGE_NOACCESS;
+    xbox_heap_lock();
+    uint32_t prot = protection[offset / VM_PAGE_BYTES];
+    if (offset >= XBOX_CONTIG_SIZE - instance) prot = PAGE_READWRITE;
+    xbox_heap_unlock();
+    return prot ? prot : PAGE_NOACCESS;
+}
+
+void xbox_ContiguousUsage(uint32_t *live, uint32_t *peak, uint32_t *high, uint32_t *n)
+{
+    xbox_heap_lock();
+    *live = usage.live;
+    *peak = usage.peak;
+    *high = xbox_ContiguousAllocatedBytes();
+    *n = count;
+    xbox_heap_unlock();
+}
+
 uint32_t xbox_ContiguousBlockSerial(uint32_t va)
 {
-    int i = contig_find(va);
-    if (i < 0 || g_contig_blocks[i].free) return 0;
-    return g_contig_blocks[i].serial;
+    uint32_t offset = va - XBOX_CONTIG_BASE;
+    if (offset >= XBOX_CONTIG_SIZE) return 0;
+    return __atomic_load_n(&page_serial[offset / VM_PAGE_BYTES], __ATOMIC_ACQUIRE);
 }
 
-/* Bytes from va to the end of its live block (MmQueryAllocationSize), or 0. */
 uint32_t xbox_ContiguousBlockSize(uint32_t va)
 {
-    int i = contig_find(va);
-    if (i < 0 || g_contig_blocks[i].free) return 0;
-    return g_contig_blocks[i].size - (va - g_contig_blocks[i].addr);
+    uint32_t offset = va - XBOX_CONTIG_BASE;
+    if (offset >= XBOX_CONTIG_SIZE) return 0;
+    xbox_heap_lock();
+    Block *b = find_block(offset);
+    uint32_t size = b ? b->size - (offset - b->offset) : 0;
+    xbox_heap_unlock();
+    return size;
 }
 
-/* How far into the window anything has ever been handed out.
- *
- * Lets a caller holding a physical address decide whether it names contiguous
- * memory this runtime allocated. The pushbuffer executor needs exactly that:
- * a surface offset is physical, and only the window makes it addressable.
- * A high-water mark rather than the current top, so an address stays
- * classified the same way after the block around it is freed. */
+/* DMA consumers classify offsets by the furthest allocation ever made,
+ * including a block that has since been released. */
 uint32_t xbox_ContiguousAllocatedBytes(void)
 {
-    return g_contig_high - XBOX_CONTIG_BASE;
+    return __atomic_load_n(&high_water, __ATOMIC_ACQUIRE);
 }

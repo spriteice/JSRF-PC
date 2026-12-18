@@ -87,6 +87,30 @@ for (int i = 1; i < 28; i++)
     MapViewOfFileEx(h, FILE_MAP_ALL_ACCESS, 0, 0, XBOX_TOTAL_RAM, target_base + i * 64MB);
 ```
 
+### Contiguous memory
+
+JSRF uses a separate 64 MiB window starting at guest `0x80000000`. D3D
+and the APU both depend on that mapping. Startup fails if it is missing.
+The initial kernel header at `0x80010000` is temporary data in this view.
+The game can allocate those pages during startup.
+
+`xbox_contig.c` tracks live ranges by physical offset under the heap lock.
+Both allocation calls use 4 KiB pages. The extended call checks the
+inclusive low and high offsets and alignment, including fixed requests.
+Allocation prefers the smallest fitting gap before growing upward.
+The top 128 KiB stays available for GPU instance memory. A larger claim
+can extend into unused pages only.
+
+Guest protection flags are tracked per page. JSRF's write-combined buffers
+remain writable on the host. Cache attributes are reported to the guest
+without changing the host cache policy. Reuse restores write access before
+zeroing the entire allocation, then applies the requested protection.
+Only a live block's base can release it. The renderer reads an atomic
+serial per page and a high-water mark that survives releases.
+
+`tests/contiguous_memory` checks startup placements, bounds, protection,
+reuse, GPU claims and concurrent allocation through the production code.
+
 ### Global State
 
 ```c

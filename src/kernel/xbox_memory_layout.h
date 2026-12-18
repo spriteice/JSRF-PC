@@ -185,13 +185,17 @@ void xbox_SetDisplayFramebuffer(uint32_t fb_va, uint32_t pitch);
 /* Read it back: 0 until the title sets a mode. Pitch is optional. */
 uint32_t xbox_GetDisplayFramebuffer(uint32_t *pitch);
 
-/* Allocate from the contiguous (physical-mirror) arena. Returns a guest VA
- * below 256 MB, or 0 when the arena is exhausted. */
+/* Contiguous allocations return guest VAs in the separate physical window.
+ * The Ex bounds are inclusive physical offsets. */
 uint32_t xbox_ContiguousAlloc(uint32_t size, uint32_t alignment);
+uint32_t xbox_ContiguousAllocEx(uint32_t size, uint32_t low, uint32_t high,
+                                uint32_t alignment, uint32_t protection);
+uint32_t xbox_ClaimGpuInstance(uint32_t bytes);
+uint32_t xbox_ContiguousProtection(uint32_t va);
+int xbox_ContiguousProtect(uint32_t va, uint32_t bytes, uint32_t protection);
 uint32_t xbox_ContiguousAllocatedBytes(void);
-/* Free a block xbox_ContiguousAlloc handed out: 1 if it was one (now free),
- * 0 if the address is not in the window (try the general heap). */
-int xbox_ContiguousFree(uint32_t xbox_va);
+/* Bytes released at a live allocation's exact base, or zero. */
+uint32_t xbox_ContiguousFree(uint32_t xbox_va);
 /* Bytes from the address to the end of its live block, or 0. */
 uint32_t xbox_ContiguousBlockSize(uint32_t xbox_va);
 /* A number unique to the allocation holding the address, 0 if none. */
@@ -482,8 +486,7 @@ void xbox_HeapInit(void);
  * (RECOMP_HEAP_GUARD, xbox_heap.c) can say when a block is released through
  * another call than the one it came from. The pool includes the string buffers
  * RtlAnsiStringToUnicodeString and its twin allocate, as on the console.
- * MmFreeContiguousMemory releases into the heap only what is not the
- * contiguous window's, and allocates nothing from it.
+ * The contiguous window has its own allocation table.
  */
 typedef enum XboxHeapCall {
     XBOX_HEAP_RUNTIME,      /* the runtime itself */
@@ -493,7 +496,6 @@ typedef enum XboxHeapCall {
     XBOX_HEAP_KERNEL_STACK, /* MmCreateKernelStack, MmDeleteKernelStack */
     XBOX_HEAP_IO_SPACE,     /* MmMapIoSpace, MmUnmapIoSpace */
     XBOX_HEAP_DEVICE,       /* IoCreateDevice, IoDeleteDevice */
-    XBOX_HEAP_CONTIGUOUS,   /* MmFreeContiguousMemory */
     XBOX_HEAP_CALLS
 } XboxHeapCall;
 
