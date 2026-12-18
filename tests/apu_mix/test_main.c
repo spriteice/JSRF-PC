@@ -131,7 +131,11 @@ static int done(MCPXAPUState *d, int status)
 {
     if (d) {
         mcpx_apu_capture_end();
-        if (g_apu_ram_ptr) mcpx_apu_vp_finalize(d);
+        if (g_apu_ram_ptr) {
+            mcpx_apu_vp_finalize(d);
+            qemu_cond_destroy(&d->cond);
+            qemu_mutex_destroy(&d->lock);
+        }
         free(d->gp.dsp);
         free(d->ep.dsp);
         free(d);
@@ -228,8 +232,7 @@ int main(int argc, char **argv)
                    t.waited ? "waited for the unlock" : "did not wait",
                    mixbins[1][NUM_SAMPLES_PER_FRAME - 1],
                    mixbins[10][NUM_SAMPLES_PER_FRAME - 1]);
-            qemu_cond_destroy(&d->cond);
-            qemu_mutex_destroy(&d->lock);
+            qemu_cond_destroy(&t.cond);
             return done(d, 0);
         }
         mcpx_apu_vp_frame(d, mixbins);
