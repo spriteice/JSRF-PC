@@ -19,8 +19,8 @@
  *      must preserve FEDECPARAM until the handler reads it. The handler takes
  *      the voice out of its list and clears the trap: out after 1 report,
  *      and the stop wait's VOICE_OFF to out of the list.
- *   5. Voice 6 off, reported twice (the trap cleared with it still in its
- *      list) before it leaves: out after 2 reports, the most 2.
+ *   5. Voice 6 off, reported once (the trap cleared with it still in its
+ *      list) before it leaves: out after 1 report, the most 1.
  *   6. Voice 7 off, then started again before a frame finds it out.
  *   (5 and 6 are ADPCM mono too, with EBO 1000: not line B.)
  *   7. Line B again, voice 8, with bytes after its line that aren't all
@@ -118,12 +118,14 @@ int main(void)
     frame();
     method(NV1BA0_PIO_SET_CURRENT_VOICE, 7);             /* a method in the trap */
     if (d->regs[NV_PAPU_FEDECMETH] != SE2FE_IDLE_VOICE ||
-        d->regs[NV_PAPU_FEDECPARAM] != 5 || d->regs[NV_PAPU_FECV] != 7) {
-        fprintf(stderr, "a PIO method replaced the idle report or did not execute\n");
+        d->regs[NV_PAPU_FEDECPARAM] != 5 || d->regs[NV_PAPU_FECV] != 5) {
+        fprintf(stderr, "a PIO method replaced the idle report or ran during a trap\n");
         return 1;
     }
     mcpx_apu_vp_fedecparam_read(d, d->regs[NV_PAPU_FEDECPARAM]);
     handled(1);
+    mcpx_apu_vp_drain(d);
+    if (d->regs[NV_PAPU_FECV] != 7) return 1;
     mark("4 out");
     frame();
 
@@ -133,7 +135,7 @@ int main(void)
     method(NV1BA0_PIO_VOICE_OFF, 6);
     frame();                                             /* reported, trapped */
     handled(0);
-    frame();                                             /* reported again */
+    frame();                                             /* no second report */
     handled(1);
     mark("5 out");
     frame();

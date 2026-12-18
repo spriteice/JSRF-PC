@@ -152,6 +152,8 @@ int main(int argc, char **argv)
 
     g_apu_ram_ptr = calloc(1, 64u << 20);
     if (!d || !g_apu_ram_ptr) return done(d, 1);
+    qemu_mutex_init(&d->lock);
+    qemu_cond_init(&d->cond);
     mcpx_apu_vp_init(d);
     d->ram_ptr = g_apu_ram_ptr;
     for (i = 0; i < FRAMES; i++)
@@ -182,8 +184,6 @@ int main(int argc, char **argv)
         memset(mixbins, 0, sizeof mixbins);
         if (lock && i == 19) {
             QemuThread thread;
-            qemu_mutex_init(&d->lock);
-            qemu_cond_init(&d->cond);
             qemu_cond_init(&t.cond);
             t.d = d;
             qemu_mutex_lock(&d->lock);

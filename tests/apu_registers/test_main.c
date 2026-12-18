@@ -14,7 +14,7 @@ int xa2_ms_since_pull(void) { return 0; }
 int xa2_muted(void) { return 0; }
 
 static MCPXAPUState d;
-static uint32_t ram[16];
+static uint32_t ram[65536];
 #define RD(off) ((uint32_t)mcpx_apu_mmio_read(&d, (off), 4))
 #define WR(off, bits) mcpx_apu_mmio_write(&d, (off), (bits), 4)
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (0)
@@ -29,6 +29,68 @@ static void *notify(void *opaque)
         qatomic_or(&state->regs[NV_PAPU_ISTS], NV_PAPU_ISTS_FENINTSTS);
     }
     return NULL;
+}
+
+/* A frame may change the envelope and NEW bit in the same word as
+ * ACTIVE. Race it against OFF under TSan, then retire two voices while
+ * the first stays linked. No sleep or particular interleaving needed. */
+static void *mix(void *arg)
+{
+    MCPXAPUState *state = arg;
+    for (int i = 0; i < 512; i++) {
+        float bins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME] = {0};
+        qemu_mutex_lock(&state->lock);
+        mcpx_apu_vp_frame(state, bins);
+        qemu_mutex_unlock(&state->lock);
+    }
+    return NULL;
+}
+
+#define PIO(m) (0x20000u + NV1BA0_PIO_##m)
+static int voice_cases(void)
+{
+    QemuThread thread;
+    const uint32_t voices = 0x10000;
+    const uint32_t active = NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE;
+    uint32_t *state = &ram[(voices + 68 * NV_PAVS_SIZE + NV_PAVS_VOICE_PAR_STATE) / 4];
+    g_apu_window_only = 1;
+    WR(NV_PAPU_VPVADDR, voices);
+    WR(NV_PAPU_FENADDR, 0x20000);
+    WR(NV_PAPU_TVL2D, 0xffff);
+    WR(NV_PAPU_TVL3D, 0xffff);
+    WR(NV_PAPU_TVLMP, 0xffff);
+    WR(PIO(SET_ANTECEDENT_VOICE), NV1BA0_PIO_SET_ANTECEDENT_VOICE_LIST_2D_TOP << 16);
+    ram[(voices + 68 * NV_PAVS_SIZE + NV_PAVS_VOICE_CFG_FMT) / 4] = NV_PAVS_VOICE_CFG_FMT_LOOP;
+    WR(PIO(VOICE_ON), 68);
+    CHECK((*state & active) && RD(NV_PAPU_TVL2D) == 68);
+    qemu_thread_create(&thread, "vp", mix, &d, QEMU_THREAD_JOINABLE);
+    WR(PIO(VOICE_OFF), 68);
+    qemu_thread_join(&thread);
+    CHECK(!(*state & active));
+    WR(PIO(VOICE_ON), 69);
+    WR(PIO(VOICE_OFF), 69);
+    WR(NV_PAPU_FETFORCE1, NV_PAPU_FETFORCE1_SE2FE_IDLE_VOICE);
+    mix(&d);
+    CHECK(RD(NV_PAPU_FEDECMETH) == SE2FE_IDLE_VOICE && RD(NV_PAPU_FEDECPARAM) == 69);
+    WR(PIO(SET_CURRENT_VOICE), 68);
+    WR(PIO(VOICE_LOCK), 1);
+    CHECK(!d.vp.voice_locked[1] && RD(PIO(FREE)) == 0x1000 - 8);
+    WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_HALTED);
+    CHECK(!d.vp.voice_locked[1]);
+    WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING);
+    CHECK(d.vp.voice_locked[1] == (1u << 4) && RD(PIO(FREE)) == 0x1000);
+    WR(PIO(VOICE_LOCK), 0);
+    mix(&d);
+    CHECK(RD(NV_PAPU_FEDECPARAM) == 68);
+    WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING);
+    mix(&d);
+    CHECK(!(RD(NV_PAPU_FECTL) & NV_PAPU_FECTL_FEMETHMODE));
+    WR(NV_PAPU_TVL2D, 0xffff);
+    WR(PIO(VOICE_ON), 68);
+    WR(PIO(VOICE_OFF), 68);
+    mix(&d);
+    CHECK((RD(NV_PAPU_FECTL) & NV_PAPU_FECTL_FEMETHMODE) == NV_PAPU_FECTL_FEMETHMODE_TRAPPED);
+    return 0;
 }
 
 int main(void)
@@ -88,7 +150,10 @@ int main(void)
     CHECK(mcpx_apu_mmio_read(&d, 0x20000 + NV1BA0_PIO_FREE + 1, 1) == 0x10);
     WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_TRAPPED);
     WR(select_voice, 7);
-    CHECK(RD(NV_PAPU_FEDECPARAM) == 5 && RD(NV_PAPU_FECV) == 7);
+    CHECK(RD(NV_PAPU_FEDECPARAM) == 5 && RD(NV_PAPU_FECV) == 5);
+    WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING);
+    CHECK(RD(NV_PAPU_FECV) == 7);
+    CHECK(voice_cases() == 0);
     CHECK(!mcpx_apu_mmio_read(&d, 0x30000, 4));
     mcpx_apu_vp_finalize(&d);
     qemu_cond_destroy(&d.cond);

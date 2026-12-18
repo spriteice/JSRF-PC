@@ -198,7 +198,7 @@ int mcpx_apu_irq_pending_global(void)
  * ============================================================ */
 
 /* Offsets in the main bank index d->regs by byte address. The PIO
- * region issues synchronous VP methods, except for its free-space word. */
+ * region issues VP methods, except for its free-space word. */
 #define APU_PIO_BASE 0x20000u
 #define APU_WINDOW_END 0x30000u
 uint64_t mcpx_apu_vp_read(void *opaque, hwaddr addr, unsigned int size);
@@ -266,6 +266,8 @@ static void apu_write_control(MCPXAPUState *d, uint32_t off, uint32_t bits, uint
     uint32_t sectl = qatomic_read(&d->regs[NV_PAPU_SECTL]);
     uint32_t fectl = qatomic_read(&d->regs[NV_PAPU_FECTL]);
     uint32_t mode = fectl & NV_PAPU_FECTL_FEMETHMODE;
+    if (off == NV_PAPU_FECTL && mode == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING)
+        mcpx_apu_vp_drain(d);
     if (d->pause_requested &&
         (sectl & NV_PAPU_SECTL_XCNTMODE) != NV_PAPU_SECTL_XCNTMODE_OFF &&
         (mode == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING ||

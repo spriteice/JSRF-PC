@@ -228,6 +228,9 @@ static volatile uint32_t g_lock_owner_edge;
 static volatile unsigned g_lock_owner_irql;
 /* Interrupts delivered from inside a spin rather than on the timer thread. */
 static unsigned long g_spin_isrs;
+/* A kernel call inside an ISR masks the interrupted call site in a
+ * freeze report. Keep the last APU interruption across guest yields. */
+static uint64_t last_apu_interrupt;
 static volatile long long     g_lock_since;
 /* Whose time slice is running, and since when. Unlike g_lock_since it does
  * not restart when the same thread takes the lock back after a kernel call,
@@ -857,7 +860,11 @@ void xbox_GuestCpuPreempt(uint32_t va)
     g_lock_owner_irql = xbox_KeCurrentIrql();
     if (mcpx_apu_irq_pending_global && xbox_GetConnectedInterrupt(APU_VECTOR)
         && mcpx_apu_irq_pending_global())
+    {
+        uint64_t site = ((uint64_t)GetCurrentThreadId() << 32) | va;
+        __atomic_store_n(&last_apu_interrupt, site, __ATOMIC_RELAXED);
         kernel_raise_interrupt_here(APU_VECTOR);
+    }
     if (g_lock_owner_irql < DISPATCH_LEVEL)
         xbox_guest_lock_yield_now();
     else
@@ -1304,6 +1311,10 @@ static void kernel_freeze_watch(void)
         unsigned araised, aclaimed;
         if (mcpx_apu_debug_print)
             mcpx_apu_debug_print("frozen_audio", "  [" RL_TAG_FROZEN "] APU: ");
+        uint64_t site = __atomic_load_n(&last_apu_interrupt, __ATOMIC_RELAXED);
+        if (site)
+            recomp_log_i(RL_ERROR, FROZEN, " last APU interrupt at a back edge: tid %u, 0x%08X\n",
+                         (unsigned)(site >> 32), (unsigned)site);
         kernel_apu_counts(&araised, &aclaimed);
         recomp_log_i(RL_ERROR, FROZEN, " APU interrupts: %u raised, %u claimed by "
                         "the title's ISR\n", araised, aclaimed);

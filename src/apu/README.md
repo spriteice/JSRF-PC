@@ -72,7 +72,7 @@ lines it had: how many times the device pulled and the longest time between
 two pulls (`apu_ring.c`); the gaps between voice processor frames, the
 longest and how many over 5 ms, with a gap across a halt, the counter off or
 a pause counted apart (`apu_pacing.c`); and every ten seconds two lines from
-`apu_vp.c`: the front end's traps for an idle voice, the title's methods run
+`apu_vp.c`: the front end's traps for an idle voice, the title's methods queued
 in one, FEDECPARAM read in one and how often it wasn't the trap's voice, and
 how many reports each idle voice took before it left its list; then, for
 each voice the title turns off, the time from its VOICE_OFF to the first
@@ -90,6 +90,13 @@ then when the game looks at its position after that (a VOICE_LOCK with
 nothing changed under it) and stops it.
 
 ## Voice Processor Details
+
+PIO methods and VP frames share the frame lock. While trapped the front
+end buffers methods in order and reports remaining space in bytes. Returning
+to free running drains the FIFO. The VP continues mixing and reports each
+idle voice once until it leaves the list or restarts. This also protects
+voice stops from concurrent envelope updates. See the related observations
+by rtaranu in xboxrecomp #334 and #340.
 
 The VP processes 256 hardware voices per frame:
 

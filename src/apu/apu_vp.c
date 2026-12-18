@@ -188,7 +188,6 @@ static void voice_lock(MCPXAPUState *d, uint16_t v, bool lock)
 {
     if (!RECOMP_CHECK(v < MCPX_HW_MAX_VOICES, "voice %u", v))
         return;
-    qemu_mutex_lock(&d->lock);
 
     uint64_t mask = 1ULL << (v % 64);
     if (lock) {
@@ -198,7 +197,6 @@ static void voice_lock(MCPXAPUState *d, uint16_t v, bool lock)
     }
 
     qemu_cond_signal(&d->cond);
-    qemu_mutex_unlock(&d->lock);
 }
 
 static bool is_voice_locked(MCPXAPUState *d, uint16_t v)
@@ -377,7 +375,7 @@ static void g1_report(void)
                             RC(two, s_left[2]), RC(more, s_left[3]), RC(max, s_left_most),
                             RC(restarted, s_left_restarted)),
             APU, " the front end, the last 10 s: %lu traps for an idle voice, %lu of "
-            "the title's methods run while one was set; FEDECPARAM read %lu times while "
+            "the title's methods queued while one was set; FEDECPARAM read %lu times while "
             "trapped, %lu of them not the voice it trapped for; %lu idle voices out of their "
             "lists, after 1 report %lu, 2 %lu, 3 or more %lu (the most %u), none %lu; %lu "
             "started again first\n",
@@ -635,7 +633,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
     }
 
     /* Keep the method and argument together until the guest clears a
-     * trap. Release before dispatch, since VOICE_LOCK takes d->lock. */
+     * trap. Both callers already hold the frame lock. */
     qemu_mutex_lock(&d->decode_lock);
     if (!vp_trapped(d)) {
         qatomic_set(&d->regs[NV_PAPU_FEDECMETH], method);
@@ -698,35 +696,6 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         bool locked = is_voice_locked(d, (uint16_t)selected_handle);
         if (!locked) voice_lock(d, (uint16_t)selected_handle, true);
 
-        list = GET_MASK(qatomic_read(&d->regs[NV_PAPU_FEAV]), NV_PAPU_FEAV_LST);
-        if (list != NV1BA0_PIO_SET_ANTECEDENT_VOICE_LIST_INHERIT) {
-            unsigned int top_reg = voice_list_regs[list - 1].top;
-            voice_set_mask(d, (uint16_t)selected_handle,
-                           NV_PAVS_VOICE_TAR_PITCH_LINK,
-                           NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE,
-                           qatomic_read(&d->regs[top_reg]));
-            qatomic_set(&d->regs[top_reg], selected_handle);
-        } else {
-            unsigned int antecedent_voice =
-                GET_MASK(qatomic_read(&d->regs[NV_PAPU_FEAV]), NV_PAPU_FEAV_VALUE);
-
-            /* No voice to follow: linking after "none" would write the
-             * link 0xFFFF voices past the voice array, in the game's memory. */
-            if (RECOMP_CHECK(antecedent_voice != 0xFFFF, "voice %u", selected_handle)) {
-                uint32_t next_handle = voice_get_mask(
-                    d, (uint16_t)antecedent_voice, NV_PAVS_VOICE_TAR_PITCH_LINK,
-                    NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE);
-                voice_set_mask(d, (uint16_t)selected_handle,
-                               NV_PAVS_VOICE_TAR_PITCH_LINK,
-                               NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE,
-                               next_handle);
-                voice_set_mask(d, (uint16_t)antecedent_voice,
-                               NV_PAVS_VOICE_TAR_PITCH_LINK,
-                               NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE,
-                               selected_handle);
-            }
-        }
-
         voice_set_mask(d, (uint16_t)selected_handle, NV_PAVS_VOICE_PAR_OFFSET,
                        NV_PAVS_VOICE_PAR_OFFSET_CBO, 0);
         d->vp.ssl[selected_handle].ssl_seg = 0;
@@ -775,6 +744,37 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         voice_reset_filters(d, (uint16_t)selected_handle);
         voice_set_mask(d, (uint16_t)selected_handle, NV_PAVS_VOICE_PAR_STATE,
                        NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE, 1);
+
+        /* Publish the list link only after the new voice is ready. */
+        d->vp.idle_reported[selected_handle] = false;
+        list = GET_MASK(qatomic_read(&d->regs[NV_PAPU_FEAV]), NV_PAPU_FEAV_LST);
+        if (list != NV1BA0_PIO_SET_ANTECEDENT_VOICE_LIST_INHERIT) {
+            unsigned int top_reg = voice_list_regs[list - 1].top;
+            voice_set_mask(d, (uint16_t)selected_handle,
+                           NV_PAVS_VOICE_TAR_PITCH_LINK,
+                           NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE,
+                           qatomic_read(&d->regs[top_reg]));
+            qatomic_set(&d->regs[top_reg], selected_handle);
+        } else {
+            unsigned int antecedent_voice =
+                GET_MASK(qatomic_read(&d->regs[NV_PAPU_FEAV]), NV_PAPU_FEAV_VALUE);
+
+            /* No voice to follow: linking after "none" would write the
+             * link 0xFFFF voices past the voice array, in the game's memory. */
+            if (RECOMP_CHECK(antecedent_voice != 0xFFFF, "voice %u", selected_handle)) {
+                uint32_t next_handle = voice_get_mask(
+                    d, (uint16_t)antecedent_voice, NV_PAVS_VOICE_TAR_PITCH_LINK,
+                    NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE);
+                voice_set_mask(d, (uint16_t)selected_handle,
+                               NV_PAVS_VOICE_TAR_PITCH_LINK,
+                               NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE,
+                               next_handle);
+                voice_set_mask(d, (uint16_t)antecedent_voice,
+                               NV_PAVS_VOICE_TAR_PITCH_LINK,
+                               NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE,
+                               selected_handle);
+            }
+        }
 
         if (!locked) voice_lock(d, (uint16_t)selected_handle, false);
         break;
@@ -1056,15 +1056,13 @@ uint64_t mcpx_apu_vp_read(void *opaque, hwaddr addr, unsigned int size)
 
     switch (addr) {
     case NV1BA0_PIO_FREE:
-        /* Free space in the voice-processor method FIFO. The XDK's
-         * DirectSound polls this before every batch of methods, in some
-         * thirty tight loops, each waiting for ">= N dwords free", and
-         * some of those N are computed from voice counts. Methods here are
-         * executed synchronously, so the queue really is always empty:
-         * answer with a size no batch can exceed rather than 0x80, which
-         * left a batch needing more than 32 dwords spinning forever with
-         * the guest lock held. */
-        return 0x1000;
+    {
+        MCPXAPUState *d = opaque;
+        qemu_mutex_lock(&d->lock);
+        unsigned free_words = sizeof d->vp.pending / sizeof d->vp.pending[0] - d->vp.pending_count;
+        qemu_mutex_unlock(&d->lock);
+        return free_words * sizeof(uint32_t);
+    }
     default:
         break;
     }
@@ -1077,11 +1075,33 @@ void mcpx_apu_vp_write(void *opaque, hwaddr addr, uint64_t val,
     MCPXAPUState *d = (MCPXAPUState *)opaque;
     (void)size;
 
-    /* The trap's and the watch's notes, before the method changes anything. */
+    /* Serialize whole methods with the VP, including read/modify/write.
+     * Never wait for a trap here. The caller may itself run the ISR. */
+    qemu_mutex_lock(&d->lock);
     g1_method(d, (uint32_t)addr, (uint32_t)val);
-    watch_method(d, (uint32_t)addr, (uint32_t)val);
-    /* Dispatch known methods through fe_method */
-    fe_method(d, (uint32_t)addr, (uint32_t)val);
+    if (vp_trapped(d) || d->vp.pending_count) {
+        unsigned i = d->vp.pending_count;
+        if (RECOMP_CHECK(i < sizeof d->vp.pending / sizeof d->vp.pending[0],
+                         "APU method FIFO full (%u)", i)) {
+            d->vp.pending[i].method = (uint32_t)addr;
+            d->vp.pending[i].argument = (uint32_t)val;
+            d->vp.pending_count++;
+        }
+    } else {
+        watch_method(d, (uint32_t)addr, (uint32_t)val);
+        fe_method(d, (uint32_t)addr, (uint32_t)val);
+    }
+    qemu_mutex_unlock(&d->lock);
+}
+
+void mcpx_apu_vp_drain(MCPXAPUState *d)
+{
+    for (unsigned i = 0; i < d->vp.pending_count; i++) {
+        uint32_t m = d->vp.pending[i].method, arg = d->vp.pending[i].argument;
+        watch_method(d, m, arg);
+        fe_method(d, m, arg);
+    }
+    d->vp.pending_count = 0;
 }
 
 /* ============================================================
@@ -1987,6 +2007,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
 {
     /* The active voices of the three lists, mixed once none is locked */
     struct { uint16_t v; int list; } queue[3 * MCPX_HW_MAX_VOICES];
+    bool idle[MCPX_HW_MAX_VOICES] = {false};
     int queue_len = 0;
     int64_t wait_start = 0, wait_us = 0;
 
@@ -2013,18 +2034,18 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
 
             if (!voice_get_mask(d, v, NV_PAVS_VOICE_PAR_STATE,
                                 NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE)) {
-                /* Only while the front end is free to take it. The voice
-                 * processor now keeps running while the front end is trapped
-                 * (apu_pacing.c), and a second report then would overwrite the
-                 * method and parameter the title's handler is about to read
-                 * (FEDECMETH/FEDECPARAM). An idle voice stays in its list
-                 * until the handler takes it out, so it is simply reported
-                 * again on the first frame after the trap clears -- the
-                 * hardware queues these; this re-detects them. */
-                int report = (qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE)
-                             == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING;
-                if (report)
+                /* Leave idle voices pending in the live list. Remember
+                 * delivery across trap clears so the first cannot starve
+                 * its peers. A new start also clears the latch. */
+                int report = v < MCPX_HW_MAX_VOICES && !d->vp.idle_reported[v] &&
+                    (qatomic_read(&d->regs[NV_PAPU_FETFORCE1]) & NV_PAPU_FETFORCE1_SE2FE_IDLE_VOICE) &&
+                    (qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE)
+                        == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING;
+                if (v < MCPX_HW_MAX_VOICES) idle[v] = true;
+                if (report) {
                     fe_method(d, SE2FE_IDLE_VOICE, v);
+                    d->vp.idle_reported[v] = true;
+                }
                 g1_idle(v, report);
             } else {
                 if (v < MCPX_HW_MAX_VOICES) s_active_seen[v] = s_vp_frame;
@@ -2035,6 +2056,8 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
             qatomic_set(&d->regs[current], qatomic_read(&d->regs[next]));
         }
     }
+    for (unsigned v = 0; v < MCPX_HW_MAX_VOICES; v++)
+        if (!idle[v]) d->vp.idle_reported[v] = false;
     g1_walked();
 
     /* Mix a voice only once the title has finished changing it, as xemu
@@ -2054,7 +2077,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
         for (i = 0; i < queue_len; i++)
             if (is_voice_locked(d, queue[i].v)) break;
         if (i == queue_len) break;
-        if (d->pause_requested) {
+        if (d->pause_requested || qatomic_read(&d->exiting)) {
             queue_len = 0;
             break;
         }
@@ -2064,6 +2087,9 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
     if (wait_start) wait_us = qemu_clock_get_us(QEMU_CLOCK_REALTIME) - wait_start;
 
     for (int i = 0; i < queue_len; i++) {
+        /* OFF can have arrived while this frame waited for an unlock. */
+        if (wait_start && !voice_get_mask(d, queue[i].v, NV_PAVS_VOICE_PAR_STATE,
+                                           NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE)) continue;
         watch_before(d, queue[i].v);
         voice_process(d, mixbins, d->vp.sample_buf, queue[i].v, queue[i].list);
         watch_after(d, queue[i].v);
@@ -2142,6 +2168,8 @@ void mcpx_apu_vp_finalize(MCPXAPUState *d)
 
 void mcpx_apu_vp_reset(MCPXAPUState *d)
 {
+    d->vp.pending_count = 0;
+    memset(d->vp.idle_reported, 0, sizeof d->vp.idle_reported);
     d->vp.ssl_base_page = 0;
     d->vp.hrtf_headroom = 0;
     memset(d->vp.ssl, 0, sizeof(d->vp.ssl));

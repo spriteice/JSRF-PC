@@ -430,6 +430,10 @@ typedef struct MCPXAPUVPState {
     uint8_t submix_headroom[NUM_MIXBINS];
     float sample_buf[NUM_SAMPLES_PER_FRAME][2];
     uint64_t voice_locked[4];
+    bool idle_reported[MCPX_HW_MAX_VOICES];
+    /* PIO_FREE advertises 4096 bytes of arguments. */
+    struct { uint32_t method, argument; } pending[1024];
+    unsigned pending_count;
 
     struct {
         int current_entry;
@@ -528,6 +532,7 @@ struct MCPXAPUState {
 void mcpx_apu_vp_init(MCPXAPUState *d);
 void mcpx_apu_vp_finalize(MCPXAPUState *d);
 void mcpx_apu_vp_frame(MCPXAPUState *d, float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME]);
+void mcpx_apu_vp_drain(MCPXAPUState *d); /* under d->lock */
 void mcpx_apu_vp_reset(MCPXAPUState *d);
 
 /* DSP functions (stubbed) */

@@ -6,7 +6,7 @@ with the two lines' ten-second report made every frame's
 the steps): line B started, its LBO set by a method and its CBO written in
 memory, the frame that passes sample 11647, a look at its position and its
 VOICE_OFF; a trap with a method run in it before the handler reads
-FEDECPARAM; voices out of their lists after one report and after two; and a
+FEDECPARAM; voices out of their lists after a single report each; and a
 voice turned off and started again before a frame finds it out; and line B
 again with a block after its line that doesn't decode, which its peak and
 loudness leave out. With
@@ -45,7 +45,7 @@ AFTER[39] = 1
 AFTER[40:72] = b"\x77" * 32
 MIXED = f"peak 1000, rms 316 decoded from 10 of its 11 blocks, hash {fnv(bytes(AFTER)):08X}"
 FRONT = ("[APU] the front end, the last 10 s: {} traps for an idle voice, {} of the title's methods "
-         "run while one was set; FEDECPARAM read {} times while trapped, {} of them not the voice "
+         "queued while one was set; FEDECPARAM read {} times while trapped, {} of them not the voice "
          "it trapped for; {} idle voices out of their lists, after 1 report {}, 2 {}, 3 or more {} "
          "(the most {}), none 0; {} started again first")
 OFFS = (r"\[APU\] the title's VOICE_OFFs, the last 10 s: {} out of their lists, the longest "
@@ -70,7 +70,7 @@ want = {
                    r"with nothing changed\) 0 frames \([\d.]+ ms\) after, at sample 11768")],
     "4 trapped": [FRONT.format(1, 0, 0, 0, 0, 0, 0, 0, 0, 0)],
     "4 out": [FRONT.format(0, 1, 1, 0, 1, 1, 0, 0, 1, 0), re.compile(OFFS.format(1, 0))],
-    "5 out": [FRONT.format(0, 0, 0, 0, 1, 0, 1, 0, 2, 0), re.compile(OFFS.format(1, 0))],
+    "5 out": [FRONT.format(0, 0, 0, 0, 1, 1, 0, 0, 1, 0), re.compile(OFFS.format(1, 0))],
     "6 on again": [re.compile(OFFS.format(0, 1))],
     "7 line B again, a block that doesn't decode": [
         f"[APUWATCH] t=0.000s line B (voice 8, ba 0x010000) on: the 396 bytes after its line "
