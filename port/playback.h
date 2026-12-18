@@ -384,6 +384,10 @@ enum {
  * or that has none. */
 int playback_freecam_back(void);
 
+/* At a cutscene A press, 1 on its recorded end frame, 0 before it,
+ * -1 outside a matched scene with a recorded end. */
+int playback_scene_end(void);
+
 /* An anchor, as the game reaches it, with its random generator: kept, or
  * put back. */
 void playback_anchor(PLAYBACK_ANCHOR kind, uint32_t value, uint32_t *random);

@@ -141,6 +141,26 @@ static void presses(void)
     CHECK(!cutscene_skip_prompt(t + CUTSCENE_SKIP_GONE + 2 * FRAME, &a, &s));
 }
 
+static void delayed_draw(void)
+{
+    float a, size;
+    CHECK(!cutscene_skip_frame(SCENE, 1, 200.0));
+    CHECK(!cutscene_skip_prompt(200.2, &a, &size));
+    CHECK(cutscene_skip_frame(SCENE, 1, 202.0));
+    /* Replay of a longer scene. Repeated presses cannot end it early. */
+    CHECK(!cutscene_skip_update(SCENE, 1, 210.0, 0));
+    CHECK(!cutscene_skip_update(SCENE, 1, 211.0, 0));
+    CHECK(!cutscene_skip_prompt(215.0, &a, &size));
+    CHECK(cutscene_skip_update(SCENE, 1, 215.0, 1));
+    /* A natural end must discard the first press even on address reuse. */
+    CHECK(!cutscene_skip_frame(SCENE, 1, 220.0));
+    cutscene_skip_finished(SCENE);
+    CHECK(!cutscene_skip_prompt(220.01, &a, &size));
+    CHECK(!cutscene_skip_update(SCENE, 1, 220.02, 1));
+    CHECK(!cutscene_skip_update(SCENE, 0, 220.03, 1));
+    cutscene_skip_finished(SCENE);
+}
+
 /* The places: the line's right end at CUTSCENE_SKIP_RIGHT at its own size,
  * its middle still at any size, the A in the cap's middle, the cap bigger
  * than the text. */
@@ -261,7 +281,7 @@ int main(int argc, char **argv)
         off();
         try_prompt();
     }
-    if (!strcmp(c, "on")) presses();
+    if (!strcmp(c, "on")) { presses(); delayed_draw(); }
     if (!strcmp(c, "flip")) {
         /* Off, then the row: on at once (and kept, which run.py checks). */
         off();

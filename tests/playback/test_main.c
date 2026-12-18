@@ -26,6 +26,7 @@
 #include "photo_mode.h"
 #include "playback.h"
 #include "playback_mark.h"
+#include "nv2a_gl/nv2a_playback.h"
 #include "sound_keep.h"
 #include "platform/switches.h"
 
@@ -261,6 +262,7 @@ static const Anchor k_anchors[] = {
 /* How a playback run goes another way than the recording. */
 typedef struct {
     int frames;                 /* passes to run */
+    int verify_scene;           /* check eligibility on the aligned timeline */
     int late, late_anchor;      /* that anchor, and all after it, come this many frames late
                                  * (negative: early) */
     int skip_anchor;            /* this anchor never comes (-1: none) */
@@ -501,6 +503,11 @@ static void run(Game *g, const How *h)
             g->random = g->random * 0x55u + 0x7Fu;
             playback_drawn(0, 0x00130BD1u);
         }
+        if (h->verify_scene) {
+            int start = anchor_frame(h, 3), end = anchor_frame(h, 4);
+            CHECK(playback_scene_end() == (f <= start || f > end ? -1 : f == end),
+                  "scene skip at live pass %d (scene %d through %d)", f, start, end);
+        }
         if (h->push_at && f == h->push_at) g->pos[0] += h->push;
         for (i = 0; i < ANCHORS; i++) {
             uint32_t value = i == h->wrong_anchor ? 0x99999999u : k_anchors[i].value;
@@ -632,7 +639,7 @@ static void record(void)
  * anchor; the idle moment taken; the end on route; the game closed. */
 static void play_same(void)
 {
-    How h = { .frames = FRAMES + 10, .skip_anchor = -1, .wrong_anchor = -1 };
+    How h = { .verify_scene = 1, .frames = FRAMES + 10, .skip_anchor = -1, .wrong_anchor = -1 };
     int f, r, i, bad = 0;
     const PLAYBACK_RESULT *res = playback_result();
     g_closed = 0;
@@ -691,7 +698,7 @@ static void play_settings(void)
 }
 
 /* The mark, frame by frame: in at its first draw, white while the play is
- * on route; green, red or blue as it ends, held, then out; and its quads. */
+ * on route; green, red or blue as it ends, held, then out; and its flat picture. */
 static void mark(void)
 {
     static const struct { int how; uint32_t colour; } k_end[] = {
@@ -700,8 +707,9 @@ static void mark(void)
     };
     PbMark m;
     PbMarkShape s;
-    uint8_t mem[PB_MARK_BYTES + 16];
-    float x, y;
+    uint8_t pixels[40 * 40 * 4];
+    uint32_t words[4], disc = 0;
+    float x = 0, y = 0, r = 0;
     unsigned k;
     memset(&m, 0, sizeof m);
     CHECK(!playback_mark_frame(&m, 1.0, &s), "the mark shown before a play");
@@ -730,27 +738,22 @@ static void mark(void)
     playback_mark_end(&m, PLAYBACK_MARK_TAKEN, 5.0);
     CHECK(playback_mark_frame(&m, 5.5, &s) && s.disc == (0xFF000000u | PB_MARK_BLUE),
           "taken before it came in: disc %08X", s.disc);
-    /* Its quads: the disc's top band from its top point, its bottom band to
-     * its bottom point, and the play sign's tip twice. */
-    playback_mark_play(&m);
-    playback_mark_frame(&m, 0.0, &s);
-    playback_mark_frame(&m, 1.0, &s);
-    memset(mem, 0, sizeof mem);
-    playback_mark_vertices(mem, 8, &s);
-    memcpy(&x, mem + 8, 4);
-    memcpy(&y, mem + 8 + 4, 4);
-    CHECK(x == s.cx && y == s.cy - s.r, "the disc's top: %.2f %.2f", x, y);
-    memcpy(&y, mem + 8 + ((PB_MARK_BANDS - 1) * 4 + 3) * 0x18 + 4, 4);
-    CHECK(fabsf(y - (s.cy + s.r)) < 1e-3f, "the disc's bottom: %.2f", y);
-    memcpy(&x, mem + 8 + (PB_MARK_BANDS * 4 + 1) * 0x18, 4);
-    memcpy(&y, mem + 8 + (PB_MARK_BANDS * 4 + 3) * 0x18 + 4, 4);
-    CHECK(x > s.cx && y == s.cy, "the play sign's tip: %.2f %.2f", x, y);
-    {
-        uint32_t c;
-        memcpy(&c, mem + 8 + (PB_MARK_BANDS * 4) * 0x18 + 8, 4);
-        CHECK(c == (0xFF000000u | PB_MARK_SIGN), "the play sign's colour %08X", c);
-        CHECK(mem[8 + PB_MARK_BYTES] == 0 && mem[7] == 0, "the quads written past their bytes");
-    }
+    /* The renderer receives a complete picture command, with no guest
+     * object or vertex buffer. Check the blue tint, disc and play sign. */
+    nv2a_playback_mark(words, (unsigned)s.cx, (unsigned)s.cy, s.r, s.disc);
+    CHECK(nv2a_playback_read(words, &x, &y, &r, &disc)
+          && x == s.cx && y == s.cy && r == s.r && disc == s.disc, "playback picture command");
+    nv2a_playback_picture(pixels, 40, disc);
+    CHECK(!pixels[3] && !pixels[sizeof pixels - 1], "transparent corners");
+    CHECK(!memcmp(pixels + 4 * (20 * 40 + 5), "\x3B\x8B\xFF\xFF", 4), "disc tint");
+    CHECK(!memcmp(pixels + 4 * (20 * 40 + 20), "\x1B\x1E\x26\xFF", 4), "sign centre");
+    CHECK(pixels[4 * (20 * 40 + 26)] == 0x1B && pixels[4 * (14 * 40 + 26)] == 0x3B,
+          "sign points right");
+    words[2] = 0x7F800000u;
+    CHECK(!nv2a_playback_read(words, &x, &y, &r, &disc), "infinite radius accepted");
+    nv2a_playback_mark(words, 73, 240, 20, disc);
+    words[0] = 0;
+    CHECK(!nv2a_playback_read(words, &x, &y, &r, &disc), "unrelated picture accepted");
 }
 
 /* An anchor reached late: the pad held as recorded until it comes, the
@@ -758,7 +761,8 @@ static void mark(void)
  * recording skips to it. */
 static void play_late(int late)
 {
-    How h = { .frames = FRAMES + 60, .late = late, .late_anchor = 2, .skip_anchor = -1, .wrong_anchor = -1 };
+    How h = { .frames = FRAMES + 60, .late = late, .late_anchor = 2, .skip_anchor = -1, .wrong_anchor = -1,
+              .verify_scene = 1 };
     int at = k_anchors[2].frame, f, r, bad = 0;
     const PLAYBACK_RESULT *res = playback_result();
     CHECK(playback_play(g_run, 0), "playback couldn't start");

@@ -14,7 +14,7 @@
  * after the soul badge's, in the gauge's override, as a HUD piece of its own,
  * WIDE_HUD_MARK, so widescreen takes it to the left edge, Display > HUD scale
  * sizes it, and Disable HUD hides it): this is the state from frame to frame
- * and the quads, plain C, so tests/playback drives it. Its time is the
+ * and the picture, plain C, so tests/playback drives it. Its time is the
  * host's, in seconds: it changes nothing the game reads. */
 #ifndef JSRF_PLAYBACK_MARK_H
 #define JSRF_PLAYBACK_MARK_H
@@ -42,12 +42,6 @@
 #define PB_MARK_GREEN     0x002FD36Bu   /* finished on route */
 #define PB_MARK_RED       0x00FF3B3Bu   /* off route, or stopped */
 #define PB_MARK_BLUE      0x003B8BFFu   /* the player took the game back */
-#define PB_MARK_SIGN      0x001B1E26u   /* the play sign on the disc */
-
-/* The disc, in PB_MARK_BANDS bands, each a quad (two of its sides a chord
- * apart), and the play sign, a quad with two corners at its tip. */
-#define PB_MARK_BANDS     12
-#define PB_MARK_QUADS     (PB_MARK_BANDS + 1)
 
 enum { PB_MARK_HIDDEN, PB_MARK_DUE, PB_MARK_IN, PB_MARK_ON, PB_MARK_ENDED, PB_MARK_OUT };
 typedef struct {
@@ -64,23 +58,14 @@ void playback_mark_play(PbMark *m);
 void playback_mark_end(PbMark *m, int how, double now);
 
 /* Each frame it may draw, at time now: moved on (in at its first draw,
- * out after its hold, hidden after its fade), and 1 with the quads' place,
+ * out after its hold, hidden after its fade), and 1 with the picture's place,
  * fade and colour while it shows, else 0. */
 typedef struct {
     float cx, cy, r;    /* the disc's centre and radius */
     float alpha;        /* the fade: 0 to 1 */
-    uint32_t disc;      /* the disc's diffuse: its colour at the fade's alpha */
-    uint32_t sign;      /* the play sign's */
+    uint32_t disc;      /* ARGB tint and fade for the renderer */
 } PbMarkShape;
 int playback_mark_frame(PbMark *m, double now, PbMarkShape *s);
-
-/* The quads as the HUD's quad batches take them (their add, mode 0, as
- * soul_indicator_vertices): PB_MARK_QUADS of four vertices, (x0, y0),
- * (x1, y0), (x0, y1), (x1, y1) of each, in guest memory mem at at, each
- * vertex SOUL_VERTEX bytes (soul_indicator.h): the disc's bands from the
- * top, then the play sign. With no texture, the diffuse is the colour. */
-#define PB_MARK_BYTES (PB_MARK_QUADS * 4u * 0x18u)
-void playback_mark_vertices(uint8_t *mem, uint32_t at, const PbMarkShape *s);
 
 /* The hooks' side, in port/playback.c: the mark of this run's play, which
  * playback starts and ends, moved on to time now as playback_mark_frame,

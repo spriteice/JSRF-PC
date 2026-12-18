@@ -14,7 +14,7 @@
  * its holder removed, so the mission's flow carries on. Here, after the
  * update, a scene that still plays (still the one in the game manager's
  * slot SCENE_ACTOR, its class, state SCENE_PLAYING) has the frame's A
- * press counted (cutscene_skip_frame), and at a second press its end is
+ * press counted (cutscene_skip_update), and at a second press its end is
  * called as the update calls it, from the update's own call site. With the
  * option on, that is the one way out of a scene: the game's own skip of a
  * scene seen before (its seen test, sub_0003A8C0, at 0x238F4) is told "not
@@ -73,15 +73,19 @@ OVERRIDE(00023790)
     const uint32_t scene = g_ecx;
     const int was = scene_playing(scene);
     sub_00023790_gen();
-    if (cutscene_skip_on() && scene_playing(scene)
-        && cutscene_skip_frame(scene, (MEM8(PAD_PRESSED) & PAD_PRESSED_A) != 0, jsrf_now())) {
-        const uint32_t sv_ecx = g_ecx;
-        g_ecx = scene;
-        guest_call_cdecl(sub_0001E8C0, SCENE_END_RA, 0, NULL);
-        g_ecx = sv_ecx;
+    if (scene_playing(scene)) {
+        int pressed = (MEM8(PAD_PRESSED) & PAD_PRESSED_A) != 0;
+        if (cutscene_skip_update(scene, pressed, jsrf_now(), pressed ? playback_scene_end() : -1)) {
+            const uint32_t sv_ecx = g_ecx;
+            g_ecx = scene;
+            guest_call_cdecl(sub_0001E8C0, SCENE_END_RA, 0, NULL);
+            g_ecx = sv_ecx;
+        }
     }
-    if (scene_playing(scene) != was)
+    if (scene_playing(scene) != was) {
+        if (was) cutscene_skip_finished(scene);
         playback_anchor(was ? PLAYBACK_SCENE_END : PLAYBACK_SCENE, 0, game_random());
+    }
 }
 
 /* Rival previews (spriteice, 12:58 UTC on 16 November 2026: "skip

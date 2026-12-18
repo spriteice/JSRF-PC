@@ -1,9 +1,11 @@
-/* The HUD pieces drawn with the game's own calls: the graffiti soul
+/* The extra HUD pieces: the graffiti soul
  * indicator's badge, and the mark that a recording plays. Moved from
  * port/recomp_manual.c as it was. */
 
 #include "overrides.h"
 #include "playback_mark.h"
+#include "prompt_buttons.h"
+#include "nv2a_playback.h"
 #include "soul_indicator.h"
 #include "pad.h"
 #include "widescreen_hud.h"
@@ -270,78 +272,23 @@ void soul_draw(uint32_t pass)
     if (!ok) given_up = 1;
 }
 
-/* ---- the mark that a recording plays (playback_mark.h) ---------------------
- * While a recording plays, a disc with a play sign at the middle of the
- * HUD's left edge, which turns green, red or blue as the play ends. Drawn
- * after the soul badge, once a pass of the game's loop, the same way as it
- * (soul_draw's calls, states and return addresses), but with no texture:
- * stage 0's colour and alpha are the diffuse's, which is the quads' colour
- * at the fade (playback_mark_vertices). Its batch, of PB_MARK_QUADS quads,
- * is made once from the game's factory; each quad goes in with an add of
- * its own. A HUD piece of its own (WIDE_HUD_MARK), so widescreen takes it to
- * the left edge, Display > HUD scale sizes it, and Disable HUD hides it. Its
- * time is pad_now's, as playback's end of a play. */
-#define MARK_SCRATCH (PB_MARK_BYTES + 0x20u)    /* the quads, then six dwords */
+/* The playback mark belongs to the HUD, but a replay-only batch from the
+ * game factory changes subsequent guest allocations and draw-list links.
+ * Send a flat picture after the gauge instead, in the same draw order. */
 void mark_draw(void)
 {
-    static const uint32_t plain[D3D_STAGE_OPS] = { D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_SELECTARG2,
-                                       D3D_TA_TEXTURE, D3D_TA_DIFFUSE, D3D_OP_SELECTARG2 };
-    static uint32_t batch;
     static unsigned drawn_in = ~0u;
-    static int given_up;
-    uint8_t *m = (uint8_t *)g_xbox_mem_offset;
-    uint32_t scratch, dev, a[4], count;
-    int ok = 1, marked, k;
-    HudStates st;
+    uint32_t words[4], device = MEM32(D3D_DEVICE);
     PbMarkShape sh;
-    if (given_up || drawn_in == s_loop_passes) return;
-    if (!playback_mark(pad_now(), &sh)) return;
+    int marked;
+    if (!device || drawn_in == s_loop_passes || !playback_mark(pad_now(), &sh)) return;
     drawn_in = s_loop_passes;
-    dev = adx_word(GAME_DEVICE);
-    if (!dev) return;
-    const GuestStack stack = guest_scratch(MARK_SCRATCH);
-    scratch = g_esp;
-    if (!batch) {
-        int32_t hr;
-        a[0] = adx_word(HUD_FACTORY);
-        a[1] = PB_MARK_QUADS;
-        a[2] = 0;
-        a[3] = scratch;
-        MEM32(scratch) = 0;
-        hr = (int32_t)soul_vcall(HUD_FACTORY_MAKE, SOUL_MAKE_RET, 4, a, &ok);
-        batch = ok && hr >= 0 ? adx_word(scratch) : 0;
-        if (!batch) {
-            recomp_log(RL_INFO, PLAYBACK, " the mark: the factory at %08X gave no batch (%08X): no mark\n", a[0],
-                    (uint32_t)hr);
-            given_up = 1;
-            guest_stack_restore(stack);
-            return;
-        }
-    }
+    nv2a_playback_mark(words, (unsigned)sh.cx, (unsigned)sh.cy, sh.r, sh.disc);
     marked = wide_hud_begin(WIDE_HUD_MARK);
-    /* The gauge's states, as soul_draw sets them, with no texture. */
-    hud_states_begin(&st, dev, scratch + PB_MARK_BYTES, HUD_NO_TEXTURE, plain, &ok);
-    playback_mark_vertices(m, scratch, &sh);
-    /* The quads through the batch: its z, begin, an add each, end, draw. */
-    a[0] = batch;
-    a[1] = SOUL_Z;
-    a[2] = 0;
-    soul_vcall(HUD_BATCH_Z, SOUL_Z_RET, 3, a, &ok);
-    if (ok && (int32_t)soul_vcall(HUD_BATCH_BEGIN, SOUL_BEGIN_RET, 1, a, &ok) >= 0 && ok) {
-        for (k = 0; k < PB_MARK_QUADS && ok; k++) {
-            a[1] = scratch + (uint32_t)k * (PB_MARK_BYTES / PB_MARK_QUADS);
-            a[2] = HUD_BATCH_ADD_QUAD;
-            soul_vcall(HUD_BATCH_ADD, SOUL_ADD_RET, 3, a, &ok);
-        }
-        count = soul_vcall(HUD_BATCH_END, SOUL_END_RET, 1, a, &ok);
-        a[1] = count;
-        if (ok) soul_vcall(HUD_BATCH_DRAW, SOUL_DRAW_RET, 2, a, &ok);
-    }
-    hud_states_end(&st, &ok);
+    prompt_buttons_push((uint8_t *)g_xbox_mem_offset, device, words, d3d_make_space);
     wide_hud_end(WIDE_HUD_MARK, marked);
-    guest_stack_restore(stack);
-    if (!ok) given_up = 1;
 }
+
 /* sub_0010DC60: the spray can's model and its count's digits (class
  * 0x1D2370), on the right. */
 extern void sub_0010DC60_gen(void);

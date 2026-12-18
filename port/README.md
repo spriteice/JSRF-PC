@@ -69,7 +69,13 @@ change how a run plays are recorded and set for a play through their
 modules' own setters (`draw_distance.c`, `intro.c`, `cutscene_skip.c`,
 `camera_walls.c`), and the mark that a recording plays
 (`playback_mark.c`) is drawn after the soul badge, in the gauge's override
-in `overrides/hud.c`, as a HUD piece of its own; a run started
+in `overrides/hud.c`. A flat picture command carries its position, radius
+and tint to the renderer. The icon never allocates a guest quad batch,
+which would shift subsequent draw-list links in the skater trace.
+A paired scene-end anchor gates the second A press on the recorded
+timeline after the scene's own update. Live play and unpaired scenes use
+the three-second window. Drawing the prompt cannot cancel a pending press.
+A run started
 from Developer > Missions is recorded with where it started
 (`missions_started`), and played from there again; a run's folder adds its
 steps, run at each flip by the renderer's hook (`playback_flip`), but a

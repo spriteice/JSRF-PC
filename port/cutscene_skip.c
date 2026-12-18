@@ -102,6 +102,19 @@ void cutscene_skip_set(int on)
 
 int cutscene_skip_frame(uint32_t scene, int pressed, double now)
 {
+    return cutscene_skip_update(scene, pressed, now, -1);
+}
+
+void cutscene_skip_finished(uint32_t scene)
+{
+    if (scene == s_scene) {
+        s_scene = 0;
+        s_shown = -1.0;
+    }
+}
+
+int cutscene_skip_update(uint32_t scene, int pressed, double now, int recorded_end)
+{
     if (!s_on) {
         s_shown = -1.0;
         return 0;
@@ -118,7 +131,11 @@ int cutscene_skip_frame(uint32_t scene, int pressed, double now)
      * preview's skip sets the flag of its mission's next round). */
     if (s_ended >= 0.0 && now >= s_ended && now - s_ended < CUTSCENE_SKIP_GONE)
         return 0;
-    if (s_shown >= 0.0 && now - s_shown < CUTSCENE_SKIP_WINDOW) {
+    /* The game's update has already had its chance to finish naturally.
+     * Still require two presses in this scene. During replay their timing
+     * comes from the recording, even if a frame dump delayed the draw. */
+    if (s_shown >= 0.0 && (recorded_end >= 0 ? recorded_end
+                           : now >= s_shown && now - s_shown < CUTSCENE_SKIP_WINDOW)) {
         s_shown = -1.0;
         s_scene = 0;
         s_ended = now;
@@ -143,10 +160,8 @@ int cutscene_skip_prompt(double now, float *alpha, float *size)
     double t, u;
     if (s_shown < 0.0)
         return 0;
-    if (now - s_seen > CUTSCENE_SKIP_GONE || now < s_shown) {
-        s_shown = -1.0;     /* the scene ended by itself */
-        return 0;
-    }
+    /* A late draw can hide the prompt but cannot consume a press. */
+    if (now - s_seen > CUTSCENE_SKIP_GONE || now < s_shown) return 0;
     t = now - s_shown;
     if (t < CUTSCENE_SKIP_FADE) {
         u = t / CUTSCENE_SKIP_FADE;
@@ -160,7 +175,6 @@ int cutscene_skip_prompt(double now, float *alpha, float *size)
         *alpha = 1.0f - (float)u;
         *size = 1.0f + (CUTSCENE_SKIP_GROW - 1.0f) * (float)u;
     } else {
-        s_shown = -1.0;
         return 0;
     }
     return 1;

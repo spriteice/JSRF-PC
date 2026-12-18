@@ -242,6 +242,7 @@ static int s_cam_cur = -1, s_cam_player_seen, s_cam_before_said;
 static int s_cam_back;
 static unsigned s_cam_player;               /* the player's ticks, as the last camera update had them */
 static int s_anchor_next, s_check_next, s_idle_next;
+static int s_scene_end;   /* paired end of the scene actually reached, or -1 */
 static int64_t s_offset;                    /* the frame played less the frame recorded */
 static uint32_t s_end, s_wait_from;
 static PbStart s_start;                     /* the recording's start line */
@@ -1369,6 +1370,7 @@ int playback_play(const char *folder, int exit_at_end)
     s_cam_cur = -1;
     s_cam_player_seen = s_cam_before_said = 0;
     s_anchor_next = s_check_next = s_idle_next = 0;
+    s_scene_end = -1;
     s_offset = 0;
     s_exit_at_end = exit_at_end;
     s_drift_run = 0;
@@ -1598,6 +1600,19 @@ static void play_anchor(PLAYBACK_ANCHOR kind, uint32_t value, uint32_t *random)
     if ((int64_t)s_frame - PB_ANCHOR[j].frame != s_offset) s_window_held = 1;   /* skipped to */
     s_offset = (int64_t)s_frame - PB_ANCHOR[j].frame;
     s_anchor_next = j + 1;
+    if (s_scene_end >= 0 && j >= s_scene_end) s_scene_end = -1;
+    if (kind == PLAYBACK_SCENE) {
+        /* Flow anchors can intervene. Never borrow the next scene's end. */
+        int i;
+        s_scene_end = -1;
+        for (i = s_anchor_next; i < s_anchors.n; i++) {
+            if (PB_ANCHOR[i].kind == PLAYBACK_SCENE) break;
+            if (PB_ANCHOR[i].kind == PLAYBACK_SCENE_END) {
+                s_scene_end = i;
+                break;
+            }
+        }
+    }
     s_res.state = PLAYBACK_PLAYING;
     if (random) *random = PB_ANCHOR[j].random;
 }
@@ -2212,6 +2227,16 @@ int playback_freecam_back(void)
     back = !playing() ? PLAYBACK_BACK_OUT : s_cam_back;
     pb_unlock();
     return back;
+}
+
+int playback_scene_end(void)
+{
+    int due = -1;
+    pb_lock();
+    if (playing() && s_scene_end >= s_anchor_next)
+        due = recorded_frame() == PB_ANCHOR[s_scene_end].frame;
+    pb_unlock();
+    return due;
 }
 
 void playback_anchor(PLAYBACK_ANCHOR kind, uint32_t value, uint32_t *random)

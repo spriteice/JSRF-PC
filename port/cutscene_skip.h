@@ -54,8 +54,7 @@
 #define CUTSCENE_SKIP_WINDOW 3.0    /* seconds the prompt waits for the second press */
 #define CUTSCENE_SKIP_FADE   0.25   /* seconds of its fade in, and of its fade out */
 #define CUTSCENE_SKIP_GROW   1.15f  /* its size at the start of its fade in and the end of its fade out */
-/* With no frame of a playing scene for this long, the scene has ended by
- * itself, and the prompt goes with it. */
+/* Hide the prompt after a gap in scene updates. A draw cannot end a scene. */
 #define CUTSCENE_SKIP_GONE   0.1
 
 /* Reads skipcutscenes= from the settings file, and adds the row to
@@ -76,6 +75,11 @@ void cutscene_skip_set(int on);
  * press while the prompt shows. A first press, or one after the prompt's
  * time, shows the prompt. Off, it returns 0 and shows nothing. */
 int cutscene_skip_frame(uint32_t scene, int pressed, double now);
+
+/* For mission scenes, recorded_end is playback_scene_end() at a press.
+ * Live play and rival previews use the normal time window (-1). */
+int cutscene_skip_update(uint32_t scene, int pressed, double now, int recorded_end);
+void cutscene_skip_finished(uint32_t scene);
 
 /* The prompt at now, for its draw: 1 while it shows, with its opacity
  * (0 to 1) and its size (1 for its own); 0 when it doesn't. */

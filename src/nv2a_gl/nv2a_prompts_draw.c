@@ -8,6 +8,7 @@
 #include "nv2a_gl_platform.h"
 #include "nv2a_hud_scale.h"
 #include "nv2a_program.h"
+#include "nv2a_playback.h"
 #include "nv2a_prompts.h"
 #include "nv2a_regs.h"
 #include "nv2a_scale.h"
@@ -520,6 +521,30 @@ static uint32_t prompts_flat_picture(int art, int what, int px, int box)
     return g_prompt_flats[old].tex;
 }
 
+/* The icon has a single current tint and size. Keep at most one texture
+ * on the device thread, independent of the selected button artwork. */
+static uint32_t playback_picture(int px, uint32_t disc)
+{
+    const Nv2aGfx *gfx = nv2a_gl_device();
+    static uint32_t tex, colour;
+    static int size;
+    uint32_t rgb = disc & 0xFFFFFFu;
+    Nv2aSampler smp;
+    uint8_t *rgba;
+    if (!gfx->tex_new || !gfx->tex_free) return 0;
+    if (tex && size == px && colour == rgb) return tex;
+    rgba = malloc((size_t)px * (size_t)px * 4u);
+    if (!rgba) return 0;
+    nv2a_playback_picture(rgba, px, rgb);
+    memset(&smp, 0, sizeof smp);
+    if (tex) gfx->tex_free(tex);
+    tex = gfx->tex_new((uint32_t)px, (uint32_t)px, rgba, &smp);
+    free(rgba);
+    size = px;
+    colour = rgb;
+    return tex;
+}
+
 static void prompts_flat(void)
 {
     struct Nv2aRegs *regs = nv2a_regs_mut();
@@ -527,22 +552,27 @@ static void prompts_flat(void)
     const struct Nv2aSurfaces *targets = nv2a_surfaces();
     const struct Nv2aWideFrame *wide = nv2a_wide_frame();
     const struct Nv2aDisplayOptions *video = nv2a_display_options();
-    int what, box, art, moved = 0, px;
+    int what = 0, box = 0, art = 0, moved = 0, px;
     float x, y, half, sq = 1.0f, shift = 0.0f, k = 1.0f, ax = 0.0f, ay = 0.0f, rect[4], uv[4], opacity;
     const float *part = NULL;
-    uint32_t tex;
-    if (!nv2a_prompts_mark_read(g_prompt_mark[0], &what, &box, &art)) {
-        static int told;
-        if (!told++)
-            recomp_log_i(RL_INFO, GL, " method 0x%04X came with 0x%08X, not a flat button's mark: left "
-                    "alone\n", NV2A_PROMPT_MARK_METHOD, g_prompt_mark[0]);
-        return;
+    uint32_t tex, disc;
+    int playback = nv2a_playback_read(g_prompt_mark, &x, &y, &half, &disc);
+    if (playback) {
+        opacity = (float)(disc >> 24) / 255.0f;
+    } else {
+        if (!nv2a_prompts_mark_read(g_prompt_mark[0], &what, &box, &art)) {
+            static int told;
+            if (!told++)
+                recomp_log_i(RL_INFO, GL, " method 0x%04X came with 0x%08X, not a flat picture: left "
+                        "alone\n", NV2A_PROMPT_MARK_METHOD, g_prompt_mark[0]);
+            return;
+        }
+        opacity = nv2a_prompts_mark_opacity(g_prompt_mark[0]);
+        memcpy(&x, &g_prompt_mark[1], sizeof x);
+        memcpy(&y, &g_prompt_mark[2], sizeof y);
+        memcpy(&half, &g_prompt_mark[3], sizeof half);
     }
-    opacity = nv2a_prompts_mark_opacity(g_prompt_mark[0]);
     g_prompt_mark[0] = 0;
-    memcpy(&x, &g_prompt_mark[1], sizeof x);
-    memcpy(&y, &g_prompt_mark[2], sizeof y);
-    memcpy(&half, &g_prompt_mark[3], sizeof half);
     if (!nv2a_gl_is_ready() || !gfx->picture || !(half > 0.0f) || x != x || y != y || !(opacity > 0.0f)) return;
     if (regs->surf_dirty) {
         regs->surf_dirty = 0;
@@ -569,6 +599,12 @@ static void prompts_flat(void)
     px = (int)((rect[3] - rect[1]) * 0.5f * (float)targets->fbo_ph + 0.5f);
     if (px < 1) return;
     if (px > NV2A_PROMPT_PICTURE_MAX) px = NV2A_PROMPT_PICTURE_MAX;
+    /* The HUD icon is independent of any open text line or ticker. */
+    if (playback) {
+        tex = playback_picture(px, disc);
+        if (tex) gfx->picture(tex, rect, NULL, opacity, NULL);
+        return;
+    }
     /* In a window (a ticker's): what of it is inside, or none. */
     if (g_prompt_window[1] > g_prompt_window[0]) {
         float cut[4];
