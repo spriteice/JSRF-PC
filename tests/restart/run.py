@@ -32,9 +32,14 @@ if sys.platform != "win32":
 
 with tempfile.TemporaryDirectory(prefix="restart-") as directory:
     work = pathlib.Path(directory)
+    # Exercise both normal guest exits with the same hook as port/main.c.
+    hal = (root / "src/kernel/kernel_hal.c").read_text(encoding="utf-8")
+    quit_code = hal[hal.index("VOID __stdcall xbox_HalReturnToFirmware("):
+                    hal.index("BOOLEAN __stdcall xbox_HalIsResetOrShutdownPending(")]
+    (work / "guest_exit.h").write_text(quit_code, encoding="utf-8")
     for name, (flags, case, want) in variants.items():
         exe = str(work / (name + ".exe"))
-        command = cc + ["-std=c11", "-Wall", "-Wextra", *flags, f"-I{root / 'src'}", f"-I{root / 'port'}",
+        command = cc + ["-std=c11", "-Wall", "-Wextra", *flags, f"-I{work}", f"-I{root / 'src'}", f"-I{root / 'port'}",
                         str(root / "port/restart.c"), str(root / "tests/restart/test_main.c"),
                         str(root / "src/platform/recomp_log.c"), str(root / "src/platform/switches.c"),
                         "-pthread", "-o", exe]
@@ -45,6 +50,12 @@ with tempfile.TemporaryDirectory(prefix="restart-") as directory:
                    RESTART_TEST_TEXT="\u96ea=\u00e9")
         env["Recomp_Fullscreen"] = "mixed"
         env.pop("RESTART_TEST_RUN", None)
+        if name == "restart":
+            for path in ("firmware", "shutdown"):
+                quit_run = subprocess.run([exe, path], env=env, capture_output=True,
+                                          text=True, timeout=60, check=True)
+                if "output stopped" not in quit_run.stdout:
+                    raise SystemExit(f"{path} bypassed audio shutdown")
         run = subprocess.run([exe, case], env=env, capture_output=True, text=True, timeout=60)
         if run.returncode != 0:
             raise SystemExit(f"{name}: exit {run.returncode}\n{run.stdout}{run.stderr}")

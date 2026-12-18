@@ -230,15 +230,15 @@ VOID __stdcall xbox_HalReturnToFirmware(ULONG Routine)
 {
     xbox_log(XBOX_LOG_INFO, XBOX_LOG_HAL,
         "HalReturnToFirmware: routine=%u (exiting)", Routine);
-    recomp_log_end();
-    ExitProcess(0);
+    /* Normal exit joins the APU and flushes capture on both platforms. */
+    exit(0);
 }
 
 VOID __stdcall xbox_HalInitiateShutdown(void)
 {
     xbox_log(XBOX_LOG_INFO, XBOX_LOG_HAL, "HalInitiateShutdown (exiting)");
-    recomp_log_end();
-    ExitProcess(0);
+    /* Normal exit joins the APU and flushes capture on both platforms. */
+    exit(0);
 }
 
 BOOLEAN __stdcall xbox_HalIsResetOrShutdownPending(void)
@@ -780,11 +780,7 @@ void bridge_HalReturnToFirmware(void)
     recomp_log_i(RL_INFO, KERNEL, " HalReturnToFirmware: routine=%u - title is exiting\n",
             routine);
 
-    /* Write the indirect-branch targets before the process goes away. This
-     * path ends in ExitProcess, which does not run atexit handlers, so the
-     * host's registered dump never fires -- and a title that gives up during
-     * boot is exactly the one whose targets are worth having. No-op unless
-     * RECOMP_ICALL_FEEDBACK is on. */
+    /* Preserve the guest's last targets before running exit handlers. */
     RECOMP_ICALL_FEEDBACK_DUMP();
 
     xbox_HalReturnToFirmware(routine);

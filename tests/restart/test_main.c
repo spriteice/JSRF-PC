@@ -21,7 +21,14 @@
 #include "restart.h"
 #include "platform/switches.h"
 
+#include "platform/xbox_winnt.h"
+static void ignore_log(const char *format, ...) { (void)format; }
+#define xbox_log(level, category, ...) ignore_log(__VA_ARGS__)
+#include "guest_exit.h"
+#undef xbox_log
+
 static int sound_stopped;
+static void check_output(void) { if (sound_stopped == 1) puts("output stopped"); }
 void mcpx_apu_stop_output(void) { sound_stopped = 1; }
 void mcpx_apu_restore_output(void) { sound_stopped = sound_stopped ? 0 : -1; }
 void developer_restart(void) { }
@@ -177,6 +184,13 @@ int main(int argc, char **argv)
 {
     const char *dir = getenv("RESTART_TEST_DIR"), *run = getenv("RESTART_TEST_RUN");
     const char *c = argc > 1 ? argv[1] : "";
+    if (!strcmp(c, "firmware") || !strcmp(c, "shutdown")) {
+        atexit(check_output);
+        atexit(mcpx_apu_stop_output);
+        if (!strcmp(c, "firmware")) xbox_HalReturnToFirmware(0);
+        else xbox_HalInitiateShutdown();
+        return 1;
+    }
     if (!dir) {
         fprintf(stderr, "no RESTART_TEST_DIR\n");
         return 2;
