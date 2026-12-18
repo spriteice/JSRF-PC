@@ -1910,7 +1910,8 @@ static void steps(void)
                     "idle 1: menu Input > Free camera > Invert Y\n"
                     "idle 1: screenshot\n"
                     "idle 1: mark at the idle moment\n"
-                    "frame 600: screenshot\n");
+                    "frame 600: screenshot\n"
+                    "record trace\n");
     snprintf(prof, sizeof prof, "%s/" PLAYBACK_PROFILE, dir);
     mkdir(prof, 0755);
     snprintf(path, sizeof path, "%s/" PLAYBACK_PROFILE_SETTINGS, prof);
@@ -1959,7 +1960,9 @@ static void steps(void)
     switches_put(SW_JSRF_PLAY, "");
     g_closed = g_nshots = g_nchosen = 0;
     CHECK(playback_play(dir, 1), "the run with steps refused");
+    h.state_at = 300;
     run(&g_play, &h);
+    h.state_at = 0;
     CHECK(res->state == PLAYBACK_FINISHED && g_closed == 1 && res->idles_put_back == 1,
           "the run with steps: state %d (%s), closed %d, put back %d", res->state, res->why, g_closed,
           res->idles_put_back);
@@ -1970,6 +1973,32 @@ static void steps(void)
           g_nshots ? g_shots[0] : "-");
     snprintf(path, sizeof path, "%s/shot-8.bmp", play);
     CHECK(g_nshots == 2 && !strcmp(g_shots[1], path), "its frame's screenshot: %s", g_nshots > 1 ? g_shots[1] : "-");
+    snprintf(path, sizeof path, "%s/observed-trace.txt", play);
+    FILE *observed = fopen(path, "r");
+    CHECK(observed, "no captured trace");
+    if (observed) {
+        char line[1024];
+        unsigned frame = 0, prev = 0;
+        int count = 0, changed = 0;
+        const int offset = 8 * (SKATER_HIDDEN / (PLAYBACK_SKATER_BYTES / PLAYBACK_SKATER_PARTS));
+        char first[8] = {0};
+        while (fgets(line, sizeof line, observed)) {
+            char *parts = strrchr(line, ' ');
+            CHECK(sscanf(line, "trace %u", &frame) == 1 && frame > prev, "trace order");
+            prev = frame;
+            if (!parts || strspn(++parts, "0123456789ABCDEF") != PLAYBACK_SKATER_PARTS * 8) {
+                CHECK(0, "missing skater fingerprint at %u", frame);
+                break;
+            }
+            if (!count) memcpy(first, parts + offset, sizeof first);
+            if (!changed && memcmp(first, parts + offset, sizeof first)) changed = (int)frame;
+            count++;
+        }
+        fclose(observed);
+        CHECK(changed && (unsigned)changed == res->trace_part_first[offset / 8],
+              "live change at %d, raw comparison at %u", changed, res->trace_part_first[offset / 8]);
+        CHECK(count && count == res->trace_frames, "captured %d of %d", count, res->trace_frames);
+    }
     /* The idle moment's hold, its three steps and the row's wait, is in the
      * log: the next anchor met that much early (run.py). */
     cam_row("Invert Y")->run();             /* the player's free camera as it was */
@@ -1984,6 +2013,7 @@ static void steps(void)
     step_refused("frame 50: mark\n", "a mark with nothing after it");
     step_refused("idle 1: menu Graphics > Anti-aliasing (SMAA) > Off\n", "a menu row without a profile");
     step_refused("setting mute=1\n", "a setting without a profile");
+    step_refused("record trace\n", "a capture without a profile");
     step_refused("setting mute\n", "a setting that isn't key=value");
 
     /* A menu row that isn't there: the play stops at its first flip. */

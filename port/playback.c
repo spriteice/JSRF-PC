@@ -257,6 +257,8 @@ static uint32_t s_hold_from;
  * whether it holds a copy of the run's profile/ (playback_first) or that
  * copy failed. */
 static char s_play_dir[1100], s_play_for[1024];
+static PbTrace *s_capture;  /* observations only, never used for comparison */
+static int s_captured;
 static int s_profile, s_profile_bad;
 static int s_exit_at_end, s_drift_run, s_armed[PLAYBACK_PORTS];
 static float s_drift_said = -1;
@@ -417,8 +419,47 @@ static const char *outcome(void)
     }
 }
 
+/* Save a tester's fresh trace after the play, outside the frame loop.
+ * Keep the input recording and its raw comparison intact. Never fill
+ * missing observations with recorded values. */
+static void save_capture(void)
+{
+    char path[sizeof s_play_dir + 32];
+    if (!s_capture) return;
+    if (s_res.state == PLAYBACK_FINISHED && s_captured) {
+        snprintf(path, sizeof path, "%s/observed-trace.txt", s_play_dir);
+        FILE *out = fopen(path, "wx");
+        int ok = out != NULL;
+        if (out) {
+            for (int i = 0; i < s_captured; i++) {
+                const PbTrace *t = &s_capture[i];
+                fprintf(out, "trace %u %.9g %.9g %.9g %08X %u %.9g %.9g", t->frame,
+                        t->pos[0], t->pos[1], t->pos[2], t->turn, t->camera, t->look[0], t->look[1]);
+                if (t->view_on) fprintf(out, " %.17g %.17g", t->yaw, t->pitch);
+                else fputs(" - -", out);
+                fprintf(out, " %.9g %.9g %.9g %u ", t->eye[0], t->eye[1], t->eye[2], t->reads);
+                if (t->has_skater) {
+                    for (int k = 0; k < PLAYBACK_SKATER_PARTS; k++) fprintf(out, "%08X", t->part[k]);
+                } else fputc('-', out);
+                fputc('\n', out);
+            }
+            if (ferror(out)) ok = 0;
+            if (fclose(out)) ok = 0;
+        }
+        if (ok)
+            recomp_log(RL_INFO, PLAYBACK, " captured trace: %d of %d frames in %s\n",
+                       s_captured, s_traces.n, path);
+        else
+            recomp_log(RL_ERROR, PLAYBACK, " cannot save the observed trace in %s\n", path);
+    }
+    free(s_capture);
+    s_capture = NULL;
+    s_captured = 0;
+}
+
 static void summary(void)
 {
+    save_capture();
     recomp_log(RL_INFO, PLAYBACK, " t=%.1f summary: %s%s%s; %u frames played; anchors met %d of %d"
             " (%d skipped); %d checks, the largest drift %.1f units at recorded frame %u;"
             " idle moments put back %d of %d\n",
@@ -820,6 +861,9 @@ static int read_trace(const char *s, PbTrace *t)
 static void forget(void)
 {
     int p;
+    free(s_capture);
+    s_capture = NULL;
+    s_captured = 0;
     for (p = 0; p < PLAYBACK_PORTS; p++) { free(s_pads[p].at); memset(&s_pads[p], 0, sizeof s_pads[p]); }
     free(s_freecams.at); free(s_mice.at); free(s_cameras.at); free(s_anchors.at); free(s_checks.at);
     free(s_idles.at);
@@ -1189,7 +1233,7 @@ static int load_steps(const char *run)
 {
     char path[1100], line[PB_LINE], key[64];
     FILE *f;
-    int n = 0, shots = 0, menus = 0;
+    int n = 0, shots = 0, menus = 0, capture = 0;
     uint32_t last = 0;
     snprintf(path, sizeof path, "%s/" PLAYBACK_STEPS, run);
     if (!(f = fopen(path, "r"))) return 1;          /* none: the recording alone */
@@ -1200,7 +1244,12 @@ static int load_steps(const char *run)
         PbStep st, *to;
         n++;
         if (!*s || *s == '#') continue;
-        if (!strncmp(s, "setting ", 8) || !strncmp(s, "developer ", 10)) {
+        if (!strcmp(s, "record trace")) {
+            if (capture) why = "duplicate record trace";
+            else if (!s_profile || !s_play_dir[0]) why = "record trace needs a copied profile";
+            else if (!s_traces.n) why = "no trace frames to compare";
+            else { capture = 1; continue; }
+        } else if (!strncmp(s, "setting ", 8) || !strncmp(s, "developer ", 10)) {
             if (!read_setting(s + (s[0] == 's' ? 8 : 10), key, sizeof key, &value))
                 why = "not key=value";
             else if (!s_profile)
@@ -1270,6 +1319,10 @@ said:
     if (shots && !s_play_dir[0] && !play_folder(run)) {
         recomp_log(RL_ERROR, PLAYBACK, " %s: no folder in %s/" PLAYBACK_PLAYS " for its screenshots; nothing is"
                 " played\n", path, run);
+        return 0;
+    }
+    if (capture && !(s_capture = calloc((size_t)s_traces.n, sizeof *s_capture))) {
+        recomp_log(RL_ERROR, PLAYBACK, " no space to record this play's trace\n");
         return 0;
     }
     s_steps_checked = !menus;
@@ -1778,6 +1831,22 @@ static void play_trace(const float position[3], uint32_t turn, uint32_t camera, 
     if (s_trace_next >= s_traces.n || PB_TRACE[s_trace_next].frame != f) return;
     t = &PB_TRACE[s_trace_next++];
     on = freecam_angles(&yaw, &pitch);
+    if (skater && (s_capture || t->has_skater)) fingerprint(skater, part);
+    if (s_capture) {
+        PbTrace *now = &s_capture[s_captured++];
+        now->frame = f;
+        now->turn = turn;
+        now->camera = camera;
+        memcpy(now->pos, position, sizeof now->pos);
+        memcpy(now->look, look, sizeof now->look);
+        memcpy(now->eye, eye, sizeof now->eye);
+        now->reads = reads;
+        now->view_on = on;
+        now->yaw = yaw;
+        now->pitch = pitch;
+        now->has_skater = skater != NULL;
+        if (skater) memcpy(now->part, part, sizeof part);
+    }
     if (!s_res.trace_frames)
         recomp_log(RL_INFO, PLAYBACK, " frame %u: the trace from recorded frame %u, %d frames: compared frame by"
                 " frame\n", s_frame, t->frame, s_traces.n);
@@ -1809,7 +1878,6 @@ static void play_trace(const float position[3], uint32_t turn, uint32_t camera, 
         trace_not(said, sizeof said, PLAYBACK_TRACE_READS, t->frame, "; the pad read %u times in the pass,"
                   " recorded %u", reads, t->reads);
     if (t->has_skater && skater) {
-        fingerprint(skater, part);
         for (k = 0; k < PLAYBACK_SKATER_PARTS; k++) {
             size_t len = strlen(parts);
             if (part[k] == t->part[k]) continue;

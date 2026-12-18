@@ -768,6 +768,13 @@ running while it is open, but your input goes to the menu.
     `start-states.txt`), and the log says why.
     Lines starting `[PLAYBACK]` in the log say what it did, with a summary
     at the end.
+
+    To measure a new trace after a memory layout change, add `record trace`
+    to a test run's `steps.txt` with a `profile/` and use `--play`. A play
+    that finishes on route saves `observed-trace.txt` in its own play folder
+    with the recorded frame numbers it reached. The original comparison
+    still runs. Check the frame list and skater fingerprints for completeness
+    before using a separate copy as a reference for independent launches.
   - **Experimental:** Changes to how the game runs, to try out, when there
     are any. Off by default, each to be checked over the next releases.
     **Sun flare fix** (`JSRF_SUN_FIX=1`) hides the sun's glare and its lens
