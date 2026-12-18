@@ -53,7 +53,7 @@ static void put(uint32_t addr, uint32_t value)
 static struct {
     MCPXAPUState *d;
     QemuCond cond;                  /* with d->lock */
-    int locked, frame_started, in_frame, waited;
+    int locked, frame_started, in_frame, waited, stop;
 } t;
 
 static void *title_thread(void *arg)
@@ -69,7 +69,10 @@ static void *title_thread(void *arg)
         qemu_cond_wait(&t.cond, &t.d->lock);
     t.waited = t.in_frame;
     qemu_mutex_unlock(&t.d->lock);
-    mcpx_apu_vp_write(t.d, NV1BA0_PIO_SET_VOICE_CFG_VBIN, 0 | 1 << 5, 4);
+    if (t.stop)
+        mcpx_apu_vp_write(t.d, NV1BA0_PIO_VOICE_OFF, 68, 4);
+    else
+        mcpx_apu_vp_write(t.d, NV1BA0_PIO_SET_VOICE_CFG_VBIN, 0 | 1 << 5, 4);
     mcpx_apu_vp_write(t.d, NV1BA0_PIO_VOICE_LOCK, 0, 4);
     return NULL;
 }
@@ -147,8 +150,12 @@ static int done(MCPXAPUState *d, int status)
 
 int main(int argc, char **argv)
 {
-    int lock = argc > 1 && !strcmp(argv[1], "lock");
-    unsigned right_bin = lock ? 10 : argc > 1 && strcmp(argv[1], "ends") ? (unsigned)atoi(argv[1]) : 1;
+    t.stop = argc > 1 && !strcmp(argv[1], "stop");
+    int lock = t.stop || (argc > 1 && !strcmp(argv[1], "lock"));
+    int capture = argc > 1 && !strcmp(argv[1], "capture");
+    unsigned right_bin = lock ? 10 : 1;
+    if (!lock && !capture && argc > 1 && strcmp(argv[1], "ends"))
+        right_bin = (unsigned)atoi(argv[1]);
     MCPXAPUState *d = calloc(1, sizeof *d);
     float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME];
     uint32_t voice = VOICES + 68 * NV_PAVS_SIZE;
@@ -208,10 +215,24 @@ int main(int argc, char **argv)
                     return done(d, 3);
             }
         }
+        /* The same impulse at EBO 128 must repeat once per 129 samples
+         * when looping, even though each source fetch holds only 128. */
+        put(voice + NV_PAVS_VOICE_CFG_FMT, 0x5A01E000);
+        put(voice + NV_PAVS_VOICE_PAR_NEXT, 128);
+        d->regs[NV_PAPU_TVL2D] = 0xffff;
+        mcpx_apu_vp_write(d, NV1BA0_PIO_VOICE_ON, 68, 4);
+        for (int pos = 0; pos < 258; pos += NUM_SAMPLES_PER_FRAME) {
+            memset(mixbins, 0, sizeof mixbins);
+            mcpx_apu_vp_frame(d, mixbins);
+            for (int j = 0; j < NUM_SAMPLES_PER_FRAME; j++)
+                if (mixbins[0][j] != ((pos + j) % 129 == 128 ? 0.5f : 0.0f))
+                    return done(d, 4);
+            if (!(ldl_le_phys(NULL, state) & active)) return done(d, 5);
+        }
         return done(d, 0);
     }
     mcpx_apu_dsp_init(d);
-    for (i = 0; i < 20; i++) {
+    for (i = 0; i < (capture ? 100 : 20); i++) {
         memset(mixbins, 0, sizeof mixbins);
         if (lock && i == 19) {
             QemuThread thread;
@@ -222,6 +243,7 @@ int main(int argc, char **argv)
                                QEMU_THREAD_JOINABLE);
             while (!t.locked)
                 qemu_cond_wait(&t.cond, &d->lock);
+            g_dbg.vp.v[68].active = false;
             t.frame_started = t.in_frame = 1;
             qemu_cond_signal(&t.cond);
             mcpx_apu_vp_frame(d, mixbins);       /* as the frame thread, under d->lock */
@@ -233,6 +255,15 @@ int main(int argc, char **argv)
                    mixbins[1][NUM_SAMPLES_PER_FRAME - 1],
                    mixbins[10][NUM_SAMPLES_PER_FRAME - 1]);
             qemu_cond_destroy(&t.cond);
+            if (t.stop) {
+                /* OFF arrived after list traversal. The stale queue entry
+                 * must not enter voice_process or contribute any audio. */
+                if (!t.waited || g_dbg.vp.v[68].active ||
+                    (ldl_le_phys(NULL, voice + NV_PAVS_VOICE_PAR_STATE) &
+                     NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE)) return done(d, 6);
+                for (int j = 0; j < NUM_SAMPLES_PER_FRAME; j++)
+                    if (mixbins[0][j] != 0.0f) return done(d, 7);
+            }
             return done(d, 0);
         }
         mcpx_apu_vp_frame(d, mixbins);
