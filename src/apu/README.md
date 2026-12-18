@@ -141,8 +141,8 @@ Offset      Name                   Description
 0x1324      NV_PAPU_FEMEMADDR      Completion address
 0x1334      NV_PAPU_FEMEMDATA      Completion write
 0x2000      NV_PAPU_SECTL          Synth engine control
-0x2008      NV_PAPU_XGSLIM         Stored limit, no periodic IRQ
-0x200C      NV_PAPU_XGSCNT         Read-only clock
+0x2008      NV_PAPU_XGSLIM         Sample period (zero disables wrap)
+0x200C      NV_PAPU_XGSCNT         Writable sequencer sample count
 0x202C      NV_PAPU_VPVADDR        VP voice address base
 0x3000+     NV_PAPU_GP*            Global Processor registers
 0x4000+     NV_PAPU_EP*            Encode Processor registers
@@ -156,8 +156,25 @@ writes update only their lanes, including when an access spans two words.
 An unlisted main register retains ordinary storage. VP writes queue while trapped.
 PIO_FREE reports the available space in bytes. RECOMP_APU_STATS logs the
 first four writes to each of 0x2008 and 0x200C before applying masks.
-The counter still reads the host clock. An enabled bit 3 alone does not
-establish that the title expects a periodic interrupt.
+The same trace reports the count, limit, wrap count, waits with the
+sequencer off and whether the sample interrupt experiment is enabled.
+
+JSRF sets a limit of 2,048 samples and clears the count before enabling
+the sequencer. Each full VP frame advances XGSCNT by 32 samples, including
+when the front end is trapped. At the limit the counter keeps any remainder.
+A zero limit lets the 32-bit count run freely. A brief counter stop holds
+the due frame until resume or 5 ms after the last full frame. The worker
+continues acknowledging DSP commands during the wait. Startup, test tones,
+software mixer output and longer stops retain the output path.
+
+The model draws on xboxrecomp's [sample counter](https://github.com/sp00nznet/xboxrecomp/commit/5e40efb)
+and [sequencer hold](https://github.com/sp00nznet/xboxrecomp/pull/264).
+Only the register programming is confirmed for JSRF. Its bit 3 service
+reprograms the sequencer, restarts DSP processing and requests a 10 ms
+stall. There is no evidence this should happen every 42.67 ms.
+`RECOMP_APU_SAMPLE_IRQ=1` enables that experiment by latching ISTS bit 3
+on wrap. The ordinary IEN mask and write-one-to-clear rules apply.
+Leave it unset for normal play.
 
 The timer's vector 5 query and guest reads use the same interrupt
 calculation. Writing a one acknowledges a latched notification. The trap

@@ -26,6 +26,7 @@
 
 #define NV_PAPU_ISTS                                     0x00001000
 #   define NV_PAPU_ISTS_GINTSTS                               (1 << 0)
+#   define NV_PAPU_ISTS_SSLINTSTS                             (1 << 3)
 #   define NV_PAPU_ISTS_FETINTSTS                             (1 << 4)
 #   define NV_PAPU_ISTS_FENINTSTS                             (1 << 5)
 #   define NV_PAPU_ISTS_FEVINTSTS                             (1 << 6)

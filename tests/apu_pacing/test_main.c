@@ -240,6 +240,7 @@ int main(int argc, char **argv)
     qemu_cond_init(&d->idle_cond);
     /* The counter on (any mode but off) and the front end free-running: the
      * APU is running, so each turn of the loop is throttle, then se_frame. */
+    d->regs[NV_PAPU_XGSLIM] = 2048;
     SET_MASK(d->regs[NV_PAPU_SECTL], NV_PAPU_SECTL_XCNTMODE, 1);
     SET_MASK(d->regs[NV_PAPU_FECTL], NV_PAPU_FECTL_FEMETHMODE,
              NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING);
@@ -254,6 +255,7 @@ int main(int argc, char **argv)
     if (pthread_join(frames, NULL) != 0) return 2;
     if (!wall) sa_stop_fake_sink();
     if (first < 0 || n - first < 100) return 3;
+    if (d->regs[NV_PAPU_XGSCNT] != (uint32_t)n * NUM_SAMPLES_PER_FRAME % 2048) return 5;
 
     for (i = 1; i < n; i++) {
         int64_t g = at[i] - at[i - 1];

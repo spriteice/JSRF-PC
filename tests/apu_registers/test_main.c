@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include "apu_state.h"
 #include "apu.h"
+#include "apu_pacing.h"
 
 int mcpx_apu_irq_pending(MCPXAPUState *d);
 int xa2_lost(void) { return 0; }
@@ -97,8 +98,90 @@ static int voice_cases(void)
     return 0;
 }
 
-int main(void)
+static enum apu_frame_path step(struct apu_sequencer *seq, int64_t now, bool tone, bool mixer)
 {
+    qemu_mutex_lock(&d.lock);
+    enum apu_frame_path path = apu_sequencer_step(&d, seq, now, tone, mixer);
+    qemu_mutex_unlock(&d.lock);
+    return path;
+}
+
+static int sequencer_cases(bool irq)
+{
+    struct apu_sequencer seq = {0};
+    const uint32_t sample = NV_PAPU_ISTS_SSLINTSTS;
+    const uint32_t notify_bit = NV_PAPU_ISTS_FENINTSTS;
+    const uint32_t global = NV_PAPU_ISTS_GINTSTS;
+    WR(NV_PAPU_ISTS, UINT32_MAX);
+    WR(NV_PAPU_SECTL, 0);
+    for (unsigned i = 0; i < 6; i++) WR(NV_PAPU_XGSLIM, 2048);
+    CHECK(RD(NV_PAPU_XGSLIM) == 2048);
+    WR(NV_PAPU_XGSCNT, 0);
+    CHECK(step(&seq, 0, false, false) == APU_FRAME_OUTPUT);
+    CHECK(!RD(NV_PAPU_XGSCNT));
+
+    /* The observed 2048 samples take exactly 64 full VP frames. */
+    WR(NV_PAPU_SECTL, 0xf);
+    WR(NV_PAPU_IEN, global);
+    for (int i = 1; i <= 63; ++i)
+        CHECK(step(&seq, i * 2000 / 3, false, false) == APU_FRAME_RUN);
+    CHECK(RD(NV_PAPU_XGSCNT) == 2016 && !RD(NV_PAPU_ISTS));
+    CHECK(step(&seq, 42667, false, false) == APU_FRAME_RUN);
+    CHECK(!RD(NV_PAPU_XGSCNT) && seq.wraps == 1);
+    CHECK(RD(NV_PAPU_ISTS) == (irq ? sample : 0) && !mcpx_apu_irq_pending(&d));
+    WR(NV_PAPU_IEN, sample);
+    CHECK(!mcpx_apu_irq_pending(&d));
+    WR(NV_PAPU_IEN, 0xafb);
+    CHECK(mcpx_apu_irq_pending(&d) == irq);
+    CHECK(RD(NV_PAPU_ISTS) == (irq ? global | sample : 0));
+    qatomic_or(&d.regs[NV_PAPU_ISTS], notify_bit);
+    mcpx_apu_mmio_write(&d, NV_PAPU_ISTS, sample, 1);
+    CHECK(RD(NV_PAPU_ISTS) == (global | notify_bit));
+    WR(NV_PAPU_ISTS, notify_bit);
+
+    /* A short OFF keeps the same frame due. Wakes do not extend the hold. */
+    WR(NV_PAPU_SECTL, 0);
+    CHECK(step(&seq, 43333, false, false) == APU_FRAME_WAIT);
+    CHECK(step(&seq, 43500, false, false) == APU_FRAME_WAIT);
+    CHECK(!RD(NV_PAPU_XGSCNT) && !RD(NV_PAPU_ISTS));
+    WR(NV_PAPU_SECTL, 0xf);
+    WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_TRAPPED);
+    CHECK(step(&seq, 43600, false, false) == APU_FRAME_RUN);
+    WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_HALTED);
+    CHECK(step(&seq, 44300, false, false) == APU_FRAME_WAIT);
+    WR(NV_PAPU_SECTL, 0);
+    CHECK(step(&seq, 48599, false, false) == APU_FRAME_WAIT);
+    CHECK(step(&seq, 48600, false, false) == APU_FRAME_OUTPUT);
+    CHECK(seq.off_waits == 3 && RD(NV_PAPU_XGSCNT) == 32);
+    WR(NV_PAPU_FECTL, NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING);
+    WR(NV_PAPU_SECTL, 0xf);
+    CHECK(step(&seq, 49000, true, false) == APU_FRAME_OUTPUT);
+    CHECK(RD(NV_PAPU_XGSCNT) == 32);
+    CHECK(step(&seq, 50000, false, false) == APU_FRAME_RUN);
+    WR(NV_PAPU_SECTL, 0);
+    CHECK(step(&seq, 50666, false, true) == APU_FRAME_OUTPUT);
+    CHECK(RD(NV_PAPU_XGSCNT) == 64);
+
+    /* Partial resets, residual samples, and a disabled limit at rollover. */
+    WR(NV_PAPU_XGSCNT, 0x7ff);
+    mcpx_apu_mmio_write(&d, NV_PAPU_XGSCNT, 0xf1, 1);
+    CHECK(RD(NV_PAPU_XGSCNT) == 0x7f1);
+    WR(NV_PAPU_SECTL, 0xf);
+    CHECK(step(&seq, 52000, false, false) == APU_FRAME_RUN);
+    CHECK(RD(NV_PAPU_XGSCNT) == 17 && mcpx_apu_irq_pending(&d) == irq);
+    WR(NV_PAPU_XGSCNT, 0);
+    CHECK(!RD(NV_PAPU_XGSCNT) && mcpx_apu_irq_pending(&d) == irq);
+    WR(NV_PAPU_ISTS, sample);
+    mcpx_apu_mmio_write(&d, NV_PAPU_XGSLIM + 1, 0, 1);
+    WR(NV_PAPU_XGSCNT, UINT32_MAX);
+    CHECK(step(&seq, 53000, false, false) == APU_FRAME_RUN);
+    CHECK(!RD(NV_PAPU_XGSLIM) && RD(NV_PAPU_XGSCNT) == 31 && !RD(NV_PAPU_ISTS));
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    (void)argv;
     QemuThread thread;
     const uint32_t global = NV_PAPU_ISTS_GINTSTS;
     const uint32_t trap = NV_PAPU_ISTS_FETINTSTS;
@@ -145,11 +228,7 @@ int main(void)
     WR(NV_PAPU_FEMEMDATA, 0x12345678u);
     mcpx_apu_mmio_write(&d, NV_PAPU_FEMEMDATA + 1, 0xABCD, 2);
     CHECK(ram[1] == 0x12ABCD78u && RD(NV_PAPU_FEMEMDATA) == ram[1]);
-    for (unsigned i = 0; i < 6; i++) WR(NV_PAPU_XGSLIM, 2048);
-    CHECK(RD(NV_PAPU_XGSLIM) == 2048);
-    WR(NV_PAPU_XGSCNT, 0);
-    WR(NV_PAPU_XGSCNT, UINT32_MAX);
-    CHECK(!d.regs[NV_PAPU_XGSCNT]);
+    CHECK(sequencer_cases(argc == 2) == 0);
     WR(select_voice, 5);
     WR(NV_PAPU_FEDECPARAM, 9);
     WR(0x20000 + NV1BA0_PIO_FREE, 0);

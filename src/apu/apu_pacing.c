@@ -56,7 +56,7 @@ int apu_frame_step(void)
     return 2000 + trim;
 }
 
-static void throttle(MCPXAPUState *d)
+static int64_t throttle(MCPXAPUState *d)
 {
     int64_t start = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
     int64_t now = start;
@@ -80,8 +80,47 @@ static void throttle(MCPXAPUState *d)
         qemu_cond_timedwait(&d->cond, &d->lock, 1);
         now = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
     }
-    d->next_frame_thirds += apu_frame_step();
     d->sleep_acc_us += (int)(now - start);
+    return now;
+}
+
+/* Decide after throttle releases and reacquires the lock. Even a short
+ * counter stop can straddle that wait. Keep the due slot for resume,
+ * without replaying the previous output or advancing the encoder. */
+enum apu_frame_path apu_sequencer_step(MCPXAPUState *d, struct apu_sequencer *seq,
+                                       int64_t now_us, bool tone, bool mixer)
+{
+    bool enabled = (qatomic_read(&d->regs[NV_PAPU_SECTL]) & NV_PAPU_SECTL_XCNTMODE) != 0;
+    uint32_t mode = qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE;
+    bool running = mode == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING ||
+                   mode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED;
+    if (tone || !enabled || !running) {
+        if (!tone && !mixer) {
+            if (enabled) return APU_FRAME_WAIT; /* HALTED */
+            if (now_us < seq->hold_until_us) {
+                seq->off_waits++;
+                return APU_FRAME_WAIT;
+            }
+        }
+        seq->hold_until_us = 0;
+        return APU_FRAME_OUTPUT;
+    }
+
+    /* Use the last real frame as the bound. Wakes cannot renew a hold. */
+    seq->hold_until_us = now_us + 5000;
+    uint32_t limit = qatomic_read(&d->regs[NV_PAPU_XGSLIM]);
+    uint64_t next = (uint64_t)qatomic_read(&d->regs[NV_PAPU_XGSCNT]) + NUM_SAMPLES_PER_FRAME;
+    bool wrap = limit && next >= limit;
+    if (wrap) next %= limit;
+    qatomic_set(&d->regs[NV_PAPU_XGSCNT], (uint32_t)next);
+    if (wrap) {
+        seq->wraps++;
+        /* JSRF's bit 3 service reinitializes the DSPs. Periodic delivery
+         * is an experiment. IEN and W1C use the normal latched source. */
+        if (sw_given(SW_RECOMP_APU_SAMPLE_IRQ))
+            qatomic_or(&d->regs[NV_PAPU_ISTS], NV_PAPU_ISTS_SSLINTSTS);
+    }
+    return APU_FRAME_RUN;
 }
 
 /* ============================================================
@@ -138,6 +177,7 @@ void *mcpx_apu_frame_thread(void *arg)
      * the whole pipeline, and frames where the APU was not running (counter
      * mode off, front end halted), which re-send the previous output (see
      * the lightweight branch). A trapped front end runs the pipeline. */
+    struct apu_sequencer seq = {0};
     int st_on = sw_given(SW_RECOMP_APU_STATS);
     struct report_window stats = REPORT_WINDOW(1000, REPORT_DELAY);
     int st_full = 0, st_off = 0, st_halt = 0,
@@ -184,43 +224,29 @@ void *mcpx_apu_frame_thread(void *arg)
          * output ring covers the gap and the throttle makes the frames up),
          * instead of repeats.
          */
-        {
-            int xm = GET_MASK(qatomic_read(&d->regs[NV_PAPU_SECTL]),
-                              NV_PAPU_SECTL_XCNTMODE);
-            uint32_t fc = qatomic_read(&d->regs[NV_PAPU_FECTL]);
-            uint32_t mode = fc & NV_PAPU_FECTL_FEMETHMODE;
-            if (xm != NV_PAPU_SECTL_XCNTMODE_OFF
-                && mode != NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING
-                && mode != NV_PAPU_FECTL_FEMETHMODE_TRAPPED
-                && !apu_test_tone_on() && !apu_mixer_playing()) {
-                extern void mcpx_apu_dsp_ack_tick(MCPXAPUState *d);
-                int64_t t0 = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
-                mcpx_apu_dsp_ack_tick(d);
-                qemu_cond_timedwait(&d->cond, &d->lock, 1);
-                st_gap_was_idle = 1;
-                if (st_on) {
-                    int64_t w = qemu_clock_get_us(QEMU_CLOCK_REALTIME) - t0;
-                    st_halt_us += w;
-                    st_run_us += w;
-                    if (st_run_us > st_longest_us) st_longest_us = st_run_us;
-                }
-                continue;
-            }
-        }
-
-        /* Always run the audio output loop — the software mixer and test tone
-         * need continuous frame delivery regardless of APU register state.
-         * The VP/DSP pipeline (se_frame) only runs when registers allow it. */
-        throttle(d);
+        int64_t due_us = throttle(d);
         if (qatomic_read(&d->exiting)) break;
-
+        bool tone = apu_test_tone_on();
+        bool mixer = apu_mixer_playing();
+        if (d->pause_requested && !tone && !mixer) continue;
+        enum apu_frame_path path = apu_sequencer_step(d, &seq, due_us, tone, mixer);
         int xcntmode = GET_MASK(qatomic_read(&d->regs[NV_PAPU_SECTL]),
                                 NV_PAPU_SECTL_XCNTMODE);
-        uint32_t fectl = qatomic_read(&d->regs[NV_PAPU_FECTL]);
-        uint32_t femode = fectl & NV_PAPU_FECTL_FEMETHMODE;
-        bool apu_active = (xcntmode != NV_PAPU_SECTL_XCNTMODE_OFF) &&
-                          (femode == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING ||
-                           femode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED);
+        if (path == APU_FRAME_WAIT) {
+            mcpx_apu_dsp_ack_tick(d);
+            qemu_cond_timedwait(&d->cond, &d->lock, 1);
+            st_gap_was_idle = 1;
+            if (st_on && xcntmode != NV_PAPU_SECTL_XCNTMODE_OFF) {
+                int64_t w = qemu_clock_get_us(QEMU_CLOCK_REALTIME) - due_us;
+                st_halt_us += w;
+                st_run_us += w;
+                if (st_run_us > st_longest_us) st_longest_us = st_run_us;
+            }
+            continue;
+        }
+        d->next_frame_thirds += apu_frame_step();
+        bool apu_active = path == APU_FRAME_RUN;
+        uint32_t femode = qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE;
         if (apu_active) st_run_us = 0;
         if (st_on && apu_active && femode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED)
             st_ran_trapped++;
@@ -254,6 +280,10 @@ void *mcpx_apu_frame_thread(void *arg)
                         "pause (the longest %.1f ms)\n",
                         st_gap_longest_us / 1000.0, st_gap_over, st_gap_idle,
                         st_gap_idle_longest_us / 1000.0);
+                recomp_log(RL_INFO, APU, " sequencer count %u limit %u wraps %u off waits %u sample IRQ %s\n",
+                           qatomic_read(&d->regs[NV_PAPU_XGSCNT]), qatomic_read(&d->regs[NV_PAPU_XGSLIM]),
+                           seq.wraps, seq.off_waits, sw_given(SW_RECOMP_APU_SAMPLE_IRQ) ? "on" : "off");
+                seq.wraps = seq.off_waits = 0;
                 st_gap_longest_us = st_gap_idle_longest_us = 0;
                 st_gap_over = st_gap_idle = 0;
                 st_full = st_off = st_halt = st_longest = 0; st_ran_trapped = 0;
@@ -261,7 +291,7 @@ void *mcpx_apu_frame_thread(void *arg)
                 g_apu_throttle_resets = 0; g_apu_throttle_lost_us = 0;
             }
         }
-        if (apu_active && !apu_test_tone_on()) {
+        if (apu_active) {
             if (st_on) {
                 int64_t now_us = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
                 if (st_gap_last_us) {
@@ -281,7 +311,6 @@ void *mcpx_apu_frame_thread(void *arg)
             se_frame(d);
         } else {
             /* Lightweight: just monitor frame (test tone + software mixer) */
-            extern void mcpx_apu_dsp_ack_tick(MCPXAPUState *d);
             mcpx_apu_dsp_ack_tick(d);
             mcpx_apu_monitor_frame(d);
             d->ep_frame_div++;

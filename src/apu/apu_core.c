@@ -222,8 +222,8 @@ static const struct apu_register apu_registers[] = {
     { NV_PAPU_FEDECPARAM, 0, APU_DECODE },
     { NV_PAPU_FEMEMADDR,  UINT32_MAX, APU_RW },
     { NV_PAPU_FEMEMDATA,  UINT32_MAX, APU_NOTIFY },
-    { NV_PAPU_XGSLIM,    UINT32_MAX, APU_RW },
-    { NV_PAPU_XGSCNT,     0, APU_COUNTER },
+    { NV_PAPU_XGSLIM,     UINT32_MAX, APU_COUNTER },
+    { NV_PAPU_XGSCNT,     UINT32_MAX, APU_COUNTER },
     { APU_PIO_BASE + NV1BA0_PIO_FREE, 0, APU_FIFO_SPACE },
 };
 
@@ -243,8 +243,6 @@ static uint32_t apu_read_word(void *opaque, uint32_t off)
     const struct apu_register *r = apu_register_at(off);
     if (r && r->kind == APU_STATUS)
         return apu_interrupt_status(d);
-    if (r && r->kind == APU_COUNTER)
-        return (uint32_t)(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 100);
     if (r && r->kind == APU_DECODE) {
         qemu_mutex_lock(&d->decode_lock);
         uint32_t value = qatomic_read(&d->regs[off]);
@@ -289,8 +287,7 @@ static void apu_write_word(void *opaque, uint32_t off, uint32_t bits, uint32_t l
         mcpx_apu_vp_write(d, off - APU_PIO_BASE, bits, 4);
         return;
     }
-    /* Observe actual writes before applying the read-only counter mask.
-     * IEN alone does not establish the meaning or cadence of bit 3. */
+    /* Trace guest programming separately from frame-driven updates. */
     if ((off == NV_PAPU_XGSLIM || off == NV_PAPU_XGSCNT) && sw_given(SW_RECOMP_APU_STATS)) {
         static unsigned writes[2];
         unsigned *count = &writes[off == NV_PAPU_XGSCNT];
@@ -302,7 +299,12 @@ static void apu_write_word(void *opaque, uint32_t off, uint32_t bits, uint32_t l
     switch (r ? r->kind : APU_RW) {
     case APU_DECODE:
     case APU_FIFO_SPACE:
+        return;
     case APU_COUNTER:
+        /* Serialize guest resets and limit changes with a whole VP step. */
+        qemu_mutex_lock(&d->lock);
+        mmio_replace(&d->regs[off], bits, lanes);
+        qemu_mutex_unlock(&d->lock);
         return;
     case APU_STATUS:
         qatomic_and(&d->regs[off], ~(bits & lanes));
