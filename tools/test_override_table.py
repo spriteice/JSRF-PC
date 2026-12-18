@@ -53,11 +53,8 @@ def test_a_row_for_each_override_and_no_other(table, defined):
     assert not moved, f"the row's file, and the one that defines it: {moved}"
     skip, wrap, _ = scan(str(OVERRIDES))
     assert skip == set(by_va)
-    # Only the eight pad replacements omit a generated body. Losing a
-    # declaration for any other entry would leave its _gen call unresolved.
-    assert skip - wrap == {0x001BD5FF, 0x001BD621, 0x001C3BA1, 0x001C3C16,
-                           0x001C3C22, 0x001C3E14, 0x001C3E85, 0x001C3EBD}
-    assert wrap <= skip
+    assert wrap == skip
+    assert {va for va, f, _, _, _ in table if f == "input.c"} == {0x000A76E0, 0x001C3E14}
 
 
 def test_rows_by_file_then_address(table):

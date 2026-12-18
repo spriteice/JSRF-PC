@@ -124,14 +124,7 @@
     X(0x0010DC60u, "hud.c", "the spray cans' count's draw", "the recording's mark after the HUD (playback_mark.c), and the HUD widened", 8) \
     /* input.c */ \
     X(0x000A76E0u, "input.c", "the player manager's update", "the keys' way, the stick's angle (keyboard_move.c)", 4) \
-    X(0x001BD5FFu, "input.c", "XGetDevices", "the pad answered from the host's pads (pad.c)", 8) \
-    X(0x001BD621u, "input.c", "XGetDeviceChanges", "the pad answered from the host's pads (pad.c)", 16) \
-    X(0x001C3BA1u, "input.c", "XInputOpen", "the pad answered from the host's pads (pad.c)", 20) \
-    X(0x001C3C16u, "input.c", "XInputClose", "the pad answered from the host's pads (pad.c)", 8) \
-    X(0x001C3C22u, "input.c", "XInputGetCapabilities", "the pad answered from the host's pads (pad.c)", 12) \
-    X(0x001C3E14u, "input.c", "XInputGetState", "the pad answered from the host's pads (pad.c)", 12) \
-    X(0x001C3E85u, "input.c", "XInputSetState", "the pad answered from the host's pads (pad.c)", 12) \
-    X(0x001C3EBDu, "input.c", "XInputPoll", "the pad answered from the host's pads (pad.c)", 8) \
+    X(0x001C3E14u, "input.c", "XInputGetState", "apply playback and controls to the XPP result (pad.c)", 12) \
     /* menus.c */ \
     X(0x00025700u, "menus.c", "the display holder's get of a model", "the button prompts drawn flat (prompt_buttons.c)", 4) \
     X(0x0003D5D0u, "menus.c", "the font call", "the lines that name a control drawn with pictures (prompt_text.c), and the HUD widened", 4) \

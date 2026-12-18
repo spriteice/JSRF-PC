@@ -64,6 +64,7 @@
 #include "xbox_watch_fault.h"
 #include "guest_callers.h"
 #include "ohci.h"
+#include "freecam.h"
 #include "platform/host_info.h"
 #include "platform/switches.h"
 #include "platform/recomp_log.h"
@@ -224,6 +225,12 @@ static int jsrf_mcpx_mmio_write(uint32_t addr, uint32_t val, unsigned size)
         return 1;
     }
     return 0;
+}
+
+/* XPP stops polling a removed pad, so there is no final neutral read. */
+static void pad_disconnected(unsigned slot)
+{
+    freecam_pad(slot, NULL, NULL);
 }
 
 static void term_handler(int sig)
@@ -570,7 +577,7 @@ static int host_main(void)
     { extern void input_prompts_start(void); input_prompts_start(); }
     /* The free camera's settings, its rows in Input > Free camera, below the
      * layouts, and F8 (port/freecam.c). */
-    { extern void freecam_start(void); freecam_start(); }
+    freecam_start();
     /* Whether the game's own camera is kept out of walls, and how near the
      * player it comes (port/camera_walls.c). */
     { extern void camwall_start(void); camwall_start(); }
@@ -825,7 +832,7 @@ static int host_main(void)
      * finds no host controller and never asks for a report, which is exactly
      * what a run showed: the guest read the pad zero times in seventy
      * seconds. On unless RECOMP_USB=0. */
-    xbox_OhciInit();
+    xbox_OhciInit(pad_disconnected);
     if (audio_mmio || xbox_OhciEnabled()) {
         g_recomp_mmio_read_fn = jsrf_mcpx_mmio_read;
         g_recomp_mmio_write_fn = jsrf_mcpx_mmio_write;

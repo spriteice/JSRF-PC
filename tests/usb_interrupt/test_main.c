@@ -60,6 +60,7 @@ void __gcov_dump(void);
 #include "kernel_bridge.h"
 #include "ohci.h"
 #include "usb_gamepad.h"
+#include "input/xinput_xbox.h"
 
 #define ENOUGH         40            /* of each interrupt, to test anything */
 #define MAX_MS         30000         /* however busy the machine */
@@ -184,18 +185,34 @@ void xbox_guest_lock_release(void)
     LeaveCriticalSection(&s_lock);
 }
 
-/* Inject a second driver request while the first list is being processed.
- * A worker that clears CLF after the walk loses this request. Both this
- * callback and the ISR run on the controller thread. */
+/* Only the SDL side is synthetic. The first pad is present even without
+ * hardware. Drive four different inputs, then unplug player two. */
+static unsigned host_mask = 15, motors;
+static unsigned removed;
+static void unplugged(unsigned slot) { removed |= 1u << slot; }
 static int s_claimed_list;
-int usb_gamepad_control(const UsbSetup *setup, uint8_t *out, int max)
+void xbox_InputInit(void) {}
+BOOL xbox_InputIsConnected(DWORD slot) { return (host_mask >> slot) & 1; }
+DWORD xbox_InputSetState(DWORD slot, const XBOX_VIBRATION *v)
 {
-    (void)setup; (void)out; (void)max;
-    s_claimed_list = !(xbox_OhciRead(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, 4) & CONTROL_FILLED);
-    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, CONTROL_FILLED, 4);
+    if (v->wLeftMotorSpeed == 0x1234 && v->wRightMotorSpeed == 0xABCD)
+        motors |= 1u << slot;
     return 0;
 }
-int usb_gamepad_report(uint8_t *out, int max) { (void)out; (void)max; return 0; }
+DWORD xbox_InputGetState(DWORD slot, XBOX_INPUT_STATE *state)
+{
+    /* Reposting during a transfer must survive the list walk. */
+    if (!s_claimed_list) {
+        s_claimed_list = !(xbox_OhciRead(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, 4) & CONTROL_FILLED);
+        xbox_OhciWrite(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, CONTROL_FILLED, 4);
+    }
+    memset(state, 0, sizeof *state);
+    if (!xbox_InputIsConnected(slot)) return 1;
+    state->Gamepad.wButtons = 1u << slot;
+    state->Gamepad.bAnalogButtons[0] = 31 + slot;
+    state->Gamepad.sThumbLX = 0x1230 + slot;
+    return 0;
+}
 
 /* ---- what the routines check ------------------------------------------- */
 
@@ -254,6 +271,144 @@ static void queue_dpc(uint32_t dpc, uint32_t arg1, volatile LONG *queued)
     g_esp = esp;
 }
 
+#define ROOT(i) (XBOX_OHCI0_BASE + HC_RH_PORT_STATUS + 4u * (i))
+#define INPUT_BUFFER 0x2400u
+#define OUT_ED 0x2500u
+#define OUT_TD 0x2510u
+#define OUT_DATA 0x2520u
+#define CONTROL_BUFFER 0x2600u
+
+static void control_request(unsigned address, unsigned request, unsigned value)
+{
+    BRIDGE_MEM32(CONTROL_ED) = address;
+    BRIDGE_MEM32(CONTROL_ED + 4) = TAIL_TD;
+    BRIDGE_MEM32(CONTROL_ED + 8) = SETUP_TD;
+    BRIDGE_MEM32(SETUP_PACKET) = (value << 16) | (request << 8);
+    BRIDGE_MEM32(SETUP_PACKET + 4) = 0;
+    BRIDGE_MEM32(SETUP_TD) = 0;
+    BRIDGE_MEM32(SETUP_TD + 4) = SETUP_PACKET;
+    BRIDGE_MEM32(SETUP_TD + 8) = DATA_TD;
+    BRIDGE_MEM32(SETUP_TD + 12) = SETUP_PACKET + 7;
+    BRIDGE_MEM32(DATA_TD) = 2u << 19;
+    BRIDGE_MEM32(DATA_TD + 4) = 0;
+    BRIDGE_MEM32(DATA_TD + 8) = TAIL_TD;
+    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, CONTROL_FILLED, 4);
+}
+
+static void report_request(unsigned port)
+{
+    unsigned ed = PERIODIC_ED + port * 32, td = ed + 16;
+    unsigned buf = INPUT_BUFFER + port * 32;
+    BRIDGE_MEM32(ed) = (port + 7) | (1u << 7) | (2u << 11);
+    BRIDGE_MEM32(ed + 4) = TAIL_TD;
+    BRIDGE_MEM32(ed + 8) = td;
+    BRIDGE_MEM32(td) = 0;
+    BRIDGE_MEM32(td + 4) = buf;
+    BRIDGE_MEM32(td + 8) = TAIL_TD;
+    BRIDGE_MEM32(td + 12) = buf + 19;
+    BRIDGE_MEM32(HCCA + port * 4) = ed;
+}
+
+/* Drive each step from the preceding interrupt, with no timing assumptions.
+ * The retail USB tree maps physical ports 1,2,3,4 to players 3,4,1,2. */
+static void drive_pads(unsigned frame)
+{
+    static const unsigned slots[] = { 2, 3, 0, 1 };
+    const uint32_t b = XBOX_OHCI0_BASE;
+    unsigned pending = xbox_OhciRead(b + HC_INTERRUPT_STATUS, 4);
+    xbox_OhciWrite(b + HC_INTERRUPT_STATUS, INTR_SF, 1);
+    if (xbox_OhciRead(b + HC_INTERRUPT_STATUS, 4) != (pending & ~INTR_SF))
+        fail("a frame acknowledgement cleared another source");
+    xbox_OhciWrite(b + HC_INTERRUPT_STATUS, INTR_RHSC | INTR_WDH, 1);
+    if (frame == 0) {
+        if (!(pending & INTR_RHSC) || xbox_OhciRead(b + HC_RH_DESCRIPTOR_A, 1) != 4)
+            fail("expected four root ports and an arrival interrupt");
+        for (unsigned i = 0; i < 4; ++i) {
+            if ((xbox_OhciRead(ROOT(i), 4) & 0x10001) != 0x10001)
+                fail("missing connection or change bit");
+            xbox_OhciWrite(ROOT(i) + 2, 1, 1);
+        }
+    }
+    if (frame >= 1 && frame <= 9 &&
+        (!(pending & INTR_WDH) || BRIDGE_MEM32(CONTROL_ED + 8) != TAIL_TD))
+        fail("control transfer did not complete");
+    if (frame < 8) {
+        unsigned i = frame / 2;
+        if (!(frame & 1)) {
+            xbox_OhciWrite(ROOT(i), 0x10, 1);
+            control_request(0, 5, i + 7);
+        } else {
+            xbox_OhciWrite(ROOT(i) + 2, 0x10, 1);
+            control_request(i + 7, 9, 1);
+        }
+    } else if (frame == 8) {
+        control_request(7, 6, 0x4200);
+        BRIDGE_MEM8(SETUP_PACKET) = 0xC1;
+        BRIDGE_MEM32(SETUP_PACKET + 4) = 16u << 16;
+        BRIDGE_MEM32(DATA_TD + 4) = CONTROL_BUFFER;
+        BRIDGE_MEM32(DATA_TD + 12) = CONTROL_BUFFER + 7;
+        BRIDGE_MEM32(DATA_TD + 8) = 0x2700;
+        BRIDGE_MEM32(0x2700) = 2u << 19;
+        BRIDGE_MEM32(0x2704) = CONTROL_BUFFER + 8;
+        BRIDGE_MEM32(0x2708) = TAIL_TD;
+        BRIDGE_MEM32(0x270C) = CONTROL_BUFFER + 15;
+        for (unsigned i = 0; i < 4; ++i) report_request(i);
+        BRIDGE_MEM32(OUT_ED) = 8 | (2u << 7) | (1u << 11);
+        BRIDGE_MEM32(OUT_ED + 4) = TAIL_TD;
+        BRIDGE_MEM32(OUT_ED + 8) = OUT_TD;
+        BRIDGE_MEM32(OUT_TD + 4) = OUT_DATA;
+        BRIDGE_MEM32(OUT_TD + 8) = TAIL_TD;
+        BRIDGE_MEM32(OUT_TD + 12) = OUT_DATA + 5;
+        BRIDGE_MEM32(OUT_DATA) = 0x12340600;
+        BRIDGE_MEM32(OUT_DATA + 4) = 0xABCD;
+        BRIDGE_MEM32(HCCA + 16) = OUT_ED;
+    } else if (frame == 9) {
+        if (!s_claimed_list || !(xbox_OhciRead(b + HC_COMMAND_STATUS, 4) & CONTROL_FILLED))
+            fail("request posted during transfer was lost");
+        if (xbox_OhciRead(b + HC_DONE_HEAD, 4) != OUT_TD ||
+            BRIDGE_MEM32(HCCA + 0x84) != OUT_TD ||
+            BRIDGE_MEM32(REPORT_TD + 8) != 0x2700 || BRIDGE_MEM32(0x2708) != DATA_TD ||
+            BRIDGE_MEM32(DATA_TD + 8) != SETUP_TD)
+            fail("control and periodic transfers need one done chain");
+        if (BRIDGE_MEM32(CONTROL_BUFFER + 4) != 0x06140101 ||
+            BRIDGE_MEM32(CONTROL_BUFFER + 8) != UINT32_MAX || motors != 8)
+            fail("XID descriptor or player four rumble");
+        for (unsigned i = 0; i < 4; ++i) {
+            unsigned buf = INPUT_BUFFER + i * 32, slot = slots[i];
+            if (BRIDGE_MEM8(buf + 1) != 20 || BRIDGE_MEM8(buf + 2) != (1u << slot) ||
+                BRIDGE_MEM8(buf + 4) != 31 + slot || BRIDGE_MEM8(buf + 12) != 0x30 + slot)
+                fail("reports crossed ports");
+        }
+        host_mask = 12;
+        report_request(3);
+        report_request(2);
+    } else if (frame == 10) {
+        if (!(pending & INTR_RHSC) || (xbox_OhciRead(ROOT(3), 4) & 0x10003) != 0x10000 ||
+            removed != 2 || !(xbox_OhciRead(ROOT(2), 4) & 1) || BRIDGE_MEM8(INPUT_BUFFER + 66) ||
+            (BRIDGE_MEM32(REPORT_TD + 96) >> 28) != 5)
+            fail("pull-out, keyboard fallback or stale address");
+        xbox_OhciWrite(ROOT(3) + 2, 3, 1);
+        host_mask = 14;
+        report_request(3);
+    } else if (frame == 11) {
+        if (!(pending & INTR_RHSC) || (xbox_OhciRead(ROOT(3), 4) & 0x10003) != 0x10001 ||
+            (BRIDGE_MEM32(REPORT_TD + 96) >> 28) != 5)
+            fail("reinsertion must require fresh enumeration");
+        xbox_OhciWrite(ROOT(3), 0x10010, 4);
+        control_request(0, 5, 11);
+    } else if (frame == 12) {
+        control_request(11, 9, 1);
+    } else if (frame == 13) {
+        report_request(3);
+        BRIDGE_MEM32(PERIODIC_ED + 96) = 11 | (1u << 7) | (2u << 11);
+        BRIDGE_MEM32(INPUT_BUFFER + 96) = 0;
+    } else if (frame == 14) {
+        if (BRIDGE_MEM8(INPUT_BUFFER + 98) != 2)
+            fail("player two did not resume on the new address");
+        xbox_OhciWrite(b + HC_CONTROL, HC_OPERATIONAL, 4);
+    }
+}
+
 /* BOOLEAN ServiceRoutine(PKINTERRUPT, PVOID), stdcall: its `ret 8` takes the
  * return address and both arguments. */
 static void usb_isr(void)
@@ -270,20 +425,7 @@ static void usb_isr(void)
     work();
     if (!(xbox_OhciRead(XBOX_OHCI0_BASE + HC_INTERRUPT_STATUS, 1) & INTR_SF))
         fail("the controller delivered an unlatched frame interrupt");
-    if (!__atomic_load_n(&s_usb_raised, __ATOMIC_RELAXED)) {
-        if (!s_claimed_list ||
-            !(xbox_OhciRead(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, 4) & CONTROL_FILLED))
-            fail("the first control walk lost the request posted during transfer");
-        if (xbox_OhciRead(XBOX_OHCI0_BASE + HC_DONE_HEAD, 4) != REPORT_TD ||
-            BRIDGE_MEM32(HCCA + 0x84) != REPORT_TD ||
-            BRIDGE_MEM32(REPORT_TD + 8) != DATA_TD ||
-            BRIDGE_MEM32(DATA_TD + 8) != SETUP_TD)
-            fail("the done register and HCCA missed the last transfer");
-        xbox_OhciWrite(XBOX_OHCI0_BASE + HC_CONTROL, HC_OPERATIONAL, 4);
-    }
-    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_INTERRUPT_STATUS, INTR_SF, 1);
-    if (xbox_OhciRead(XBOX_OHCI0_BASE + HC_INTERRUPT_STATUS, 1) != INTR_WDH)
-        fail("the frame acknowledgement must preserve the masked completion bit");
+    drive_pads((unsigned)__atomic_load_n(&s_usb_raised, __ATOMIC_RELAXED));
     queue_dpc(USB_DPC, 0x11, &s_usb_queued);
     __atomic_add_fetch(&s_usb_raised, 1, __ATOMIC_RELAXED);
     leave();
@@ -555,6 +697,20 @@ static void routines_not_in_dispatch(void)
  * other controller must still be at reset when the driver starts it. */
 static void check_ohci_registers(void)
 {
+    UsbGamepad pad = { .slot = 2 };
+    UsbSetup request = { 0xC1, 1, 0x0100, 0, 20 };
+    uint8_t reply[20];
+    if (usb_gamepad_control(&pad, &request, reply, sizeof reply) != 20 ||
+        reply[1] != 20 || reply[2] != 0xff || reply[3] || reply[11] != 0xff)
+        fail("XID input capabilities");
+    request.wValue = 0x0200;
+    if (usb_gamepad_control(&pad, &request, reply, sizeof reply) != 6 ||
+        reply[1] != 6 || reply[2] != 0xff || reply[5] != 0xff)
+        fail("XID motor capabilities");
+    request = (UsbSetup){ 0x80, 6, 0x0200, 0, 9 };
+    if (usb_gamepad_control(&pad, &request, reply, sizeof reply) != 9 ||
+        reply[2] != 32 || reply[4] != 1)
+        fail("short configuration descriptor read");
     const uint32_t b = XBOX_OHCI1_BASE;
     xbox_OhciWrite(b, UINT32_MAX, 4);
     xbox_OhciWrite(b + HC_DONE_HEAD, UINT32_MAX, 4);
@@ -638,30 +794,15 @@ int main(void)
      * controller's thread waits a tick before it first looks, and the
      * registers are written under the guest lock, as the driver does. */
     s_initializer = GetCurrentThreadId();
-    xbox_OhciInit();
+    xbox_OhciInit(unplugged);
     if (s_tib_taken != 1)
         fail("xbox_OhciInit did not allocate the controller TIB before returning");
     xbox_guest_lock_acquire();
     check_ohci_registers();
-    /* A zero-length control request, followed by its IN status stage.
-     * Publish the descriptors before enabling the controller. */
-    BRIDGE_MEM32(HCCA) = PERIODIC_ED;
-    BRIDGE_MEM32(PERIODIC_ED) = 1u << 7;
-    BRIDGE_MEM32(PERIODIC_ED + 4) = TAIL_TD;
-    BRIDGE_MEM32(PERIODIC_ED + 8) = REPORT_TD;
-    BRIDGE_MEM32(REPORT_TD) = 2u << 19;
-    BRIDGE_MEM32(REPORT_TD + 8) = TAIL_TD;
-    BRIDGE_MEM32(CONTROL_ED + 4) = TAIL_TD;
-    BRIDGE_MEM32(CONTROL_ED + 8) = SETUP_TD;
-    BRIDGE_MEM32(SETUP_TD + 4) = SETUP_PACKET;
-    BRIDGE_MEM32(SETUP_TD + 8) = DATA_TD;
-    BRIDGE_MEM32(SETUP_TD + 12) = SETUP_PACKET + 7;
-    BRIDGE_MEM32(DATA_TD) = 2u << 19;
-    BRIDGE_MEM32(DATA_TD + 8) = TAIL_TD;
     xbox_OhciWrite(XBOX_OHCI0_BASE + HC_HCCA, HCCA, 4);
     xbox_OhciWrite(XBOX_OHCI0_BASE + HC_CONTROL_HEAD, CONTROL_ED, 4);
     xbox_OhciWrite(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, CONTROL_FILLED, 4);
-    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_INTERRUPT_ENABLE, INTR_MIE | INTR_SF, 4);
+    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_INTERRUPT_ENABLE, INTR_MIE | INTR_SF | INTR_RHSC, 4);
     xbox_OhciWrite(XBOX_OHCI0_BASE + HC_CONTROL, HC_OPERATIONAL | CONTROL_ENABLE | 0x04u, 4);
     xbox_guest_lock_release();
 
@@ -669,7 +810,7 @@ int main(void)
     CloseHandle(CreateThread(NULL, 0, timer_thread, NULL, 0, NULL));
     /* Run until each interrupt has been raised often enough to test
      * anything, not for a fixed time: the controller raises one a tick
-     * (ohci.c, every 20 ms), and each waits for the guest lock, which the
+     * (ohci.c, every 4 ms), and each waits for the guest lock, which the
      * title and the timer thread take back to back. How many a second
      * brings depends on the machine and how busy it is. */
     for (waited = 0; waited < MAX_MS; waited += POLL_MS) {

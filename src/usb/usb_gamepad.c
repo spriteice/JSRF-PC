@@ -48,10 +48,15 @@ static const uint8_t s_config_desc[32] = {
     7, 0x05, 0x02, 0x03, 0x20, 0x00, 0x04
 };
 
-static uint8_t s_address;
-static uint8_t s_configuration;
+#include "../input/xinput_xbox.h"
 
-uint8_t usb_gamepad_address(void) { return s_address; }
+void usb_gamepad_init(void) { xbox_InputInit(); }
+
+/* The first socket also serves the keyboard, scripts and recordings. */
+int usb_gamepad_present(unsigned slot)
+{
+    return slot == 0 || xbox_InputIsConnected(slot);
+}
 
 /* ---- control transfers ------------------------------------------------- */
 
@@ -78,7 +83,7 @@ static int copy_out(uint8_t *out, int max, const uint8_t *src, int len,
     return len;
 }
 
-int usb_gamepad_control(const UsbSetup *setup, uint8_t *out, int max)
+int usb_gamepad_control(UsbGamepad *pad, const UsbSetup *setup, uint8_t *out, int max)
 {
     int is_in = (setup->bmRequestType & 0x80) != 0;
     int type  = (setup->bmRequestType >> 5) & 3;   /* 0 standard, 1 class */
@@ -103,16 +108,16 @@ int usb_gamepad_control(const UsbSetup *setup, uint8_t *out, int max)
             }
 
         case REQ_SET_ADDRESS:
-            s_address = (uint8_t)(setup->wValue & 0x7F);
+            pad->address = (uint8_t)(setup->wValue & 0x7F);
             return 0;                    /* zero-length status stage */
 
         case REQ_SET_CONFIGURATION:
-            s_configuration = (uint8_t)(setup->wValue & 0xFF);
+            pad->configuration = (uint8_t)(setup->wValue & 0xFF);
             return 0;
 
         case REQ_GET_CONFIGURATION:
             if (!is_in || max < 1) return -1;
-            out[0] = s_configuration;
+            out[0] = pad->configuration;
             return 1;
 
         case REQ_GET_STATUS:
@@ -131,17 +136,43 @@ int usb_gamepad_control(const UsbSetup *setup, uint8_t *out, int max)
         }
     }
 
-    /* Class requests. The Xbox pad answers a vendor-defined capabilities
-     * request on the interface; anything else is not ours to guess at. */
+    /* JSRF requests the XID descriptor during enumeration, then reads
+     * capabilities and the initial state on the default endpoint. */
+    if (setup->bmRequestType == 0xC1) {
+        static const uint8_t xid[] = {
+            16, 0x42, 0, 1, 1, 1, 20, 6,
+            0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+        };
+        static const uint8_t input[] = {
+            0, 20, 0xff, 0,
+            0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0xff, 0x7f, 0xff, 0x7f, 0xff, 0x7f, 0xff, 0x7f
+        };
+        static const uint8_t output[] = { 0, 6, 0xff, 0xff, 0xff, 0xff };
+        if (setup->bRequest == 6 && setup->wValue == 0x4200)
+            return copy_out(out, max, xid, sizeof xid, setup->wLength);
+        if (setup->bRequest == 1 && setup->wValue == 0x0100)
+            return copy_out(out, max, input, sizeof input, setup->wLength);
+        if (setup->bRequest == 1 && setup->wValue == 0x0200)
+            return copy_out(out, max, output, sizeof output, setup->wLength);
+    }
+    if (setup->bmRequestType == 0xA1 && setup->bRequest == 1 && setup->wValue == 0x0100) {
+        uint8_t report[20];
+        int len = usb_gamepad_report(pad->slot, report, sizeof report);
+        return copy_out(out, max, report, len, setup->wLength);
+    }
+    if (setup->bmRequestType == 0x21 && setup->bRequest == 9 && setup->wValue == 0x0200)
+        return 0;
     return -1;
 }
 
-/* ---- the input report -------------------------------------------------- */
-
-/* The host's own pad, through the layer that already maps one to XInput.
- * A real controller plugged into the PC drives this emulated one. */
-#include <stdio.h>
-#include "../input/xinput_xbox.h"
+int usb_gamepad_output(unsigned slot, const uint8_t *data, int length)
+{
+    if (length != 6 || data[0] != 0 || data[1] != 6) return -1;
+    XBOX_VIBRATION motors = { data[2] | data[3] << 8, data[4] | data[5] << 8 };
+    xbox_InputSetState(slot, &motors);
+    return 0;
+}
 
 /*
  * The Xbox report is 20 bytes and fixed:
@@ -153,7 +184,7 @@ int usb_gamepad_control(const UsbSetup *setup, uint8_t *out, int max)
  *   4..11  analog buttons A B X Y Black White, then the two triggers
  *   12..19 four signed 16-bit stick axes, little endian
  */
-int usb_gamepad_report(uint8_t *out, int max)
+int usb_gamepad_report(unsigned slot, uint8_t *out, int max)
 {
     XBOX_INPUT_STATE state;
     const XBOX_GAMEPAD *g;
@@ -167,27 +198,11 @@ int usb_gamepad_report(uint8_t *out, int max)
 
     /* A disconnected host pad is not an error here: the device is present on
      * the bus either way, it just reports nothing pressed. */
-    if (xbox_InputGetState(0, &state) != 0)
+    if (xbox_InputGetState(slot, &state) != 0)
         memset(&state, 0, sizeof state);
 
     g = &state.Gamepad;
 
-    /* Say once that the guest is reading the pad at all, and once when a
-     * button first reaches it.
-     *
-     * "The game does not respond to the controller" has three quite different
-     * causes -- the pad is not seen, the report is not read, or the report is
-     * read and the game does not care -- and they are indistinguishable from
-     * outside. These two lines separate all three. */
-    { static int said_read, said_press;
-      if (!said_read++) recomp_log(RL_INFO, PAD, " the guest is reading the pad\n");
-      if (!said_press && (g->wButtons || g->bAnalogButtons[0]
-                          || g->bAnalogButtons[1])) {
-          said_press = 1;
-          recomp_log(RL_INFO, PAD, " first button reaching the guest: "
-                  "buttons=%04X A=%u B=%u\n", g->wButtons,
-                  g->bAnalogButtons[0], g->bAnalogButtons[1]);
-      } }
     out[2] = (uint8_t)(g->wButtons & 0xFF);
     out[3] = (uint8_t)((g->wButtons >> 8) & 0xFF);
     for (i = 0; i < 8; i++)

@@ -1,18 +1,4 @@
-"""Compile the pad's vibration, both halves, and drive them without the game.
-
-Builds port/pad.c and src/input/rumble_hold.c whole, as the engine builds
-them; test_hook.c stands in for the input layer, the free camera, the
-keyboard's moves, input playback, photo mode and port/overrides/input.c's
-test hooks.
-
-Known bug 54. test_hook.c lays a feedback block out in guest memory as JSRF's
-pad update does (sub_00167180: the block zeroed, both motors' speeds written
-at +0x42 in one go) and checks that XInputSetState's replacement
-(pad_set_state) hands the input layer the left and right speeds, each from
-its own place. test_hold.c drives rumble_hold.c the way xbox_InputSetState
-and each pad read do, and checks that a vibration the game set once is sent
-again before SDL's time for it runs out, for as long as it runs, and goes
-to a pad found later.
+"""Check XID output reports and sustained SDL motor commands.
 Requires GCC on PATH, including MinGW on Windows, and POSIX threads there
 (winpthreads).
 CC, when set, is the compiler instead of gcc.
@@ -33,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix="rumble-") as directory:
     hold_exe = str(pathlib.Path(directory) / "hold")
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-I", "port", "-I", "src", "-I", "src/input",
-                    "src/platform/recomp_log.c", "port/pad.c", "src/platform/switches.c", "tests/rumble/test_hook.c",
+                    "src/platform/recomp_log.c", "src/usb/usb_gamepad.c", "src/platform/switches.c", "tests/rumble/test_hook.c",
                     "-pthread", "-o", hook_exe], cwd=root, check=True)
     subprocess.run(cc + ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", "src/input",
                     "src/input/rumble_hold.c", "tests/rumble/test_hold.c",

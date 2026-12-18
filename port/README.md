@@ -54,10 +54,10 @@ Future* and nothing else, and these two files are its core.
   `guest_call` for a nested call that must restore the caller's registers.
 
 The other files here are the port's own features, each with a comment at
-its top saying what it does and where it reaches the game. `pad.c` is the
-game's pad API answered from the host's pads: `overrides/input.c` keeps the
-eight entry points the game calls, as the pipeline reads that folder for
-what is written by hand, and each calls `pad.c`. `playback.c` is input
+its top saying what it does and where it reaches the game. The game's XPP
+code enumerates [USB controllers](../src/usb/README.md) and reads their
+reports. After XInputGetState succeeds, `overrides/input.c` passes the
+result to `pad.c` for controls and playback. `playback.c` is input
 playback (Developer > Playback): the pad as the game read it, the free
 camera's switch and tuning, and the Camera ticks for the game's shots
 (`camera_scenes.c`), recorded by the game's own frame and played

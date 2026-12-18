@@ -24,6 +24,17 @@ typedef struct {
     uint16_t wLength;
 } UsbSetup;
 
+typedef struct {
+    uint8_t slot, address, configuration;
+    UsbSetup setup;
+    uint8_t response[32];
+    int pending, length, sent;
+} UsbGamepad;
+
+void usb_gamepad_init(void);
+int usb_gamepad_present(unsigned slot);
+int usb_gamepad_output(unsigned slot, const uint8_t *data, int length);
+
 /* Answer a control request.
  *
  * Returns the number of bytes written to `out` (at most `max`), or -1 if the
@@ -31,12 +42,9 @@ typedef struct {
  * stall rather than as a short transfer, because those mean different things
  * to a driver.
  */
-int usb_gamepad_control(const UsbSetup *setup, uint8_t *out, int max);
+int usb_gamepad_control(UsbGamepad *pad, const UsbSetup *setup, uint8_t *out, int max);
 
 /* Fill in the 20-byte input report. Returns the byte count written. */
-int usb_gamepad_report(uint8_t *out, int max);
-
-/* The address the host assigned with SET_ADDRESS, 0 until it does. */
-uint8_t usb_gamepad_address(void);
+int usb_gamepad_report(unsigned slot, uint8_t *out, int max);
 
 #endif /* XBOX_USB_GAMEPAD_H */

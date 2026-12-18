@@ -336,7 +336,7 @@ int playback_play(const char *folder, int exit_at_end);
 /* The next pass of the game's main loop, at its start (sub_00013A80). */
 void playback_pass(void);
 
-/* Each of the game's pad reads (port/pad.c's pad_get_state), with the host's
+/* Each successful XPP state read (port/pad.c's pad_after_state), with the host's
  * state, the keyboard's moves in it, before the free camera takes its stick,
  * and whether the port has a pad: recorded, or put in its place by the
  * recording's. Returns whether the port has a pad, as the game is to see it. */

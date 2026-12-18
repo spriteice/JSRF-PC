@@ -1,41 +1,9 @@
-/* The pad: the game's pad API (the XDK's XPP section), answered from the
- * host's pads.
- *
- * The XDK's pad API sits on a USB stack that talks to the OHCI controllers
- * through MMIO; nothing answers those registers here, so XGetDevices never
- * reported a pad and the title sat on its attract loop for ever. The eight
- * entry points the game calls are replaced in port/overrides/input.c, in
- * the folder the pipeline reads for what is written by hand
- * (tools/recomp/manual_scan.py), and each calls this file with the guest
- * memory and its arguments. On the host the pad is whatever xbox_input has
- * (SDL2's controllers, with the keyboard merged over the first,
- * src/input/xinput_device.c).
- *
- *   0x001BD5FF  XGetDevices(type)                        pad_get_devices
- *   0x001BD621  XGetDeviceChanges(type, &ins, &rem)      pad_get_device_changes
- *   0x001C3BA1  XInputOpen(type, port, slot, polling)    pad_open
- *   0x001C3C16  XInputClose(h)                           (nothing to do)
- *   0x001C3C22  XInputGetCapabilities(h, caps)           pad_get_capabilities
- *   0x001C3E14  XInputGetState(h, state)                 pad_get_state
- *   0x001C3E85  XInputSetState(h, feedback)              pad_set_state
- *   0x001C3EBD  XInputPoll(h)                            (nothing to do)
- *
- * Each returns what the game's function returns in eax. The test hooks that
- * press buttons in unattended runs (JSRF_PAD_SCRIPT, the autopilot) are in
- * port/overrides/input.c too, and come in through pad_test_start and
- * pad_test_inputs. Input playback
- * (port/playback.c) records what XInputGetState hands the game, or hands it
- * a recording's. */
+/* Live controls and playback layered on the game's own XPP state. */
 #ifndef JSRF_PAD_H
 #define JSRF_PAD_H
 
 #include <stdint.h>
 #include "xinput_xbox.h"
-
-/* The device type the game asks for (its XDEVICE_TYPE_GAMEPAD), and the
- * handles XInputOpen hands out: this base with the port in the low bits. */
-#define XPP_TYPE_GAMEPAD 0x001BC860u
-#define XPP_HANDLE_BASE  0x58580000u
 
 /* Seconds since the first call: the clock the pad's log and the test hooks
  * in port/overrides/ share. */
@@ -47,12 +15,7 @@ double pad_now(void);
  * the title never waits for a pad. */
 int pad_read(uint32_t port, XBOX_INPUT_STATE *st);
 
-uint32_t pad_get_devices(uint8_t *mem, uint32_t type);
-uint32_t pad_get_device_changes(uint8_t *mem, uint32_t type, uint32_t ins, uint32_t rem);
-uint32_t pad_open(uint32_t type, uint32_t port);
-uint32_t pad_get_capabilities(uint8_t *mem, uint32_t h, uint32_t caps);
-uint32_t pad_get_state(uint8_t *mem, uint32_t h, uint32_t state);
-uint32_t pad_set_state(uint8_t *mem, uint32_t h, uint32_t feedback);
+uint32_t pad_after_state(uint32_t port, uint8_t *state);
 
 /* Defined by port/overrides/input.c: the test hooks' part of the pad. At
  * the first read, pad_test_start loads their scripts; at every read,

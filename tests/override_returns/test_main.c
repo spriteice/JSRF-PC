@@ -19,57 +19,40 @@
 static _Alignas(uint32_t) uint8_t guest[0x400000];
 struct KeysCamera s_keys_cam[4];
 
-void sub_001BD5FF(void);
-void sub_001BD621(void);
-void sub_001C3BA1(void);
-void sub_001C3C16(void);
-void sub_001C3C22(void);
 void sub_001C3E14(void);
-void sub_001C3E85(void);
-void sub_001C3EBD(void);
 void sub_00042EE0(void);
 void sub_0017CAB0(void);
 
-uint32_t pad_get_devices(uint8_t *mem, uint32_t type)
+static unsigned xpp_result, filtered;
+void sub_001C3E14_gen(void)
 {
-    CHECK(mem == guest && type == 1);
-    return 11;
+    CHECK(GARG(1) == 0x11000 && GARG(2) == 0x11200);
+    guest[0x11200] = 77;
+    g_eax = xpp_result;
+    g_esp += 12;
 }
-uint32_t pad_get_device_changes(uint8_t *mem, uint32_t type, uint32_t ins, uint32_t rem)
+uint32_t pad_after_state(uint32_t port, uint8_t *state)
 {
-    CHECK(mem == guest && type == 1 && ins == 2 && rem == 3);
-    return 12;
-}
-uint32_t pad_open(uint32_t type, uint32_t port)
-{
-    CHECK(type == 1 && port == 2);
-    return 13;
-}
-uint32_t pad_get_capabilities(uint8_t *mem, uint32_t h, uint32_t caps)
-{
-    CHECK(mem == guest && h == 1 && caps == 2);
-    return 14;
-}
-uint32_t pad_get_state(uint8_t *mem, uint32_t h, uint32_t state)
-{
-    CHECK(mem == guest && h == 1 && state == 2);
+    CHECK(state == guest + 0x11200 && *state == 77 && port == 3);
+    ++filtered;
     return 15;
 }
-uint32_t pad_set_state(uint8_t *mem, uint32_t h, uint32_t feedback)
+static void pad_call(unsigned result)
 {
-    CHECK(mem == guest && h == 1 && feedback == 2);
-    return 16;
-}
-
-static void pad_call(void (*fn)(void), uint32_t bytes, uint32_t result)
-{
-    g_eax = 99;
+    uint32_t node = 0x12000;
+    xpp_result = result;
+    filtered = 0;
     g_esp = ENTRY;
     GARG(0) = 0x12345;
-    for (unsigned i = 1; i <= 5; i++) GARG(i) = i;
-    fn();
-    CHECK(g_eax == result && g_esp == ENTRY + bytes);
-    CHECK(GARG(0) == bytes / 4);
+    GARG(1) = 0x11000;
+    GARG(2) = 0x11200;
+    GARG(3) = 42;
+    MEM32(0x11000) = 0x11102; /* second packed XID record */
+    memcpy(guest + 0x11102, &node, 4);
+    MEM32(0x12014) = 3;
+    sub_001C3E14();
+    CHECK(g_eax == (result ? result : 15) && filtered == !result);
+    CHECK(g_esp == ENTRY + 12 && GARG(0) == 42);
 }
 
 /* The generated draw returns once per invocation. Intermediate passes
@@ -249,14 +232,8 @@ int main(int argc, char **argv)
     }
     return_sizes();
     scratch_frames();
-    pad_call(sub_001BD5FF, 8, 11);
-    pad_call(sub_001BD621, 16, 12);
-    pad_call(sub_001C3BA1, 20, 13);
-    pad_call(sub_001C3C16, 8, 99);
-    pad_call(sub_001C3C22, 12, 14);
-    pad_call(sub_001C3E14, 12, 15);
-    pad_call(sub_001C3E85, 12, 16);
-    pad_call(sub_001C3EBD, 8, 0);
+    pad_call(0);
+    pad_call(0x48F);
     draw(0);
     draw(1);
     draw(2);

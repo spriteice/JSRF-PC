@@ -441,7 +441,8 @@ static void run(Game *g, const How *h)
                     g_host.Gamepad.bAnalogButtons[XBOX_BUTTON_B] = 255;
                 if (h->right_at && f >= h->right_at) g_host.Gamepad.sThumbRX = 30000;
             }
-            pad_get_state(g_mem, XPP_HANDLE_BASE, STATE);
+            memcpy(g_mem + STATE, &g_host, 22);
+            pad_after_state(0, g_mem + STATE);
             memcpy(&g->seen[f][r], g_mem + STATE + 4, sizeof g->seen[f][r]);
         }
         for (i = 0; i + 1 < ANCHORS; i++)

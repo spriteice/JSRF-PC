@@ -6,10 +6,6 @@
 
 #include "pad.h"
 
-#define DESC     0x0100u        /* a device type's descriptor */
-#define INS      0x0200u
-#define REM      0x0204u
-#define CAPS     0x0300u
 #define STATE    0x0400u
 
 static uint8_t g_mem[0x1000];
@@ -89,67 +85,20 @@ int pad_test_inputs(uint32_t port, XBOX_INPUT_STATE *st)
     return 1;
 }
 
-static void devices(void)
+static unsigned read_state(unsigned port)
 {
-    memset(g_mem, 0xEE, sizeof g_mem);
-    CHECK(pad_get_devices(g_mem, 0) == 0, "XGetDevices(0) has ports");
-    CHECK(W32(0) == 0xEEEEEEEEu, "XGetDevices(0) wrote at 0");
-    CHECK(pad_get_devices(g_mem, DESC) == 0, "a type that isn't the gamepad has ports");
-    CHECK(W32(DESC) == 0 && W32(DESC + 4) == 0 && W32(DESC + 8) == 0, "another type's descriptor isn't empty");
-}
-
-static void gamepad(void)
-{
-    /* The gamepad's type is the address of its descriptor in the game, so
-     * this memory holds one there. */
-    static uint8_t big[XPP_TYPE_GAMEPAD + 0x20];
-    uint32_t t = XPP_TYPE_GAMEPAD;
-    memset(big + t, 0xEE, 0x20);
-    CHECK(pad_get_devices(big, t) == 1, "XGetDevices: the gamepad isn't on port 0");
-    CHECK(*(uint32_t *)(big + t) == 1 && *(uint32_t *)(big + t + 4) == 0 && *(uint32_t *)(big + t + 8) == 1,
-          "the descriptor: present %08X, pending %08X, reported %08X, not 1, 0, 1",
-          *(uint32_t *)(big + t), *(uint32_t *)(big + t + 4), *(uint32_t *)(big + t + 8));
-    *(uint32_t *)(big + 0x10) = 0xAAAAAAAAu; *(uint32_t *)(big + 0x14) = 0xBBBBBBBBu;
-    CHECK(pad_get_device_changes(big, t, 0x10, 0x14) == 0, "XGetDeviceChanges reports a change");
-    CHECK(*(uint32_t *)(big + 0x10) == 0 && *(uint32_t *)(big + 0x14) == 0,
-          "XGetDeviceChanges: inserted %08X, removed %08X", *(uint32_t *)(big + 0x10), *(uint32_t *)(big + 0x14));
-    CHECK(pad_get_device_changes(big, t, 0, 0) == 0, "XGetDeviceChanges with no out-pointers");
-}
-
-static void open_caps(void)
-{
-    CHECK(pad_open(XPP_TYPE_GAMEPAD, 0) == XPP_HANDLE_BASE, "XInputOpen port 0");
-    CHECK(pad_open(XPP_TYPE_GAMEPAD, 1) == 0, "XInputOpen port 1 gave a handle");
-    CHECK(pad_open(DESC, 0) == 0, "XInputOpen of another type gave a handle");
-    memset(g_mem, 0xEE, sizeof g_mem);
-    CHECK(pad_get_capabilities(g_mem, 0x12340000u, CAPS) == 0x57, "caps: a handle that isn't one");
-    CHECK(pad_get_capabilities(g_mem, XPP_HANDLE_BASE, 0) == 0x57, "caps: no block");
-    CHECK(W32(CAPS) == 0xEEEEEEEEu, "caps written on a refusal");
-    CHECK(pad_get_capabilities(g_mem, XPP_HANDLE_BASE, CAPS) == 0, "caps refused");
-    CHECK(g_mem[CAPS] == 1 && g_mem[CAPS + 1] == 0 && W16(CAPS + 4) == 0x00FF, "caps: subtype or buttons");
-    for (int k = 0; k < 8; k++) CHECK(g_mem[CAPS + 6 + k] == 0xFF, "caps: analog button %d", k);
-    for (int k = 0; k < 4; k++) CHECK(S16(CAPS + 14 + 2 * k) == 0x7FFF, "caps: stick %d", k);
-    CHECK(W16(CAPS + 22) == 0xFFFF && W16(CAPS + 24) == 0xFFFF, "caps: rumble");
-    CHECK(W32(CAPS + 28) == 0xEEEEEEEEu, "caps wrote past its 28 bytes");
+    memcpy(g_mem + STATE, &g_host, 22);
+    g_mem[STATE + 22] = 0xA5;
+    unsigned result = pad_after_state(port, g_mem + STATE);
+    CHECK(g_mem[STATE + 22] == 0xA5, "write beyond XPP's state");
+    return result;
 }
 
 static void state(void)
 {
-    memset(g_mem, 0xEE, sizeof g_mem);
-    CHECK(pad_get_state(g_mem, 0x12340000u, STATE) == 0x57, "state: a handle that isn't one");
-    CHECK(pad_get_state(g_mem, XPP_HANDLE_BASE, 0) == 0x57, "state: no block");
-    CHECK(g_inits == 0, "the input layer started before a read");
-
-    /* No host pad: port 0 is there and idle, port 1 isn't. */
-    g_host_ports = 0;
-    CHECK(pad_get_state(g_mem, XPP_HANDLE_BASE, STATE) == 0, "port 0 with no host pad");
-    CHECK(W32(STATE) == 0 && W16(STATE + 4) == 0 && S16(STATE + 14) == 0 && S16(STATE + 20) == 0,
-          "port 0 with no host pad isn't idle");
-    CHECK(g_inits == 1 && g_starts == 1, "started %d and %d times at the first read", g_inits, g_starts);
-    g_freecam_null = 0;
-    CHECK(pad_get_state(g_mem, XPP_HANDLE_BASE | 1, STATE) == 0x48F, "port 1 with no host pad");
-    CHECK(g_freecam_null == 1, "the free camera wasn't told port 1 has no pad");
-
+    XBOX_INPUT_STATE raw;
+    CHECK(pad_read(0, &raw) && !raw.Gamepad.wButtons && !pad_read(1, &raw),
+          "photo mode keyboard fallback");
     /* The host's pad, at XINPUT_STATE's offsets. */
     memset(&g_host, 0, sizeof g_host);
     g_host.dwPacketNumber = 5;
@@ -158,7 +107,7 @@ static void state(void)
     g_host.Gamepad.sThumbLX = 1; g_host.Gamepad.sThumbLY = 2;
     g_host.Gamepad.sThumbRX = 3; g_host.Gamepad.sThumbRY = 4;
     g_host_ports = 1;
-    CHECK(pad_get_state(g_mem, XPP_HANDLE_BASE, STATE) == 0, "the host's pad refused");
+    CHECK(read_state(0) == 0, "the host's pad refused");
     CHECK(W32(STATE) == 5 && W16(STATE + 4) == (XBOX_GAMEPAD_DPAD_UP | XBOX_GAMEPAD_BACK),
           "packet %u, buttons %04X", W32(STATE), W16(STATE + 4));
     for (int k = 0; k < 8; k++) CHECK(g_mem[STATE + 6 + k] == 10 + k, "analog button %d", k);
@@ -167,7 +116,7 @@ static void state(void)
 
     /* The free camera and the keys have the sticks after the host. */
     g_cam_on = g_keys_on = 1;
-    pad_get_state(g_mem, XPP_HANDLE_BASE, STATE);
+    read_state(0);
     CHECK(S16(STATE + 14) == 222 && S16(STATE + 16) == -222 && S16(STATE + 18) == 111 && S16(STATE + 20) == -111,
           "the free camera's and the keys' sticks: %d %d %d %d",
           S16(STATE + 14), S16(STATE + 16), S16(STATE + 18), S16(STATE + 20));
@@ -182,7 +131,7 @@ static void state(void)
     /* Photo mode, while it holds the world: the game reads an empty pad, the
      * packet as it was; and the host's again once it lets go. */
     g_photo_on = 1;
-    pad_get_state(g_mem, XPP_HANDLE_BASE, STATE);
+    read_state(0);
     CHECK(W32(STATE) == 5 && W16(STATE + 4) == 0 && S16(STATE + 14) == 0 && S16(STATE + 16) == 0
           && S16(STATE + 18) == 0 && S16(STATE + 20) == 0,
           "photo mode: packet %u, buttons %04X, sticks %d %d %d %d", W32(STATE), W16(STATE + 4),
@@ -191,7 +140,7 @@ static void state(void)
     CHECK(g_play_given.Gamepad.wButtons == (XBOX_GAMEPAD_DPAD_UP | XBOX_GAMEPAD_BACK),
           "photo mode: playback wasn't told the host's pad (buttons %04X)", g_play_given.Gamepad.wButtons);
     g_photo_on = 0;
-    pad_get_state(g_mem, XPP_HANDLE_BASE, STATE);
+    read_state(0);
     CHECK(W16(STATE + 4) == (XBOX_GAMEPAD_DPAD_UP | XBOX_GAMEPAD_BACK) && g_mem[STATE + 6] == 10
           && S16(STATE + 14) == 1 && S16(STATE + 20) == 4,
           "after photo mode: buttons %04X, A %u, sticks %d %d", W16(STATE + 4), g_mem[STATE + 6],
@@ -201,7 +150,7 @@ static void state(void)
      * its right stick; a port it says has no pad has none, the free camera
      * told so, and one with no host pad has the recording's. */
     g_play_on = 1;
-    pad_get_state(g_mem, XPP_HANDLE_BASE, STATE);
+    read_state(0);
     CHECK(W32(STATE) == 99 && W16(STATE + 4) == 0 && g_mem[STATE + 6 + XBOX_BUTTON_X] == 255
           && S16(STATE + 16) == 32767 && S16(STATE + 14) == 0 && S16(STATE + 18) == 1234 && g_cam_given == 1234,
           "the recording's pad: packet %u, buttons %04X, X %u, sticks %d %d %d; the free camera given %d",
@@ -209,28 +158,25 @@ static void state(void)
           S16(STATE + 18), g_cam_given);
     g_host_ports = 3;
     g_freecam_null = 0;
-    CHECK(pad_get_state(g_mem, XPP_HANDLE_BASE | 1, STATE) == 0x48F && g_freecam_null == 1,
+    CHECK(read_state(1) == 0x48F && g_freecam_null == 1,
           "port 1: the recording has no pad there, or the free camera wasn't told");
     g_host_ports = 0;
-    CHECK(pad_get_state(g_mem, XPP_HANDLE_BASE, STATE) == 0 && W32(STATE) == 99,
+    CHECK(read_state(0) == 0 && W32(STATE) == 99,
           "port 0 with no host pad: not the recording's");
     g_host_ports = 1;
     g_play_on = 0;
 
     /* The test hooks' pad, over the host's, on port 0. */
     g_hooks_on = 1;
-    pad_get_state(g_mem, XPP_HANDLE_BASE, STATE);
+    read_state(0);
     CHECK(W32(STATE) == 77 && W16(STATE + 4) == XBOX_GAMEPAD_START && g_mem[STATE + 6] == 0 && S16(STATE + 14) == 0,
           "the test hooks' pad: packet %u, buttons %04X", W32(STATE), W16(STATE + 4));
     g_hooks_on = 0;
-    CHECK(g_inits == 1 && g_starts == 1, "started again: %d and %d", g_inits, g_starts);
+    CHECK(g_inits == 0 && g_starts == 1, "started again: %d and %d", g_inits, g_starts);
 }
 
 int main(void)
 {
-    devices();
-    gamepad();
-    open_caps();
     state();
     if (g_bad) return 1;
     printf("pad: all cases pass\n");

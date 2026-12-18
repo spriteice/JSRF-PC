@@ -213,6 +213,8 @@ static void open_controllers(void)
             recomp_log(RL_INFO, PAD, " controller %d gone\n", slot);
             SDL_GameControllerClose(g_pads[slot]);
             g_pads[slot] = NULL;
+            g_controller_connected[slot] = FALSE;
+            if (slot) rumble_hold_set(&g_rumble[slot], 0, 0);
         }
     for (i = 0; i < SDL_NumJoysticks(); i++) {
         SDL_JoystickID id;
@@ -375,10 +377,6 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
 
     if (!host_pad_off()) {
         SDL_GameController *c;
-        /* Pads come and go: look again about once a second. */
-        { static double next;
-          double now = input_now();
-          if (dwPort == 0 && now >= next) { next = now + 1.0; open_controllers(); } }
         c = g_pads[dwPort];
         if (c && SDL_GameControllerGetAttached(c)) {
             unsigned char value[INPUT_PAD_INPUTS];
@@ -523,8 +521,16 @@ DWORD xbox_InputSetState(DWORD dwPort, const XBOX_VIBRATION *pVibration)
 
 BOOL xbox_InputIsConnected(DWORD dwPort)
 {
-    if (dwPort >= XBOX_MAX_CONTROLLERS) return FALSE;
-    return g_controller_connected[dwPort];
+    static double next;
+    if (dwPort >= XBOX_MAX_CONTROLLERS || host_pad_off()) return FALSE;
+    /* Probe even when no endpoint is polling yet. Leave existing devices
+     * in their slots as controllers are removed and replaced. */
+    double now = input_now();
+    if (now >= next) {
+        next = now + 1.0;
+        open_controllers();
+    }
+    return g_pads[dwPort] && SDL_GameControllerGetAttached(g_pads[dwPort]);
 }
 
 DWORD xbox_InputGetCapabilities(DWORD dwPort, DWORD dwFlags, XBOX_INPUT_CAPABILITIES *pCaps)

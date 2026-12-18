@@ -26,9 +26,9 @@
 #define XBOX_OHCI1_BASE   0xFED08000u
 #define XBOX_OHCI_SIZE    0x00001000u   /* 4 KB, the length XAPI registers */
 
-/* Bring the models up. Safe to call more than once; does nothing with
- * RECOMP_USB=0, which leaves the title with no controller and no pad. */
-void xbox_OhciInit(void);
+/* Start once unless RECOMP_USB=0. The optional removal callback runs
+ * under the guest lock with the zero-based logical slot. */
+void xbox_OhciInit(void (*disconnected)(unsigned slot));
 
 /* 1 if the address is inside a controller this model owns. */
 int  xbox_OhciOwnsAddress(uint32_t xbox_va);

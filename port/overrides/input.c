@@ -1,31 +1,8 @@
-/* The pad: the XDK's pad API answered from port/pad.c, the test hooks for
- * unattended runs (the pad script and the autopilot), and the keys' way at
- * the player manager's update. Moved from port/recomp_manual.c as it was. */
-
+/* Input scripts, XPP state filtering and keyboard movement. */
 #include "overrides.h"
 #include "xinput_xbox.h"
 #include "keyboard_move.h"
 #include "pad.h"
-
-/* ======================================================================
- * XInput HLE (XPP section)
- *
- * The XDK's pad API, replaced: its eight entry points are at the end of
- * this section, each calling port/pad.c, which says why. Before them, the
- * test hooks for unattended runs, which reach the pad through pad.c's
- * pad_test_start and pad_test_inputs (below, after auto_step):
- * JSRF_PAD_SCRIPT="20 START;26 A;30 A" presses buttons on a schedule
- * (seconds since start, 250 ms per press), and the autopilot steers.
- *
- *   0x001BD5FF  XGetDevices(type)                        stdcall 4
- *   0x001BD621  XGetDeviceChanges(type, &ins, &rem)      stdcall 12
- *   0x001C3BA1  XInputOpen(type, port, slot, polling)    stdcall 16
- *   0x001C3C16  XInputClose(h)                           stdcall 4
- *   0x001C3C22  XInputGetCapabilities(h, caps)           stdcall 8
- *   0x001C3E14  XInputGetState(h, state)                 stdcall 8
- *   0x001C3E85  XInputSetState(h, feedback)              stdcall 8
- *   0x001C3EBD  XInputPoll(h)                            stdcall 4
- * ====================================================================== */
 
 #define PAD_SCRIPT_STEPS 64
 #define PAD_SCRIPT_NAME  16       /* a step's name, its 0 included */
@@ -326,45 +303,25 @@ int pad_test_inputs(uint32_t port, XBOX_INPUT_STATE *st)
     return 0;
 }
 
-/* The XDK's pad API, answered by port/pad.c. */
-/* XGetDevices(type) */
-OVERRIDE(001BD5FF)
-{
-    g_eax = pad_get_devices((uint8_t *)g_xbox_mem_offset, GARG(1));
-}
-/* XGetDeviceChanges(type, &ins, &rem): pad.c says why it reports no change. */
-OVERRIDE(001BD621)
-{
-    g_eax = pad_get_device_changes((uint8_t *)g_xbox_mem_offset, GARG(1), GARG(2), GARG(3));
-}
-/* XInputOpen(type, port, slot, polling) */
-OVERRIDE(001C3BA1)
-{
-    g_eax = pad_open(GARG(1), GARG(2));
-}
-/* XInputClose(h) */
-OVERRIDE(001C3C16)
-{
-}
-/* XInputGetCapabilities(h, caps) */
-OVERRIDE(001C3C22)
-{
-    g_eax = pad_get_capabilities((uint8_t *)g_xbox_mem_offset, GARG(1), GARG(2));
-}
-/* XInputGetState(h, state) */
+/* XPP owns enumeration, handles, polling and rumble. Its open routine
+ * stores an XID record at handle+0. The record starts with the USB node
+ * whose logical port XPP reads at +0x14 (sub_001C058C). XID records are
+ * 18 bytes apart, so their pointer fields need not be dword aligned. */
+extern void sub_001C3E14_gen(void);
 OVERRIDE(001C3E14)
 {
-    g_eax = pad_get_state((uint8_t *)g_xbox_mem_offset, GARG(1), GARG(2));
-}
-/* XInputSetState(h, feedback): pad.c says where the motors' speeds are. */
-OVERRIDE(001C3E85)
-{
-    g_eax = pad_set_state((uint8_t *)g_xbox_mem_offset, GARG(1), GARG(2));
-}
-/* XInputPoll(h) */
-OVERRIDE(001C3EBD)
-{
-    g_eax = 0;
+    uint32_t handle = GARG(1), state = GARG(2);
+    uint8_t *mem = (uint8_t *)g_xbox_mem_offset;
+    uint32_t xid, node, port;
+    sub_001C3E14_gen();
+    if (g_eax || !xbox_guest_span(handle, 4) || !xbox_guest_span(state, 22)) return;
+    memcpy(&xid, mem + handle, 4);
+    if (!xbox_guest_span(xid, 4)) return;
+    memcpy(&node, mem + xid, 4);
+    if (!xbox_guest_span(node, 0x18)) return;
+    memcpy(&port, mem + node + 0x14, 4);
+    if (port < XBOX_MAX_CONTROLLERS)
+        g_eax = pad_after_state(port, mem + state);
 }
 
 /* ---- the keys' way, at the player manager's update (port/keyboard_move.c)
