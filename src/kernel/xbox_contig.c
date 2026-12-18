@@ -2,6 +2,12 @@
 #include "kernel.h"
 #include "xbox_memory_layout.h"
 #include "xbox_heap_internal.h"
+#include "xbox_watch.h"
+#ifndef _WIN32
+#include <errno.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #include "platform/recomp_log.h"
 #include <string.h>
 
@@ -68,6 +74,170 @@ static Block *find_block(uint32_t offset)
     }
     return NULL;
 }
+
+/* Only the fault path runs outside the heap lock. Publish the owner
+ * before arming. A fault takes exclusive responsibility for notification
+ * and restoring access, without taking locks the writer might hold. */
+enum { WATCH_OFF, WATCH_ARMING, WATCH_ARMED, WATCH_OPENING, WATCH_WRITTEN };
+typedef struct {
+    uint32_t state, host_writers;
+    XboxMemWatch *owner;
+} WatchPage;
+
+static WatchPage watches[PAGE_COUNT];
+
+static int watch_access(uint32_t first, uint32_t end, int writable)
+{
+    uint8_t *addr = (uint8_t *)xbox_GetContiguousMemory() + first * VM_PAGE_BYTES;
+    size_t length = (end - first) * VM_PAGE_BYTES;
+#ifdef _WIN32
+    DWORD old;
+    return VirtualProtect(addr, length, writable ? PAGE_READWRITE : PAGE_READONLY, &old);
+#else
+    /* The compatibility layer can log. Keep it out of a signal handler. */
+    return mprotect(addr, length, writable ? PROT_READ | PROT_WRITE : PROT_READ) == 0;
+#endif
+}
+
+static void notify_page(uint32_t i, enum xbox_watch_event event)
+{
+    XboxMemWatch *w = watches[i].owner;
+    w->notify(w->context, XBOX_CONTIG_BASE + i * VM_PAGE_BYTES, event);
+}
+
+/* A second writer can have a pending fault even after the first writer
+ * restored access. Resume both stores, with one notification. */
+static int open_page(uint32_t i, int writing)
+{
+    WatchPage *p = &watches[i];
+    for (;;) {
+        uint32_t state = __atomic_load_n(&p->state, __ATOMIC_ACQUIRE);
+        if (state == WATCH_OFF) return 0;
+        if (state == WATCH_WRITTEN) return 1;
+        if (state == WATCH_ARMED &&
+            __atomic_compare_exchange_n(&p->state, &state, WATCH_OPENING, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            break;
+    }
+    if (writing) notify_page(i, XBOX_WATCH_WRITE);
+    int ok = watch_access(i, i + 1, 1);
+    __atomic_store_n(&p->state, ok ? WATCH_WRITTEN : WATCH_ARMED, __ATOMIC_RELEASE);
+    return ok;
+}
+
+int xbox_mem_watch_fault(uintptr_t address)
+{
+    uintptr_t base = (uintptr_t)xbox_GetContiguousMemory();
+    if (!base || address - base >= XBOX_CONTIG_SIZE) return 0;
+#ifdef _WIN32
+    DWORD saved = GetLastError();
+#else
+    int saved = errno;
+#endif
+    int handled = open_page((uint32_t)(address - base) / VM_PAGE_BYTES, 1);
+#ifdef _WIN32
+    SetLastError(saved);
+#else
+    errno = saved;
+#endif
+    return handled;
+}
+
+int xbox_mem_watch(uint32_t va, uint32_t bytes, XboxMemWatch *w)
+{
+    uint32_t offset = va - XBOX_CONTIG_BASE;
+    if (!w || !w->notify || !bytes || offset >= XBOX_CONTIG_SIZE) return 0;
+#if !defined(_WIN32)
+#if defined(__linux__) && defined(__x86_64__)
+    if (sysconf(_SC_PAGESIZE) != VM_PAGE_BYTES) return 0;
+#else
+    return 0; /* no write-fault decoder on this host */
+#endif
+#endif
+    int ok = 0;
+    xbox_heap_lock();
+    Block *b = find_block(offset);
+    if (w->end || !b || bytes > b->size - (offset - b->offset)) goto done;
+    uint32_t first = offset / VM_PAGE_BYTES, end = (offset + bytes + PAGE_BITS) / VM_PAGE_BYTES;
+    for (uint32_t i = first; i < end; i++)
+        if (watches[i].owner || watches[i].host_writers || host_access(protection[i]) != PAGE_READWRITE)
+            goto done;
+    for (uint32_t i = first; i < end; i++) {
+        watches[i].owner = w;
+        __atomic_store_n(&watches[i].state, WATCH_ARMING, __ATOMIC_RELEASE);
+    }
+    ok = watch_access(first, end, 0);
+    if (ok) {
+        w->first = first;
+        w->end = end;
+    }
+    for (uint32_t i = first; i < end; i++) {
+        if (!ok) watches[i].owner = NULL;
+        __atomic_store_n(&watches[i].state, ok ? WATCH_ARMED : WATCH_OFF, __ATOMIC_RELEASE);
+    }
+done:
+    xbox_heap_unlock();
+    return ok;
+}
+
+/* Called under the heap lock. Wait for an in-flight notification before
+ * detaching its owner. A later unwatch must leave a new occupant alone. */
+static int retire_pages(uint32_t first, uint32_t end, XboxMemWatch *only,
+                        enum xbox_watch_event event)
+{
+    for (uint32_t i = first; i < end; i++) {
+        WatchPage *p = &watches[i];
+        if (!p->owner || (only && p->owner != only)) continue;
+        if (!open_page(i, 0)) return 0;
+        if (!only) notify_page(i, event);
+        __atomic_store_n(&p->state, WATCH_OFF, __ATOMIC_RELEASE);
+        p->owner = NULL;
+    }
+    return 1;
+}
+
+int xbox_mem_unwatch(XboxMemWatch *w)
+{
+    if (!w) return 0;
+    xbox_heap_lock();
+    int ok = retire_pages(w->first, w->end, w, XBOX_WATCH_WRITE);
+    if (ok) w->first = w->end = 0;
+    xbox_heap_unlock();
+    return ok;
+}
+
+/* Pin the intersecting pages against rearming during the system call.
+ * Reads into ordinary RAM do not need the heap lock. */
+static int host_write(uint32_t va, uint32_t bytes, int begin)
+{
+    uint64_t limit = (uint64_t)va + bytes;
+    if (!bytes || limit <= XBOX_CONTIG_BASE || va >= XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE)
+        return 1;
+    uint32_t first = va <= XBOX_CONTIG_BASE ? 0 : (va - XBOX_CONTIG_BASE) / VM_PAGE_BYTES;
+    uint32_t end = limit >= XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE ? PAGE_COUNT
+                 : (uint32_t)(limit - XBOX_CONTIG_BASE + PAGE_BITS) / VM_PAGE_BYTES;
+    int ok = 1;
+    xbox_heap_lock();
+    if (begin) {
+        for (uint32_t i = first; i < end; i++) {
+            if (watches[i].owner && !open_page(i, 1)) {
+                ok = 0;
+                break;
+            }
+        }
+    }
+    if (ok) {
+        for (uint32_t i = first; i < end; i++) {
+            if (begin) watches[i].host_writers++;
+            else watches[i].host_writers--;
+        }
+    }
+    xbox_heap_unlock();
+    return ok;
+}
+
+int xbox_mem_host_write_begin(uint32_t va, uint32_t bytes) { return host_write(va, bytes, 1); }
+void xbox_mem_host_write_end(uint32_t va, uint32_t bytes) { host_write(va, bytes, 0); }
 
 /* Snapshot while locked. Logging can take locks of its own. */
 static void finish(const char *what, uint32_t offset, uint32_t size)
@@ -191,6 +361,11 @@ uint32_t xbox_ContiguousFree(uint32_t va)
         return 0;
     }
     uint32_t size = b->size;
+    if (!retire_pages(offset / VM_PAGE_BYTES, (offset + size) / VM_PAGE_BYTES,
+                      NULL, XBOX_WATCH_FREE)) {
+        xbox_heap_unlock();
+        return 0;
+    }
     for (uint32_t i = offset / VM_PAGE_BYTES; i < (offset + size) / VM_PAGE_BYTES; i++) {
         __atomic_store_n(&page_serial[i], 0, __ATOMIC_RELEASE);
         protection[i] = 0;
@@ -235,7 +410,8 @@ int xbox_ContiguousProtect(uint32_t va, uint32_t bytes, uint32_t prot)
     if (b && bytes <= b->size - (offset - b->offset)) {
         uint32_t lo = offset & ~PAGE_BITS;
         uint32_t hi = (offset + bytes + PAGE_BITS) & ~PAGE_BITS;
-        if (set_access(lo, hi - lo, access)) {
+        if (retire_pages(lo / VM_PAGE_BYTES, hi / VM_PAGE_BYTES, NULL, XBOX_WATCH_PROTECT) &&
+            set_access(lo, hi - lo, access)) {
             for (uint32_t i = lo / VM_PAGE_BYTES; i < hi / VM_PAGE_BYTES; i++)
                 protection[i] = prot;
             ok = 1;

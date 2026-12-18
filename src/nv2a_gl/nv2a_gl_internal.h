@@ -5,11 +5,7 @@
 #include "nv2a_backend.h"
 #include "nv2a_latency.h"
 
-#ifndef XBOX_CONTIG_BASE
-#define XBOX_CONTIG_BASE 0x80000000u
-#endif
-
-#define XBOX_CONTIG_SIZE 0x04000000u
+#include "platform/xbox_physical.h"
 
 uint32_t res_lines(int choice);
 

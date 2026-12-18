@@ -334,8 +334,7 @@ uint32_t nv2a_gl_resolve(uint32_t off)
     if (sw_int(SW_RECOMP_GL_HEAP_FIRST) && off >= GL_HEAP_BASE && off < XBOX_CONTIG_SIZE)
         return off;
     if (nv2a_dma_resolve) return nv2a_dma_resolve(off);
-    if (off < xbox_ContiguousAllocatedBytes()) return XBOX_CONTIG_BASE + off;
-    return off;
+    return xbox_phys_resolve(XBOX_PHYS_DMA, off, xbox_ContiguousAllocatedBytes(), 0);
 }
 
 const uint8_t *nv2a_gl_guest(uint32_t va)

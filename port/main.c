@@ -61,6 +61,7 @@
 /* xboxrecomp runtime headers */
 #include "kernel.h"
 #include "xbox_memory_layout.h"
+#include "xbox_watch_fault.h"
 #include "guest_callers.h"
 #include "ohci.h"
 #include "platform/host_info.h"
@@ -322,6 +323,7 @@ static void host_fault_regs(void *ctx, uintptr_t *pc, uintptr_t *sp)
 
 static void segv_handler(int sig, siginfo_t *si, void *ctx)
 {
+    if (xbox_watch_signal(sig, si, ctx)) return;
     uintptr_t fault_addr = (uintptr_t)si->si_addr;
     /* RECOMP_HEAP_GUARD: a block the game released has no access while the
      * heap holds it (src/kernel/xbox_heap.c). A touch of it is said there,
@@ -643,7 +645,11 @@ static int host_main(void)
 #else
         struct sigaction sa; memset(&sa, 0, sizeof sa);
         sa.sa_sigaction = segv_handler; sa.sa_flags = SA_SIGINFO;
-        sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL); sigaction(SIGILL, &sa, NULL);
+        if (sigaction(SIGSEGV, &sa, NULL) != 0) {
+            recomp_log_text(RL_ERROR, BOOT, "Cannot install the memory write handler.\n");
+            return 1;
+        }
+        sigaction(SIGBUS, &sa, NULL); sigaction(SIGILL, &sa, NULL);
 #endif
         signal(SIGTERM, term_handler); signal(SIGINT, term_handler);
     }
@@ -699,9 +705,13 @@ static int host_main(void)
     g_xbox_mem_offset = xbox_GetMemoryOffset();
     recomp_log_text(RL_INFO, BOOT, "Xbox memory mapped. Offset: 0x%llX\n", (unsigned long long)g_xbox_mem_offset);
 #if defined(_WIN32)
-    /* The heap guard's faults, first, before anything sees them. */
+    /* Last registered with First=1 runs first, even with the guard off. */
     if (xbox_HeapGuardOn())
         AddVectoredExceptionHandler(1, heap_guard_handler);
+    if (!AddVectoredExceptionHandler(1, xbox_watch_exception)) {
+        recomp_log_text(RL_ERROR, BOOT, "Cannot install the memory write handler.\n");
+        return 1;
+    }
 #endif
 
     /* Step 3: Initialize Xbox kernel */

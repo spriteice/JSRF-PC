@@ -82,8 +82,15 @@ VOID __stdcall xbox_MmUnmapIoSpace(PVOID BaseAddress, ULONG NumberOfBytes)
 
 ULONG_PTR __stdcall xbox_MmGetPhysicalAddress(PVOID BaseAddress)
 {
-    /* No physical address translation on Windows - return the VA as a placeholder */
-    return (ULONG_PTR)BaseAddress;
+    uintptr_t host = (uintptr_t)BaseAddress;
+    uintptr_t window = (uintptr_t)xbox_GetContiguousMemory();
+    uintptr_t va = host - (uintptr_t)g_xbox_mem_offset;
+    if (!host) return 0;
+    if (window && host - window < XBOX_CONTIG_SIZE)
+        va = XBOX_CONTIG_BASE + (host - window);
+    else if (va >= xbox_GetMappedSize())
+        return 0;
+    return xbox_phys_resolve(XBOX_PHYS_GUEST, (uint32_t)va, 0, 0);
 }
 
 ULONG __stdcall xbox_MmQueryAddressProtect(PVOID VirtualAddress)
@@ -412,10 +419,8 @@ void bridge_MmQueryAddressProtect(void)
 void bridge_MmGetPhysicalAddress(void)
 {
     uint32_t addr = STACK_ARG(0);
-    /* Xbox uses identity mapping (physical == virtual) for the lower 64MB.
-     * Just return the Xbox VA as-is. Don't call xbox_MmGetPhysicalAddress
-     * which would return a native pointer. */
-    g_eax = addr;
+    /* A native pointer would leak the host mapping offset to the device. */
+    g_eax = xbox_phys_resolve(XBOX_PHYS_GUEST, addr, 0, 0);
 }
 
 /* ── MmSetAddressProtect (ordinal 182) ───────────────────── */

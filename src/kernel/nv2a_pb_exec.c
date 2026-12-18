@@ -90,13 +90,9 @@ uint32_t nv2a_dma_resolve(uint32_t offset)
      * image can still alias live guest memory. Clearing a contiguous surface
      * at P must write to XBOX_CONTIG_BASE + P or the clear can corrupt
      * guest data while leaving the framebuffer untouched. */
-    if (offset < xbox_ContiguousAllocatedBytes())
-        return XBOX_CONTIG_BASE + offset;
-    if (!nv2a_pb_surface_hits_image(offset, 1))
-        return offset;
-    if ((uint64_t)offset < XBOX_CONTIG_SIZE)
-        return XBOX_CONTIG_BASE + offset;
-    return offset;                         /* nothing better to offer */
+    uint32_t mark = xbox_ContiguousAllocatedBytes();
+    return xbox_phys_resolve(XBOX_PHYS_DMA, offset, mark,
+                             offset >= mark && nv2a_pb_surface_hits_image(offset, 1));
 }
 
 int nv2a_pb_surface_write_refused(uint32_t base, uint32_t bytes, const char *what)

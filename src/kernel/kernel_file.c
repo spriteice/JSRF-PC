@@ -20,6 +20,7 @@
 
 #define _GNU_SOURCE   /* FNM_CASEFOLD */
 #include "kernel.h"
+#include "xbox_watch.h"
 #include "platform/switches.h"
 #include <string.h>
 #include <stdio.h>
@@ -1590,8 +1591,14 @@ void bridge_NtReadFile(void)
         off.HighPart = (LONG)BRIDGE_FIELD32(offset_va, LARGE_INTEGER, HighPart);
         poff = &off;
     }
-    g_eax = (uint32_t)xbox_NtReadFile(handle, NULL, NULL, NULL, &ios,
-                XBOX_TO_NATIVE(buffer_va), length, poff);
+    if (xbox_mem_host_write_begin(buffer_va, length)) {
+        g_eax = (uint32_t)xbox_NtReadFile(handle, NULL, NULL, NULL, &ios,
+                    XBOX_TO_NATIVE(buffer_va), length, poff);
+        xbox_mem_host_write_end(buffer_va, length);
+    } else {
+        ios.Status = STATUS_ACCESS_DENIED;
+        g_eax = (uint32_t)ios.Status;
+    }
 
     /* What a read actually delivered. A decoder that rejects its input cannot
      * say whether the bytes were wrong or the read was, and the two look

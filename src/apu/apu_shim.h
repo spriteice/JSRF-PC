@@ -22,6 +22,7 @@
 
 #include <math.h>
 #include "platform/host_clock.h"
+#include "platform/xbox_physical.h"
 #include "platform/recomp_log.h"
 
 /* ============================================================
@@ -117,10 +118,8 @@ extern int g_apu_window_only;    /* RECOMP_APU_WINDOW_ALL=1: the old behaviour *
  */
 static inline uint8_t *apu_phys_ptr(hwaddr addr)
 {
-    uint32_t a = (uint32_t)addr;
-    if (!g_apu_window_only && !(a & 0x80000000u))
-        return g_apu_ram_ptr - 0x80000000u + (a & 0x03FFFFFFu);
-    return g_apu_ram_ptr + (a & 0x03FFFFFFu);
+    uint32_t va = xbox_phys_resolve(XBOX_PHYS_APU, (uint32_t)addr, 0, g_apu_window_only);
+    return (uint8_t *)((uintptr_t)g_apu_ram_ptr - XBOX_CONTIG_BASE + va);
 }
 
 /* Little-endian physical memory reads */

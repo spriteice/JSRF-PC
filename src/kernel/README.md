@@ -111,6 +111,28 @@ serial per page and a high-water mark that survives releases.
 `tests/contiguous_memory` checks startup placements, bounds, protection,
 reuse, GPU claims and concurrent allocation through the production code.
 
+### Physical addresses and write watches
+
+`platform/xbox_physical.h` keeps the window tag in guest physical addresses.
+The APU uses bit 31 and a 26-bit offset. NV2A also receives offsets with
+the tag removed. Its DMA path still checks the high-water mark and the
+loaded image. The renderer uses that path unless its heap override applies.
+
+`xbox_watch.h` lets a caller watch writable pages in one live contiguous
+allocation. A page accepts one owner. Arm before reading, fall back to
+hashing on failure and keep hashing RAM because it has writable aliases.
+Guest protection queries keep reporting the original flags. The first
+write to each page notifies its owner before restoring write access.
+Protection changes and release invalidate the affected pages. Unwatch
+before reusing or dropping the owner, even after a release.
+
+Direct stores, including APU frame updates and GPU clears, can fault on
+any writer thread. The handler runs independently of the heap guard.
+Callbacks may only update lock-free host state. A notification marks data
+stale and gives no guarantee that a writer has finished. File reads open
+the destination before entering the OS and prevent rearming until return.
+`tests/mm_protect` exercises both paths. Renderer caching is unchanged.
+
 ### Global State
 
 ```c

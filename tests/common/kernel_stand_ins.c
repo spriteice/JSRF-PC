@@ -33,6 +33,9 @@ static void stand_in_called(const char *name)
 /* xbox_memory_layout.c: the guest's registers, where guest memory and the
  * game's code are, and the guest threads' stacks. */
 #ifdef STAND_IN_XBOX_MEMORY_LAYOUT
+/* File tests have no contiguous allocations. */
+int xbox_mem_host_write_begin(uint32_t va, uint32_t bytes) { (void)va; (void)bytes; return 1; }
+void xbox_mem_host_write_end(uint32_t va, uint32_t bytes) { (void)va; (void)bytes; }
 RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
 RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
 RECOMP_TLS uint32_t g_fs_base, g_seh_ebp;
