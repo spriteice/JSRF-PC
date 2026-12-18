@@ -1,8 +1,8 @@
 """Compile the characters' voice lines kept on them (port/voice_follow.c)
 and drive it without the game.
 
-Takes port/voice_follow.c as it is, with src/apu/apu_gpfx.c for its switch,
-and plays it made-up sounds at made-up characters, one case to a run
+Links the sound overrides, port/voice_follow.c and src/apu/apu_gpfx.c.
+Plays sounds at synthetic pedestrians and characters, one case to a run
 (test_main.c). A line played from a character's voice bank, at where that
 character is, is moved to it each frame while it plays, by its own handle,
 and let go once it ends, or once the game destroys its speaker, whose
@@ -14,23 +14,27 @@ once. With more lines than are kept, the newest takes the place of the one
 kept longest. With RECOMP_APU_STATS=1 the log says the lines are kept, and
 for each one let go how long it was kept and how far its speaker went.
 Unset, nothing is printed. With RECOMP_APU_GPFX unset, nothing is kept.
-Requires GCC on PATH, including MinGW on Windows.
+Requires GCC and nm on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
 """
 import os
 import pathlib
-import shlex
 import subprocess
+import sys
 import tempfile
 
-root = pathlib.Path(__file__).resolve().parents[2]
-cc = shlex.split(os.environ.get("CC", "gcc"))
+here = pathlib.Path(__file__).resolve().parent
+root = here.parents[1]
+sys.path.insert(0, str(here.parent))
+import override_test  # noqa: E402
 
 KEPT = ("[APU] effects: the characters' voice lines kept on them as they move, as the game"
         " keeps its looped one (RECOMP_APU_GPFX)\n")
 LINE = "[APU] effects: a voice line kept on its speaker for "
 # case: (lines the log must have, in order, and lines it must not)
 cases = {
+    "protected": ([], ["kept"]),
+    "false_match": ([], ["kept"]),
     "follow": ([KEPT, LINE + "1.5 s, who went up to 180 from where it began\n",
                 LINE + "1.5 s, who went up to 0 from where it began\n"],
                ["gone"]),
@@ -48,10 +52,9 @@ cases = {
 
 failed = 0
 with tempfile.TemporaryDirectory(prefix="voice_follow-") as directory:
-    exe = str(pathlib.Path(directory) / "test.exe")
-    subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Iport", "-Isrc/apu", "-Isrc", "-pthread",
-                    "src/platform/recomp_log.c", "port/voice_follow.c", "src/apu/apu_gpfx.c", "src/platform/switches.c",
-                    "tests/voice_follow/test_main.c", "-o", exe, "-lm"], cwd=root, check=True)
+    exe = pathlib.Path(directory) / "test.exe"
+    override_test.build(exe, here / "test_main.c", "sound.c",
+                        support=[root / "port/voice_follow.c", root / "src/apu/apu_gpfx.c"])
     env = {k: v for k, v in os.environ.items()
            if k not in ("RECOMP_APU_STATS", "RECOMP_APU_GPFX")}
     for case, (must, must_not) in cases.items():
@@ -67,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix="voice_follow-") as directory:
                 problems.append(f"missing (or out of order): {line}")
             else:
                 at = found + len(line)
-        problems += [f"unexpected: {line}" for line in must_not if line in log]
+        problems += [f"unexpected: {line}" for line in [*must_not, "[CHECK]"] if line in log]
         if log.count(KEPT) > 1:
             problems.append("said more than once: " + KEPT)
         print(f"{case}: {'ok' if not problems else 'FAILED'}")

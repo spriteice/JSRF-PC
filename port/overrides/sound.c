@@ -133,6 +133,8 @@ OVERRIDE(00144F60)
 
 /* ---- the characters' voice lines kept on them (voice_follow.c) -----------
  *
+ * sub_00084200 returns the newly built character in eax. Its position can
+ * now be recognised among all the sounds played by sub_00119540.
  * sub_00119540(bank, sound, where) plays a sound and returns its handle; the
  * sound manager's update ends in sub_001185B0, which hands the frame's
  * settings to the sound engine. Before it, voice_follow.c moves each voice
@@ -144,6 +146,7 @@ OVERRIDE(00144F60)
 #define VOICE_PLAYING_RET  0x0008039Du /* where sub_00080340's sub_00118710 returns to */
 #define VOICE_MOVE_RET     0x000803B7u /* and its sub_00118BD0 */
 extern size_t xbox_GetMappedSize(void);   /* the heap runs to its end */
+extern void sub_00084200_gen(void);
 extern void sub_00119540_gen(void);
 extern void sub_001185B0_gen(void);
 extern void sub_0007E830_gen(void);
@@ -157,6 +160,11 @@ static void voice_move(uint32_t handle, uint32_t where)
 {
     uint32_t a[2] = { handle, where };
     guest_call_cdecl(sub_00118BD0, VOICE_MOVE_RET, 2, a);
+}
+OVERRIDE(00084200)
+{
+    sub_00084200_gen();
+    voice_follow_created(g_eax);
 }
 OVERRIDE(00119540)
 {

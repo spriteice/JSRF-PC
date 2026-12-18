@@ -22,6 +22,10 @@
 typedef int (*voice_follow_playing_fn)(uint32_t handle);
 typedef void (*voice_follow_move_fn)(uint32_t handle, uint32_t where);
 
+/* The character constructor (sub_00084200) returned this guest address.
+ * Only a live character can own the position of a voice line. */
+void voice_follow_created(uint32_t chr);
+
 /* The game played a sound (sub_00119540) from `bank`, at the position at
  * guest address `where` (0: none), and got `handle` back. `mem` is guest
  * memory, `ram` its size, and `esp` the caller's stack. Kept if it is a
@@ -36,8 +40,8 @@ void voice_follow_frame(const uint8_t *mem, voice_follow_playing_fn playing,
                         voice_follow_move_fn move);
 
 /* The game is destroying the character at guest address `chr` (its
- * destructor, sub_0007E830), and frees its memory next: its lines are let
- * go now, so that nothing reads the character once it's freed. */
+ * destructor, sub_0007E830), and frees its memory next. Forget the speaker
+ * and its lines now, before the memory is freed or reused. */
 void voice_follow_gone(uint32_t chr);
 
 #endif

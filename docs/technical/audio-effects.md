@@ -125,16 +125,22 @@ the sound manager copies once, and moves only the one looped voice a
 character keeps, each frame. So a line came from where the character was
 when it began: a skater at full speed left their lines behind.
 
-port/voice_follow.c keeps each line played from a character's voice bank at
-that character, and moves it to them once a frame with the same two calls
-the game makes for its looped voice. It lets a line go when it stops, or
-when the game destroys the character, before it frees the character's
-memory. Reading a character after it's freed crashed the game, as at the
-end of the police fight that opens Pharaoh Park: the game can give the
-memory back, and then it can't be read. The hooks are in
-port/overrides/sound.c, on the game's call that plays a sound (sub_00119540),
-on the call that ends the sound manager's update (sub_001185B0), and on the
-characters' destructor (sub_0007E830).
+The general sound hook also receives pedestrian positions. Reading a
+character's bank relative to one of those positions can reach a protected
+page or find an unrelated word that happens to match the bank.
+port/voice_follow.c records each character returned by the constructor
+(sub_00084200) and forgets it on destruction. Only when the sound position
+exactly matches a live character's position does it read that character's
+voice bank. The game plays the sound and returns its handle either way.
+
+For a matching bank the tracker moves the line to its speaker once a frame
+with the same two calls the game makes for its looped voice. It lets a line
+go when playback stops or the game destroys the character, before it frees
+the character's memory. Reading a freed character caused a crash at the end
+of the police fight that opens Pharaoh Park. The hooks are in
+port/overrides/sound.c, on the constructor, the game's call that plays a
+sound (sub_00119540), the end of the sound manager's update (sub_001185B0)
+and the character's destructor (sub_0007E830).
 
 ### The reverb
 
@@ -237,7 +243,9 @@ All with made-up data, and no game files:
 - **tests/apu_hrtf:** the placing's levels, delays and glide.
 - **tests/apu_mix:** a 3D voice placed through the voice processor and the
   fold, with the effects on and off.
-- **tests/voice_follow:** voice lines kept on made-up characters.
+- **tests/voice_follow** checks movement and destruction of synthetic
+  characters, and pedestrian playback with a protected preceding page or a
+  readable word that matches the bank.
 - **tests/audio:** the setting and its row: on with no `audioeffects=` or
   with 1, off with 0, RECOMP_APU_GPFX winning over it, and the row keeping
   its change and restarting the game.

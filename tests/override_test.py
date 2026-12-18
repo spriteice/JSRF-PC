@@ -75,17 +75,18 @@ def write_stubs(path, units, missing):
             out.write(f'{signature} {{ unexpected_call(__func__); }}\n')
 
 
-def build(exe, test, *names):
-    """Build in the runner's temporary directory, with no generated game code."""
+def build(exe, test, *names, support=()):
+    """Link support sources as-is. Only scan the override units for game stubs."""
     directory = pathlib.Path(exe).parent
     gen = directory / "recomp/gen"
     gen.mkdir(parents=True)
     shutil.copyfile(root / "templates/runtime/recomp_types.h", gen / "recomp_types.h")
     cc = shlex.split(os.environ.get("CC", "gcc"))
     flags = ["-O2", "-std=gnu11", "-DNDEBUG", "-Wall", "-Wextra", "-pthread",
-             "-isystem", directory, *(f"-I{d}" for d in includes)]
+             "-isystem", directory, *(f"-I{d}" for d in includes),
+             *(f"-I{source.parent}" for source in support)]
     units = [overrides / name for name in (*names, "runtime.c")]
-    production = [*units, root / "src/platform/recomp_log.c", root / "src/platform/switches.c"]
+    production = [*units, *support, root / "src/platform/recomp_log.c", root / "src/platform/switches.c"]
     objects = []
     for source in [*production, root / "tests/override_guest.c", test]:
         obj = directory / (source.stem + ".o")

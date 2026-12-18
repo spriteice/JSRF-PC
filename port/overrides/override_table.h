@@ -205,7 +205,8 @@
     X(0x0017CAB0u, "runtime.c", "_chkstk", "a frame size past reason logged", 4) \
     /* sound.c */ \
     X(0x0006F730u, "sound.c", "the disc error screen raised", "the sound's error code logged first (adx_err.c)", 4) \
-    X(0x0007E830u, "sound.c", "a character's voice", "voice lines kept on the characters (voice_follow.c)", 4) \
+    X(0x0007E830u, "sound.c", "a character destroyed", "release its voice lines (voice_follow.c)", 4) \
+    X(0x00084200u, "sound.c", "a character constructed", "identify live speakers (voice_follow.c)", 20) \
     X(0x00116E30u, "sound.c", "the sound manager's update", "the frames counted for the sound's checks (adx_err.c)", 4) \
     X(0x001185B0u, "sound.c", "a voice line's place set", "voice lines kept on the characters (voice_follow.c)", 4) \
     X(0x00119540u, "sound.c", "a voice line played", "voice lines kept on the characters (voice_follow.c)", 4) \

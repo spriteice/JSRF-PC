@@ -15,6 +15,7 @@
  * far behind it would have been left. Every line starts "[APU] effects:". */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "voice_follow.h"
 #include "apu_gpfx.h"
@@ -39,11 +40,33 @@ static VfLine s_kept[VF_KEPT];
 static unsigned s_n;
 static int s_said;
 
-static uint32_t rd32(const uint8_t *mem, uint32_t at)
+/* The general sound hook also sees positions inside unrelated objects.
+ * Keep every live character, including those with no line playing. */
+static uint32_t *s_live;
+static size_t s_count, s_capacity;
+
+static size_t speaker_index(uint32_t chr)
 {
-    uint32_t v;
-    memcpy(&v, mem + at, sizeof v);
-    return v;
+    size_t i;
+    for (i = 0; i < s_count; i++)
+        if (s_live[i] == chr)
+            break;
+    return i;
+}
+
+void voice_follow_created(uint32_t chr)
+{
+    if (!chr || speaker_index(chr) != s_count)
+        return;
+    if (s_count == s_capacity) {
+        size_t capacity = s_capacity ? 2 * s_capacity : 16;
+        uint32_t *live = realloc(s_live, capacity * sizeof *live);
+        if (!live)
+            return;                 /* play normally without following this speaker */
+        s_live = live;
+        s_capacity = capacity;
+    }
+    s_live[s_count++] = chr;
 }
 
 static void rdvec(const uint8_t *mem, uint32_t at, float v[3])
@@ -51,16 +74,11 @@ static void rdvec(const uint8_t *mem, uint32_t at, float v[3])
     memcpy(v, mem + at, VF_VEC3);
 }
 
-/* The bank the character at `where` has for its voice. */
-static uint32_t voice_bank(const uint8_t *mem, uint32_t where)
-{
-    return rd32(mem, where - VF_CHR_POS + VF_CHR_VOICE_BANK);
-}
-
 void voice_follow_played(const uint8_t *mem, uint32_t ram, uint32_t handle, uint32_t bank,
                          uint32_t where, uint32_t esp)
 {
     VfLine *l;
+    uint32_t chr, voice_bank;
     unsigned i, longest = 0;
 
     if (!apu_gpfx_on() || !mem || handle == VF_NO_SOUND || where < VF_CHR_POS
@@ -68,7 +86,12 @@ void voice_follow_played(const uint8_t *mem, uint32_t ram, uint32_t handle, uint
         return;
     if (where + VF_STACK_NEAR > esp && where < esp + VF_STACK_NEAR)
         return;
-    if (voice_bank(mem, where) != bank)
+    /* Even an in-range position can have an inaccessible page before it. */
+    chr = where - VF_CHR_POS;
+    if (speaker_index(chr) == s_count)
+        return;
+    memcpy(&voice_bank, mem + chr + VF_CHR_VOICE_BANK, sizeof voice_bank);
+    if (voice_bank != bank)
         return;
     for (i = 0; i < s_n && s_kept[i].handle != handle; i++)
         if (s_kept[i].frames > s_kept[longest].frames)
@@ -136,8 +159,12 @@ void voice_follow_frame(const uint8_t *mem, voice_follow_playing_fn playing,
 
 void voice_follow_gone(uint32_t chr)
 {
+    size_t speaker = speaker_index(chr);
     unsigned i = 0;
 
+    if (speaker == s_count)
+        return;
+    s_live[speaker] = s_live[--s_count];
     while (i < s_n)
         if (s_kept[i].where == chr + VF_CHR_POS)
             let_go(i, 1);
