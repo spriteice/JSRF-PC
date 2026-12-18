@@ -38,7 +38,8 @@ Linux, src/platform's `win32_compat.c` gives the same calls on POSIX.
 | `recomp_abi.c` | The recompiled code's ABI check, and the native half of the guest's setjmp and longjmp |
 | `xbox_heap.c` | The guest heap behind the kernel's memory calls |
 | `xbox_runtime.c` | Guarded worker stacks, private thread data and launch data outside the game heap |
-| `kernel_memory.c` | Memory: MmQueryStatistics, NtFreeVirtualMemory, NtQueryVirtualMemory, page protection |
+| `kernel_memory.c` | Pool, system and contiguous memory bridges and memory statistics |
+| `xbox_virtual.c` | Guest virtual reservations, page state, protection and queries |
 | `kernel_file.c` | File I/O: NtCreateFile, NtReadFile, and the rest |
 | `kernel_path.c` | The Xbox's device paths (`\Device\CdRom0\`, `D:\`, `T:\` ...) as host paths |
 | `kernel_apc.c` | The file requests' APCs, delivered at the thread's next alertable wait |
@@ -115,6 +116,27 @@ HANDLE    xbox_GetMappingHandle(void); // For creating additional mirror views
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment, XboxHeapCall call);
 void     xbox_HeapFree(uint32_t xbox_va, XboxHeapCall call);
 ```
+
+### Virtual memory and pool blocks
+
+The guest heap tracks non-overlapping ranges through the end of the primary
+mapping. A virtual reservation owns whole 4 KiB pages, including the last
+page of a short request. A fixed address must fit in a free range. A request
+that cannot fit fails in full. The same best-fit allocator supplies pool
+blocks in 16-byte units, or whole pages above 4,080 bytes. The host table
+keeps their size and owner outside guest memory. A release must name the
+exact base and the correct allocator.
+
+`xbox_virtual.c` records protection per page under the heap lock. Reserve
+and decommit deny access in the primary view. Commit zeroes newly accessible
+pages and preserves already committed pages. Guest queries stop at a change
+in reservation, state or protection. A release restores host write access
+before returning the range to the guard or pool. Mirrored views have their
+own host protections. The heap's virtual byte count includes reservations.
+
+`tests/virtual_memory` checks the guest calls and host permissions with the
+heap guard both off and on. `tests/thread_start_memory` exercises the first
+380-byte allocation after the workers start.
 
 ### NV2A registers and pushbuffer ordering
 

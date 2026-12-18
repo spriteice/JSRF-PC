@@ -885,7 +885,7 @@ void bridge_RtlAnsiStringToUnicodeString(void)
 
     d_max = BRIDGE_FIELD16(dst_va, XBOX_UNICODE_STRING32, MaximumLength);
     if (do_alloc) {
-        d_buf_va = xbox_HeapAlloc(unicode_bytes, 16, XBOX_HEAP_POOL);
+        d_buf_va = xbox_PoolAlloc(unicode_bytes, XBOX_HEAP_POOL);
         if (!d_buf_va) {
             g_eax = 0xC0000017u;   /* STATUS_NO_MEMORY */
             return;
@@ -941,7 +941,7 @@ void bridge_RtlUnicodeStringToAnsiString(void)
 
     d_max = BRIDGE_FIELD16(dst_va, XBOX_ANSI_STRING32, MaximumLength);
     if (do_alloc) {
-        d_buf_va = xbox_HeapAlloc(ansi_bytes, 16, XBOX_HEAP_POOL);
+        d_buf_va = xbox_PoolAlloc(ansi_bytes, XBOX_HEAP_POOL);
         if (!d_buf_va) {
             g_eax = 0xC0000017u;
             return;

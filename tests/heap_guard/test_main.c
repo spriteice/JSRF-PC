@@ -201,6 +201,8 @@ static void on(void)
     b = xbox_HeapAlloc(256, 16, XBOX_HEAP_POOL);
     if (b != a || held(a + 4096)) fail("a's space did not go to the next request that fits it");
     xbox_HeapFree(b, XBOX_HEAP_VIRTUAL);
+    if (xbox_HeapBlockSize(b) != 256) fail("wrong call freed a pool block");
+    xbox_HeapFree(b, XBOX_HEAP_POOL);
 
     /* Written after its release: a small block's bytes, which can't be
      * protected, found when it is let go for the next request there. */

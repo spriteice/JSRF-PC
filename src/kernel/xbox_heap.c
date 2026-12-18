@@ -5,8 +5,8 @@
  * the pool, system memory, kernel stacks, device objects and I/O mappings,
  * with runtime stacks and TIBs kept separately in xbox_runtime.c. Best fit over an
  * address-ordered block table, with a bump pointer above it, under a lock of
- * its own. Reservations larger than the heap come from the mapped space above
- * RAM (xbox_ReserveAlloc).
+ * its own. Virtual reservations and pool blocks compete for space in the
+ * same mapping. Only xbox_virtual.c owns the pages in a reservation.
  *
  * Moved out of xbox_memory_layout.c so that it can be linked and tested on
  * its own.
@@ -29,47 +29,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xbox_memory_layout.h"
+#include "xbox_heap_internal.h"
 #include "guest_callers.h"
 #include "kernel_bridge.h"
 #include "platform/recomp_log.h"
 
-/* Bump allocator for pure address-space reservations, above RAM.
- *
- * A MEM_RESERVE costs no memory on real hardware -- it takes address space out
- * of a 4 GB range, not pages out of the 64 MB the console has. Clamping a
- * large reservation to the available heap risks aliasing low memory through
- * the mirrors if the caller sub-allocates across the full requested range.
- *
- * So reservations come from the mapped space *above* RAM instead. Those pages
- * are already backed and distinct, nothing else hands them out, and a commit
- * inside one is a no-op because it is real memory already.
- *
- * Returns 0 when the mapping is no larger than RAM -- the default for titles
- * that never call xbox_SetMapSize -- which leaves the old behaviour untouched.
- *
- * ponytail: a bump allocator with no free. A reservation is address space, the
- * range is large, and a title that reserves and releases repeatedly would need
- * a real allocator; none has yet.
- */
-static uint32_t g_reserve_next;
-
-uint32_t xbox_ReserveAlloc(uint32_t size, uint32_t align)
-{
-    uint32_t base;
-
-    if (xbox_GetMappedSize() <= g_xbox_total_ram || size == 0)
-        return 0;
-    if (!align)
-        align = 4096;
-    if (!g_reserve_next)
-        g_reserve_next = (uint32_t)g_xbox_total_ram;
-
-    base = (g_reserve_next + align - 1) & ~(align - 1);
-    if ((size_t)base + size > xbox_GetMappedSize())
-        return 0;
-    g_reserve_next = base + size;
-    return base;
-}
 
 /* ── Dynamic heap allocator ────────────────────────────────
  *
@@ -92,6 +56,7 @@ static struct {
     uint32_t addr, size;
     uint8_t state, call;
     uint32_t release;   /* a held block's release, by number (g_guard_ring) */
+    XboxVirtualRegion *region;  /* only for live virtual reservations */
 } g_heap_blocks[XBOX_HEAP_MAX_BLOCKS];
 static int g_heap_block_count = 0;
 
@@ -548,7 +513,6 @@ static void guard_hold(int i, XboxHeapCall call)
 {
     uint32_t addr = g_heap_blocks[i].addr, size = g_heap_blocks[i].size;
     HeapRelease *r = &g_guard_ring[g_guard_releases % HEAP_GUARD_RECORDS];
-    char at[64];
 
     /* Its record first: the oldest kept goes, and its block with it if that
      * is still held, which can move this one's entry. */
@@ -565,10 +529,6 @@ static void guard_hold(int i, XboxHeapCall call)
     r->call = (uint8_t)call;
     r->by = g_heap_blocks[i].call;
     r->held = 1;
-    if (r->by != call && guard_first(FIND_WRONG_CALL, NULL, r->chain))
-        guard_log(RL_ERROR, " released through the wrong call: 0x%08X (%u bytes from %s),"
-                  " by %s %s on thread %u\n", addr, size, k_alloc_name[r->by],
-                  k_free_name[call], guard_chain_text(r->chain, at, sizeof at), r->thread);
     r->sum = guard_edge_sum(addr, size);
     g_heap_blocks[i].state = HEAP_HELD;
     g_heap_blocks[i].release = g_guard_releases;
@@ -595,7 +555,7 @@ static void guard_hold(int i, XboxHeapCall call)
 static int heap_where(uint32_t xbox_va);
 enum {
     HEAP_LIVE_START, HEAP_LIVE_INSIDE, HEAP_FREE_START, HEAP_FREE_INSIDE,
-    HEAP_ABOVE_LAST, HEAP_NO_BLOCK, HEAP_RESERVED, HEAP_OUTSIDE,
+    HEAP_ABOVE_LAST, HEAP_NO_BLOCK, HEAP_OUTSIDE,
     HEAP_HELD_START, HEAP_HELD_INSIDE
 };
 
@@ -608,8 +568,16 @@ static void guard_stray(uint32_t xbox_va, XboxHeapCall call)
     char at[64];
     int w = heap_where(xbox_va), i = heap_find(xbox_va);
 
-    if (w == HEAP_RESERVED || w == HEAP_OUTSIDE) return;
+    if (w == HEAP_OUTSIDE) return;
     guard_chain(now);
+    if (w == HEAP_LIVE_START) {
+        if (guard_first(FIND_WRONG_CALL, NULL, now))
+            guard_log(RL_ERROR, " refused release through the wrong call: 0x%08X (%u bytes from %s),"
+                      " by %s %s on thread %u\n", xbox_va, g_heap_blocks[i].size,
+                      k_alloc_name[g_heap_blocks[i].call], k_free_name[call],
+                      guard_chain_text(now, at, sizeof at), (uint32_t)GetCurrentThreadId());
+        return;
+    }
     if (w != HEAP_LIVE_INSIDE)
         r = guard_record(xbox_va);
     if (r) {
@@ -681,9 +649,56 @@ static void heap_check(const char *where)
 
 uint32_t g_heap_next_for_check(void);
 
-static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
+/* A fixed reservation may span a free block, alignment padding and the
+ * unused top. Check the whole interval before releasing any guard records,
+ * then present it to the ordinary splitter as one free range. */
+static int heap_fixed(uint32_t start, uint32_t end)
+{
+    int first = 0, last;
+    uint32_t lo = start, hi = end;
+    if (g_heap_block_count > XBOX_HEAP_MAX_BLOCKS - 3) return -1;
+    for (int i = 0; i < g_heap_block_count && g_heap_blocks[i].addr < end; i++)
+        if (g_heap_blocks[i].state == HEAP_LIVE &&
+            g_heap_blocks[i].addr + g_heap_blocks[i].size > start)
+            return -1;
+    while (first < g_heap_block_count &&
+           g_heap_blocks[first].addr + g_heap_blocks[first].size <= start)
+        first++;
+    for (int i = first; i < g_heap_block_count && g_heap_blocks[i].addr < end; ) {
+        if (g_heap_blocks[i].state == HEAP_HELD &&
+            g_heap_blocks[i].addr + g_heap_blocks[i].size > start) {
+            guard_let_go_block(i);
+            if (i > 0) i--;
+            if (i < first) first = i;
+        } else i++;
+    }
+    while (first < g_heap_block_count &&
+           g_heap_blocks[first].addr + g_heap_blocks[first].size <= start)
+        first++;
+    if (start > g_heap_next) lo = g_heap_next;
+    last = first;
+    while (last < g_heap_block_count && g_heap_blocks[last].addr < end) {
+        uint32_t a = g_heap_blocks[last].addr, b = a + g_heap_blocks[last].size;
+        if (a < lo) lo = a;
+        if (b > hi) hi = b;
+        last++;
+    }
+    memmove(&g_heap_blocks[first + 1], &g_heap_blocks[last],
+            (size_t)(g_heap_block_count - last) * sizeof g_heap_blocks[0]);
+    g_heap_block_count += 1 - (last - first);
+    g_heap_blocks[first].addr = lo;
+    g_heap_blocks[first].size = hi - lo;
+    g_heap_blocks[first].state = HEAP_FREE;
+    if (hi > g_heap_next) g_heap_next = hi;
+    if (g_guard_ring && g_heap_next > g_guard_high) g_guard_high = g_heap_next;
+    return first;
+}
+
+static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call,
+                           XboxVirtualRegion *region)
 {
     uint32_t result;
+    uint32_t fixed = region ? region->base : 0;
 
     if (alignment < 4) alignment = 4;
     heap_check("alloc-entry");
@@ -703,9 +718,11 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
     /* With the guard on, guard_place makes the same choice over what would be
      * free space without it, and lets go the held blocks in the way. */
     {
-        int best = g_guard_ring ? guard_place(size, alignment) : -1;
+        int best = fixed ? heap_fixed(fixed, fixed + size) :
+                   g_guard_ring ? guard_place(size, alignment) : -1;
+        if (fixed && best < 0) return 0;
         uint32_t best_waste = 0xFFFFFFFFu;
-        for (int i = 0; !g_guard_ring && i < g_heap_block_count; i++) {
+        for (int i = 0; !fixed && !g_guard_ring && i < g_heap_block_count; i++) {
             uint32_t start, end, waste;
             if (g_heap_blocks[i].state != HEAP_FREE || !g_heap_blocks[i].size)
                 continue;
@@ -718,12 +735,15 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
             if (waste == 0) break;
         }
         if (best >= 0) {
-            uint32_t start = (g_heap_blocks[best].addr + alignment - 1) & ~(alignment - 1);
+            uint32_t start = fixed ? fixed : (g_heap_blocks[best].addr + alignment - 1) & ~(alignment - 1);
             uint32_t bend = g_heap_blocks[best].addr + g_heap_blocks[best].size;
             uint32_t head = start - g_heap_blocks[best].addr;
             uint32_t tail = bend - (start + size);
             int idx = best;
-            if (head >= 16 && g_heap_block_count < XBOX_HEAP_MAX_BLOCKS) {
+            int split_tail = region ? tail != 0 : tail >= 16;
+            if (g_heap_block_count + (head != 0) + split_tail > XBOX_HEAP_MAX_BLOCKS)
+                return 0;
+            if (head) {
                 /* leading alignment slack stays free, block moves after it */
                 memmove(&g_heap_blocks[best + 2], &g_heap_blocks[best + 1],
                         (size_t)(g_heap_block_count - best - 1) * sizeof g_heap_blocks[0]);
@@ -734,13 +754,8 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
                 g_heap_blocks[idx].addr = start;
                 g_heap_blocks[idx].size = size + tail;
                 g_heap_blocks[idx].state = HEAP_FREE;
-            } else if (head) {
-                /* too small to track: absorb into this block */
-                size += head;
-                start = g_heap_blocks[best].addr;
-                tail = bend - (start + size);
             }
-            if (tail >= 16 && g_heap_block_count < XBOX_HEAP_MAX_BLOCKS) {
+            if (split_tail) {
                 memmove(&g_heap_blocks[idx + 2], &g_heap_blocks[idx + 1],
                         (size_t)(g_heap_block_count - idx - 1) * sizeof g_heap_blocks[0]);
                 g_heap_block_count++;
@@ -752,9 +767,11 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
             g_heap_blocks[idx].addr = start;
             g_heap_blocks[idx].state = HEAP_LIVE;
             g_heap_blocks[idx].call = (uint8_t)call;
+            g_heap_blocks[idx].region = region;
             heap_count_live(call, g_heap_blocks[idx].size);
             result = start;
-            memset((void *)((uintptr_t)result + g_xbox_mem_offset), 0, g_heap_blocks[idx].size);
+            if (!region)
+                memset(XBOX_TO_NATIVE_NONNULL(result), 0, g_heap_blocks[idx].size);
             heap_check("alloc-reuse");
             return result;
         }
@@ -839,20 +856,30 @@ static uint32_t heap_alloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
         return 0;
     }
 
+    /* Keep the padding below a virtual reservation available to the pool.
+     * Otherwise alternate small objects and pages strand nearly a page
+     * per pair and the bump pointer cannot retreat past the gap. */
+    int padding = region && result > g_heap_next;
+    if (g_heap_block_count + padding >= XBOX_HEAP_MAX_BLOCKS) return 0;
+    if (padding) {
+        g_heap_blocks[g_heap_block_count].addr = g_heap_next;
+        g_heap_blocks[g_heap_block_count].size = result - g_heap_next;
+        g_heap_blocks[g_heap_block_count].state = HEAP_FREE;
+        g_heap_block_count++;
+    }
     g_heap_next = result + size;
     if (g_guard_ring && g_heap_next > g_guard_high) g_guard_high = g_heap_next;
 
-    /* Zero-fill the allocated block (Xbox memory is always zeroed) */
-    memset((void *)((uintptr_t)result + g_xbox_mem_offset), 0, size);
+    /* A reservation is zero-filled only as its pages are committed. */
+    if (!region) memset(XBOX_TO_NATIVE_NONNULL(result), 0, size);
 
-    if (g_heap_block_count < XBOX_HEAP_MAX_BLOCKS) {
-        g_heap_blocks[g_heap_block_count].addr = result;
-        g_heap_blocks[g_heap_block_count].size = size;
-        g_heap_blocks[g_heap_block_count].state = HEAP_LIVE;
-        g_heap_blocks[g_heap_block_count].call = (uint8_t)call;
-        heap_count_live(call, size);
-        g_heap_block_count++;
-    }
+    g_heap_blocks[g_heap_block_count].addr = result;
+    g_heap_blocks[g_heap_block_count].size = size;
+    g_heap_blocks[g_heap_block_count].state = HEAP_LIVE;
+    g_heap_blocks[g_heap_block_count].call = (uint8_t)call;
+    g_heap_blocks[g_heap_block_count].region = region;
+    heap_count_live(call, size);
+    g_heap_block_count++;
 
     g_heap_alloc_count++;
     /* Rate-limited: a debug title makes thousands of these and the log is a
@@ -893,7 +920,7 @@ uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment, XboxHeapCall call)
     uint32_t va;
 
     EnterCriticalSection(&g_heap_lock);
-    va = heap_alloc(size, alignment, call);
+    va = heap_alloc(size, alignment, call, NULL);
     LeaveCriticalSection(&g_heap_lock);
     guard_flush();
     if (xbox_mmtrace_on() && (unsigned)call < XBOX_HEAP_CALLS)
@@ -996,7 +1023,7 @@ static const char *const heap_where_text[] = {
     "a live heap block", "inside a live heap block",
     "the start of free heap space", "inside free heap space",
     "in free heap space above the last block", "in the heap but in no block",
-    "in a reservation above RAM", "outside the heap",
+    "outside the heap",
     "a released heap block the guard holds", "inside a released heap block the guard holds"
 };
 
@@ -1012,9 +1039,6 @@ static int heap_where(uint32_t xbox_va)
             return start ? HEAP_HELD_START : HEAP_HELD_INSIDE;
         return start ? HEAP_LIVE_START : HEAP_LIVE_INSIDE;
     }
-    /* xbox_ReserveAlloc's range shares the top of the mapping with the heap. */
-    if (xbox_va >= g_xbox_total_ram && xbox_va < g_reserve_next)
-        return HEAP_RESERVED;
     if (xbox_va >= XBOX_HEAP_BASE && xbox_va < XBOX_HEAP_TOP)
         return xbox_va >= g_heap_next ? HEAP_ABOVE_LAST : HEAP_NO_BLOCK;
     return HEAP_OUTSIDE;
@@ -1038,7 +1062,7 @@ int xbox_HeapIsFreeSpace(uint32_t xbox_va)
     w = heap_where(xbox_va);
     LeaveCriticalSection(&g_heap_lock);
     return w != HEAP_LIVE_START && w != HEAP_LIVE_INSIDE &&
-           w != HEAP_RESERVED && w != HEAP_OUTSIDE;
+           w != HEAP_OUTSIDE;
 }
 
 /* Give block i back: free, merged with its free neighbours, and its space
@@ -1090,7 +1114,8 @@ static void heap_free(uint32_t xbox_va, XboxHeapCall call)
                 frees, xbox_va, g_heap_block_count);
     }
     i = heap_find(xbox_va);
-    if (i < 0 || g_heap_blocks[i].addr != xbox_va || g_heap_blocks[i].state != HEAP_LIVE) {
+    if (i < 0 || g_heap_blocks[i].addr != xbox_va || g_heap_blocks[i].state != HEAP_LIVE ||
+        g_heap_blocks[i].call != call || g_heap_blocks[i].region) {
         if (g_guard_ring)
             guard_stray(xbox_va, call);
         return;
@@ -1104,6 +1129,66 @@ static void heap_free(uint32_t xbox_va, XboxHeapCall call)
         guard_hold(i, call);
     else
         heap_release(i);
+}
+
+uint32_t xbox_pool_size(uint32_t va)
+{
+    EnterCriticalSection(&g_heap_lock);
+    int i = heap_find(va);
+    uint32_t n = i >= 0 && g_heap_blocks[i].addr == va && g_heap_blocks[i].state == HEAP_LIVE &&
+                 g_heap_blocks[i].call == XBOX_HEAP_POOL ? g_heap_blocks[i].size : 0;
+    LeaveCriticalSection(&g_heap_lock);
+    return n;
+}
+
+void xbox_heap_lock(void) { EnterCriticalSection(&g_heap_lock); }
+void xbox_heap_unlock(void)
+{
+    LeaveCriticalSection(&g_heap_lock);
+    guard_flush();
+}
+
+uint32_t xbox_heap_reserve(XboxVirtualRegion *region)
+{
+    return heap_alloc(region->size, VM_PAGE_BYTES, XBOX_HEAP_VIRTUAL, region);
+}
+
+XboxVirtualRegion *xbox_heap_region(uint32_t va)
+{
+    int i = heap_find(va);
+    return i >= 0 && g_heap_blocks[i].state == HEAP_LIVE ? g_heap_blocks[i].region : NULL;
+}
+
+void xbox_heap_release(XboxVirtualRegion *region)
+{
+    int i = heap_find(region->base);
+    g_heap_blocks[i].region = NULL;
+    heap_free(region->base, XBOX_HEAP_VIRTUAL);
+    free(region);
+}
+
+void xbox_heap_invalid_release(uint32_t va)
+{
+    if (g_guard_ring) guard_stray(va, XBOX_HEAP_VIRTUAL);
+}
+
+/* Query outside a virtual region. Count a partially used pool page as
+ * committed. Never merge it with a neighbouring virtual allocation. */
+uint32_t xbox_heap_page_run(uint32_t page, int *occupied)
+{
+    uint32_t end = page;
+    *occupied = 0;
+    for (int i = 0; i < g_heap_block_count; i++) {
+        if (g_heap_blocks[i].state != HEAP_LIVE) continue;
+        uint32_t a = g_heap_blocks[i].addr, b = a + g_heap_blocks[i].size;
+        if (b <= page) continue;
+        uint32_t start = a & ~(VM_PAGE_BYTES - 1);
+        if (start > end || g_heap_blocks[i].region)
+            return (*occupied ? end : start) - page;
+        *occupied = 1;
+        end = (b + VM_PAGE_BYTES - 1) & ~(VM_PAGE_BYTES - 1);
+    }
+    return (*occupied ? end : XBOX_HEAP_TOP) - page;
 }
 
 void xbox_HeapFree(uint32_t xbox_va, XboxHeapCall call)

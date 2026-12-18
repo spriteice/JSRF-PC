@@ -32,6 +32,7 @@ set(KERNEL_SOURCES
     recomp_abi.c
     xbox_contig.c
     xbox_heap.c
+    xbox_virtual.c
     icall_feedback.c
     recomp_trace.c
     guest_callers.c

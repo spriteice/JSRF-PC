@@ -89,11 +89,6 @@ static inline int xbox_guest_span(uint32_t va, uint32_t bytes)
 extern size_t g_xbox_map_size;
 void xbox_SetMapSize(size_t bytes);
 
-/* Carve a pure address-space reservation from the mapped range above RAM.
- * Returns 0 if the mapping is no larger than RAM, or if it is exhausted.
- * See the implementation for why reservations must not come from the heap. */
-uint32_t xbox_ReserveAlloc(uint32_t size, uint32_t align);
-
 /* Bounds of the guest's executable sections, derived from the XBE at load.
  *
  * recomp_types.h declares these too, for RECOMP_ICALL_IS_CODE. They are
@@ -508,6 +503,15 @@ typedef enum XboxHeapCall {
  * has a lock of its own.
  */
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment, XboxHeapCall call);
+
+/* Keep size and ownership in the host block table. Small pool objects can
+ * share pages. Large buffers occupy whole pages, including their last. */
+static inline uint32_t xbox_PoolAlloc(uint32_t size, XboxHeapCall owner)
+{
+    uint32_t alignment = size > 4080 ? 4096 : 16;
+    if (size > UINT32_MAX - (alignment - 1)) return 0;
+    return xbox_HeapAlloc((size + alignment - 1) & ~(alignment - 1), alignment, owner);
+}
 
 /**
  * Give a block back to the Xbox heap through a call: free space for the next

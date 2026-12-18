@@ -36,6 +36,8 @@ static void fail(const char *what)
 size_t g_xbox_total_ram = 0x04000000u;   /* the heap runs to 64 MB */
 size_t g_xbox_map_size;
 size_t xbox_GetMappedSize(void) { return g_xbox_total_ram; }
+int kernel_call_count(void) { return 1; }
+long kernel_log_budget(void) { return 0; }
 void xbox_log(int level, const char *subsystem, const char *fmt, ...)
 {
     (void)level; (void)subsystem; (void)fmt;
@@ -204,9 +206,25 @@ static void game(void)
     if (s_reverse)
         for (n = WORKERS - 1; n >= 0; n--) start_worker(n);
 
-    s_next = xbox_HeapAlloc(PAGE_BYTES, PAGE_BYTES, XBOX_HEAP_VIRTUAL);
-    if (s_next != XBOX_HEAP_BASE)
+    /* Make the first game allocation through the production Nt bridge. */
+    uint32_t saved = g_esp;
+    g_esp -= 5 * 4;
+    BRIDGE_MEM32(HANDLE_VA) = 0;
+    BRIDGE_MEM32(HANDLE_VA + 4) = 380;
+    BRIDGE_MEM32(g_esp) = HANDLE_VA;
+    BRIDGE_MEM32(g_esp + 4) = 0;
+    BRIDGE_MEM32(g_esp + 8) = HANDLE_VA + 4;
+    BRIDGE_MEM32(g_esp + 12) = MEM_RESERVE | MEM_COMMIT;
+    BRIDGE_MEM32(g_esp + 16) = PAGE_READWRITE;
+    bridge_NtAllocateVirtualMemory();
+    s_next = BRIDGE_MEM32(HANDLE_VA);
+    if (g_eax || s_next != XBOX_HEAP_BASE || BRIDGE_MEM32(HANDLE_VA + 4) != PAGE_BYTES)
         fail("unexpected page for the allocation after the workers");
+    BRIDGE_MEM32(g_esp + 4) = HANDLE_VA + 4;
+    BRIDGE_MEM32(g_esp + 8) = MEM_RELEASE;
+    bridge_NtFreeVirtualMemory();
+    if (g_eax) fail("first allocation not released");
+    g_esp = saved;
 }
 
 recomp_func_t recomp_lookup(uint32_t xbox_va)

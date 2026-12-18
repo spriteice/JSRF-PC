@@ -57,7 +57,7 @@ EXPECTED = [
      r"\[HEAPGUARD\] a write of released memory: 0x[0-9A-F]{8}, 8208 bytes into "
      r"0x{a} .* from the test at 0002D9D0 0004ACB0"),
     ("the wrong call",
-     r"\[HEAPGUARD\] released through the wrong call: 0x{a} \(256 bytes from "
+     r"\[HEAPGUARD\] refused release through the wrong call: 0x{a} \(256 bytes from "
      r"ExAllocatePool\), by NtFreeVirtualMemory at 00145A2F 00145A51 on thread \d+"),
     ("written after its release",
      r"\[HEAPGUARD\] written after its release: 0x{a} \(100 bytes from "

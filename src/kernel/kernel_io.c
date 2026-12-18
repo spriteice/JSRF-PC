@@ -496,7 +496,8 @@ void bridge_IoCreateDevice(void)
         return;
     }
 
-    object_va = xbox_HeapAlloc(DEVICE_OBJECT_RESERVATION + extension_size, 16, XBOX_HEAP_DEVICE);
+    object_va = extension_size > UINT32_MAX - DEVICE_OBJECT_RESERVATION ? 0 :
+                xbox_PoolAlloc(DEVICE_OBJECT_RESERVATION + extension_size, XBOX_HEAP_DEVICE);
     if (!object_va) {
         g_eax = 0xC000009Au;   /* STATUS_INSUFFICIENT_RESOURCES */
         return;

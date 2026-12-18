@@ -300,7 +300,7 @@ void bridge_ObfReferenceObject(void);
 void bridge_ObReferenceObjectByName(void);
 void bridge_NtDuplicateObject(void);
 
-/* kernel_memory.c */
+/* kernel_memory.c and xbox_virtual.c */
 
 /* Bridges, for the ordinal table. */
 void bridge_MmAllocateContiguousMemory(void);

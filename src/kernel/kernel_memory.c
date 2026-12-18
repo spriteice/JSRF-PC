@@ -1,8 +1,7 @@
 /*
  * kernel_memory.c - Xbox Memory Management
  *
- * Implements Mm* and NtAllocateVirtualMemory/NtFreeVirtualMemory/NtQueryVirtualMemory
- * using Win32 VirtualAlloc/VirtualFree/VirtualQuery.
+ * Mm* and pool calls. Guest Nt virtual memory calls live in xbox_virtual.c.
  *
  * Xbox contiguous memory (MmAllocateContiguousMemory) is used for GPU-accessible
  * buffers. The GPU's own resources are the renderer's (nv2a_gl); these
@@ -25,6 +24,7 @@
 #include "platform/recomp_log.h"
 #include "guest_callers.h"
 #include "kernel_bridge.h"
+#include "xbox_heap_internal.h"
 
 /* ============================================================================
  * Helper: Xbox protect flags → Win32 protect flags
@@ -356,294 +356,6 @@ void bridge_MmFreeContiguousMemory(void)
     g_eax = 0;
 }
 
-/* ── NtAllocateVirtualMemory (ordinal 184) ────────────────
- * NTSTATUS NtAllocateVirtualMemory(PVOID *BaseAddress, ULONG ZeroBits,
- *     PULONG AllocationSize, ULONG AllocationType, ULONG Protect)
- */
-void bridge_NtAllocateVirtualMemory(void)
-{
-    uint32_t base_ptr = STACK_ARG(0);  /* PVOID* in Xbox VA */
-    uint32_t zero_bits = STACK_ARG(1);
-    uint32_t size_ptr = STACK_ARG(2);  /* PULONG in Xbox VA */
-    uint32_t alloc_type = STACK_ARG(3);
-    uint32_t protect = STACK_ARG(4);
-
-    /* Read the requested size from Xbox memory */
-    uint32_t size = size_ptr ? BRIDGE_MEM32(size_ptr) : 0;
-    /* Read the base address hint (0 = let kernel choose) */
-    uint32_t base_hint = base_ptr ? BRIDGE_MEM32(base_ptr) : 0;
-
-    if (KERNEL_LOG_ON()) {
-        recomp_log_i(RL_INFO, KERNEL, " NtAllocateVirtualMemory: base=0x%08X size=%u type=0x%X prot=0x%X\n",
-                base_hint, size, alloc_type, protect);
-    }
-
-    if (size == 0) {
-        g_eax = 0xC0000045u; /* STATUS_INVALID_PAGE_PROTECTION */
-        return;
-    }
-
-    /*
-     * Xbox NtAllocateVirtualMemory supports two modes:
-     * - MEM_RESERVE (0x2000): Reserve virtual address space
-     * - MEM_COMMIT  (0x1000): Commit pages within a reserved region
-     * - MEM_RESERVE|MEM_COMMIT (0x3000): Both in one call
-     *
-     * The guest heap provides backing on allocation. A later commit at an
-     * existing address can restore access to decommitted pages without
-     * allocating another block.
-     */
-    /* An address above physical RAM is not free memory -- it aliases.
-     *
-     * The runtime maps 64 MB and then mirrors it at 64 MB intervals,
-     * because real Xbox RAM wraps on a 26-bit address bus. So a guest that
-     * sub-allocates past the top of RAM does not get fresh pages, it gets
-     * low memory that something else already owns, and the two quietly
-     * share storage. For example, 0x0CB80000 aliases 0x00B80000 in a mirrored
-     * 64 MB mapping.
-     *
-     * Real hardware wraps *physical* addresses while translating virtual
-     * ones, so this never happens there. Modelling every guest address as
-     * physical is the gap, and that is a bigger change than a bridge fix.
-     * Until then, say so: silent aliasing surfaces as corrupted data
-     * structures far from here, which is the worst way to find it.
-     */
-    if (base_hint >= (g_xbox_map_size ? g_xbox_map_size : g_xbox_total_ram)) {
-        static unsigned warned;
-        if (warned++ < 8)
-            recomp_log_i(RL_WARN, KERNEL,
-                    " WARNING: allocation at 0x%08X is above "
-                    "%u MB mapped; it aliases 0x%08X\n",
-                    base_hint,
-                    (unsigned)((g_xbox_map_size ? g_xbox_map_size
-                                                : g_xbox_total_ram)
-                               / (1024 * 1024)),
-                    (uint32_t)(base_hint % (g_xbox_map_size
-                                            ? g_xbox_map_size
-                                            : g_xbox_total_ram)));
-    }
-
-    if (base_hint != 0 && (alloc_type & 0x2000) == 0) {
-        /* A commit within a reservation reuses the existing allocation. */
-        if (KERNEL_LOG_ON()) {
-            recomp_log_i(RL_INFO, KERNEL, " → MEM_COMMIT on existing region 0x%08X, no-op\n", base_hint);
-        }
-        /* Not quite a no-op: a range the title decommitted earlier
-         * (NtFreeVirtualMemory MEM_DECOMMIT is mprotect PROT_NONE here) has
-         * to become accessible again, or the heap's next segment growth
-         * faults on the first byte it writes. Page-align and restore RW. */
-        if (size) {
-            uint32_t lo = base_hint & ~0xFFFu;
-            uint32_t hi = (base_hint + size + 0xFFFu) & ~0xFFFu;
-            DWORD old;
-            VirtualProtect((void *)XBOX_TO_NATIVE(lo), hi - lo, PAGE_READWRITE, &old);
-            /* the caller expects the rounded base/size back */
-            if (base_ptr) BRIDGE_MEM32(base_ptr) = lo;
-            if (size_ptr) BRIDGE_MEM32(size_ptr) = hi - lo;
-        }
-        g_eax = 0; /* STATUS_SUCCESS */
-        return;
-    }
-
-    /* Allocate from Xbox heap (MEM_RESERVE or MEM_RESERVE|MEM_COMMIT).
-     *
-     * A pure reserve takes address space without committing pages on the
-     * console. PeHeapReserve can exceed physical RAM, and refusing it can
-     * abort CRT startup. Our heap backs every allocation, so try the mapping
-     * above RAM before falling back to a smaller range. RegionSize reports
-     * the actual size to the caller. */
-    uint32_t xbox_va = xbox_HeapAlloc(size, 4096, XBOX_HEAP_VIRTUAL);
-    if (!xbox_va && (alloc_type & 0x2000) && !(alloc_type & 0x1000)) {
-        /* A pure reservation too big for the heap. Take it from the mapped
-         * space above RAM, where it costs no heap and the pages are distinct.
-         *
-         * A caller that sub-allocates the full requested range after a
-         * partial grant can walk past RAM and alias the live heap. */
-        xbox_va = xbox_ReserveAlloc(size, 4096);
-        if (xbox_va) {
-            recomp_log_i(RL_INFO, KERNEL, " NtAllocateVirtualMemory: reserve of %u"
-                            " granted at 0x%08X above RAM\n", size, xbox_va);
-        }
-    }
-    if (!xbox_va && (alloc_type & 0x2000) && !(alloc_type & 0x1000)) {
-        uint32_t want = size;
-        while (want > 0x10000 && !xbox_va) {
-            want /= 2;
-            xbox_va = xbox_HeapAlloc(want, 4096, XBOX_HEAP_VIRTUAL);
-        }
-        if (xbox_va) {
-            recomp_log_i(RL_INFO, KERNEL, " NtAllocateVirtualMemory: reserve of %u "
-                            "clamped to %u (heap cannot back the full range)\n",
-                    size, want);
-            size = want;
-        }
-    }
-    if (!xbox_va) {
-        g_eax = 0xC0000017u; /* STATUS_NO_MEMORY */
-        return;
-    }
-
-    /* Write back the allocated address and actual size */
-    if (base_ptr) BRIDGE_MEM32(base_ptr) = xbox_va;
-    if (size_ptr) BRIDGE_MEM32(size_ptr) = size;
-
-    g_eax = 0; /* STATUS_SUCCESS */
-}
-
-/* ── NtFreeVirtualMemory (ordinal 199) ────────────────────
- * NTSTATUS NtFreeVirtualMemory(PVOID *BaseAddress, PULONG FreeSize,
- *     ULONG FreeType)
- */
-/* -- NtQueryVirtualMemory (ordinal 217, 2 args = 8 bytes) --------------
- *
- * Xbox takes two arguments, not NT's four:
- *
- *     NTSTATUS NtQueryVirtualMemory(PVOID BaseAddress,
- *                                   PMEMORY_BASIC_INFORMATION Info);
- *
- * This has to be a guest-side answer. The existing xbox_NtQueryVirtualMemory
- * in kernel_memory.c calls the host VirtualQuery and memcpy's a host
- * MEMORY_BASIC_INFORMATION into guest memory, whose pointer fields are 64-bit
- * on an x64 build -- so every field after BaseAddress lands in the wrong place.
- *
- * It also has to exist at all. Without a bridge entry the thunk is left
- * unbridged, and a title's CRT heap creation calls this to probe its heap
- * region: RtlCreateHeap does
- *
- *     call NtQueryVirtualMemory ; test eax,eax ; jl fail
- *     cmp  mbi.BaseAddress, requested ; jne fail
- *     cmp  mbi.State, MEM_FREE        ; je  fail
- *
- * and returns 0 on any of those, leaving CRT startup with a null heap.
- *
- * The guest is one flat committed mapping, so that is what we report: any
- * address inside it is MEM_COMMIT / PAGE_READWRITE / MEM_PRIVATE, and anything
- * outside is MEM_FREE rather than an error, which is the honest answer and the
- * one that lets a caller distinguish the two.
- */
-void bridge_NtQueryVirtualMemory(void)
-{
-    uint32_t base_va = STACK_ARG(0);
-    uint32_t info_va = STACK_ARG(1);
-    uint32_t page_base = base_va & ~0xFFFu;
-
-    if (!info_va) {
-        g_eax = 0xC000000Du;               /* STATUS_INVALID_PARAMETER */
-        return;
-    }
-
-    BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, BaseAddress) = page_base;
-    BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, AllocationBase) = page_base;
-    BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, AllocationProtect) = 0x04; /* PAGE_READWRITE */
-    BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, Protect) = 0x04;
-    BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, Type) = 0x20000; /* MEM_PRIVATE */
-
-    if (page_base >= g_xbox_code_lo && page_base < XBOX_TOTAL_RAM) {
-        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, RegionSize) = XBOX_TOTAL_RAM - page_base;
-        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, State) = 0x1000; /* MEM_COMMIT */
-    } else {
-        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, RegionSize) = 0x1000;
-        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, State) = 0x10000; /* MEM_FREE */
-        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, AllocationProtect) = 0;
-        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, Type) = 0;
-    }
-
-    if (KERNEL_LOG_ON()) {
-        recomp_log_i(RL_INFO, KERNEL, " NtQueryVirtualMemory: base=0x%08X -> "
-                        "state=0x%X size=%u\n", base_va,
-                        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, State),
-                        BRIDGE_FIELD32(info_va, XBOX_MEMORY_BASIC_INFORMATION, RegionSize));
-    }
-    g_eax = 0;                                          /* STATUS_SUCCESS */
-}
-
-void bridge_NtFreeVirtualMemory(void)
-{
-    uint32_t base_ptr = STACK_ARG(0);
-    uint32_t size_ptr = STACK_ARG(1);
-    uint32_t free_type = STACK_ARG(2);
-    /* The guest's PVOID* and PSIZE_T are 32-bit slots: widen them here
-     * rather than handing the HLE a pointer it would read 8 bytes through.
-     * Read as 64-bit, *RegionSize picked up the neighbouring dword and a
-     * MEM_DECOMMIT of 0x80010007F000 bytes took the top of guest RAM
-     * PROT_NONE -- JSRF's next heap growth then faulted inside RtlFreeHeap. */
-    uint32_t base = base_ptr ? BRIDGE_MEM32(base_ptr) : 0;
-    uint32_t size = size_ptr ? BRIDGE_MEM32(size_ptr) : 0;
-    PVOID  nbase = base ? (PVOID)XBOX_TO_NATIVE(base) : NULL;
-    SIZE_T nsize = size;
-
-    if (!base) { g_eax = 0xC000000Du; return; }   /* STATUS_INVALID_PARAMETER */
-    if (free_type & 0x8000u) {                       /* MEM_RELEASE */
-        /* The region came from xbox_HeapAlloc (NtAllocateVirtualMemory
-         * above), so give the block back to that allocator. Nothing did
-         * before: the host VirtualFree cannot carve a sub-range out of the
-         * one flat guest mapping, so every VirtualAlloc/VirtualFree pair a
-         * title made leaked its block. JSRF's cache builder reads each disc
-         * file into a fresh VirtualAlloc'd buffer and releases it after the
-         * write -- 44 files in, the 48 MB heap was gone and the copy loop
-         * spun forever on STATUS_NO_MEMORY. A decommitted block is PROT_NONE;
-         * make it writable again before the allocator zero-fills it. */
-        uint32_t blk = xbox_HeapBlockSize(base);
-        if (blk) {
-            DWORD old;
-            VirtualProtect((void *)XBOX_TO_NATIVE(base), blk, PAGE_READWRITE, &old);
-            xbox_HeapFree(base, XBOX_HEAP_VIRTUAL);
-            if (base_ptr) BRIDGE_MEM32(base_ptr) = 0;
-            if (size_ptr) BRIDGE_MEM32(size_ptr) = blk;
-            g_eax = 0;
-            return;
-        }
-        /* Heap space no live block holds: the title released it already.
-         * The console fails the second call, and a title that ignores the
-         * result carries on. The host must not see it: Windows cannot
-         * release part of the guest view (error 487), and the POSIX shim's
-         * VirtualFree says yes to anything. Neither this nor the console can
-         * tell a pointer kept after its release from a block handed out
-         * again since, so a title's own double releases are fixed in its
-         * code (JSRF's in port/resource_load.c). The heap is still told: it
-         * ignores the release, but with RECOMP_HEAP_GUARD on it says where
-         * this one and the first came from. */
-        if (xbox_HeapIsFreeSpace(base)) {
-            if (KERNEL_LOG_ON())
-                recomp_log_i(RL_INFO, KERNEL, " NtFreeVirtualMemory: MEM_RELEASE of 0x%08X,"
-                                " %s\n", base, xbox_HeapDescribe(base));
-            xbox_HeapFree(base, XBOX_HEAP_VIRTUAL);
-            g_eax = 0xC00000A0u;   /* STATUS_MEMORY_NOT_ALLOCATED */
-            return;
-        }
-    }
-    g_eax = (uint32_t)xbox_NtFreeVirtualMemory(&nbase, &nsize, free_type);
-    if (g_eax == 0 && base_ptr && (free_type & 0x8000u))   /* MEM_RELEASE */
-        BRIDGE_MEM32(base_ptr) = 0;
-}
-
-/* -- NtProtectVirtualMemory (ordinal 204, 4 args = 16 bytes) -----------
- *
- *     NTSTATUS NtProtectVirtualMemory(PVOID *BaseAddress, PSIZE_T RegionSize,
- *                                     ULONG NewProtect, PULONG OldProtect);
- *
- * XAPI's VirtualProtect. JSRF calls it to make a buffer PAGE_READWRITE before
- * it fills the buffer and PAGE_READONLY after. Unbridged, the fallback
- * returned success and never wrote *OldProtect.
- *
- * The change is accepted and not applied. The guest is one flat committed
- * read-write mapping, which is what NtQueryVirtualMemory reports, so the old
- * protection is PAGE_READWRITE. Applying it would change nothing a correct
- * title does, and could fault the runtime's own writes into guest memory.
- * The kernel would also round *BaseAddress and *RegionSize to whole pages;
- * they are left as passed, and VirtualProtect discards them.
- */
-void bridge_NtProtectVirtualMemory(void)
-{
-    uint32_t old_ptr = STACK_ARG(3);
-
-    if (!bridge_out_ok(old_ptr, 4, "NtProtectVirtualMemory")) {
-        g_eax = 0xC0000005u;                /* STATUS_ACCESS_VIOLATION */
-        return;
-    }
-    BRIDGE_MEM32(old_ptr) = 0x04; /* PAGE_READWRITE */
-    g_eax = 0;                              /* STATUS_SUCCESS */
-}
 
 /* ── FscGetCacheSize (35) / FscSetCacheSize (37) ───────────
  *
@@ -684,7 +396,7 @@ void bridge_FscSetCacheSize(void)
 void bridge_ExAllocatePool(void)
 {
     uint32_t size = STACK_ARG(0);
-    uint32_t xbox_va = xbox_HeapAlloc(size, 16, XBOX_HEAP_POOL);
+    uint32_t xbox_va = xbox_PoolAlloc(size, XBOX_HEAP_POOL);
 
     if (KERNEL_LOG_ON()) {
         recomp_log_i(RL_INFO, KERNEL, " ExAllocatePool: size=%u → Xbox VA 0x%08X\n",
@@ -698,7 +410,7 @@ void bridge_ExAllocatePoolWithTag(void)
 {
     uint32_t size = STACK_ARG(0);
     uint32_t tag = STACK_ARG(1);
-    uint32_t xbox_va = xbox_HeapAlloc(size, 16, XBOX_HEAP_POOL);
+    uint32_t xbox_va = xbox_PoolAlloc(size, XBOX_HEAP_POOL);
 
     if (KERNEL_LOG_ON()) {
         recomp_log_i(RL_INFO, KERNEL, " ExAllocatePoolWithTag: size=%u tag='%c%c%c%c' → Xbox VA 0x%08X\n",
@@ -728,6 +440,10 @@ void bridge_MmQueryAddressProtect(void)
 {
     uint32_t address = STACK_ARG(0);
 
+    if (address >= XBOX_HEAP_BASE && address < XBOX_HEAP_TOP) {
+        g_eax = xbox_vm_protection(address);
+        return;
+    }
     g_eax = address ? (uint32_t)xbox_MmQueryAddressProtect(XBOX_TO_NATIVE(address))
                     : 0;
 }
@@ -749,6 +465,10 @@ void bridge_MmSetAddressProtect(void)
     uint32_t size = STACK_ARG(1);
     uint32_t prot = STACK_ARG(2);
 
+    if (addr >= XBOX_HEAP_BASE && addr < XBOX_HEAP_TOP) {
+        g_eax = xbox_vm_protect(addr, size, prot);
+        return;
+    }
     xbox_MmSetAddressProtect(XBOX_TO_NATIVE(addr), size, prot);
     g_eax = 0;
 }
@@ -779,19 +499,10 @@ void bridge_MmClaimGpuInstanceMemory(void)
     g_eax = XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE - bytes;
 }
 
-/* ── ExQueryPoolBlockSize (ordinal 24) ────────────────────
- * ULONG ExQueryPoolBlockSize(PVOID PoolBlock)
- *
- * Returns the size of a pool memory block.
- * Since we use HeapAlloc, we can query the Windows heap.
- */
+/* ExQueryPoolBlockSize (ordinal 24) takes the start of a pool block. */
 void bridge_ExQueryPoolBlockSize(void)
 {
-    /* Pool blocks come from xbox_HeapAlloc, so the block table has the real
-     * answer. It used to return a literal 0 on the theory that this is only
-     * ever used for stats -- which is a guess about the caller, and a title
-     * that sizes a copy from it copies nothing. */
-    g_eax = xbox_HeapBlockSize(STACK_ARG(0));
+    g_eax = xbox_pool_size(STACK_ARG(0));
 }
 
 /* ── MmMapIoSpace (ordinal 177) ──────────────────────────
