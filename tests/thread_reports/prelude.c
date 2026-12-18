@@ -34,6 +34,7 @@ double host_info_seconds(void) { return 0.0; }
 void xbox_heap_report(double seconds) { (void)seconds; }
 /* This fixture exercises thread reporting without a mapped guest heap. */
 int xbox_mmtrace_on(void) { return 0; }
+void xbox_mirror_report(void) {}
 NTSTATUS __stdcall xbox_MmQueryStatistics(PXBOX_MM_STATISTICS stats)
 {
     (void)stats;

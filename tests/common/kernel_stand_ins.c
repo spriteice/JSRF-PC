@@ -33,6 +33,8 @@ static void stand_in_called(const char *name)
 /* xbox_memory_layout.c: the guest's registers, where guest memory and the
  * game's code are, and the guest threads' stacks. */
 #ifdef STAND_IN_XBOX_MEMORY_LAYOUT
+#include "kernel/xbox_mirror_probe.h"
+XboxMirrorProbe xbox_mirrors[XBOX_NUM_MIRRORS];
 /* File tests have no contiguous allocations. */
 int xbox_mem_host_write_begin(uint32_t va, uint32_t bytes) { (void)va; (void)bytes; return 1; }
 void xbox_mem_host_write_end(uint32_t va, uint32_t bytes) { (void)va; (void)bytes; }

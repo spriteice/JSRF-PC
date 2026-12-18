@@ -123,6 +123,13 @@ worker stacks and kernel stacks. The image figure covers the loaded
 section span. There is no separate guest page cache. With `RECOMP_MMTRACE`
 the minute report includes these figures for comparison across JSRF plays.
 
+With that switch on, the ordinary RAM mirrors start inaccessible. The
+first data access restores the existing view and records the fault address
+and instruction pointer for the minute report. File I/O counts as a
+potential access even on a short read and has a zero instruction pointer.
+Probing leaves the tiled aperture alone. The default mapping stays eager.
+An unused mirror at one report may still be accessed later in the run.
+
 ### Physical addresses and write watches
 
 `platform/xbox_physical.h` keeps the window tag in guest physical addresses.

@@ -1412,6 +1412,7 @@ static void kernel_memory_minute(void)
     xbox_heap_report(host_info_seconds());
     if (xbox_mmtrace_on()) {
         XBOX_MM_STATISTICS s;
+        xbox_mirror_report();
         if (xbox_MmQueryStatistics(&s) == STATUS_SUCCESS)
             recomp_log_i(RL_INFO, MEM, " guest pages: %u of %u available, %u pool, %u stack,"
                          " %u image, virtual bytes %u committed of %u reserved\n",

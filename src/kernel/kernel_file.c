@@ -21,6 +21,7 @@
 #define _GNU_SOURCE   /* FNM_CASEFOLD */
 #include "kernel.h"
 #include "xbox_watch.h"
+#include "xbox_mirror_probe.h"
 #include "platform/switches.h"
 #include <string.h>
 #include <stdio.h>
@@ -1591,6 +1592,8 @@ void bridge_NtReadFile(void)
         off.HighPart = (LONG)BRIDGE_FIELD32(offset_va, LARGE_INTEGER, HighPart);
         poff = &off;
     }
+    if (sw_given(SW_RECOMP_MMTRACE))
+        xbox_mirror_io((uintptr_t)XBOX_TO_NATIVE(buffer_va), length, 1);
     if (xbox_mem_host_write_begin(buffer_va, length)) {
         g_eax = (uint32_t)xbox_NtReadFile(handle, NULL, NULL, NULL, &ios,
                     XBOX_TO_NATIVE(buffer_va), length, poff);
@@ -1646,6 +1649,8 @@ void bridge_NtWriteFile(void)
         off.HighPart = (LONG)BRIDGE_FIELD32(offset_va, LARGE_INTEGER, HighPart);
         poff = &off;
     }
+    if (sw_given(SW_RECOMP_MMTRACE))
+        xbox_mirror_io((uintptr_t)XBOX_TO_NATIVE(buffer_va), length, 0);
     g_eax = (uint32_t)xbox_NtWriteFile(handle, NULL, NULL, NULL, &ios,
                 XBOX_TO_NATIVE(buffer_va), length, poff);
     bridge_write_iostatus(iostatus, ios.Status, (uint32_t)ios.Information);

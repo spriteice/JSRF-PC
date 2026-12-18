@@ -251,6 +251,7 @@ void *xbox_GetNv2aMemory(void);
  * in it. */
 void *xbox_McpxPlainAt(uint32_t va, uint32_t bytes);
 void xbox_ProtectMirrorsForDebug(void);
+void xbox_mirror_report(void);
 
 /* Dump the guest call stack and abort if the title has not exited within
  * RECOMP_WATCHDOG_SECS seconds. Call from the thread that runs guest code;

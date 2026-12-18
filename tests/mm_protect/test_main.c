@@ -9,6 +9,7 @@
 
 uint8_t *g_apu_ram_ptr;
 int g_apu_window_only;
+XboxMirrorProbe xbox_mirrors[XBOX_NUM_MIRRORS];
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -29,6 +30,31 @@ static void install(void)
     sigemptyset(&sa.sa_mask);
     CHECK_VM(!sigaction(SIGSEGV, &sa, NULL));
 #endif
+}
+
+static void mirror_access(void)
+{
+    volatile uint8_t *p = XBOX_TO_NATIVE_NONNULL(0x80000);
+    XboxMirrorProbe *m = xbox_mirrors;
+    p[5] = 7;
+    CHECK_VM(xbox_mirror_arm(m, (void *)p, P));
+    CHECK_VM(xbox_mirror_arm(m + 1, (void *)(p + P), P));
+    CHECK_VM(xbox_mirror_arm(m + 2, (void *)(p + 2 * P), P));
+    CHECK_VM(!xbox_mirror_touch((uintptr_t)p - 1, 1, 0));
+    CHECK_VM(!xbox_mirror_touch((uintptr_t)p + 3 * P, 0, 0));
+    CHECK_VM(p[5] == 7);
+    CHECK_VM(__atomic_load_n(&m->state, __ATOMIC_ACQUIRE) == MIRROR_OPEN);
+    CHECK_VM(!m->write && m->first == 5 && m->pc);
+    p[6] = 9;
+    CHECK_VM(!m->write && m->first == 5);
+    CHECK_VM(__atomic_load_n(&m[1].state, __ATOMIC_ACQUIRE) == MIRROR_PENDING);
+    p[P + 3] = 42;
+    CHECK_VM(__atomic_load_n(&m[1].state, __ATOMIC_ACQUIRE) == MIRROR_OPEN);
+    CHECK_VM(p[P + 3] == 42 && m[1].write && m[1].first == 3 && m[1].pc);
+    xbox_mirror_io((uintptr_t)p + 2 * P - 1, 2, 1);
+    CHECK_VM(__atomic_load_n(&m[2].state, __ATOMIC_ACQUIRE) == MIRROR_OPEN);
+    CHECK_VM(m[2].write && !m[2].first && !m[2].pc);
+    CHECK_VM(host_page(0x80000 + 2 * P) == RW);
 }
 
 static void addresses(void)
@@ -168,6 +194,7 @@ int main(void)
     g_esp = 0x3000;
     xbox_HeapInit();
     install();
+    mirror_access();
     addresses();
     CHECK_VM(xbox_ContiguousAllocEx(3 * P, 0, UINT32_MAX, P, 0x404) == START_VA);
     stores();

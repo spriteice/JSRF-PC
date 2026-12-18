@@ -811,8 +811,8 @@ void bridge_PsCreateSystemThreadEx(void)
                         return;
                     } else {
                         recomp_log_i(RL_INFO, KERNEL, " PsCreateSystemThreadEx: spawned "
-                                "worker 0x%08X (ctx=0x%08X, stack top 0x%08X)\n",
-                                start_routine, start_context1, stack_top);
+                                "worker 0x%08X (ctx=0x%08X, stack top 0x%08X) TIB 0x%08X\n",
+                                start_routine, start_context1, stack_top, tib);
                         if (xbox_handle_ptr)
                             bridge_write_handle(xbox_handle_ptr, th);
                     }

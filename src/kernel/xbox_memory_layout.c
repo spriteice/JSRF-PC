@@ -13,6 +13,7 @@
  */
 
 #include "xbox_memory_layout.h"
+#include "xbox_mirror_probe.h"
 #include "platform/switches.h"
 #include <stdlib.h>
 #include <unistd.h>
@@ -70,6 +71,7 @@ static HANDLE g_mapping_handle = NULL;
 
 /* Mirror view pointers for cleanup */
 static void *g_mirror_views[XBOX_NUM_MIRRORS] = {0};
+XboxMirrorProbe xbox_mirrors[XBOX_NUM_MIRRORS];
 static void *g_tiled_view = NULL;
 
 /* Contiguous / physical memory window (see MemoryLayoutInit).
@@ -1100,6 +1102,11 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
             );
             if (g_mirror_views[m]) {
                 mirrors_ok++;
+#if defined(_WIN32) || (defined(__linux__) && defined(__x86_64__))
+                if (xbox_mmtrace_on() &&
+                    !xbox_mirror_arm(&xbox_mirrors[m], g_mirror_views[m], g_memory_size))
+                    recomp_log_text(RL_WARN, MEMORY, "  Cannot probe RAM mirror %d\n", m + 1);
+#endif
             } else {
                 recomp_log_text(RL_ERROR, MEMORY, "  Mirror %d: FAILED at %p (error %lu)\n",
                         m + 1, (void *)mirror_base, (unsigned long)GetLastError());
@@ -1192,11 +1199,30 @@ void xbox_ProtectMirrorsForDebug(void)
         if (g_mirror_views[m] &&
             VirtualProtect(g_mirror_views[m], g_memory_size,
                            PAGE_READONLY, &old)) {
+            __atomic_store_n(&xbox_mirrors[m].state, MIRROR_DISABLED, __ATOMIC_RELEASE);
             n++;
         }
     }
     recomp_log_text(RL_INFO, MEMORY, "  Mirrors: %d/%d made read-only (debug)\n",
             n, XBOX_NUM_MIRRORS);
+}
+
+/* Snapshot on the report thread, never in a fault handler. */
+void xbox_mirror_report(void)
+{
+    int armed = 0, used = 0;
+    for (int m = 0; m < XBOX_NUM_MIRRORS; m++) {
+        XboxMirrorProbe *p = &xbox_mirrors[m];
+        uint32_t state = __atomic_load_n(&p->state, __ATOMIC_ACQUIRE);
+        if (state != MIRROR_DISABLED) armed++;
+        if (state == MIRROR_OPEN) {
+            used++;
+            recomp_log_text(RL_INFO, MEMORY, "  RAM mirror %d first %s at guest 0x%08X, host %p\n",
+                            m + 1, p->write ? "write" : "read",
+                            (unsigned)((m + 1) * p->size + p->first), (void *)p->pc);
+        }
+    }
+    recomp_log_text(RL_INFO, MEMORY, "  RAM mirrors touched: %d of %d probed\n", used, armed);
 }
 
 void xbox_MemoryLayoutShutdown(void)
@@ -1210,6 +1236,7 @@ void xbox_MemoryLayoutShutdown(void)
     /* Unmap mirror views first */
     for (int m = 0; m < XBOX_NUM_MIRRORS; m++) {
         if (g_mirror_views[m]) {
+            __atomic_store_n(&xbox_mirrors[m].state, MIRROR_DISABLED, __ATOMIC_RELEASE);
             UnmapViewOfFile(g_mirror_views[m]);
             g_mirror_views[m] = NULL;
         }
