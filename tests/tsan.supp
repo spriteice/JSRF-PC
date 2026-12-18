@@ -21,14 +21,6 @@
 race:^nv2a_pb_scan$
 #   hides at most: nv2a_queue 40000
 
-# Known bug 25: the USB controller's registers (s_hc) are plain memory, read
-# and written at once by the controller's thread and the game's USB driver
-# (xbox_OhciWrite), the status and command words each with a read, a change
-# and a write on both sides (tests/usb_interrupt). Removed by the device
-# register table's USB part (broader-fixes/CODEBASE.md R1). Fixed by b3.
-race:^s_hc$
-#   hides at most: usb_interrupt 6
-
 # By design: tests/fence_wait's fence word, in guest memory, written by the
 # GPU side and polled by the game, as on the console.
 race:^g_guest$

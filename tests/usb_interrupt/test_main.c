@@ -73,6 +73,13 @@ void __gcov_dump(void);
 #define USB_DPC          0x00001100u   /* KDPCs, 28 bytes */
 #define VBLANK_DPC       0x00001140u
 #define HCCA             0x00002000u   /* 256 bytes, 256-aligned */
+#define CONTROL_ED       0x00002100u
+#define SETUP_TD         0x00002110u
+#define DATA_TD          0x00002120u
+#define TAIL_TD          0x00002130u
+#define SETUP_PACKET     0x00002140u
+#define PERIODIC_ED      0x00002150u
+#define REPORT_TD        0x00002160u
 #define CONTROLLER_TIB   0x00003000u
 #define USB_ISR_VA       0x00010000u   /* the routines' guest addresses */
 #define VBLANK_ISR_VA    0x00010010u
@@ -91,9 +98,19 @@ void __gcov_dump(void);
 
 /* OHCI 1.0a's registers and bits, as the game's driver writes them. */
 #define HC_CONTROL           0x04u
+#define HC_COMMAND_STATUS    0x08u
+#define HC_INTERRUPT_DISABLE 0x14u
+#define HC_DONE_HEAD         0x30u
+#define HC_RH_DESCRIPTOR_A   0x48u
+#define HC_RH_PORT_STATUS    0x54u
+#define INTR_RHSC            0x40u
 #define HC_INTERRUPT_STATUS  0x0Cu
 #define HC_INTERRUPT_ENABLE  0x10u
 #define HC_HCCA              0x18u
+#define HC_CONTROL_HEAD      0x20u
+#define CONTROL_ENABLE       0x10u
+#define CONTROL_FILLED       0x02u
+#define INTR_WDH             0x02u
 #define HC_OPERATIONAL       0x80u     /* HcControl.HCFS = 10b */
 #define INTR_SF              0x04u     /* start of frame */
 #define INTR_MIE             0x80000000u
@@ -167,11 +184,16 @@ void xbox_guest_lock_release(void)
     LeaveCriticalSection(&s_lock);
 }
 
-/* No pad on the port: the controller is only asked for its frame interrupt. */
+/* Inject a second driver request while the first list is being processed.
+ * A worker that clears CLF after the walk loses this request. Both this
+ * callback and the ISR run on the controller thread. */
+static int s_claimed_list;
 int usb_gamepad_control(const UsbSetup *setup, uint8_t *out, int max)
 {
     (void)setup; (void)out; (void)max;
-    return -1;
+    s_claimed_list = !(xbox_OhciRead(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, 4) & CONTROL_FILLED);
+    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, CONTROL_FILLED, 4);
+    return 0;
 }
 int usb_gamepad_report(uint8_t *out, int max) { (void)out; (void)max; return 0; }
 
@@ -246,7 +268,22 @@ static void usb_isr(void)
     if (g_fs_base != CONTROLLER_TIB)
         fail("the USB interrupt's routine ran without the controller thread's TIB");
     work();
-    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_INTERRUPT_STATUS, INTR_SF, 4);
+    if (!(xbox_OhciRead(XBOX_OHCI0_BASE + HC_INTERRUPT_STATUS, 1) & INTR_SF))
+        fail("the controller delivered an unlatched frame interrupt");
+    if (!__atomic_load_n(&s_usb_raised, __ATOMIC_RELAXED)) {
+        if (!s_claimed_list ||
+            !(xbox_OhciRead(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, 4) & CONTROL_FILLED))
+            fail("the first control walk lost the request posted during transfer");
+        if (xbox_OhciRead(XBOX_OHCI0_BASE + HC_DONE_HEAD, 4) != REPORT_TD ||
+            BRIDGE_MEM32(HCCA + 0x84) != REPORT_TD ||
+            BRIDGE_MEM32(REPORT_TD + 8) != DATA_TD ||
+            BRIDGE_MEM32(DATA_TD + 8) != SETUP_TD)
+            fail("the done register and HCCA missed the last transfer");
+        xbox_OhciWrite(XBOX_OHCI0_BASE + HC_CONTROL, HC_OPERATIONAL, 4);
+    }
+    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_INTERRUPT_STATUS, INTR_SF, 1);
+    if (xbox_OhciRead(XBOX_OHCI0_BASE + HC_INTERRUPT_STATUS, 1) != INTR_WDH)
+        fail("the frame acknowledgement must preserve the masked completion bit");
     queue_dpc(USB_DPC, 0x11, &s_usb_queued);
     __atomic_add_fetch(&s_usb_raised, 1, __ATOMIC_RELAXED);
     leave();
@@ -514,6 +551,60 @@ static void routines_not_in_dispatch(void)
            "the DPC's %d\n", raised, ran);
 }
 
+/* Exercise a controller independently of bus-master scheduling. The
+ * other controller must still be at reset when the driver starts it. */
+static void check_ohci_registers(void)
+{
+    const uint32_t b = XBOX_OHCI1_BASE;
+    xbox_OhciWrite(b, UINT32_MAX, 4);
+    xbox_OhciWrite(b + HC_DONE_HEAD, UINT32_MAX, 4);
+    if (xbox_OhciRead(b, 4) != 0x10 || xbox_OhciRead(b + HC_DONE_HEAD, 4))
+        fail("the driver overwrote a controller-owned word");
+
+    xbox_OhciWrite(b + HC_INTERRUPT_ENABLE + 3, 0x80, 1);
+    xbox_OhciWrite(b + HC_INTERRUPT_ENABLE, INTR_SF | INTR_RHSC, 1);
+    xbox_OhciWrite(b + HC_INTERRUPT_DISABLE, INTR_SF, 1);
+    if (xbox_OhciRead(b + HC_INTERRUPT_DISABLE, 4) != (INTR_MIE | INTR_RHSC) ||
+        xbox_OhciRead(XBOX_OHCI0_BASE + HC_INTERRUPT_ENABLE, 4))
+        fail("enable and disable did not share one mask per controller");
+    xbox_OhciWrite(b + HC_INTERRUPT_DISABLE + 3, 0x80, 1);
+    if (xbox_OhciRead(b + HC_INTERRUPT_ENABLE, 4) != INTR_RHSC)
+        fail("a high-byte disable changed the source mask");
+
+    xbox_OhciWrite(b + HC_RH_DESCRIPTOR_A + 1, 0xA5, 1);
+    xbox_OhciWrite(b + HC_RH_DESCRIPTOR_A, 0, 1);
+    if (xbox_OhciRead(b + HC_RH_DESCRIPTOR_A, 2) != 0xA502)
+        fail("the root hub lost its port count or policy");
+    xbox_OhciWrite(b + HC_RH_PORT_STATUS, 0x10, 1);
+    if (xbox_OhciRead(b + HC_RH_PORT_STATUS, 4) != 0x00100100 ||
+        xbox_OhciRead(b + HC_INTERRUPT_STATUS, 4) != INTR_RHSC)
+        fail("a port reset failed to latch both changes");
+    xbox_OhciWrite(b + HC_RH_PORT_STATUS + 2, 0x10, 1);
+    xbox_OhciWrite(b + HC_INTERRUPT_STATUS + 1, INTR_RHSC, 1);
+    if (xbox_OhciRead(b + HC_RH_PORT_STATUS, 4) != 0x100 ||
+        xbox_OhciRead(b + HC_INTERRUPT_STATUS, 4) != INTR_RHSC)
+        fail("a port acknowledgement issued a second reset or cleared another lane");
+    xbox_OhciWrite(b + HC_INTERRUPT_STATUS, INTR_RHSC, 1);
+    if (xbox_OhciRead(b + HC_INTERRUPT_STATUS, 4))
+        fail("write-1-to-clear left the hub interrupt pending");
+
+    /* Cross from the command word into status. Only the written lanes
+     * can issue a command or acknowledge a pending source. */
+    xbox_OhciWrite(b + HC_RH_PORT_STATUS, 0x10, 1);
+    xbox_OhciWrite(b + HC_COMMAND_STATUS, 2, 1);
+    xbox_OhciWrite(b + HC_COMMAND_STATUS, 4, 1);
+    xbox_OhciWrite(b + HC_COMMAND_STATUS + 3, INTR_RHSC << 8, 2);
+    if (xbox_OhciRead(b + HC_COMMAND_STATUS, 4) != 6 ||
+        xbox_OhciRead(b + HC_INTERRUPT_STATUS, 4))
+        fail("a crossing write dropped a list request or missed its acknowledgement");
+    xbox_OhciWrite(b + HC_CONTROL, HC_OPERATIONAL, 4);
+    xbox_OhciWrite(b + HC_COMMAND_STATUS, 1, 1);
+    if (xbox_OhciRead(b + HC_COMMAND_STATUS, 4) ||
+        xbox_OhciRead(b + HC_INTERRUPT_ENABLE, 4) ||
+        xbox_OhciRead(b + HC_CONTROL, 4))
+        fail("controller reset did not complete");
+}
+
 int main(void)
 {
     const uint32_t usb_int[]    = { USB_INTERRUPT, USB_ISR_VA, 0, USB_VECTOR, USB_VECTOR, 0, 0 };
@@ -551,9 +642,27 @@ int main(void)
     if (s_tib_taken != 1)
         fail("xbox_OhciInit did not allocate the controller TIB before returning");
     xbox_guest_lock_acquire();
+    check_ohci_registers();
+    /* A zero-length control request, followed by its IN status stage.
+     * Publish the descriptors before enabling the controller. */
+    BRIDGE_MEM32(HCCA) = PERIODIC_ED;
+    BRIDGE_MEM32(PERIODIC_ED) = 1u << 7;
+    BRIDGE_MEM32(PERIODIC_ED + 4) = TAIL_TD;
+    BRIDGE_MEM32(PERIODIC_ED + 8) = REPORT_TD;
+    BRIDGE_MEM32(REPORT_TD) = 2u << 19;
+    BRIDGE_MEM32(REPORT_TD + 8) = TAIL_TD;
+    BRIDGE_MEM32(CONTROL_ED + 4) = TAIL_TD;
+    BRIDGE_MEM32(CONTROL_ED + 8) = SETUP_TD;
+    BRIDGE_MEM32(SETUP_TD + 4) = SETUP_PACKET;
+    BRIDGE_MEM32(SETUP_TD + 8) = DATA_TD;
+    BRIDGE_MEM32(SETUP_TD + 12) = SETUP_PACKET + 7;
+    BRIDGE_MEM32(DATA_TD) = 2u << 19;
+    BRIDGE_MEM32(DATA_TD + 8) = TAIL_TD;
     xbox_OhciWrite(XBOX_OHCI0_BASE + HC_HCCA, HCCA, 4);
+    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_CONTROL_HEAD, CONTROL_ED, 4);
+    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_COMMAND_STATUS, CONTROL_FILLED, 4);
     xbox_OhciWrite(XBOX_OHCI0_BASE + HC_INTERRUPT_ENABLE, INTR_MIE | INTR_SF, 4);
-    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_CONTROL, HC_OPERATIONAL, 4);
+    xbox_OhciWrite(XBOX_OHCI0_BASE + HC_CONTROL, HC_OPERATIONAL | CONTROL_ENABLE | 0x04u, 4);
     xbox_guest_lock_release();
 
     CloseHandle(CreateThread(NULL, 0, title_thread, NULL, 0, NULL));

@@ -7,6 +7,8 @@
  * that decides how the rest gets built.
  */
 #include "ohci.h"
+#include "platform/mmio_word.h"
+#include "platform/xbox_physical.h"
 #include "platform/switches.h"
 #include "../kernel/xbox_memory_layout.h"
 #include "usb_gamepad.h"
@@ -81,12 +83,12 @@ extern OHCI_TLS uint32_t g_fs_base;
 #define OHCI_REG_MAX            0x64
 
 /* HcCommandStatus */
+#define CS_CLF                  0x00000002u   /* control list filled         */
 #define CS_HCR                  0x00000001u   /* host controller reset       */
 
 /* HcInterruptStatus / Enable */
 #define INTR_SO                 0x00000001u   /* scheduling overrun          */
 #define INTR_WDH                0x00000002u   /* writeback done head         */
-#define INTR_SF                 0x00000004u   /* start of frame              */
 #define INTR_SF                 0x00000004u   /* start of frame              */
 #define INTR_RD                 0x00000008u   /* resume detected             */
 #define INTR_UE                 0x00000010u   /* unrecoverable error         */
@@ -126,150 +128,166 @@ static OhciController s_hc[2];
 static int s_enabled;
 static int s_trace;
 
-static uint32_t *reg_of(OhciController *hc, uint32_t off)
+/* Both controllers use the same offset-indexed map. Masks describe the
+ * bits a guest write may affect. The bus master uses the same atomic words
+ * for status, list pointers and completion. */
+enum ohci_kind {
+    HC_RW, HC_RO, HC_COMMAND, HC_W1C, HC_ENABLE, HC_DISABLE,
+    HC_NUMBER, HC_REMAINING, HC_PORT
+};
+
+static const struct ohci_register {
+    enum ohci_kind kind;
+    uint32_t mask;
+} ohci_registers[OHCI_REG_MAX / 4] = {
+    [HcRevision / 4]          = { HC_RO, 0 },
+    [HcControl / 4]           = { HC_RW, UINT32_MAX },
+    [HcCommandStatus / 4]     = { HC_COMMAND, 0xFu },
+    [HcInterruptStatus / 4]   = { HC_W1C, 0x7Fu },
+    [HcInterruptEnable / 4]   = { HC_ENABLE, INTR_MIE | 0x7Fu },
+    [HcInterruptDisable / 4]  = { HC_DISABLE, INTR_MIE | 0x7Fu },
+    [HcHCCA / 4]              = { HC_RW, 0xFFFFFF00u },
+    [HcPeriodCurrentED / 4]   = { HC_RO, 0 },
+    [HcControlHeadED / 4]     = { HC_RW, 0xFFFFFFF0u },
+    [HcControlCurrentED / 4]  = { HC_RW, 0xFFFFFFF0u },
+    [HcBulkHeadED / 4]        = { HC_RW, 0xFFFFFFF0u },
+    [HcBulkCurrentED / 4]     = { HC_RW, 0xFFFFFFF0u },
+    [HcDoneHead / 4]          = { HC_RO, 0 },
+    [HcFmInterval / 4]        = { HC_RW, UINT32_MAX },
+    [HcFmRemaining / 4]       = { HC_REMAINING, 0 },
+    [HcFmNumber / 4]          = { HC_NUMBER, 0 },
+    [HcPeriodicStart / 4]     = { HC_RW, 0x3FFFu },
+    [HcLSThreshold / 4]       = { HC_RW, 0xFFFu },
+    [HcRhDescriptorA / 4]     = { HC_RW, 0xFFFFFF00u },
+    [HcRhDescriptorB / 4]     = { HC_RW, UINT32_MAX },
+    [HcRhStatus / 4]          = { HC_RW, UINT32_MAX },
+    [HcRhPortStatus1 / 4]     = { HC_PORT, UINT32_MAX },
+    [HcRhPortStatus1 / 4 + 1] = { HC_PORT, UINT32_MAX },
+    [HcRhPortStatus1 / 4 + 2] = { HC_RO, 0 },
+    [HcRhPortStatus1 / 4 + 3] = { HC_RO, 0 },
+};
+
+static uint32_t hc_load(const OhciController *hc, uint32_t off)
 {
-    return (off < OHCI_REG_MAX) ? &hc->reg[off / 4] : NULL;
+    return __atomic_load_n(&hc->reg[off / 4], __ATOMIC_ACQUIRE);
 }
 
-/* ---- register semantics ------------------------------------------------ */
-
-static uint64_t ohci_read(void *dev, uint32_t off, int size)
+static void hc_store(OhciController *hc, uint32_t off, uint32_t value)
 {
-    OhciController *hc = (OhciController *)dev;
-    uint32_t aligned = off & ~3u;
-    uint32_t *r = reg_of(hc, aligned);
-    uint32_t v = r ? *r : 0;
+    __atomic_store_n(&hc->reg[off / 4], value, __ATOMIC_RELEASE);
+}
 
-    hc->reads++;
+static void hc_set(OhciController *hc, uint32_t off, uint32_t bits)
+{
+    __atomic_fetch_or(&hc->reg[off / 4], bits, __ATOMIC_ACQ_REL);
+}
 
-    /* HcFmRemaining and HcFmNumber advance on their own. A driver that waits
-     * for the frame counter to move is waiting for the controller to be
-     * running, and a counter that never changes is a controller that is not.
-     * Derived from the read count rather than a timer: it only has to be
-     * monotonic, and a timer here would need a thread to be worth having. */
-    if (aligned == HcFmNumber)
-        v = (hc->reads >> 3) & 0xFFFFu;
-    else if (aligned == HcFmRemaining)
-        v = (hc->reads * 977u) & 0x3FFFu;
+static uint32_t hc_clear(OhciController *hc, uint32_t off, uint32_t bits)
+{
+    return __atomic_fetch_and(&hc->reg[off / 4], ~bits, __ATOMIC_ACQ_REL);
+}
 
-    /* Sub-dword reads take their slice of the containing register. */
-    if (size < 4) {
-        unsigned shift = (off & 3u) * 8u;
-        v >>= shift;
-        if (size == 1) v &= 0xFFu;
-        else if (size == 2) v &= 0xFFFFu;
+static uint32_t ohci_read_word(void *dev, uint32_t off)
+{
+    OhciController *hc = dev;
+    if (off >= OHCI_REG_MAX) return 0;
+    switch (ohci_registers[off / 4].kind) {
+    case HC_DISABLE:
+        return hc_load(hc, HcInterruptEnable);
+    /* Retain the existing polling clock for bring-up, including before
+     * the bus master is operating or interrupts are enabled. */
+    case HC_NUMBER:
+        return (__atomic_load_n(&hc->reads, __ATOMIC_RELAXED) >> 3) & 0xFFFFu;
+    case HC_REMAINING:
+        return (__atomic_load_n(&hc->reads, __ATOMIC_RELAXED) * 977u) & 0x3FFFu;
+    default:
+        return hc_load(hc, off);
     }
+}
 
+static void port_request(OhciController *hc, uint32_t off, uint32_t bits)
+{
+    /* Retry the entire command against a concurrent device arrival. The
+     * high half acknowledges change bits, the low half issues requests. */
+    uint32_t old = hc_load(hc, off), next;
+    do {
+        next = old & ~(bits & 0xFFFF0000u);
+        if (bits & PORT_W_CCS_CLEAR_ENABLE) next &= ~PORT_PES;
+        if ((bits & PORT_W_PES_SET_ENABLE) && (old & PORT_CCS)) next |= PORT_PES;
+        if (bits & PORT_W_PPS_SET_POWER) next |= PORT_PPS;
+        if (bits & PORT_W_CLEAR_POWER) next &= ~PORT_PPS;
+        if (bits & PORT_W_PRS_SET_RESET) {
+            if (old & PORT_CCS) next |= PORT_PES;
+            next |= PORT_PRSC;
+        }
+    } while (!__atomic_compare_exchange_n(&hc->reg[off / 4], &old, next,
+                                           0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    /* Only the controller thread may call the guest ISR. */
+    if (bits & PORT_W_PRS_SET_RESET) hc_set(hc, HcInterruptStatus, INTR_RHSC);
+}
+
+static void ohci_write_word(void *dev, uint32_t off, uint32_t bits, uint32_t lanes)
+{
+    OhciController *hc = dev;
+    if (off >= OHCI_REG_MAX) return;
+    const struct ohci_register *r = &ohci_registers[off / 4];
+    bits &= r->mask;
+    switch (r->kind) {
+    case HC_RW:
+        mmio_replace(&hc->reg[off / 4], bits, lanes & r->mask);
+        break;
+    case HC_COMMAND:
+        if (bits & CS_HCR) {
+            hc_clear(hc, HcControl, 0xC0u);
+            hc_store(hc, HcInterruptStatus, 0);
+            hc_store(hc, HcInterruptEnable, 0);
+            hc_store(hc, off, 0);  /* HCR completes synchronously */
+        } else {
+            hc_set(hc, off, bits);
+        }
+        break;
+    case HC_W1C:
+        hc_clear(hc, off, bits);
+        break;
+    case HC_ENABLE:
+        hc_set(hc, HcInterruptEnable, bits);
+        break;
+    case HC_DISABLE:
+        hc_clear(hc, HcInterruptEnable, bits);
+        break;
+    case HC_PORT:
+        port_request(hc, off, bits);
+        break;
+    case HC_NUMBER:
+    case HC_REMAINING:
+    case HC_RO:
+        break;
+    }
+}
+
+static uint32_t ohci_read(OhciController *hc, uint32_t off, int size)
+{
+    __atomic_fetch_add(&hc->reads, 1, __ATOMIC_RELAXED);
+    uint32_t v = mmio_load(hc, off, size, ohci_read_word);
     if (s_trace) {
         static unsigned n;
-        if (n++ < 600)
+        if (__atomic_fetch_add(&n, 1, __ATOMIC_RELAXED) < 600)
             recomp_log_text(RL_INFO, OHCI, "  [OHCI%d] read  +0x%02X = %08X\n",
-                    hc->index, off, (uint32_t)v);
+                            hc->index, off, v);
     }
     return v;
 }
 
-static void ohci_write(void *dev, uint32_t off, uint64_t val, int size)
+static void ohci_write(OhciController *hc, uint32_t off, uint32_t v, int size)
 {
-    OhciController *hc = (OhciController *)dev;
-    uint32_t aligned = off & ~3u;
-    uint32_t *r = reg_of(hc, aligned);
-    uint32_t v = (uint32_t)val;
-
-    hc->writes++;
-    if (!r)
-        return;
-
+    __atomic_fetch_add(&hc->writes, 1, __ATOMIC_RELAXED);
     if (s_trace) {
         static unsigned n;
-        if (n++ < 600)
+        if (__atomic_fetch_add(&n, 1, __ATOMIC_RELAXED) < 600)
             recomp_log_text(RL_INFO, OHCI, "  [OHCI%d] write +0x%02X = %08X\n",
-                    hc->index, off, v);
+                            hc->index, off, v);
     }
-
-    switch (aligned) {
-    case HcRevision:                    /* read-only */
-        return;
-
-    case HcCommandStatus:
-        /* HCR is self-clearing: the controller resets and drops the bit, and
-         * a driver polls for exactly that. Leaving it set is a hang, and it
-         * is the first thing a driver does, so it would be the only thing
-         * anyone ever saw of this file. */
-        *r |= v;
-        if (*r & CS_HCR) {
-            *r &= ~CS_HCR;
-            hc->reg[HcControl / 4] &= ~0xC0u;    /* back to UsbReset state  */
-            hc->reg[HcInterruptStatus / 4] = 0;
-            hc->reg[HcInterruptEnable / 4] = 0;
-        }
-        return;
-
-    case HcInterruptStatus:
-        *r &= ~v;                       /* write 1 to clear                 */
-        return;
-
-    case HcInterruptEnable:
-        hc->reg[HcInterruptEnable / 4] |= v;
-        return;
-
-    case HcInterruptDisable:
-        hc->reg[HcInterruptEnable / 4] &= ~v;
-        return;
-
-    case HcFmNumber:
-    case HcFmRemaining:
-        return;                         /* driven by the controller         */
-
-    case HcRhDescriptorA:
-        /* NumberDownstreamPorts is ours; the driver may set the power and
-         * over-current policy bits above it. */
-        *r = (*r & 0x000000FFu) | (v & ~0x000000FFu);
-        return;
-
-    case HcRhPortStatus1:
-    case HcRhPortStatus1 + 4: {
-        /* Writes here are set/clear requests by bit position, not a value to
-         * store. Getting that wrong looks like a port that will not enable. */
-        unsigned port = (aligned - HcRhPortStatus1) / 4;
-        uint32_t *ps = &hc->reg[(HcRhPortStatus1 + port * 4) / 4];
-
-        if (v & PORT_W_CCS_CLEAR_ENABLE) *ps &= ~PORT_PES;
-        if (v & PORT_W_PES_SET_ENABLE)   *ps |= (*ps & PORT_CCS) ? PORT_PES : 0;
-        if (v & PORT_W_PPS_SET_POWER)    *ps |= PORT_PPS;
-        if (v & PORT_W_CLEAR_POWER)      *ps &= ~PORT_PPS;
-        if (v & PORT_W_PRS_SET_RESET) {
-            /* Reset completes immediately -- there is no wire to settle -- so
-             * PRS is never observed set. What matters is what the driver
-             * checks afterwards: a present device comes back enabled, and the
-             * reset-change bit says the reset finished.
-             *
-             * Only the status bit is set here. Delivering the interrupt is the
-             * controller thread's job, because this runs on the guest's own
-             * thread inside a fault handler, and pointing g_esp at a worker
-             * stack from here would overwrite the stack pointer of the thread
-             * being interrupted. */
-            if (*ps & PORT_CCS)
-                *ps |= PORT_PES;
-            *ps |= PORT_PRSC;
-            hc->reg[HcInterruptStatus / 4] |= INTR_RHSC;
-        }
-        /* The change bits are write-1-to-clear, in the high half. */
-        *ps &= ~(v & 0xFFFF0000u);
-        return;
-    }
-
-    default:
-        break;
-    }
-
-    if (size == 4) {
-        *r = v;
-    } else {
-        unsigned shift = (off & 3u) * 8u;
-        uint32_t mask = ((size == 1) ? 0xFFu : 0xFFFFu) << shift;
-        *r = (*r & ~mask) | ((v << shift) & mask);
-    }
+    mmio_store(hc, off, v, size, ohci_write_word);
 }
 
 /* ---- the control list -------------------------------------------------- */
@@ -343,19 +361,13 @@ static UsbSetup g_setup;
  * "the guest is reading the pad" on the first report, so it printed nothing
  * at all, in every log ever captured.
  */
-#define OHCI_CONTIG_BASE 0x80000000u   /* kernel.h's XBOX_CONTIG_BASE, which
-                                        * this file does not include: the
-                                        * device models are built without the
-                                        * kernel's surface on purpose. */
-#define OHCI_CONTIG_SIZE (64u * 1024u * 1024u)
-
 static int guest_ok(uint32_t va, uint32_t bytes)
 {
     size_t mapped = xbox_GetMappedSize();
     if (va == 0)
         return 0;
-    if (va >= OHCI_CONTIG_BASE)
-        return (uint64_t)(va - OHCI_CONTIG_BASE) + bytes <= OHCI_CONTIG_SIZE;
+    if (va >= XBOX_CONTIG_BASE)
+        return (uint64_t)(va - XBOX_CONTIG_BASE) + bytes <= XBOX_CONTIG_SIZE;
     return mapped != 0 && (uint64_t)va + bytes <= (uint64_t)mapped;
 }
 
@@ -523,23 +535,14 @@ static void ohci_finish_lists(OhciController *hc, uint32_t done_head,
                               int completed)
 {
     if (completed) {
-        uint32_t hcca = hc->reg[HcHCCA / 4];
-        if (hcca)
+        uint32_t hcca = hc_load(hc, HcHCCA);
+        if (guest_ok(hcca, 0x100))
             wr32(hcca + HCCA_DONE_HEAD, done_head);
-        hc->reg[HcDoneHead / 4] = done_head;
-        hc->reg[HcInterruptStatus / 4] |= INTR_WDH;
+        hc_store(hc, HcDoneHead, done_head);
+        hc_set(hc, HcInterruptStatus, INTR_WDH);
     }
 }
 
-static int ohci_run_control_list(OhciController *hc)
-{
-    uint32_t done_head = 0;
-    int completed = 0;
-    ohci_run_ed_list(hc, hc->reg[HcControlHeadED / 4] & ED_PTR_MASK,
-                     &done_head, &completed);
-    ohci_finish_lists(hc, done_head, completed);
-    return completed;
-}
 
 /*
  * The periodic list, which is where the controller finds the pad.
@@ -562,14 +565,14 @@ static int ohci_run_control_list(OhciController *hc)
  * hence `seen` -- so a tick delivers one report per endpoint, and the pad is
  * read as often as this loop runs.
  */
-static int ohci_run_periodic_list(OhciController *hc)
+static void ohci_run_periodic_list(OhciController *hc, uint32_t *done_head, int *completed)
 {
-    uint32_t hcca = hc->reg[HcHCCA / 4];
-    uint32_t done_head = 0, seen[32];
-    int completed = 0, nseen = 0, i;
+    uint32_t hcca = hc_load(hc, HcHCCA);
+    uint32_t seen[32];
+    int nseen = 0, i;
 
-    if (!hcca || !guest_ok(hcca, 0x100))
-        return 0;
+    if (!guest_ok(hcca, 0x100))
+        return;
 
     for (i = 0; i < 32; i++) {
         uint32_t ed = rd32(hcca + (uint32_t)i * 4) & ED_PTR_MASK;
@@ -578,10 +581,8 @@ static int ohci_run_periodic_list(OhciController *hc)
         for (j = 0; j < nseen; j++) if (seen[j] == ed) { dup = 1; break; }
         if (dup) continue;
         if (nseen < 32) seen[nseen++] = ed;
-        ohci_run_ed_list(hc, ed, &done_head, &completed);
+        ohci_run_ed_list(hc, ed, done_head, completed);
     }
-    ohci_finish_lists(hc, done_head, completed);
-    return completed;
 }
 
 /* ---- raising an interrupt --------------------------------------------- */
@@ -628,20 +629,14 @@ static int ohci_call_isr(OhciController *hc)
     return claimed;
 }
 
-/* Set the status bits and, if the driver has unmasked them, call the ISR.
- *
- * MIE is the master enable and HcInterruptEnable is the per-source mask; a
- * controller that interrupts through either of those while they are clear is
- * a controller the driver has every right to be confused by.
- */
+/* Producers have already latched each event. Recheck the line at delivery,
+ * without reasserting a source that the driver has since acknowledged. */
 static void ohci_raise(OhciController *hc, uint32_t source)
 {
-    uint32_t enable = hc->reg[HcInterruptEnable / 4];
+    uint32_t enable = hc_load(hc, HcInterruptEnable);
     int claimed;
-
-    hc->reg[HcInterruptStatus / 4] |= source;
-
-    if (!(enable & INTR_MIE) || !(enable & source))
+    source &= enable & hc_load(hc, HcInterruptStatus);
+    if (!(enable & INTR_MIE) || !source)
         return;
 
     claimed = ohci_call_isr(hc);
@@ -702,13 +697,6 @@ static void ohci_reset(OhciController *hc, uint32_t base, int index)
  * A separate thread has its own copy, and it also happens to be what the
  * hardware does -- an interrupt arrives when the controller decides, not when
  * the driver next reads a register.
- *
- * ponytail: one delivery, of the root hub status change that is already
- * pending from bring-up. There is nothing behind it yet -- no descriptor list
- * walking, so an enumeration attempt has nothing to answer it -- and the point
- * of this delivery is to find out what the driver does when it finally gets
- * the interrupt it has been waiting for. Repeat delivery and the transfer
- * lists come after that answer, not before it.
  */
 static DWORD WINAPI ohci_thread(LPVOID param)
 {
@@ -722,8 +710,6 @@ static DWORD WINAPI ohci_thread(LPVOID param)
      * because the fault was in the runtime rather than in the title. */
     unsigned waited = 0;
     int plugged = 0;
-    uint32_t last_status = 0;
-    unsigned repeats = 0;
 
     g_fs_base = (uint32_t)(uintptr_t)param;
 
@@ -732,8 +718,8 @@ static DWORD WINAPI ohci_thread(LPVOID param)
         uint32_t control, enable, status;
 
         Sleep(20);
-        control = hc->reg[HcControl / 4];
-        enable  = hc->reg[HcInterruptEnable / 4];
+        control = hc_load(hc, HcControl);
+        enable  = hc_load(hc, HcInterruptEnable);
 
         /* Operational is HCFS == 10b in bits 7:6. Interrupting a controller
          * the driver has not started yet is not a test of anything. */
@@ -742,17 +728,16 @@ static DWORD WINAPI ohci_thread(LPVOID param)
                 break;
             continue;
         }
-        if (!(enable & INTR_MIE))
-            continue;
+        /* MIE masks delivery only. The controller still advances. */
 
         /* Plug the device in once, after the driver is running and listening.
          * Presenting it earlier does not work: the driver clears the connect
          * change during its own bring-up scan, and a reset clears interrupt
          * status, so a device that was always there is one that never
          * arrives. */
-        if (!plugged && (enable & INTR_RHSC)) {
-            hc->reg[HcRhPortStatus1 / 4] |= PORT_CCS | PORT_CSC;
-            hc->reg[HcInterruptStatus / 4] |= INTR_RHSC;
+        if (!plugged && (enable & INTR_MIE) && (enable & INTR_RHSC)) {
+            hc_set(hc, HcRhPortStatus1, PORT_CCS | PORT_CSC);
+            hc_set(hc, HcInterruptStatus, INTR_RHSC);
             plugged = 1;
             recomp_log_i(RL_INFO, OHCI0, " operational after %u ms; device "
                             "arriving on port 1\n", waited * 20);
@@ -772,8 +757,8 @@ static DWORD WINAPI ohci_thread(LPVOID param)
         if (s_trace) {
             static unsigned n;
             if ((n++ % 50) == 0) {
-                uint32_t ch = hc->reg[HcControlHeadED / 4] & ED_PTR_MASK;
-                uint32_t hcca = hc->reg[HcHCCA / 4];
+                uint32_t ch = hc_load(hc, HcControlHeadED) & ED_PTR_MASK;
+                uint32_t hcca = hc_load(hc, HcHCCA);
                 uint32_t it = 0; int k, live = 0;
                 for (k = 0; k < 32; k++)
                     if ((it = rd32(hcca + (uint32_t)k * 4) & ED_PTR_MASK) != 0)
@@ -790,10 +775,19 @@ static DWORD WINAPI ohci_thread(LPVOID param)
             }
         }
 
-        if ((control & 0x10u)
-         && guest_ok(hc->reg[HcControlHeadED / 4] & ED_PTR_MASK, 16)) {
-            if (ohci_run_control_list(hc))
-                hc->reg[HcCommandStatus / 4] &= ~0x02u;   /* CLF consumed */
+        /* Publish both schedules together. While WDH is pending the
+         * driver still owns the previous HCCA done chain. */
+        if (!(hc_load(hc, HcInterruptStatus) & INTR_WDH)) {
+            uint32_t done = 0;
+            int completed = 0;
+            if (control & 0x10u) {
+                hc_clear(hc, HcCommandStatus, CS_CLF);
+                uint32_t head = hc_load(hc, HcControlHeadED) & ED_PTR_MASK;
+                ohci_run_ed_list(hc, head, &done, &completed);
+            }
+            if (control & 0x04u)
+                ohci_run_periodic_list(hc, &done, &completed);
+            ohci_finish_lists(hc, done, completed);
         }
 
         /*
@@ -814,40 +808,18 @@ static DWORD WINAPI ohci_thread(LPVOID param)
          * whole USB stack is worth.
          */
         {
-            uint32_t hcca = hc->reg[HcHCCA / 4];
-            hc->reg[HcFmNumber / 4] = (hc->reg[HcFmNumber / 4] + 1) & 0xFFFFu;
-            if (hcca && guest_ok(hcca + 0x80, 4))
-                wr32(hcca + 0x80, hc->reg[HcFmNumber / 4]);
-            hc->reg[HcInterruptStatus / 4] |= INTR_SF;
+            uint32_t hcca = hc_load(hc, HcHCCA);
+            uint32_t frame = (hc_load(hc, HcFmNumber) + 1) & 0xFFFFu;
+            hc_store(hc, HcFmNumber, frame);
+            if (guest_ok(hcca, 0x100))
+                wr32(hcca + 0x80, frame);
+            hc_set(hc, HcInterruptStatus, INTR_SF);
         }
 
-        /* The periodic list, if the driver has enabled it. PeriodicListEnable
-         * is bit 2 of HcControl. */
-        if (control & 0x04u)
-            ohci_run_periodic_list(hc);
-
-        /* Level-triggered, which is what OHCI is: while an enabled source is
-         * set, the line is asserted. The handler clears the status bit, so
-         * this stops on its own -- and if it ever does not, the cap below says
-         * so rather than spinning the ISR forever. */
-        status = hc->reg[HcInterruptStatus / 4] & enable & 0x7Fu;
-        if (!status)
-            continue;
-
-        /* A stuck source is one the handler never clears, which shows up as
-         * the same status delivered over and over. Counting deliveries alone
-         * would trip on a device that is simply busy. */
-        if (status == last_status) {
-            if (++repeats > 200) {
-                recomp_log_i(RL_INFO, OHCI0, " status %08X delivered 200 times "
-                                "without being cleared; stopping\n", status);
-                break;
-            }
-        } else {
-            last_status = status;
-            repeats = 0;
-        }
-        ohci_raise(hc, status);
+        /* Consecutive frames may raise the same source indefinitely.
+         * Each tick delivers at most once and rechecks both masks. */
+        status = hc_load(hc, HcInterruptStatus) & enable & 0x7Fu;
+        if (status) ohci_raise(hc, status);
     }
     return 0;
 }
@@ -865,10 +837,10 @@ void xbox_OhciInit(void)
     if (sw_int(SW_RECOMP_USB) == 0)
         return;
 
-    s_enabled = 1;
     s_trace   = sw_given(SW_RECOMP_USB_TRACE);
     ohci_reset(&s_hc[0], XBOX_OHCI0_BASE, 0);
     ohci_reset(&s_hc[1], XBOX_OHCI1_BASE, 1);
+    __atomic_store_n(&s_enabled, 1, __ATOMIC_RELEASE);
 
     recomp_log_text(RL_INFO, OHCI, "  OHCI: two controllers at 0x%08X and 0x%08X, "
                     "%d ports each, one device on HC0 port 1\n",
@@ -902,7 +874,7 @@ static OhciController *hc_for(uint32_t va)
 {
     int i;
 
-    if (!s_enabled)
+    if (!xbox_OhciEnabled())
         return NULL;
     for (i = 0; i < 2; i++)
         if (va >= s_hc[i].base && va < s_hc[i].base + XBOX_OHCI_SIZE)
@@ -924,7 +896,7 @@ static OhciController *hc_for(uint32_t va)
  * title's XAPI read came back as zero out of plain RAM, and it concluded
  * there was no host controller. Hence a pad the guest never once read.
  */
-int xbox_OhciEnabled(void) { return s_enabled; }
+int xbox_OhciEnabled(void) { return __atomic_load_n(&s_enabled, __ATOMIC_ACQUIRE); }
 
 uint32_t xbox_OhciRead(uint32_t xbox_va, int size)
 {
@@ -949,13 +921,14 @@ void xbox_OhciReport(void)
 {
     int i;
 
-    if (!s_enabled)
+    if (!xbox_OhciEnabled())
         return;
     for (i = 0; i < 2; i++)
         recomp_log_text(RL_INFO, OHCI, "  [OHCI%d] %u reads, %u writes, %u undecoded; "
                         "HcControl=%08X HcIntStatus=%08X port1=%08X\n",
-                i, s_hc[i].reads, s_hc[i].writes, s_hc[i].decode_fail,
-                s_hc[i].reg[HcControl / 4],
-                s_hc[i].reg[HcInterruptStatus / 4],
-                s_hc[i].reg[HcRhPortStatus1 / 4]);
+                i, __atomic_load_n(&s_hc[i].reads, __ATOMIC_RELAXED),
+                __atomic_load_n(&s_hc[i].writes, __ATOMIC_RELAXED), s_hc[i].decode_fail,
+                hc_load(&s_hc[i], HcControl),
+                hc_load(&s_hc[i], HcInterruptStatus),
+                hc_load(&s_hc[i], HcRhPortStatus1));
 }

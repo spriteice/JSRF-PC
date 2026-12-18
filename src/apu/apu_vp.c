@@ -78,8 +78,8 @@ unsigned long g_apu_voices_seen, g_apu_voices_paused;
 static void set_notify_status(MCPXAPUState *d, uint32_t v, int notifier,
                               int status)
 {
-    g_apu_notifies++;
-    hwaddr notify_offset = d->regs[NV_PAPU_FENADDR];
+    __atomic_fetch_add(&g_apu_notifies, 1, __ATOMIC_RELAXED);
+    hwaddr notify_offset = qatomic_read(&d->regs[NV_PAPU_FENADDR]);
     notify_offset += 16 * (MCPX_HW_NOTIFIER_BASE_OFFSET +
                            v * MCPX_HW_NOTIFIER_COUNT + notifier);
     notify_offset += 15;
@@ -89,7 +89,6 @@ static void set_notify_status(MCPXAPUState *d, uint32_t v, int notifier,
 
     qatomic_or(&d->regs[NV_PAPU_ISTS],
                NV_PAPU_ISTS_FEVINTSTS | NV_PAPU_ISTS_FENINTSTS);
-    d->set_irq = true;
 }
 
 /* ============================================================
@@ -151,7 +150,7 @@ static float attenuate(uint16_t vol)
 static uint32_t voice_get_mask(MCPXAPUState *d, uint16_t voice_handle,
                                hwaddr offset, uint32_t mask)
 {
-    hwaddr voice = d->regs[NV_PAPU_VPVADDR] + voice_handle * NV_PAVS_SIZE;
+    hwaddr voice = qatomic_read(&d->regs[NV_PAPU_VPVADDR]) + voice_handle * NV_PAVS_SIZE;
     return (ldl_le_phys(address_space_memory, voice + offset) & mask) >>
            ctz32(mask);
 }
@@ -159,7 +158,7 @@ static uint32_t voice_get_mask(MCPXAPUState *d, uint16_t voice_handle,
 static void voice_set_mask(MCPXAPUState *d, uint16_t voice_handle,
                            hwaddr offset, uint32_t mask, uint32_t val)
 {
-    hwaddr voice = d->regs[NV_PAPU_VPVADDR] + voice_handle * NV_PAVS_SIZE;
+    hwaddr voice = qatomic_read(&d->regs[NV_PAPU_VPVADDR]) + voice_handle * NV_PAVS_SIZE;
     uint32_t v = ldl_le_phys(address_space_memory, voice + offset) & ~mask;
     stl_le_phys(address_space_memory, voice + offset,
                 v | ((val << ctz32(mask)) & mask));
@@ -171,7 +170,7 @@ static void voice_set_mask(MCPXAPUState *d, uint16_t voice_handle,
 
 static void voice_off(MCPXAPUState *d, uint16_t v)
 {
-    g_apu_voice_offs++;
+    __atomic_fetch_add(&g_apu_voice_offs, 1, __ATOMIC_RELAXED);
     voice_set_mask(d, v, NV_PAVS_VOICE_PAR_STATE,
                    NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE, 0);
 
@@ -193,9 +192,9 @@ static void voice_lock(MCPXAPUState *d, uint16_t v, bool lock)
 
     uint64_t mask = 1ULL << (v % 64);
     if (lock) {
-        d->vp.voice_locked[v / 64] |= mask;
+        __atomic_fetch_or(&d->vp.voice_locked[v / 64], mask, __ATOMIC_RELEASE);
     } else {
-        d->vp.voice_locked[v / 64] &= ~mask;
+        __atomic_fetch_and(&d->vp.voice_locked[v / 64], ~mask, __ATOMIC_RELEASE);
     }
 
     qemu_cond_signal(&d->cond);
@@ -232,8 +231,7 @@ static void set_hrir_coeff_tar(MCPXAPUState *d, int channel, int coeff_idx,
  *   - the trap (row 12b's G1): how many times an idle voice trapped the
  *     front end, how many of the title's methods ran while it was trapped,
  *     how often the title read FEDECPARAM while trapped and how many of
- *     those reads weren't the voice the trap was for (a method run in the
- *     trap overwrites it, fe_method), and how many reports each idle voice
+ *     those reads weren't the voice the trap was for, and how many reports each idle voice
  *     took before it left its list (upstream's #340: the first idle voice
  *     left in a list takes every report);
  *   - the stop wait (row 12b's check 1, the Load Game hang): for each voice
@@ -284,7 +282,7 @@ static int vp_trapped(MCPXAPUState *d)
            == NV_PAPU_FECTL_FEMETHMODE_TRAPPED;
 }
 
-/* The title read FEDECPARAM (apu_core.c's mcpx_apu_read). */
+/* The title read FEDECPARAM (apu_core.c's apu_read_word). */
 void mcpx_apu_vp_fedecparam_read(MCPXAPUState *d, uint32_t value);
 void mcpx_apu_vp_fedecparam_read(MCPXAPUState *d, uint32_t value)
 {
@@ -452,7 +450,7 @@ static void watch_after_line_b(MCPXAPUState *d, uint16_t v, uint32_t ba, uint32_
     int peak = 0, any = 0, samples = 0, i;
     for (off = LINE_B_BYTES; off + 36 <= end; off += 36) {
         for (i = 0; i < 9; i++) {
-            hwaddr a = get_data_ptr(d->regs[NV_PAPU_VPSGEADDR], 0xFFFFFFFF, ba + off + 4u * (uint32_t)i);
+            hwaddr a = get_data_ptr(qatomic_read(&d->regs[NV_PAPU_VPSGEADDR]), 0xFFFFFFFF, ba + off + 4u * (uint32_t)i);
             block[i] = ldl_le_phys(address_space_memory, a);
         }
         for (i = 0; i < 36; i++) {
@@ -481,7 +479,7 @@ static void watch_after_line_b(MCPXAPUState *d, uint16_t v, uint32_t ba, uint32_
 /* A method on a voice (fe_method, the title's thread). */
 static void watch_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
 {
-    uint32_t v = d->regs[NV_PAPU_FECV];
+    uint32_t v = qatomic_read(&d->regs[NV_PAPU_FECV]);
     int bit = 0;
     if (!sw_given(SW_RECOMP_APU_WATCH)) return;
     switch (method) {
@@ -611,64 +609,61 @@ static void watch_after(MCPXAPUState *d, uint16_t v)
 
 static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
 {
-    /* RECOMP_APU_TRACE=1: what the title is asking the audio hardware to do.
-     *
-     * "There is no sound" splits at this line. If VOICE_ON never appears, the
-     * title never asked for a sound and the bug is upstream of the hardware
-     * entirely; if it appears and the mix is still silent, the bug is in this
-     * file. Counted rather than printed per call -- DirectSound issues these
-     * by the thousand. */
-    {
-        const int trace = sw_given(SW_RECOMP_APU_TRACE);
-        static int64_t last_ms;
-#define n_on    g_apu_fe_on
-#define n_off   g_apu_fe_off
-#define n_cfg   g_apu_fe_cfg
-#define n_other g_apu_fe_other
-#define n_total g_apu_fe_total
-        /* Counted unconditionally now, not only under the trace switch.
-         *
-         * "The front end stopped being called" and "the front end is being
-         * called and the title is not asking for anything" are different
-         * failures with the same silence, and the freeze report needs to tell
-         * them apart without a second run under a different environment. The
-         * counting is four increments on a path that already does real work. */
-        {
-            int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
-            n_total++;
-            if (method == NV1BA0_PIO_VOICE_ON) n_on++;
-            else if (method == NV1BA0_PIO_VOICE_OFF) n_off++;
-            else if (method >= NV1BA0_PIO_SET_VOICE_CFG_VBIN
-                  && method < NV1BA0_PIO_SET_VOICE_CFG_VBIN + 0x100) n_cfg++;
-            else n_other++;
-            if (!last_ms) last_ms = now;
-            if (trace && now - last_ms >= 2000) {
-                recomp_log_i(RL_INFO, APU_FE, " %u methods: VOICE_ON %u, VOICE_OFF "
-                        "%u, voice cfg %u, other %u\n",
-                        n_total, n_on, n_off, n_cfg, n_other);
-                last_ms = now;
-            }
+    /* Both the guest and the frame thread submit methods. The watchdog
+     * samples their counts without waiting for either thread. */
+    static int64_t last_ms;
+    __atomic_fetch_add(&g_apu_fe_total, 1, __ATOMIC_RELAXED);
+    unsigned *count = &g_apu_fe_other;
+    if (method == NV1BA0_PIO_VOICE_ON) count = &g_apu_fe_on;
+    else if (method == NV1BA0_PIO_VOICE_OFF) count = &g_apu_fe_off;
+    else if (method >= NV1BA0_PIO_SET_VOICE_CFG_VBIN &&
+             method < NV1BA0_PIO_SET_VOICE_CFG_VBIN + 0x100) count = &g_apu_fe_cfg;
+    __atomic_fetch_add(count, 1, __ATOMIC_RELAXED);
+
+    if (sw_given(SW_RECOMP_APU_TRACE)) {
+        int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+        int64_t last = __atomic_load_n(&last_ms, __ATOMIC_RELAXED);
+        if ((!last || now - last >= 2000) &&
+            __atomic_compare_exchange_n(&last_ms, &last, now, 0,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED) && last) {
+            recomp_log_i(RL_INFO, APU_FE, " %u methods: VOICE_ON %u, VOICE_OFF "
+                    "%u, voice cfg %u, other %u\n",
+                    qatomic_read(&g_apu_fe_total), qatomic_read(&g_apu_fe_on),
+                    qatomic_read(&g_apu_fe_off), qatomic_read(&g_apu_fe_cfg),
+                    qatomic_read(&g_apu_fe_other));
         }
-#undef n_on
-#undef n_off
-#undef n_cfg
-#undef n_other
-#undef n_total
     }
 
-    unsigned int slot;
-
-    d->regs[NV_PAPU_FEDECMETH] = method;
-    d->regs[NV_PAPU_FEDECPARAM] = argument;
-    unsigned int selected_handle, list;
+    /* Keep the method and argument together until the guest clears a
+     * trap. Release before dispatch, since VOICE_LOCK takes d->lock. */
+    qemu_mutex_lock(&d->decode_lock);
+    if (!vp_trapped(d)) {
+        qatomic_set(&d->regs[NV_PAPU_FEDECMETH], method);
+        qatomic_set(&d->regs[NV_PAPU_FEDECPARAM], argument);
+        if (method == SE2FE_IDLE_VOICE &&
+            (qatomic_read(&d->regs[NV_PAPU_FETFORCE1]) & NV_PAPU_FETFORCE1_SE2FE_IDLE_VOICE)) {
+            if (sw_given(SW_RECOMP_APU_STATS)) {
+                __atomic_fetch_add(&s_g1.traps, 1, __ATOMIC_RELAXED);
+                __atomic_store_n(&s_trap_voice, argument, __ATOMIC_RELAXED);
+            }
+            /* Publish the mode last, in one store. The frame holds d->lock
+             * just as guest control writes do. */
+            uint32_t ctl = qatomic_read(&d->regs[NV_PAPU_FECTL]);
+            ctl &= ~(NV_PAPU_FECTL_FEMETHMODE | NV_PAPU_FECTL_FETRAPREASON);
+            qatomic_set(&d->regs[NV_PAPU_FECTL], ctl | NV_PAPU_FECTL_FEMETHMODE_TRAPPED |
+                                               NV_PAPU_FECTL_FETRAPREASON_REQUESTED);
+        }
+    }
+    qemu_mutex_unlock(&d->decode_lock);
+    unsigned int slot, selected_handle, list;
 
     switch (method) {
     case NV1BA0_PIO_VOICE_LOCK:
-        voice_lock(d, (uint16_t)d->regs[NV_PAPU_FECV], argument & 1);
+        voice_lock(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]), argument & 1);
         break;
 
     case NV1BA0_PIO_SET_ANTECEDENT_VOICE:
-        d->regs[NV_PAPU_FEAV] = argument;
+        qatomic_set(&d->regs[NV_PAPU_FEAV], argument);
         break;
 
     case NV1BA0_PIO_VOICE_ON: {
@@ -703,17 +698,17 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         bool locked = is_voice_locked(d, (uint16_t)selected_handle);
         if (!locked) voice_lock(d, (uint16_t)selected_handle, true);
 
-        list = GET_MASK(d->regs[NV_PAPU_FEAV], NV_PAPU_FEAV_LST);
+        list = GET_MASK(qatomic_read(&d->regs[NV_PAPU_FEAV]), NV_PAPU_FEAV_LST);
         if (list != NV1BA0_PIO_SET_ANTECEDENT_VOICE_LIST_INHERIT) {
             unsigned int top_reg = voice_list_regs[list - 1].top;
             voice_set_mask(d, (uint16_t)selected_handle,
                            NV_PAVS_VOICE_TAR_PITCH_LINK,
                            NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE,
-                           d->regs[top_reg]);
-            d->regs[top_reg] = selected_handle;
+                           qatomic_read(&d->regs[top_reg]));
+            qatomic_set(&d->regs[top_reg], selected_handle);
         } else {
             unsigned int antecedent_voice =
-                GET_MASK(d->regs[NV_PAPU_FEAV], NV_PAPU_FEAV_VALUE);
+                GET_MASK(qatomic_read(&d->regs[NV_PAPU_FEAV]), NV_PAPU_FEAV_VALUE);
 
             /* No voice to follow: linking after "none" would write the
              * link 0xFFFF voices past the voice array, in the game's memory. */
@@ -828,41 +823,41 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         break;
 
     case NV1BA0_PIO_SET_CURRENT_VOICE:
-        d->regs[NV_PAPU_FECV] = argument;
+        qatomic_set(&d->regs[NV_PAPU_FECV], argument);
         break;
 
     case NV1BA0_PIO_SET_VOICE_CFG_VBIN:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_CFG_VBIN, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_CFG_FMT:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_CFG_FMT, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_CFG_ENV0:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_CFG_ENV0, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_CFG_ENVA:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_CFG_ENVA, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_CFG_ENV1:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_CFG_ENV1, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_CFG_ENVF:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_CFG_ENVF, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_CFG_MISC:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_CFG_MISC, 0xFFFFFFFF, argument);
         break;
 
     case NV1BA0_PIO_SET_VOICE_TAR_HRTF: {
         int handle = GET_MASK(argument, NV1BA0_PIO_SET_VOICE_TAR_HRTF_HANDLE);
-        unsigned int current_voice = d->regs[NV_PAPU_FECV];
+        unsigned int current_voice = qatomic_read(&d->regs[NV_PAPU_FECV]);
         voice_set_mask(d, (uint16_t)current_voice,
                        NV_PAVS_VOICE_CFG_HRTF_TARGET,
                        NV_PAVS_VOICE_CFG_HRTF_TARGET_HANDLE, handle);
@@ -878,52 +873,52 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
     }
 
     case NV1BA0_PIO_SET_VOICE_TAR_VOLA:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_TAR_VOLA, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_TAR_VOLB:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_TAR_VOLB, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_TAR_VOLC:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_TAR_VOLC, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_LFO_ENV:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_TAR_LFO_ENV, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_TAR_FCA:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_TAR_FCA, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_TAR_FCB:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_TAR_FCB, 0xFFFFFFFF, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_TAR_PITCH:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_TAR_PITCH_LINK,
                        NV_PAVS_VOICE_TAR_PITCH_LINK_PITCH,
                        (argument & NV1BA0_PIO_SET_VOICE_TAR_PITCH_STEP) >> 16);
         break;
     case NV1BA0_PIO_SET_VOICE_CFG_BUF_BASE:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_CUR_PSL_START,
                        NV_PAVS_VOICE_CUR_PSL_START_BA, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_CFG_BUF_LBO:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_CUR_PSH_SAMPLE,
                        NV_PAVS_VOICE_CUR_PSH_SAMPLE_LBO, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_BUF_CBO:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_PAR_OFFSET,
                        NV_PAVS_VOICE_PAR_OFFSET_CBO, argument);
         break;
     case NV1BA0_PIO_SET_VOICE_CFG_BUF_EBO:
-        voice_set_mask(d, (uint16_t)d->regs[NV_PAPU_FECV],
+        voice_set_mask(d, (uint16_t)qatomic_read(&d->regs[NV_PAPU_FECV]),
                        NV_PAVS_VOICE_PAR_NEXT,
                        NV_PAVS_VOICE_PAR_NEXT_EBO, argument);
         break;
@@ -934,7 +929,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
 
     case NV1BA0_PIO_SET_CURRENT_INBUF_SGE_OFFSET: {
         hwaddr sge_address =
-            d->regs[NV_PAPU_VPSGEADDR] + d->vp.inbuf_sge_handle * 8;
+            qatomic_read(&d->regs[NV_PAPU_VPSGEADDR]) + d->vp.inbuf_sge_handle * 8;
         stl_le_phys(address_space_memory, sge_address,
                     argument & NV1BA0_PIO_SET_CURRENT_INBUF_SGE_OFFSET_PARAMETER);
         break;
@@ -947,7 +942,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
 
     case NV1BA0_PIO_SET_CURRENT_OUTBUF_SGE_OFFSET: {
         hwaddr sge_address =
-            d->regs[NV_PAPU_VPSGEADDR] + d->vp.outbuf_sge_handle * 8;
+            qatomic_read(&d->regs[NV_PAPU_VPSGEADDR]) + d->vp.outbuf_sge_handle * 8;
         stl_le_phys(address_space_memory, sge_address,
                     argument & NV1BA0_PIO_SET_CURRENT_OUTBUF_SGE_OFFSET_PARAMETER);
         break;
@@ -955,7 +950,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
 
     case NV1BA0_PIO_SET_VOICE_SSL_A: {
         int ssl = 0;
-        unsigned int current_voice = d->regs[NV_PAPU_FECV];
+        unsigned int current_voice = qatomic_read(&d->regs[NV_PAPU_FECV]);
         if (!RECOMP_CHECK(current_voice < MCPX_HW_MAX_VOICES, "voice %u", current_voice))
             break;
         d->vp.ssl[current_voice].base[ssl] =
@@ -966,7 +961,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
     }
     case NV1BA0_PIO_SET_VOICE_SSL_B: {
         int ssl = 1;
-        unsigned int current_voice = d->regs[NV_PAPU_FECV];
+        unsigned int current_voice = qatomic_read(&d->regs[NV_PAPU_FECV]);
         if (!RECOMP_CHECK(current_voice < MCPX_HW_MAX_VOICES, "voice %u", current_voice))
             break;
         d->vp.ssl[current_voice].base[ssl] =
@@ -997,18 +992,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         break;
 
     case SE2FE_IDLE_VOICE:
-        if (d->regs[NV_PAPU_FETFORCE1] & NV_PAPU_FETFORCE1_SE2FE_IDLE_VOICE) {
-            d->regs[NV_PAPU_FECTL] &= ~NV_PAPU_FECTL_FEMETHMODE;
-            d->regs[NV_PAPU_FECTL] |= NV_PAPU_FECTL_FEMETHMODE_TRAPPED;
-            d->regs[NV_PAPU_FECTL] &= ~NV_PAPU_FECTL_FETRAPREASON;
-            d->regs[NV_PAPU_FECTL] |= NV_PAPU_FECTL_FETRAPREASON_REQUESTED;
-            d->set_irq = true;
-            if (sw_given(SW_RECOMP_APU_STATS)) {
-                __atomic_fetch_add(&s_g1.traps, 1, __ATOMIC_RELAXED);
-                __atomic_store_n(&s_trap_voice, argument, __ATOMIC_RELAXED);
-            }
-        }
-        break;
+        break;  /* decoded above */
 
     default:
         /* Handle range-based cases that can't use case ranges in MSVC */
@@ -1039,7 +1023,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         } else if (method >= NV1BA0_PIO_SET_SSL_SEGMENT_OFFSET &&
                    method < NV1BA0_PIO_SET_SSL_SEGMENT_LENGTH + 8 * 64) {
             RECOMP_CHECK((method & 0x3) == 0, "method 0x%X", method);
-            hwaddr addr = d->regs[NV_PAPU_VPSSLADDR]
+            hwaddr addr = qatomic_read(&d->regs[NV_PAPU_VPSSLADDR])
                           + (d->vp.ssl_base_page * 8)
                           + (method - NV1BA0_PIO_SET_SSL_SEGMENT_OFFSET);
             stl_le_phys(address_space_memory, addr, argument);
@@ -1306,9 +1290,9 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
      * no voice is in stream format at all, stream voices exist but are paused,
      * or they run and their offsets never advance. Counting the voices as they
      * are processed separates those without another build. */
-    g_apu_voices_seen++;
-    if (stream) g_apu_stream_voices++;
-    if (paused) g_apu_voices_paused++;
+    __atomic_fetch_add(&g_apu_voices_seen, 1, __ATOMIC_RELAXED);
+    if (stream) __atomic_fetch_add(&g_apu_stream_voices, 1, __ATOMIC_RELAXED);
+    if (paused) __atomic_fetch_add(&g_apu_voices_paused, 1, __ATOMIC_RELAXED);
     bool loop = voice_get_mask(d, (uint16_t)v, NV_PAVS_VOICE_CFG_FMT,
                                NV_PAVS_VOICE_CFG_FMT_LOOP) != 0;
     uint32_t ebo = voice_get_mask(d, (uint16_t)v, NV_PAVS_VOICE_PAR_NEXT,
@@ -1410,7 +1394,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
                 d->vp.ssl[v].ssl_index = 0;
                 voice_off(d, (uint16_t)v);
             } else {
-                g_apu_notify_persist++;
+                __atomic_fetch_add(&g_apu_notify_persist, 1, __ATOMIC_RELAXED);
                 set_notify_status(d, v, MCPX_HW_NOTIFIER_SSLA_DONE +
                                   d->vp.ssl[v].ssl_index,
                                   NV1BA0_NOTIFICATION_STATUS_DONE_SUCCESS);
@@ -1418,7 +1402,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
             return -1;
         }
 
-        hwaddr addr = d->regs[NV_PAPU_VPSSLADDR] + page * 8;
+        hwaddr addr = qatomic_read(&d->regs[NV_PAPU_VPSSLADDR]) + page * 8;
         segment_offset = ldl_le_phys(address_space_memory, addr);
         segment_length = ldl_le_phys(address_space_memory, addr + 4);
         RECOMP_CHECK(segment_offset != 0, "voice %u, list page %d", v, page);
@@ -1460,7 +1444,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
                     linear_addr += ba;
                     for (unsigned int word_index = 0;
                          word_index < (9 * samples_per_block); word_index++) {
-                        hwaddr addr = get_data_ptr(d->regs[NV_PAPU_VPSGEADDR],
+                        hwaddr addr = get_data_ptr(qatomic_read(&d->regs[NV_PAPU_VPSGEADDR]),
                                                    0xFFFFFFFF, linear_addr);
                         adpcm_block[word_index] =
                             ldl_le_phys(address_space_memory, addr);
@@ -1503,7 +1487,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
                       if (f) {
                           uint32_t q;
                           for (q = 0; q < 65536; q += 2) {
-                              hwaddr a = get_data_ptr(d->regs[NV_PAPU_VPSGEADDR],
+                              hwaddr a = get_data_ptr(qatomic_read(&d->regs[NV_PAPU_VPSGEADDR]),
                                                       0xFFFFFFFF, ba + q);
                               uint16_t w = (uint16_t)lduw_le_phys(
                                                address_space_memory, a);
@@ -1522,7 +1506,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
                 addr = segment_offset + cbo * block_size;
             } else {
                 uint32_t linear_addr = ba + cbo * (uint32_t)block_size;
-                addr = get_data_ptr(d->regs[NV_PAPU_VPSGEADDR], 0xFFFFFFFF,
+                addr = get_data_ptr(qatomic_read(&d->regs[NV_PAPU_VPSGEADDR]), 0xFFFFFFFF,
                                     linear_addr);
             }
 
@@ -1562,7 +1546,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
 
     if (cbo >= ebo) {
         if (stream) {
-            g_apu_seg_done++;
+            __atomic_fetch_add(&g_apu_seg_done, 1, __ATOMIC_RELAXED);
             d->vp.ssl[v].ssl_seg += 1;
             cbo = 0;
             if (d->vp.ssl[v].ssl_seg < d->vp.ssl[v].count[ssl_index]) {
@@ -1571,7 +1555,7 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
                 int next_index = (ssl_index + 1) % 2;
                 d->vp.ssl[v].ssl_index = next_index;
                 d->vp.ssl[v].ssl_seg = 0;
-                g_apu_notify_ssl++;
+                __atomic_fetch_add(&g_apu_notify_ssl, 1, __ATOMIC_RELAXED);
                 set_notify_status(d, v, MCPX_HW_NOTIFIER_SSLA_DONE + ssl_index,
                                   NV1BA0_NOTIFICATION_STATUS_DONE_SUCCESS);
             }
@@ -2015,17 +1999,17 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
         current = voice_list_regs[list].current;
         next = voice_list_regs[list].next;
 
-        d->regs[current] = d->regs[top];
+        qatomic_set(&d->regs[current], qatomic_read(&d->regs[top]));
 
-        for (int i = 0; d->regs[current] != 0xFFFF; i++) {
+        for (int i = 0; qatomic_read(&d->regs[current]) != 0xFFFF; i++) {
             if (i >= MCPX_HW_MAX_VOICES) {
                 DPRINTF("Voice list contains invalid entry!\n");
                 break;
             }
 
-            uint16_t v = (uint16_t)d->regs[current];
-            d->regs[next] = voice_get_mask(d, v, NV_PAVS_VOICE_TAR_PITCH_LINK,
-                               NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE);
+            uint16_t v = (uint16_t)qatomic_read(&d->regs[current]);
+            qatomic_set(&d->regs[next], voice_get_mask(d, v, NV_PAVS_VOICE_TAR_PITCH_LINK,
+                               NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE));
 
             if (!voice_get_mask(d, v, NV_PAVS_VOICE_PAR_STATE,
                                 NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE)) {
@@ -2037,7 +2021,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
                  * until the handler takes it out, so it is simply reported
                  * again on the first frame after the trap clears -- the
                  * hardware queues these; this re-detects them. */
-                int report = (d->regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE)
+                int report = (qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE)
                              == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING;
                 if (report)
                     fe_method(d, SE2FE_IDLE_VOICE, v);
@@ -2048,7 +2032,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
                 queue[queue_len].list = list;
                 queue_len++;
             }
-            d->regs[current] = d->regs[next];
+            qatomic_set(&d->regs[current], qatomic_read(&d->regs[next]));
         }
     }
     g1_walked();
@@ -2134,7 +2118,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
 
 void mcpx_apu_vp_init(MCPXAPUState *d)
 {
-    /* Single-threaded - no worker dispatch needed */
+    qemu_mutex_init(&d->decode_lock);
 
     /* RECOMP_APU_MIX=xemu: the sound as xemu plays it with Use DSP off, as
      * it comes set. Each voice's own left and right at the loudest of its
@@ -2153,7 +2137,7 @@ void mcpx_apu_vp_init(MCPXAPUState *d)
 
 void mcpx_apu_vp_finalize(MCPXAPUState *d)
 {
-    (void)d;
+    qemu_mutex_destroy(&d->decode_lock);
 }
 
 void mcpx_apu_vp_reset(MCPXAPUState *d)

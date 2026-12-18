@@ -210,6 +210,15 @@ own host protections. The heap's virtual byte count includes reservations.
 heap guard both off and on. `tests/thread_start_memory` exercises the first
 380-byte allocation after the workers start.
 
+### Device register dispatch
+
+[`kernel_mmio.c`](kernel_mmio.c) first offers accesses to the NV2A
+register table. The port routes the [APU](../apu/README.md) and the
+two [USB controllers](../usb/ohci.h) through the MCPX hooks. A handled
+write ends there. Only unclaimed writes reach the plain mapping.
+[`mmio_word.h`](../platform/mmio_word.h) splits APU and USB accesses at
+word boundaries and supplies each handler with the data and lane mask.
+
 ### NV2A registers and pushbuffer ordering
 
 [`nv2a_intr.c`](nv2a_intr.c) describes the modeled words in one table.

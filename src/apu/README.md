@@ -106,15 +106,42 @@ The VP processes 256 hardware voices per frame:
 ```
 Offset      Name                   Description
 ──────────────────────────────────────────────────
-0x1000      NV_PAPU_ISTS           Interrupt status
+0x1000      NV_PAPU_ISTS           Latched notifications, trap level and global summary
+0x1004      NV_PAPU_IEN            Source and master enables
 0x1100      NV_PAPU_FECTL          Frontend control
+0x1300      NV_PAPU_FEDECMETH      Decoded method
+0x1304      NV_PAPU_FEDECPARAM     Decoded argument
+0x1324      NV_PAPU_FEMEMADDR      Completion address
+0x1334      NV_PAPU_FEMEMDATA      Completion write
 0x2000      NV_PAPU_SECTL          Synth engine control
+0x200C      NV_PAPU_XGSCNT         Read-only clock
 0x202C      NV_PAPU_VPVADDR        VP voice address base
 0x3000+     NV_PAPU_GP*            Global Processor registers
 0x4000+     NV_PAPU_EP*            Encode Processor registers
 ```
 
-Full register definitions in `apu_regs.h`.
+[`apu_regs.h`](apu_regs.h) defines the offsets. The table in
+[`apu_core.c`](apu_core.c) handles the main register bank and the VP
+method window at 0x20000. The addresses are byte offsets into the APU
+aperture. Each aligned word has one atomic storage location. Partial
+writes update only their lanes, including when an access spans two words.
+An unlisted main register retains ordinary storage. VP writes issue
+methods synchronously and PIO_FREE reports the available space.
+
+The timer's vector 5 query and guest reads use the same interrupt
+calculation. Writing a one acknowledges a latched notification. The trap
+source stays asserted while the full mode field equals TRAPPED. HALTED
+shares one bit but raises no trap. The summary requires both the global
+enable and an enabled source.
+
+The frame lock protects pause and wake decisions. The decode lock covers
+publication of an idle voice's method, argument and trap mode. Guest
+methods can execute during the trap without replacing those words.
+When both locks are needed, take the frame lock first. Method dispatch
+releases the decode lock before taking a voice lock. The
+[register cases](../../tests/apu_registers/test_main.c) exercise the
+public MMIO path and the [trap cases](../../tests/apu_trap_lines/test_main.c)
+check an idle report across another method.
 
 ## The QEMU shim
 

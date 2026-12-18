@@ -5,14 +5,14 @@
  * memory at 0xFED00000 reports neither a valid HcRevision nor any root hub
  * ports, so enumeration finds no devices.
  *
- * This is the register half of the answer: a controller that reports a real
- * revision, a root hub with ports, and the handful of registers that have
- * behaviour rather than storage. It does not yet walk the endpoint and
- * transfer descriptor lists, which is what actually moves a report, so a
- * driver that gets this far will find a port and then have nothing to talk to.
- * That is deliberate -- the register trace is what says whether the driver
- * polls HcInterruptStatus or waits on the IRQ, and that answers how much of
- * the rest is needed before any of it is written.
+ * The two controllers share an offset-indexed register table in ohci.c.
+ * Each has independent atomic words. Enable and disable update the same
+ * mask. Status bits latch at the producer and clear on a guest write of
+ * one. Port requests and change acknowledgements update one word together.
+ * The HC0 worker walks control and periodic lists, publishes completions
+ * and delivers enabled interrupts. It claims ControlListFilled before
+ * walking so a new request during a transfer survives. The polling clock
+ * still advances with reads, independent of the worker's frame tick.
  *
  * Written from the OHCI 1.0a specification and guest USB driver code.
  */

@@ -26,7 +26,7 @@
 #include "platform/recomp_log.h"
 
 uint32_t (*g_recomp_mmio_read_fn)(uint32_t addr, unsigned size);
-void (*g_recomp_mmio_write_fn)(uint32_t addr, uint32_t val, unsigned size);
+int (*g_recomp_mmio_write_fn)(uint32_t addr, uint32_t val, unsigned size);
 
 /* Guest polls since the last executor report. */
 static unsigned long s_cache1_status_reads;
@@ -64,13 +64,11 @@ void recomp_mmio_write(uint32_t addr, uint32_t val, unsigned size)
     if (sw_given(SW_RECOMP_MMIO_TRACE))
         recomp_log_i(RL_INFO, MMIO, " wr%u 0x%08X <- 0x%08X\n", size * 8, addr, val);
     /* Only unclaimed registers get a plain store. */
-    if (!xbox_nv2a_reg_write(addr, val, size)) {
-        switch (size) {
-        case 1:  *(volatile uint8_t *)plain(addr) = (uint8_t)val; break;
-        case 2:  *(volatile uint16_t *)plain(addr) = (uint16_t)val; break;
-        default: *(volatile uint32_t *)plain(addr) = val; break;
-        }
+    if (xbox_nv2a_reg_write(addr, val, size)) return;
+    if (g_recomp_mmio_write_fn && g_recomp_mmio_write_fn(addr, val, size)) return;
+    switch (size) {
+    case 1:  *(volatile uint8_t *)plain(addr) = (uint8_t)val; break;
+    case 2:  *(volatile uint16_t *)plain(addr) = (uint16_t)val; break;
+    default: *(volatile uint32_t *)plain(addr) = val; break;
     }
-    if (g_recomp_mmio_write_fn)
-        g_recomp_mmio_write_fn(addr, val, size);
 }

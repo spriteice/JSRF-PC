@@ -186,15 +186,16 @@ static void print_guest_context(void)
     }
 }
 
-/* APU register window handlers: offset within the 512 KB APU aperture. */
+/* Audio and USB share the MCPX hooks but can be disabled separately. */
+static int audio_mmio;
 extern MCPXAPUState *g_apu_state;
-static uint32_t jsrf_apu_mmio_read(uint32_t addr, unsigned size)
+static uint32_t jsrf_mcpx_mmio_read(uint32_t addr, unsigned size)
 {
     uint32_t off = addr - 0xFE800000u;
-    if (off < 0x30000u && g_apu_state)
+    if (off < 0x30000u && audio_mmio && g_apu_state)
         return (uint32_t)mcpx_apu_mmio_read(g_apu_state, off, size);
     /* The USB host controllers, at the top of the same aperture. */
-    if (addr >= 0xFED00000u && addr < 0xFED09000u && xbox_OhciEnabled())
+    if (xbox_OhciOwnsAddress(addr))
         return xbox_OhciRead(addr, (int)size);
     switch (size) {
     case 1:  return *(volatile uint8_t *)((uintptr_t)addr + g_xbox_mem_offset);
@@ -202,22 +203,27 @@ static uint32_t jsrf_apu_mmio_read(uint32_t addr, unsigned size)
     default: return *(volatile uint32_t *)((uintptr_t)addr + g_xbox_mem_offset);
     }
 }
-static void jsrf_apu_mmio_write(uint32_t addr, uint32_t val, unsigned size)
+/* Return 1 for a handled store. A device command must never also land
+ * in the plain MCPX mapping. */
+static int jsrf_mcpx_mmio_write(uint32_t addr, uint32_t val, unsigned size)
 {
     uint32_t off = addr - 0xFE800000u;
-    if (off < 0x30000u && g_apu_state) {
+    if (off < 0x30000u && audio_mmio && g_apu_state) {
         mcpx_apu_mmio_write(g_apu_state, off, val, size);
-        return;
+        return 1;
     }
-    if (addr >= 0xFED00000u && addr < 0xFED09000u && xbox_OhciEnabled()) {
+    if (xbox_OhciOwnsAddress(addr)) {
         xbox_OhciWrite(addr, val, (int)size);
-        return;
+        return 1;
     }
     /* AC'97 bus master (0xFEC00100..): the RR (reset registers) bit of a
      * channel control register self-clears on hardware, and DirectSound
      * spins on a register copy it read right after writing it. */
-    if (addr >= 0xFEC00100u && addr < 0xFEC00200u && size == 1 && (val & 2))
+    if (audio_mmio && addr >= 0xFEC00100u && addr < 0xFEC00200u && size == 1 && (val & 2)) {
         *(volatile uint8_t *)((uintptr_t)addr + g_xbox_mem_offset) = (uint8_t)(val & ~2u);
+        return 1;
+    }
+    return 0;
 }
 
 static void term_handler(int sig)
@@ -808,13 +814,7 @@ static int host_main(void)
          * the emulation; the lifted code's memory macros call these for
          * any access in [RECOMP_MMIO_LO, RECOMP_MMIO_HI). Without it the
          * VP never runs and DirectSound's play cursor never moves. */
-        if (!sw_given(SW_JSRF_NO_APU_MMIO)) {
-            extern uint32_t (*g_recomp_mmio_read_fn)(uint32_t, unsigned);
-            extern void (*g_recomp_mmio_write_fn)(uint32_t, uint32_t, unsigned);
-            g_recomp_mmio_read_fn = jsrf_apu_mmio_read;
-            g_recomp_mmio_write_fn = jsrf_apu_mmio_write;
-            recomp_log_text(RL_INFO, BOOT, "  APU: MMIO 0xFE800000..0xFED00000 routed (APU emulation + AC97 quirks)\n");
-        }
+        audio_mmio = !sw_given(SW_JSRF_NO_APU_MMIO);
     }
 
     /* The USB host controllers.
@@ -826,6 +826,10 @@ static int host_main(void)
      * what a run showed: the guest read the pad zero times in seventy
      * seconds. On unless RECOMP_USB=0. */
     xbox_OhciInit();
+    if (audio_mmio || xbox_OhciEnabled()) {
+        g_recomp_mmio_read_fn = jsrf_mcpx_mmio_read;
+        g_recomp_mmio_write_fn = jsrf_mcpx_mmio_write;
+    }
 
     /* Step 7: Call the recompiled entry point */
     recomp_log_more("\n");

@@ -328,12 +328,12 @@ void mcpx_apu_play_test_tone(MCPXAPUState *d)
 
     /* Make sure waveOut is running - enable SECTL and resume APU thread */
     qemu_mutex_lock(&d->lock);
-    d->regs[NV_PAPU_SECTL] = NV_PAPU_SECTL_XCNTMODE & ~NV_PAPU_SECTL_XCNTMODE_OFF;
-    d->regs[NV_PAPU_FECTL] = NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING;
+    qatomic_set(&d->regs[NV_PAPU_SECTL], NV_PAPU_SECTL_XCNTMODE & ~NV_PAPU_SECTL_XCNTMODE_OFF);
+    qatomic_set(&d->regs[NV_PAPU_FECTL], NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING);
     /* Initialize empty voice lists so VP frame doesn't crash */
-    d->regs[NV_PAPU_TVL2D] = 0xFFFF;
-    d->regs[NV_PAPU_TVL3D] = 0xFFFF;
-    d->regs[NV_PAPU_TVLMP] = 0xFFFF;
+    qatomic_set(&d->regs[NV_PAPU_TVL2D], 0xFFFF);
+    qatomic_set(&d->regs[NV_PAPU_TVL3D], 0xFFFF);
+    qatomic_set(&d->regs[NV_PAPU_TVLMP], 0xFFFF);
     mcpx_apu_resume(d);
     qemu_mutex_unlock(&d->lock);
 

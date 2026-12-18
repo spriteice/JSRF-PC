@@ -471,7 +471,6 @@ struct MCPXAPUState {
     /*< public >*/
 
     bool exiting;
-    bool set_irq;
 
     QemuThread apu_thread;
     QemuMutex lock;
@@ -488,6 +487,9 @@ struct MCPXAPUState {
     MCPXAPUGPState gp;
     MCPXAPUEPState ep;
 
+    /* Serializes front-end decode publication across PIO and idle reports.
+     * Never take the frame lock while holding this lock. */
+    QemuMutex decode_lock;
     uint32_t regs[0x20000];
 
     int ep_frame_div;

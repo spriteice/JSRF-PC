@@ -206,6 +206,11 @@ void xbox_ContiguousUsage(uint32_t *live, uint32_t *peak, uint32_t *high, uint32
 /* Wake the NV2A acknowledgement thread now (D3D KickOff). */
 void xbox_nv2a_kick(void);
 void xbox_nv2a_hurry(int on);
+/* The port supplies the MCPX devices. Its read hook returns plain memory
+ * outside those devices. Its write hook returns 1 when a device handled
+ * the write, leaving plain storage to kernel_mmio.c otherwise. */
+extern uint32_t (*g_recomp_mmio_read_fn)(uint32_t addr, unsigned size);
+extern int (*g_recomp_mmio_write_fn)(uint32_t addr, uint32_t val, unsigned size);
 /* NV2A register accesses handled by nv2a_intr.c return 1. Unclaimed
  * accesses fall through to the normal device window. */
 int xbox_nv2a_reg_read(uint32_t addr, unsigned size, uint32_t *val);

@@ -102,7 +102,6 @@ static int hrtf_case(MCPXAPUState *d)
     put(voice + NV_PAVS_VOICE_TAR_VOLC, 0xFFFFFFFF);            /* the other four off */
     put(voice + NV_PAVS_VOICE_TAR_PITCH_LINK, 0x0000FFFF);
 
-    mcpx_apu_vp_init(d);
     mcpx_apu_dsp_init(d);
     mcpx_apu_vp_write(d, NV1BA0_PIO_SET_HRTF_SUBMIXES, 6 | 8 << 8 | 7 << 16 | 9 << 24, 4);
     mcpx_apu_vp_write(d, NV1BA0_PIO_SET_HRTF_HEADROOM, 0, 4);
@@ -131,6 +130,7 @@ static int hrtf_case(MCPXAPUState *d)
 static int done(MCPXAPUState *d, int status)
 {
     if (d) {
+        if (g_apu_ram_ptr) mcpx_apu_vp_finalize(d);
         free(d->gp.dsp);
         free(d->ep.dsp);
         free(d);
@@ -152,6 +152,7 @@ int main(int argc, char **argv)
 
     g_apu_ram_ptr = calloc(1, 64u << 20);
     if (!d || !g_apu_ram_ptr) return done(d, 1);
+    mcpx_apu_vp_init(d);
     d->ram_ptr = g_apu_ram_ptr;
     for (i = 0; i < FRAMES; i++)
         memcpy(g_apu_ram_ptr + DATA + 4 * i, frame, 4);
@@ -176,7 +177,6 @@ int main(int argc, char **argv)
     put(voice + NV_PAVS_VOICE_TAR_VOLC, 0xFFFFFFFF);            /* 4 and 5 off */
     put(voice + NV_PAVS_VOICE_TAR_PITCH_LINK, 0x0000FFFF);      /* 48 kHz, the last voice */
 
-    mcpx_apu_vp_init(d);
     mcpx_apu_dsp_init(d);
     for (i = 0; i < 20; i++) {
         memset(mixbins, 0, sizeof mixbins);

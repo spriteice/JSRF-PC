@@ -409,5 +409,4 @@ static void mcpx_apu_reset_locked(MCPXAPUState *d)
         memset((void *)d->ep.dsp->core.pram_opcache, 0,
                sizeof(d->ep.dsp->core.pram_opcache));
     }
-    d->set_irq = false;
 }

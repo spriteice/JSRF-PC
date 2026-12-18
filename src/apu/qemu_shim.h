@@ -293,8 +293,8 @@ typedef struct VMStateDescription {
 #define OBJECT_CHECK(type, obj, name) ((type*)(obj))
 
 /* atomic operations */
-#define qatomic_read(ptr) (*(ptr))
-#define qatomic_set(ptr, val) (*(ptr) = (val))
+#define qatomic_read(ptr) __atomic_load_n((ptr), __ATOMIC_ACQUIRE)
+#define qatomic_set(ptr, val) __atomic_store_n((ptr), (val), __ATOMIC_RELEASE)
 #define qatomic_fetch_add(ptr, val) __sync_fetch_and_add((ptr), (val))
 
 #ifdef _MSC_VER

@@ -272,6 +272,13 @@ static void fresh_registers(void)
     memset(s_regs, 0, REGS_BYTES);
 }
 
+/* A second device claims one otherwise plain word. A command sent there
+ * must never reach its backing store. */
+static int claim_word(uint32_t addr, uint32_t bits, unsigned size)
+{
+    return addr == NV2A + 0x3220u && bits == 0xFFu && size == 1;
+}
+
 /* The guest observes queue state even before the worker starts. */
 static int fifo_registers(void)
 {
@@ -299,8 +306,11 @@ static int fifo_registers(void)
     ok &= check(rd(DMA_PUT) == 0xF0000000u &&
                 recomp_mmio_read(NV2A + CACHE1_STATUS, 1) == 0x90 &&
                 rd(RUNOUT_STATUS) == 0x10, "FIFO compared non-address bits");
+    g_recomp_mmio_write_fn = claim_word;
     wr(0x3220u, 0x12345678u);
-    ok &= check(rd(0x3220u) == 0x12345678u, "unmodeled word lost its value");
+    recomp_mmio_write(NV2A + 0x3220u, 0xFF, 1);
+    g_recomp_mmio_write_fn = NULL;
+    ok &= check(rd(0x3220u) == 0x12345678u, "device command leaked into plain storage");
     return ok;
 }
 

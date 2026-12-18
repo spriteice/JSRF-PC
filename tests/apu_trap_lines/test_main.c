@@ -16,7 +16,7 @@
  *   3. A VOICE_LOCK with nothing under it (the game's look at the position),
  *      then VOICE_OFF: the off line, with the look.
  *   4. The next frame finds it idle and traps; a method run in the trap
- *      overwrites FEDECPARAM before the handler reads it; the handler takes
+ *      must preserve FEDECPARAM until the handler reads it. The handler takes
  *      the voice out of its list and clears the trap: out after 1 report,
  *      and the stop wait's VOICE_OFF to out of the list.
  *   5. Voice 6 off, reported twice (the trap cleared with it still in its
@@ -117,6 +117,11 @@ int main(void)
     mark("4 trapped");
     frame();
     method(NV1BA0_PIO_SET_CURRENT_VOICE, 7);             /* a method in the trap */
+    if (d->regs[NV_PAPU_FEDECMETH] != SE2FE_IDLE_VOICE ||
+        d->regs[NV_PAPU_FEDECPARAM] != 5 || d->regs[NV_PAPU_FECV] != 7) {
+        fprintf(stderr, "a PIO method replaced the idle report or did not execute\n");
+        return 1;
+    }
     mcpx_apu_vp_fedecparam_read(d, d->regs[NV_PAPU_FEDECPARAM]);
     handled(1);
     mark("4 out");

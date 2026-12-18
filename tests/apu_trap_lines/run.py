@@ -69,7 +69,7 @@ want = {
                    r"passed sample 11647; the game's first look at it after that \(a VOICE_LOCK "
                    r"with nothing changed\) 0 frames \([\d.]+ ms\) after, at sample 11768")],
     "4 trapped": [FRONT.format(1, 0, 0, 0, 0, 0, 0, 0, 0, 0)],
-    "4 out": [FRONT.format(0, 1, 1, 1, 1, 1, 0, 0, 1, 0), re.compile(OFFS.format(1, 0))],
+    "4 out": [FRONT.format(0, 1, 1, 0, 1, 1, 0, 0, 1, 0), re.compile(OFFS.format(1, 0))],
     "5 out": [FRONT.format(0, 0, 0, 0, 1, 0, 1, 0, 2, 0), re.compile(OFFS.format(1, 0))],
     "6 on again": [re.compile(OFFS.format(0, 1))],
     "7 line B again, a block that doesn't decode": [

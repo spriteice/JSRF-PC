@@ -996,8 +996,8 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
              * 44 assets loaded and then a fault, versus one asset and a stall
              * in audio init. RECOMP_APU_DSP_ACK answers that wait.
              *
-             * The APU's registers stay plain memory, untrapped: only the
-             * codec-ready bit is set. */
+             * The port installs the APU and USB MMIO handlers later.
+             * Only the codec-ready bit is initialized here. */
             *(volatile uint32_t *)((char *)g_mcpx_memory
                                    + MCPX_AC97_CODEC_STATUS)
                 |= MCPX_AC97_CODEC_READY;

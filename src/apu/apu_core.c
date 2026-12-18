@@ -20,6 +20,7 @@
  */
 
 #include "apu_state.h"
+#include "platform/mmio_word.h"
 #include "platform/switches.h"
 #include <stdlib.h>
 #include <string.h>
@@ -54,71 +55,32 @@ int g_dbg_voice_monitor = -1;
 uint64_t g_dbg_muted_voices[4] = { 0 };
 
 /* ============================================================
- * IRQ handling (stubbed - no PCI bus in standalone)
+ * Interrupt status and the timer's interrupt-line query
  * ============================================================ */
 
-static void update_irq(MCPXAPUState *d)
+/* Notifications latch until acknowledged. A front-end trap is a level,
+ * present for exactly the TRAPPED mode (HALTED shares one of its bits).
+ * Derive the summary from the enabled sources on every read and timer
+ * poll so an acknowledgement or enable change cannot leave a stale IRQ. */
+static uint32_t apu_interrupt_status(MCPXAPUState *d)
 {
-    if (d->regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE_TRAPPED) {
-        qatomic_or(&d->regs[NV_PAPU_ISTS], NV_PAPU_ISTS_FETINTSTS);
-    }
-    if ((d->regs[NV_PAPU_IEN] & NV_PAPU_ISTS_GINTSTS) &&
-        ((d->regs[NV_PAPU_ISTS] & ~NV_PAPU_ISTS_GINTSTS) &
-         d->regs[NV_PAPU_IEN])) {
-        qatomic_or(&d->regs[NV_PAPU_ISTS], NV_PAPU_ISTS_GINTSTS);
-        /* In standalone mode we don't raise a PCI IRQ; the game's kernel
-         * stub will poll ISTS directly or we'll signal via a flag. */
-        pci_irq_assert(PCI_DEVICE(d));
-    } else {
-        qatomic_and(&d->regs[NV_PAPU_ISTS], ~NV_PAPU_ISTS_GINTSTS);
-        pci_irq_deassert(PCI_DEVICE(d));
-    }
+    uint32_t mode = qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE;
+    uint32_t ien = qatomic_read(&d->regs[NV_PAPU_IEN]);
+    uint32_t status = qatomic_read(&d->regs[NV_PAPU_ISTS]) & ~NV_PAPU_ISTS_GINTSTS;
+    if (mode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED)
+        status |= NV_PAPU_ISTS_FETINTSTS;
+    if ((ien & NV_PAPU_ISTS_GINTSTS) && (ien & status))
+        status |= NV_PAPU_ISTS_GINTSTS;
+    return status;
 }
 
-/* Is the APU asking for its interrupt line?
- *
- * Asked by the kernel's timer thread once a millisecond, which is what
- * delivers it: the standalone build has no PCI bus, pci_irq_assert() is a
- * no-op, and until now nothing ever called the routine DirectSound connects
- * to vector 5. DirectSound retires voices, clears its "stop pending" flags
- * and refills streaming buffers from that ISR, so without it the title's
- * main thread spins forever waiting for a voice to retire (pressing Start on
- * the title screen), the ADX streamer never learns a buffer was consumed
- * (music decays to silence), and its retry loop hammers the CRT heap lock.
- *
- * Same gate as update_irq(): the global enable, and at least one enabled
- * source pending. GINTSTS is set here for the ISR to find, exactly as the
- * hardware would present it. */
+/* The timer thread delivers vector 5. DirectSound uses that ISR to
+ * retire voices and refill streaming buffers. */
 int mcpx_apu_irq_pending(MCPXAPUState *d)
 {
-    uint32_t ien, ists;
-    if (!d) return 0;
-
-    /* A trapped front end asserts its interrupt for as long as it is trapped.
-     *
-     * update_irq() sets FETINTSTS from FECTL, but update_irq only runs when a
-     * register is written. So when the title puts the front end into TRAPPED
-     * mode and then waits for the interrupt that says so, nothing ever writes
-     * a register again, ISTS stays zero, no interrupt is raised, the driver
-     * never services the trap, and the front end stays trapped forever. The
-     * measurement that found it: FECTL reading TRAPPED HALTED with ISTS
-     * exactly zero, the whole voice pipeline stopped, not one buffer segment
-     * finished in a hundred seconds -- and a DirectSound thread spinning on a
-     * voice stop that only that interrupt could have retired.
-     *
-     * A level-triggered line is asserted by the condition, not by the edge
-     * that created it. Re-derive it here, where the condition is actually
-     * being asked about. */
-    if (qatomic_read(&d->regs[NV_PAPU_FECTL]) & NV_PAPU_FECTL_FEMETHMODE_TRAPPED)
-        qatomic_or(&d->regs[NV_PAPU_ISTS], NV_PAPU_ISTS_FETINTSTS);
-
-    ien  = qatomic_read(&d->regs[NV_PAPU_IEN]);
-    ists = qatomic_read(&d->regs[NV_PAPU_ISTS]);
-    if (!(ien & NV_PAPU_ISTS_GINTSTS)) return 0;
-    if (!(ists & ~NV_PAPU_ISTS_GINTSTS & ien)) return 0;
-    qatomic_or(&d->regs[NV_PAPU_ISTS], NV_PAPU_ISTS_GINTSTS);
-    return 1;
+    return d && (apu_interrupt_status(d) & NV_PAPU_ISTS_GINTSTS);
 }
+
 /* One line of APU state for whoever is diagnosing a stall, in a form that
  * needs none of this file's types: written whole to f, after prefix, by one
  * fprintf, so no caller's buffer can cut it short (the reports' 256 and 320
@@ -185,10 +147,17 @@ void mcpx_apu_debug_print(const char *group, const char *prefix)
     mode = fectl & NV_PAPU_FECTL_FEMETHMODE;
     if (music_watchdog_peak(&peak)) snprintf(watchdog, sizeof watchdog, "at most %d", peak);
     else snprintf(watchdog, sizeof watchdog, "not run");
-    unsigned voice_on = g_apu_fe_on, voice_off = g_apu_fe_off, methods = g_apu_fe_total;
-    unsigned long notifications = g_apu_notifies, stopped = g_apu_voice_offs;
-    unsigned long segments = g_apu_seg_done, ssl = g_apu_notify_ssl, persist = g_apu_notify_persist;
-    unsigned long voices = g_apu_voices_seen, streaming = g_apu_stream_voices, paused = g_apu_voices_paused;
+    unsigned voice_on = qatomic_read(&g_apu_fe_on);
+    unsigned voice_off = qatomic_read(&g_apu_fe_off);
+    unsigned methods = qatomic_read(&g_apu_fe_total);
+    unsigned long notifications = qatomic_read(&g_apu_notifies);
+    unsigned long stopped = qatomic_read(&g_apu_voice_offs);
+    unsigned long segments = qatomic_read(&g_apu_seg_done);
+    unsigned long ssl = qatomic_read(&g_apu_notify_ssl);
+    unsigned long persist = qatomic_read(&g_apu_notify_persist);
+    unsigned long voices = qatomic_read(&g_apu_voices_seen);
+    unsigned long streaming = qatomic_read(&g_apu_stream_voices);
+    unsigned long paused = qatomic_read(&g_apu_voices_paused);
     recomp_report_write(group, RC_VALUES(RC(voice_on, voice_on), RC(voice_off, voice_off),
                                   RC(methods, methods), RC(notifications, notifications),
                                   RC(stopped, stopped), RC(segments, segments), RC(ssl, ssl),
@@ -212,7 +181,7 @@ void mcpx_apu_debug_print(const char *group, const char *prefix)
              && (mode == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING
                  || mode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED)) ? "RUNNING" : "STOPPED",
             (unsigned)qatomic_read(&d->regs[NV_PAPU_IEN]),
-            (unsigned)qatomic_read(&d->regs[NV_PAPU_ISTS]),
+            (unsigned)apu_interrupt_status(d),
             notifications, stopped, watchdog, methods, voice_on, voice_off,
             segments, ssl, persist, voices, streaming, paused);
 }
@@ -228,91 +197,117 @@ int mcpx_apu_irq_pending_global(void)
  * MMIO Read / Write
  * ============================================================ */
 
-uint64_t mcpx_apu_read(void *opaque, hwaddr addr, unsigned int size)
+/* Offsets in the main bank index d->regs by byte address. The PIO
+ * region issues synchronous VP methods, except for its free-space word. */
+#define APU_PIO_BASE 0x20000u
+#define APU_WINDOW_END 0x30000u
+uint64_t mcpx_apu_vp_read(void *opaque, hwaddr addr, unsigned int size);
+void mcpx_apu_vp_write(void *opaque, hwaddr addr, uint64_t val, unsigned int size);
+void mcpx_apu_vp_fedecparam_read(MCPXAPUState *d, uint32_t value);
+
+enum apu_kind {
+    APU_RW, APU_DECODE, APU_STATUS, APU_COUNTER, APU_CONTROL, APU_NOTIFY, APU_FIFO_SPACE
+};
+struct apu_register {
+    uint32_t offset, mask;
+    enum apu_kind kind;
+};
+
+static const struct apu_register apu_registers[] = {
+    { NV_PAPU_ISTS,       ~(uint32_t)NV_PAPU_ISTS_GINTSTS, APU_STATUS },
+    { NV_PAPU_IEN,        UINT32_MAX, APU_RW },
+    { NV_PAPU_FECTL,      UINT32_MAX, APU_CONTROL },
+    { NV_PAPU_SECTL,      UINT32_MAX, APU_CONTROL },
+    { NV_PAPU_FEDECMETH,  0, APU_DECODE },
+    { NV_PAPU_FEDECPARAM, 0, APU_DECODE },
+    { NV_PAPU_FEMEMADDR,  UINT32_MAX, APU_RW },
+    { NV_PAPU_FEMEMDATA,  UINT32_MAX, APU_NOTIFY },
+    { NV_PAPU_XGSCNT,     0, APU_COUNTER },
+    { APU_PIO_BASE + NV1BA0_PIO_FREE, 0, APU_FIFO_SPACE },
+};
+
+static const struct apu_register *apu_register_at(uint32_t offset)
 {
-    MCPXAPUState *d = (MCPXAPUState *)opaque;
-    uint64_t r = 0;
-
-    switch (addr) {
-    case NV_PAPU_XGSCNT:
-        r = (uint64_t)(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 100);
-        break;
-    default:
-        if (addr < 0x20000) {
-            r = qatomic_read(&d->regs[addr]);
-        }
-        /* The title's handler reading the trap's voice (apu_vp.c, G1). */
-        if (addr == NV_PAPU_FEDECPARAM) {
-            extern void mcpx_apu_vp_fedecparam_read(MCPXAPUState *d, uint32_t value);
-            mcpx_apu_vp_fedecparam_read(d, (uint32_t)r);
-        }
-        break;
-    }
-
-    /* Uncomment for register tracing:
-     * recomp_log(RL_INFO, APU, " read  [0x%05llX] size=%u -> 0x%08llX\n",
-     *         (unsigned long long)addr, size, (unsigned long long)r);
-     */
-    (void)size;
-    return r;
+    for (size_t i = 0; i < sizeof apu_registers / sizeof apu_registers[0]; i++)
+        if (apu_registers[i].offset == offset)
+            return &apu_registers[i];
+    return NULL;
 }
 
-void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
-                     unsigned int size)
+static uint32_t apu_read_word(void *opaque, uint32_t off)
 {
-    MCPXAPUState *d = (MCPXAPUState *)opaque;
+    MCPXAPUState *d = opaque;
+    if (off >= APU_WINDOW_END) return 0;
+    if (off >= APU_PIO_BASE) return (uint32_t)mcpx_apu_vp_read(d, off - APU_PIO_BASE, 4);
+    const struct apu_register *r = apu_register_at(off);
+    if (r && r->kind == APU_STATUS)
+        return apu_interrupt_status(d);
+    if (r && r->kind == APU_COUNTER)
+        return (uint32_t)(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 100);
+    if (r && r->kind == APU_DECODE) {
+        qemu_mutex_lock(&d->decode_lock);
+        uint32_t value = qatomic_read(&d->regs[off]);
+        if (off == NV_PAPU_FEDECPARAM)
+            mcpx_apu_vp_fedecparam_read(d, value);
+        qemu_mutex_unlock(&d->decode_lock);
+        return value;
+    }
+    return qatomic_read(&d->regs[off]);
+}
 
-    /* Uncomment for register tracing:
-     * recomp_log(RL_INFO, APU, " write [0x%05llX] size=%u <- 0x%08llX\n",
-     *         (unsigned long long)addr, size, (unsigned long long)val);
-     */
-    (void)size;
+static void apu_write_control(MCPXAPUState *d, uint32_t off, uint32_t bits, uint32_t lanes)
+{
+    /* The frame thread tests pause_requested and waits under this lock.
+     * Publish the change and wake it in the same critical section. */
+    qemu_mutex_lock(&d->lock);
+    qemu_mutex_lock(&d->decode_lock);
+    mmio_replace(&d->regs[off], bits, lanes);
+    qemu_mutex_unlock(&d->decode_lock);
+    uint32_t sectl = qatomic_read(&d->regs[NV_PAPU_SECTL]);
+    uint32_t fectl = qatomic_read(&d->regs[NV_PAPU_FECTL]);
+    uint32_t mode = fectl & NV_PAPU_FECTL_FEMETHMODE;
+    if (d->pause_requested &&
+        (sectl & NV_PAPU_SECTL_XCNTMODE) != NV_PAPU_SECTL_XCNTMODE_OFF &&
+        (mode == NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING ||
+         mode == NV_PAPU_FECTL_FEMETHMODE_TRAPPED)) {
+        d->pause_requested = false;
+        recomp_log(RL_INFO, APU, " started by the title (SECTL=%08X FECTL=%08X)\n", sectl, fectl);
+    }
+    qemu_cond_broadcast(&d->cond);
+    qemu_mutex_unlock(&d->lock);
+}
 
-    switch (addr) {
-    case NV_PAPU_ISTS:
-        qatomic_and(&d->regs[NV_PAPU_ISTS], ~(uint32_t)val);
-        update_irq(d);
+static void apu_write_word(void *opaque, uint32_t off, uint32_t bits, uint32_t lanes)
+{
+    MCPXAPUState *d = opaque;
+    if (off >= APU_WINDOW_END) return;
+    const struct apu_register *r = apu_register_at(off);
+    if (!r && off >= APU_PIO_BASE) {
+        mcpx_apu_vp_write(d, off - APU_PIO_BASE, bits, 4);
+        return;
+    }
+    if (r) lanes &= r->mask;
+    switch (r ? r->kind : APU_RW) {
+    case APU_DECODE:
+    case APU_FIFO_SPACE:
+    case APU_COUNTER:
+        return;
+    case APU_STATUS:
+        qatomic_and(&d->regs[off], ~(bits & lanes));
         qemu_cond_broadcast(&d->cond);
-        break;
-    case NV_PAPU_FECTL:
-    case NV_PAPU_SECTL:
-        qatomic_set(&d->regs[addr], (uint32_t)val);
-        /* Starting the APU has to start the frame thread.
-         *
-         * The thread idles on pause_requested, which init sets and only the
-         * test tone ever cleared -- so a title that enabled the APU through
-         * these registers got an APU that stayed asleep. Nothing then advanced
-         * the front end, and a title waiting on a notify completion (the
-         * FEMEMDATA magic write, which is how completion reaches guest memory)
-         * waited forever, blocking DirectSound initialisation.
-         *
-         * Resume whenever the write is not switching the block off; the thread
-         * re-checks FECTL itself and idles again if it is halted or trapped. */
-        {
-            uint32_t sectl = qatomic_read(&d->regs[NV_PAPU_SECTL]);
-            uint32_t fectl = qatomic_read(&d->regs[NV_PAPU_FECTL]);
-            bool running =
-                ((sectl & NV_PAPU_SECTL_XCNTMODE) != NV_PAPU_SECTL_XCNTMODE_OFF)
-                && ((fectl & NV_PAPU_FECTL_FEMETHMODE)
-                    != NV_PAPU_FECTL_FEMETHMODE_HALTED);
-            if (running && d->pause_requested) {
-                d->pause_requested = false;
-                recomp_log(RL_INFO, APU, " started by the title"
-                                " (SECTL=%08X FECTL=%08X)\n", sectl, fectl);
-            }
-        }
-        qemu_cond_broadcast(&d->cond);
-        break;
-    case NV_PAPU_FEMEMDATA:
-        /* 'magic write' - value written to FEMEMADDR on notify completion */
-        stl_le_phys(address_space_memory, d->regs[NV_PAPU_FEMEMADDR], (uint32_t)val);
-        qatomic_set(&d->regs[addr], (uint32_t)val);
-        break;
-    default:
-        if (addr < 0x20000) {
-            qatomic_set(&d->regs[addr], (uint32_t)val);
-        }
-        break;
+        return;
+    case APU_CONTROL:
+        apu_write_control(d, off, bits, lanes);
+        return;
+    case APU_NOTIFY: {
+        /* DirectSound's completion write targets guest RAM. */
+        uint32_t data = mmio_replace(&d->regs[off], bits, lanes);
+        stl_le_phys(address_space_memory, qatomic_read(&d->regs[NV_PAPU_FEMEMADDR]), data);
+        return;
+    }
+    case APU_RW:
+        mmio_replace(&d->regs[off], bits, lanes);
+        return;
     }
 }
 
@@ -333,7 +328,6 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
     g_state = d;
     d->ram_ptr = ram_ptr;
 
-    d->set_irq = false;
     d->exiting = false;
     d->is_idle = false;
     d->pause_requested = true;
@@ -420,55 +414,16 @@ void mcpx_apu_wake(void)
     }
 }
 
-/* ============================================================
- * VP MMIO handlers (sub-region at +0x20000)
- *
- * These are called when the game writes to the VP PIO registers
- * to configure voices, SSL, etc.
- * ============================================================ */
-
-uint64_t mcpx_apu_vp_read(void *opaque, hwaddr addr, unsigned int size);
-void mcpx_apu_vp_write(void *opaque, hwaddr addr, uint64_t val, unsigned int size);
-
-/* Dispatch a VP-region access (offset 0x20000-0x2FFFF from APU base) */
-void mcpx_apu_dispatch_mmio(MCPXAPUState *d, hwaddr addr, uint64_t val,
-                             unsigned int size, bool is_write)
-{
-    if (addr >= 0x20000 && addr < 0x30000) {
-        /* VP region */
-        hwaddr vp_addr = addr - 0x20000;
-        if (is_write) {
-            mcpx_apu_vp_write(d, vp_addr, val, size);
-        }
-        /* VP reads handled by caller if needed */
-    } else if (addr < 0x20000) {
-        /* Main APU registers */
-        if (is_write) {
-            mcpx_apu_write(d, addr, val, size);
-        }
-    }
-    /* GP (0x30000) and EP (0x50000) regions ignored for now */
-}
-
-/* ============================================================
- * Public MMIO API (called from VEH or MMIO hook)
- * addr is offset from APU base (0xFE800000)
- * ============================================================ */
-
+/* Public MMIO offsets are relative to 0xFE800000. */
 uint64_t mcpx_apu_mmio_read(MCPXAPUState *d, uint64_t addr, unsigned int size)
 {
-    if (!d) return 0;
-    if (addr >= 0x20000 && addr < 0x30000) {
-        return mcpx_apu_vp_read(d, addr - 0x20000, size);
-    } else if (addr < 0x20000) {
-        return mcpx_apu_read(d, (hwaddr)addr, size);
-    }
-    return 0;
+    if (!d || addr >= APU_WINDOW_END) return 0;
+    return mmio_load(d, (uint32_t)addr, size, apu_read_word);
 }
 
 void mcpx_apu_mmio_write(MCPXAPUState *d, uint64_t addr, uint64_t val, unsigned int size)
 {
-    if (!d) return;
-    mcpx_apu_dispatch_mmio(d, (hwaddr)addr, val, size, true);
+    if (d && addr < APU_WINDOW_END)
+        mmio_store(d, (uint32_t)addr, (uint32_t)val, size, apu_write_word);
 }
 
