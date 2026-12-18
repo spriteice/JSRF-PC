@@ -129,6 +129,11 @@ static void page_states(void)
     CHECK_VM(!protect(a, 2 * P, RO) && host_page(a + P) == RW);
     BRIDGE_MEM32(a + P) = 55;
     BRIDGE_MEM32(a + 2 * P) = 66;
+    BRIDGE_MEM32(BASE) = a + P;
+    BRIDGE_MEM32(SIZE_VA) = P;
+    ARG(0) = BASE; ARG(1) = SIZE_VA; ARG(2) = RO; ARG(3) = 0;
+    bridge_NtProtectVirtualMemory();
+    CHECK_VM(g_eax == 0xC0000005u && host_page(a + P) == RW);
     CHECK_VM(protect(a + P + 1, 1, RO) == RW && host_page(a + P) == RO);
     CHECK_VM(BRIDGE_MEM32(BASE) == a + P && BRIDGE_MEM32(SIZE_VA) == P);
     CHECK_VM(allocate(a, 4 * P, MEM_COMMIT) == a);

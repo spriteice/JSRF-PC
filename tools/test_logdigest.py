@@ -36,7 +36,11 @@ CRASH = engine(MAIN, "[CRASH] signal %d", 11, 2, "mapped, but not with that acce
 FREEZE = engine(SCHED, "[FROZEN] nothing has been presented", 5000, 1234)[0]
 CHECK = engine("src/platform/recomp_check.h", "[CHECK] %s:%d", "freecam.c", 120, "freecam_step", "dt > 0")[0]
 UNIMPL = engine("port/overrides/recomp_manual.c", "[UNIMPL] untranslated instruction", "wbinvd", 0x0019243A)[0]
-RESERVE = engine("src/kernel/kernel_memory.c", "heap cannot back the full range", 0x4000000, 0x2000000)[0]
+# Older logs include partial grants. The current allocator requires a full range.
+OLD_RESERVE = ("  [KERNEL] NtAllocateVirtualMemory: reserve of 67108864 "
+               "clamped to 33554432 (heap cannot back the full range)")
+RESERVE = engine("src/kernel/xbox_virtual.c", "NtAllocateVirtualMemory: base=",
+                 0x00F80000, 0x100000, 0x2000, 4, 0)[0]
 SHADER_COUNT = next(line for line in engine(*GL_DRAWS) if "shader failures" in line)
 SOUL = engine("port/soul_indicator.c", "the game failed the course", 25.9, 3)[0]
 
@@ -171,9 +175,10 @@ def test_freeze_reports_their_first_and_last(tmp_path):
 # 4. Lines that only look like errors.
 
 def test_lines_that_only_look_like_errors(tmp_path):
-    lines = [BANNER, RESERVE, SHADER_COUNT, SOUL, failed_open("Z:\\Media\\Font\\jetfont.dat"),
+    lines = [BANNER, OLD_RESERVE, RESERVE, SHADER_COUNT, SOUL, failed_open("Z:\\Media\\Font\\jetfont.dat"),
              failed_open("U:\\99271B32E8BB\\SaveMeta.xbx")] + filler(10)
-    assert "cannot back" in RESERVE and "shader failures" in SHADER_COUNT and "failed" in SOUL
+    assert "cannot back" in OLD_RESERVE and "shader failures" in SHADER_COUNT and "failed" in SOUL
+    assert "status=0x00000000" in RESERVE
     digest = logdigest.report([write(tmp_path, lines)])
     errors = digest.split("#### Errors, checks, crashes and freezes")[1].split("####")[0]
     assert errors.strip() == "None."

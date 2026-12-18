@@ -1,6 +1,6 @@
 """
 Run kernel bridge bodies, compiled verbatim from the kernel files that hold
-them: kernel_handle.c, kernel_memory.c, kernel_thread.c, kernel_hal.c and kernel_io.c.
+them: kernel_handle.c, xbox_virtual.c, kernel_thread.c, kernel_hal.c and kernel_io.c.
 
 Run: python3 -m pytest tools/kernel_audit/test_bridge_bodies.py
 
@@ -28,7 +28,7 @@ from tools.recomp import c_fixture  # noqa: E402
 
 KERNEL = os.path.join(os.path.dirname(__file__), "..", "..", "src", "kernel")
 HANDLE_C = os.path.join(KERNEL, "kernel_handle.c")
-MEMORY_C = os.path.join(KERNEL, "kernel_memory.c")
+MEMORY_C = os.path.join(KERNEL, "xbox_virtual.c")
 THREAD_C = os.path.join(KERNEL, "kernel_thread.c")
 BRIDGE_H = os.path.join(KERNEL, "kernel_bridge.h")
 # The log the bridges write to, and the folder its header is in.
@@ -46,6 +46,24 @@ ptrdiff_t g_xbox_mem_offset;
 static size_t xbox_GetMappedSize(void) { return sizeof guest; }
 """
 
+# This audit checks the bridge's arguments and writeback. The full mapping,
+# page permissions and guest allocator run together in tests/virtual_memory.
+_PAGES = r"""
+#define STATUS_INVALID_PARAMETER 0xC000000Du
+#define VM_PAGE_BYTES 4096u
+#define XBOX_HEAP_BASE 0x10000u
+#define XBOX_HEAP_TOP 0x20000u
+static void xbox_heap_lock(void) {}
+static void xbox_heap_unlock(void) {}
+static uint32_t change(uint32_t base, uint32_t bytes, uint32_t protection, uint32_t *old)
+{
+    if (base != XBOX_HEAP_BASE || bytes != VM_PAGE_BYTES || protection != 2 || !old)
+        return STATUS_INVALID_PARAMETER;
+    *old = 4;
+    return 0;
+}
+"""
+
 _MAIN = r"""
 int main(void)
 {
@@ -57,9 +75,12 @@ int main(void)
     BRIDGE_MEM32(0x104) = 0x184;
     BRIDGE_MEM32(0x108) = 0x02;
     BRIDGE_MEM32(0x10C) = 0x188;
+    BRIDGE_MEM32(0x180) = XBOX_HEAP_BASE + 12;
+    BRIDGE_MEM32(0x184) = 380;
     BRIDGE_MEM32(0x188) = 0;
     bridge_NtProtectVirtualMemory();
     if (g_eax != 0 || BRIDGE_MEM32(0x188) != 0x04) return 1;
+    if (BRIDGE_MEM32(0x180) != XBOX_HEAP_BASE || BRIDGE_MEM32(0x184) != VM_PAGE_BYTES) return 4;
 
     BRIDGE_MEM32(0x10C) = 0;
     bridge_NtProtectVirtualMemory();
@@ -76,6 +97,7 @@ _FAILURES = {
     1: "NtProtectVirtualMemory did not succeed with *OldProtect = PAGE_READWRITE",
     2: "NtProtectVirtualMemory took a null OldProtect",
     3: "KeSetDisableBoostThread did not report boosts as not disabled",
+    4: "NtProtectVirtualMemory did not return the rounded base and size",
 }
 
 
@@ -104,6 +126,12 @@ def test_protect_and_boost_bridges(tmp_path):
         _cut(BRIDGE_H, r"^#define BRIDGE_MEM32\(.*$"),
         _cut(BRIDGE_H, r"^#define STACK_ARG\(.*$"),
         _function(HANDLE_C, "bridge_out_ok"),
+        _PAGES,
+        _cut(MEMORY_C, r"^#define VM_BAD_POINTER .*$"),
+        _cut(MEMORY_C, r"^#define PAGE_MASK .*$"),
+        _function(MEMORY_C, "page_range"),
+        _function(MEMORY_C, "inside"),
+        "#define writable bridge_out_ok",
         _function(MEMORY_C, "bridge_NtProtectVirtualMemory"),
         _function(THREAD_C, "bridge_KeSetDisableBoostThread"),
         _MAIN,
