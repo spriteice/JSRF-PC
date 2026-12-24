@@ -16,7 +16,8 @@ a list and stopped makes one early frame that traps the front end with
 SE2FE_IDLE_VOICE for that voice and asks for the interrupt; another thread
 can't take the request; two voices take two frames; the held frames come out
 first, in order, after the part frame the previous pass left, and every pass
-writes exactly its samples (a ramp from the software mixer marks each one);
+writes exactly its samples, a frame behind (a ramp from the software mixer
+marks each one), and leaves exactly the frames made whose time has passed;
 the stream is the same twice; with no VOICE_OFF, no idle voice, the counter
 off, the front end trapped or the idle-voice trap off, no frame is made. Two
 runs of their own: an idle report due with no whole frame left in the pass

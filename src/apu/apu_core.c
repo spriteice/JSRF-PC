@@ -381,21 +381,27 @@ void mcpx_apu_monitor_finalize(MCPXAPUState *d)
 /* In a reference capture the guest's logic clock owns sample production.
  * The worker and the game thread transfer ownership under the APU lock. */
 static int capture_clock;
-/* At 48 kHz a nominal NTSC step of 1001/60000 s can write at most
- * ceil(48000 * 1001 / 60000) samples. Only whole frames can be made
- * early, after whatever remains of the previous pass's last frame. */
+/* The APU has made a frame once its 32 samples' time has passed, so a
+ * pass's guest code finds the frames due by its step and never one made
+ * ahead of it; what it reads of the APU's progress, such as a voice's
+ * offset, depends on the step alone. The sound written is one frame behind,
+ * after a first frame of silence, as a step's interval ends inside a frame
+ * not yet made.
+ * At 48 kHz a nominal NTSC step of 1001/60000 s can write at most
+ * ceil(48000 * 1001 / 60000) samples, which end at most one frame more than
+ * they hold whole. */
 enum {
     CAPTURE_RATE = 48000,
     CAPTURE_STEP_NUM = 1001,
     CAPTURE_STEP_DEN = 60000,
     CAPTURE_MAX_SAMPLES = (CAPTURE_RATE * CAPTURE_STEP_NUM + CAPTURE_STEP_DEN - 1) / CAPTURE_STEP_DEN,
-    CAPTURE_MAX_FRAMES = CAPTURE_MAX_SAMPLES / NUM_SAMPLES_PER_FRAME
+    CAPTURE_MAX_FRAMES = CAPTURE_MAX_SAMPLES / NUM_SAMPLES_PER_FRAME + 1
 };
 typedef int16_t CaptureBlock[NUM_SAMPLES_PER_FRAME][2]; /* stereo */
 static CaptureBlock capture_block, capture_fifo[CAPTURE_MAX_FRAMES];
 static size_t capture_held;
 static size_t capture_left;
-static uint64_t capture_samples, capture_due;
+static uint64_t capture_samples, capture_due, capture_made; /* samples written, and to write by the pass's end; frames */
 static uint32_t capture_tick;
 /* Asked for by a guest VOICE_OFF, for the next IRQL drop of the thread that
  * wrote it (apu_capture_early_frame). Thread-local, so another thread that
@@ -742,7 +748,9 @@ int apu_capture_start(void)
     qemu_mutex_lock(&d->lock);
     capture_tick = 0;
     capture_due = capture_end(capture_tick);
-    capture_samples = capture_left = capture_held = 0;
+    capture_samples = capture_made = capture_held = 0;
+    memset(capture_block, 0, sizeof capture_block);
+    capture_left = NUM_SAMPLES_PER_FRAME;
     capture_requested = 0;
     capture_clock = 1;
     qemu_cond_signal(&d->cond);
@@ -786,6 +794,7 @@ static void capture_frame(MCPXAPUState *d, CaptureBlock block)
         d->ep_frame_div++;
     }
     mixer_render(block, NUM_SAMPLES_PER_FRAME);
+    capture_made++;
 }
 
 /* As in port/capture.c, a failed capture must never finish its interval. */
@@ -812,16 +821,17 @@ int apu_capture_early_frame(void)
         return 0;
     }
     /* A trap holds one report. The guest can clear it and ask again,
-     * but it must never spend any of the next pass's samples. */
-    if (capture_left + NUM_SAMPLES_PER_FRAME * (capture_held + 1) > capture_due - capture_samples)
+     * but it must never make any of the next pass's frames. */
+    if (capture_made >= capture_due / NUM_SAMPLES_PER_FRAME)
         capture_fail(capture_tick, "idle voice report due but no whole APU frame fits");
     capture_frame(d, capture_fifo[capture_held++]);
     qemu_mutex_unlock(&d->lock);
     return 1;
 }
 
-/* The budget admits only frames this pass will drain in full. Keep the
- * fractional sample and unfinished DSP slice across pass boundaries. */
+/* Makes the frames due by the pass's end, less those its guest code asked
+ * for early. Keep the fractional sample and the unwritten rest of a frame
+ * across pass boundaries. */
 int apu_capture_pass(uint32_t tick, FILE *out)
 {
     MCPXAPUState *d = g_apu_state;
@@ -831,6 +841,11 @@ int apu_capture_pass(uint32_t tick, FILE *out)
     if (tick != capture_tick)
         capture_fail(tick, "nonconsecutive audio pass");
     while (capture_samples < capture_due && ok) {
+        size_t remaining = (size_t)(capture_due - capture_samples);
+        size_t count = remaining < capture_left ? remaining : capture_left;
+        ok = fwrite(capture_block + NUM_SAMPLES_PER_FRAME - capture_left, sizeof capture_block[0], count, out) == count;
+        capture_samples += count;
+        capture_left -= count;
         if (!capture_left) {
             if (next < capture_held)
                 memcpy(capture_block, capture_fifo[next++], sizeof capture_block);
@@ -838,11 +853,6 @@ int apu_capture_pass(uint32_t tick, FILE *out)
                 capture_frame(d, capture_block);
             capture_left = NUM_SAMPLES_PER_FRAME;
         }
-        size_t remaining = (size_t)(capture_due - capture_samples);
-        size_t count = remaining < capture_left ? remaining : capture_left;
-        ok = fwrite(capture_block + NUM_SAMPLES_PER_FRAME - capture_left, sizeof capture_block[0], count, out) == count;
-        capture_samples += count;
-        capture_left -= count;
     }
     capture_held = 0;
     capture_due = capture_end(++capture_tick);

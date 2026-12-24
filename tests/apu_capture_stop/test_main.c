@@ -99,7 +99,9 @@ static void pass(FILE *out, int tick)
 {
     CHECK(apu_capture_pass(tick, out));
     CHECK(ftell(out) == (long)(END(tick) * STEREO * sizeof(int16_t)));
-    CHECK(d.ep_frame_div == (END(tick) + NUM_SAMPLES_PER_FRAME - 1) / NUM_SAMPLES_PER_FRAME);
+    /* The frames whose time has passed, never one ahead: the next pass's
+     * guest code reads its voices' offsets after just these. */
+    CHECK(d.ep_frame_div == END(tick) / NUM_SAMPLES_PER_FRAME);
 }
 
 /* Another thread that lowers IRQL between this thread's VOICE_OFF and its
@@ -243,13 +245,15 @@ int main(int argc, char **argv)
     link_voice(NV_PAPU_TVL2D, MUSIC); /* active again before lowering */
     no_frame();
 
-    /* Every sample identifies its place, including the previous frame's
-     * tail, each held frame and the first frame made at the end of a pass. */
+    /* Every sample identifies its place, after the first frame's silence,
+     * including the previous frame's tail, each held frame and the first
+     * frame made at the end of a pass. */
     rewind(out);
     for (int i = 0; i < END(2); i++) {
         int16_t pair[STEREO];
         CHECK(fread(pair, sizeof pair, 1, out) == 1);
-        CHECK(pair[0] == ramp[i] && pair[1] == ramp[i]);
+        int16_t want = i < NUM_SAMPLES_PER_FRAME ? 0 : ramp[i - NUM_SAMPLES_PER_FRAME];
+        CHECK(pair[0] == want && pair[1] == want);
     }
     CHECK(!fclose(out));
     apu_mixer_free_voice(slot);
