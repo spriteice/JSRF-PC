@@ -117,9 +117,18 @@ static void voice_reset_filters(MCPXAPUState *d, uint16_t v)
      * frames it was interpolating between belong to whatever it was playing
      * before. */
     d->vp.filters[v].rs_primed = 0;
-    d->vp.filters[v].rs_phase = 0.0f;
+    d->vp.filters[v].rs_phase = 0.0;
     d->vp.filters[v].rs_have = 0;
     d->vp.filters[v].rs_pos = 0;
+    d->vp.filters[v].rs_held = 0;
+    d->vp.filters[v].rs_ended = 0;
+}
+
+/* Whether a reference capture owns the APU's clock (apu_core.c). */
+static int capturing(void)
+{
+    extern int apu_capture_clocked(void) __attribute__((weak));
+    return apu_capture_clocked && apu_capture_clocked();
 }
 
 static bool voice_should_mute(uint16_t v)
@@ -1183,7 +1192,9 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
         }
     }
 
-    if (cbo >= ebo) {
+    /* Past the last frame. A call that asked for just the frames before it
+     * leaves it for the next one. */
+    if (cbo > ebo) {
         if (stream) {
             g_apu_seg_done++;
             d->vp.ssl[v].ssl_seg += 1;
@@ -1203,7 +1214,9 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
                 cbo = lbo;
             } else {
                 cbo = ebo;
-                voice_off(d, (uint16_t)v);
+                /* In a capture, once the held frames have played. */
+                if (capturing()) d->vp.filters[v].rs_ended = 1;
+                else voice_off(d, (uint16_t)v);
             }
         }
     }
@@ -1238,65 +1251,118 @@ static int voice_get_samples(MCPXAPUState *d, uint32_t v, float samples[][2],
 /* The next source frame, refilling from the voice in chunks. Returns 0 when
  * the voice has run out -- looping voices never do. */
 static int rs_next_frame(MCPXAPUState *d, uint16_t v,
-                         MCPXAPUVoiceFilter *filter, float out[2])
+                         MCPXAPUVoiceFilter *filter, float out[2], uint32_t *at)
 {
     if (filter->rs_pos >= filter->rs_have) {
         filter->rs_have = 0;
         filter->rs_pos = 0;
-        while (filter->rs_have < RS_CHUNK) {
+        while (filter->rs_have < RS_CHUNK && !filter->rs_ended) {
             int active = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_STATE,
                                         NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
+            uint32_t from = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_OFFSET,
+                                           NV_PAVS_VOICE_PAR_OFFSET_CBO);
             int n;
             if (!active) break;
             n = voice_get_samples(d, v, &filter->rs_buf[filter->rs_have],
                                   RS_CHUNK - filter->rs_have);
             if (n <= 0) break;
+            for (int i = 0; i < n; i++)
+                filter->rs_at[filter->rs_have + i] = from + (uint32_t)i;
             filter->rs_have += n;
         }
-        if (filter->rs_have <= 0) return 0;
+        if (filter->rs_have <= 0) {
+            if (filter->rs_ended) {
+                filter->rs_ended = 0;
+                voice_off(d, v);
+            }
+            return 0;
+        }
     }
     out[0] = filter->rs_buf[filter->rs_pos][0];
     out[1] = filter->rs_buf[filter->rs_pos][1];
+    *at = filter->rs_at[filter->rs_pos];
     filter->rs_pos++;
     return 1;
 }
 
-static int voice_resample(MCPXAPUState *d, uint16_t v, float samples[][2],
-                          int requested_num, float rate)
+/* In a reference capture a voice's offset, which the title reads as its play
+ * cursor, is the frame the voice plays next. The resampler reads up to
+ * RS_CHUNK frames ahead, and the offset it leaves in the voice is as far
+ * ahead: a title that times its decoding by the cursor sees it stand still
+ * and jump, and one that stops the voice and starts it again from the cursor
+ * skips the frames in hand, each time. So after each APU frame the offset is
+ * put back to the frame that plays next, and before the voice's next one the
+ * resampler reads on from where it was, or, when the title has moved the
+ * offset since, from there. A stream voice's offset is within its segment,
+ * which can have changed, and is left as it is. */
+static void voice_show_played(MCPXAPUState *d, uint16_t v)
 {
     MCPXAPUVoiceFilter *filter = &d->vp.filters[v];
-    float step;
+    if (!filter->rs_primed ||
+        voice_get_mask(d, v, NV_PAVS_VOICE_CFG_FMT, NV_PAVS_VOICE_CFG_FMT_DATA_TYPE))
+        return;
+    filter->rs_fetch = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_OFFSET,
+                                      NV_PAVS_VOICE_PAR_OFFSET_CBO);
+    filter->rs_shown = filter->rs_prev_at;
+    filter->rs_held = 1;
+    voice_set_mask(d, v, NV_PAVS_VOICE_PAR_OFFSET, NV_PAVS_VOICE_PAR_OFFSET_CBO,
+                   filter->rs_shown);
+}
+
+static void voice_read_on(MCPXAPUState *d, uint16_t v)
+{
+    MCPXAPUVoiceFilter *filter = &d->vp.filters[v];
+    if (!filter->rs_held) return;
+    filter->rs_held = 0;
+    if (voice_get_mask(d, v, NV_PAVS_VOICE_PAR_OFFSET,
+                       NV_PAVS_VOICE_PAR_OFFSET_CBO) == filter->rs_shown) {
+        voice_set_mask(d, v, NV_PAVS_VOICE_PAR_OFFSET, NV_PAVS_VOICE_PAR_OFFSET_CBO,
+                       filter->rs_fetch);
+    } else {
+        filter->rs_have = filter->rs_pos = 0;
+        filter->rs_primed = 0;
+        filter->rs_ended = 0;
+    }
+}
+
+static int voice_resample(MCPXAPUState *d, uint16_t v, float samples[][2],
+                          int requested_num, double rate)
+{
+    MCPXAPUVoiceFilter *filter = &d->vp.filters[v];
+    double step;
     int i;
 
     /* Source frames consumed per output frame. Guarded because the pitch
      * register is the title's to write and a silly value must not spin here. */
-    step = (rate > 1.0e-4f) ? 1.0f / rate : 1.0f;
-    if (step > 64.0f) step = 64.0f;
-    if (step < 1.0f / 64.0f) step = 1.0f / 64.0f;
+    step = (rate > 1.0e-4) ? 1.0 / rate : 1.0;
+    if (step > 64.0) step = 64.0;
+    if (step < 1.0 / 64.0) step = 1.0 / 64.0;
 
     if (!filter->rs_primed) {
-        if (!rs_next_frame(d, v, filter, filter->rs_prev)) return -1;
-        if (!rs_next_frame(d, v, filter, filter->rs_cur)) {
+        if (!rs_next_frame(d, v, filter, filter->rs_prev, &filter->rs_prev_at)) return -1;
+        if (!rs_next_frame(d, v, filter, filter->rs_cur, &filter->rs_cur_at)) {
             filter->rs_cur[0] = filter->rs_prev[0];
             filter->rs_cur[1] = filter->rs_prev[1];
+            filter->rs_cur_at = filter->rs_prev_at;
         }
-        filter->rs_phase = 0.0f;
+        filter->rs_phase = 0.0;
         filter->rs_primed = 1;
     }
 
     for (i = 0; i < requested_num; i++) {
-        float t = filter->rs_phase;
+        float t = (float)filter->rs_phase;
         samples[i][0] = filter->rs_prev[0] + (filter->rs_cur[0] - filter->rs_prev[0]) * t;
         samples[i][1] = filter->rs_prev[1] + (filter->rs_cur[1] - filter->rs_prev[1]) * t;
         filter->rs_phase += step;
-        while (filter->rs_phase >= 1.0f) {
+        while (filter->rs_phase >= 1.0) {
             filter->rs_prev[0] = filter->rs_cur[0];
             filter->rs_prev[1] = filter->rs_cur[1];
-            if (!rs_next_frame(d, v, filter, filter->rs_cur)) {
+            filter->rs_prev_at = filter->rs_cur_at;
+            if (!rs_next_frame(d, v, filter, filter->rs_cur, &filter->rs_cur_at)) {
                 /* Out of source: hand back what was produced. */
                 return i > 0 ? i : -1;
             }
-            filter->rs_phase -= 1.0f;
+            filter->rs_phase -= 1.0;
         }
     }
     return requested_num;
@@ -1339,8 +1405,8 @@ static void voice_process(MCPXAPUState *d,
                                          NV_PAVS_VOICE_TAR_PITCH_LINK_PITCH);
     int8_t ps = (int8_t)voice_get_mask(d, v, NV_PAVS_VOICE_CFG_ENV0,
                                         NV_PAVS_VOICE_CFG_ENV0_EF_PITCHSCALE);
-    float rate = 1.0f / powf(2.0f, (p + ps * 32 * ef_value) / 4096.0f);
-    dbg->rate = rate;
+    double rate = 1.0 / pow(2.0, (p + ps * 32 * ef_value) / 4096.0);
+    dbg->rate = (float)rate;
 
     /* Step amplitude envelope */
     float ea_value = voice_step_envelope(
@@ -1373,6 +1439,7 @@ static void voice_process(MCPXAPUState *d,
             memset(&mixbins[mp_bin][0], 0, sizeof(mixbins[0]));
         }
     } else {
+        if (capturing()) voice_read_on(d, v);
         for (int sample_count = 0; sample_count < NUM_SAMPLES_PER_FRAME;) {
             int active = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_STATE,
                                         NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
@@ -1382,6 +1449,7 @@ static void voice_process(MCPXAPUState *d,
             if (count < 0) break;
             sample_count += count;
         }
+        if (capturing()) voice_show_played(d, v);
     }
 
     int active = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_STATE,

@@ -388,8 +388,17 @@ typedef struct MCPXAPUVoiceFilter {
     float rs_buf[RS_CHUNK][2];
     int   rs_have, rs_pos;
     float rs_prev[2], rs_cur[2];
-    float rs_phase;
+    double rs_phase;
     int   rs_primed;
+
+    /* In a reference capture (voice_show_played): where in the voice's
+     * buffer each held frame and rs_prev and rs_cur came from; while
+     * rs_held, where the resampler reads next and the place the voice's
+     * offset shows instead; and that the buffer's last frame is held, so
+     * the voice ends once it has played. */
+    uint32_t rs_at[RS_CHUNK], rs_prev_at, rs_cur_at;
+    uint32_t rs_fetch, rs_shown;
+    int   rs_held, rs_ended;
 } MCPXAPUVoiceFilter;
 
 typedef struct VoiceWorkItem {

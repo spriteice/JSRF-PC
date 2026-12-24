@@ -403,6 +403,12 @@ static uint32_t capture_tick;
  * the stopping thread's own code, however the threads interleave. */
 static _Thread_local int capture_requested;
 
+/* Under the APU lock, as every frame is made. */
+int apu_capture_clocked(void)
+{
+    return capture_clock;
+}
+
 void mcpx_apu_monitor_frame(MCPXAPUState *d)
 {
     if (capture_clock) return; /* capture mixes each DSP slice, before device mute */
