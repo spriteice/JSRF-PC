@@ -129,11 +129,11 @@ ERRORS = (
     ("A model's tree or bones corrupt", r"^\[TREE\] bad node |^\[BONE\] .* corrupt"),
     ("Vertices that differ", r"^\[ZYX\] .* BAD |^\[VCVERIFY\] (?!\d+ draws checked, 0 differed)"),
     ("A record not written", r"^\[SNAP\] cannot write |^\[icall-feedback\] cannot write "),
-    # Each [CAPTURE] line but a frame's is why a reference capture stopped
+    # Each [CAPTURE] line but a captured step's is why a reference capture stopped
     # (port/capture.c, the game loop's pass in port/recomp_manual.c, the
     # APU's in src/apu/apu_core.c); the reason is often a %s with no error
     # word of its own.
-    ("A reference capture stopped (JSRF_CAPTURE_DIR)", r"^\[CAPTURE\] tick \d+: (?!RGB24 frame captured$)"),
+    ("A reference capture stopped (JSRF_CAPTURE_DIR)", r"^\[CAPTURE\] tick \d+: (?!(?:RGB24 frame|state) captured$)"),
     ("A callee-saved register changed", r"^\[ABI\] "),
     ("A protected page written", r"^\[PROTECT\] write via "),
     ("The program not loaded", r"^Cannot open XBE|^Failed to (?:load|initialize) "),

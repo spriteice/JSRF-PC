@@ -379,7 +379,8 @@ def test_a_capture_stopped_is_an_error_and_its_frames_are_not():
     for why in ("state snapshot failed", "vblank delivery timed out", "GPU did not finish this pass",
                 "nonconsecutive audio pass"):
         assert logdigest.error_group(f"[CAPTURE] tick 2467: {why}") == group
-    assert logdigest.error_group("[CAPTURE] tick 2467: RGB24 frame captured") is None
+    for captured in ("RGB24 frame captured", "state captured"):
+        assert logdigest.error_group(f"[CAPTURE] tick 2467: {captured}") is None
 
 
 def test_a_failed_open_is_an_error_only_on_the_disc():
