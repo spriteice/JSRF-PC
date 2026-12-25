@@ -1362,7 +1362,7 @@ static void bridge_KfLowerIrql(void)
 {
     extern unsigned char xbox_KeCurrentIrql(void);
     extern int apu_capture_armed(void) __attribute__((weak));
-    extern int apu_capture_early_frame(void) __attribute__((weak));
+    extern int apu_capture_report_idle(void) __attribute__((weak));
     extern void apu_capture_disarm(void) __attribute__((weak));
     extern int mcpx_apu_irq_pending_global(void) __attribute__((weak));
     static RECOMP_TLS int retiring;
@@ -1378,8 +1378,9 @@ static void bridge_KfLowerIrql(void)
      * for (CRI's mwSndStop polls with a limit that never runs out). A
      * capture makes frames only at the end of each pass, on the game thread,
      * so a stop on another thread waited for a frame that waited for it.
-     * Here the frame comes early, out of the pass in progress
-     * (apu_capture_early_frame), at a fixed point of the stopping thread:
+     * Here the voice is reported with no frame, so that no voice moves on
+     * within a step (apu_capture_report_idle), at a fixed point of the
+     * stopping thread:
      * the first drop below DISPATCH_LEVEL after its VOICE_OFF. That is where
      * DirectSound has dropped its busy count back to 0, the first point its
      * handler will unlink the voice; not the VOICE_OFF write, nor the timer
@@ -1390,7 +1391,7 @@ static void bridge_KfLowerIrql(void)
     if (from >= DISPATCH_LEVEL && to < DISPATCH_LEVEL && !retiring &&
         apu_capture_armed && apu_capture_armed()) {
         retiring = 1;
-        while (apu_capture_early_frame()) {
+        while (apu_capture_report_idle()) {
             if (!mcpx_apu_irq_pending_global || !xbox_GetConnectedInterrupt(APU_VECTOR) ||
                 !mcpx_apu_irq_pending_global()) {
                 apu_capture_disarm();

@@ -386,28 +386,23 @@ static int capture_clock;
  * ahead of it; what it reads of the APU's progress, such as a voice's
  * offset, depends on the step alone. The sound written is one frame behind,
  * after a first frame of silence, as a step's interval ends inside a frame
- * not yet made.
- * At 48 kHz a nominal NTSC step of 1001/60000 s can write at most
- * ceil(48000 * 1001 / 60000) samples, which end at most one frame more than
- * they hold whole. */
+ * not yet made. */
 enum {
     CAPTURE_RATE = 48000,
-    CAPTURE_STEP_NUM = 1001,
-    CAPTURE_STEP_DEN = 60000,
-    CAPTURE_MAX_SAMPLES = (CAPTURE_RATE * CAPTURE_STEP_NUM + CAPTURE_STEP_DEN - 1) / CAPTURE_STEP_DEN,
-    CAPTURE_MAX_FRAMES = CAPTURE_MAX_SAMPLES / NUM_SAMPLES_PER_FRAME + 1
+    CAPTURE_STEP_NUM = 1001, /* a nominal NTSC step is 1001/60000 s */
+    CAPTURE_STEP_DEN = 60000
 };
 typedef int16_t CaptureBlock[NUM_SAMPLES_PER_FRAME][2]; /* stereo */
-static CaptureBlock capture_block, capture_fifo[CAPTURE_MAX_FRAMES];
-static size_t capture_held;
+static CaptureBlock capture_block;
 static size_t capture_left;
-static uint64_t capture_samples, capture_due, capture_made; /* samples written, and to write by the pass's end; frames */
+static uint64_t capture_samples, capture_due; /* written, and to write by the pass's end */
 static uint32_t capture_tick;
 /* Asked for by a guest VOICE_OFF, for the next IRQL drop of the thread that
- * wrote it (apu_capture_early_frame). Thread-local, so another thread that
- * lowers IRQL in between can't take it: the frame comes at the same point of
- * the stopping thread's own code, however the threads interleave. */
-static _Thread_local int capture_requested;
+ * wrote it (apu_capture_report_idle), and the reports made for it since.
+ * Thread-local, so another thread that lowers IRQL in between can't take it:
+ * the report comes at the same point of the stopping thread's own code,
+ * however the threads interleave. */
+static _Thread_local int capture_requested, capture_reports;
 
 /* Under the APU lock, as every frame is made. */
 int apu_capture_clocked(void)
@@ -748,7 +743,7 @@ int apu_capture_start(void)
     qemu_mutex_lock(&d->lock);
     capture_tick = 0;
     capture_due = capture_end(capture_tick);
-    capture_samples = capture_made = capture_held = 0;
+    capture_samples = 0;
     memset(capture_block, 0, sizeof capture_block);
     capture_left = NUM_SAMPLES_PER_FRAME;
     capture_requested = 0;
@@ -761,9 +756,11 @@ int apu_capture_start(void)
 /* The guest lock serializes VOICE_OFF, the IRQL drop and the end of the
  * pass. Most drops have nothing to do, even in capture. Keep that check
  * to one load without taking the APU lock. */
-void apu_capture_request_frame(void)
+void apu_capture_request_report(void)
 {
-    if (capture_clock) capture_requested = 1;
+    if (!capture_clock) return;
+    capture_requested = 1;
+    capture_reports = 0;
 }
 
 int apu_capture_armed(void)
@@ -776,8 +773,8 @@ void apu_capture_disarm(void)
     capture_requested = 0;
 }
 
-/* Mix exactly one VP slice, before device mute, wherever in the pass
- * the guest needs it. se_frame advances the encode processor's index. */
+/* Mix exactly one VP slice, before device mute. se_frame advances the
+ * encode processor's index. */
 static void capture_frame(MCPXAPUState *d, CaptureBlock block)
 {
     uint32_t counter = GET_MASK(qatomic_read(&d->regs[NV_PAPU_SECTL]), NV_PAPU_SECTL_XCNTMODE);
@@ -794,7 +791,6 @@ static void capture_frame(MCPXAPUState *d, CaptureBlock block)
         d->ep_frame_div++;
     }
     mixer_render(block, NUM_SAMPLES_PER_FRAME);
-    capture_made++;
 }
 
 /* As in port/capture.c, a failed capture must never finish its interval. */
@@ -805,9 +801,14 @@ static void capture_fail(uint32_t tick, const char *why)
     _Exit(EXIT_FAILURE);
 }
 
-int apu_capture_early_frame(void)
+/* Reports a stopped voice to the front end within the pass, as the voice
+ * processor's next frame would, but makes no frame: that would move every
+ * playing voice on within a step, and a voice stopped and played again in
+ * one step would lose a frame's time, as the game's music does when a pause
+ * and its end fall in one step. */
+int apu_capture_report_idle(void)
 {
-    extern bool mcpx_apu_vp_has_idle_voice(MCPXAPUState *);
+    extern bool mcpx_apu_vp_report_idle_voice(MCPXAPUState *);
     MCPXAPUState *d = g_apu_state;
     if (!apu_capture_armed()) return 0;
     qemu_mutex_lock(&d->lock);
@@ -815,27 +816,24 @@ int apu_capture_early_frame(void)
         GET_MASK(d->regs[NV_PAPU_SECTL], NV_PAPU_SECTL_XCNTMODE) == NV_PAPU_SECTL_XCNTMODE_OFF ||
         (d->regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE) != NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING ||
         !(d->regs[NV_PAPU_FETFORCE1] & NV_PAPU_FETFORCE1_SE2FE_IDLE_VOICE) ||
-        !mcpx_apu_vp_has_idle_voice(d)) {
+        !mcpx_apu_vp_report_idle_voice(d)) {
         apu_capture_disarm();
         qemu_mutex_unlock(&d->lock);
         return 0;
     }
-    /* A trap holds one report. The guest can clear it and ask again,
-     * but it must never make any of the next pass's frames. */
-    if (capture_made >= capture_due / NUM_SAMPLES_PER_FRAME)
-        capture_fail(capture_tick, "idle voice report due but no whole APU frame fits");
-    capture_frame(d, capture_fifo[capture_held++]);
+    /* A trap holds one report, so the guest clears it and asks again. Each
+     * report retires a voice, or the guest would ask for ever. */
+    if (++capture_reports > MCPX_HW_MAX_VOICES)
+        capture_fail(capture_tick, "idle voice reported but never retired");
     qemu_mutex_unlock(&d->lock);
     return 1;
 }
 
-/* Makes the frames due by the pass's end, less those its guest code asked
- * for early. Keep the fractional sample and the unwritten rest of a frame
- * across pass boundaries. */
+/* Makes the frames due by the pass's end. Keep the fractional sample and the
+ * unwritten rest of a frame across pass boundaries. */
 int apu_capture_pass(uint32_t tick, FILE *out)
 {
     MCPXAPUState *d = g_apu_state;
-    size_t next = 0;
     int ok = 1;
     qemu_mutex_lock(&d->lock);
     if (tick != capture_tick)
@@ -847,14 +845,10 @@ int apu_capture_pass(uint32_t tick, FILE *out)
         capture_samples += count;
         capture_left -= count;
         if (!capture_left) {
-            if (next < capture_held)
-                memcpy(capture_block, capture_fifo[next++], sizeof capture_block);
-            else
-                capture_frame(d, capture_block);
+            capture_frame(d, capture_block);
             capture_left = NUM_SAMPLES_PER_FRAME;
         }
     }
-    capture_held = 0;
     capture_due = capture_end(++capture_tick);
     qemu_mutex_unlock(&d->lock);
     return ok;

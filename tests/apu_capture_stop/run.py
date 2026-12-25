@@ -4,29 +4,29 @@ In a reference capture the APU makes frames only at the end of each pass, on
 the game thread. CRI's mwSndStop, on a vertical-blank thread, stops a
 DirectSound buffer and polls until DirectSound's interrupt handler retires its
 voice, which needs the voice processor's next frame to report it idle: the
-two waited for each other. Now a guest VOICE_OFF asks for an early frame at
-the stopping thread's next IRQL drop below DISPATCH_LEVEL
-(src/kernel/kernel_bridge.c, bridge_KfLowerIrql), made out of the pass in
-progress (src/apu/apu_core.c, apu_capture_early_frame), and the interrupt it
-raises is taken on that thread.
+two waited for each other. Now a guest VOICE_OFF asks for the report at the
+stopping thread's next IRQL drop below DISPATCH_LEVEL
+(src/kernel/kernel_bridge.c, bridge_KfLowerIrql), and the interrupt it raises
+is taken on that thread. No frame is made for it (src/apu/apu_core.c,
+apu_capture_report_idle): a voice stopped and played again within a step then
+has the whole step to play, and the others stay where the step found them.
 
 test_main.c builds src/apu/apu_core.c with the voice processor it links, as
 tests/apu_debug_line does, against voice memory of its own: a voice linked in
-a list and stopped makes one early frame that traps the front end with
-SE2FE_IDLE_VOICE for that voice and asks for the interrupt; another thread
-can't take the request; two voices take two frames; the held frames come out
-first, in order, after the part frame the previous pass left, and every pass
-writes exactly its samples, a frame behind (a ramp from the software mixer
-marks each one), and leaves exactly the frames made whose time has passed;
-the stream is the same twice; with no VOICE_OFF, no idle voice, the counter
-off, the front end trapped or the idle-voice trap off, no frame is made. Two
-runs of their own: an idle report due with no whole frame left in the pass
-fails the capture at once, and so does a pass that isn't the one after the
-last. test_bridge.c compiles bridge_KfLowerIrql, cut from kernel_bridge.c
-unchanged, against stand-ins: it asks for frames only on a drop from
-DISPATCH_LEVEL or above to below it, takes the interrupt once per frame while
-one is pending, and isn't re-entered from the handler, which lowers IRQL
-itself. Each fails without the fix.
+a list and stopped traps the front end with SE2FE_IDLE_VOICE for that voice
+and asks for the interrupt, and the frame count stays; another thread can't
+take the request; two voices take two reports; every pass writes exactly its
+samples, a frame behind (a ramp from the software mixer marks each one), and
+leaves exactly the frames made whose time has passed; the stream is the same
+twice; with no VOICE_OFF, no idle voice, the counter off, the front end
+trapped or the idle-voice trap off, nothing is reported. Two runs of their
+own: a voice that is reported again and again but never retired fails the
+capture, and so does a pass that isn't the one after the last. test_bridge.c
+compiles bridge_KfLowerIrql, cut from kernel_bridge.c unchanged, against
+stand-ins: it asks for reports only on a drop from DISPATCH_LEVEL or above to
+below it, takes the interrupt once per report while one is pending, and isn't
+re-entered from the handler, which lowers IRQL itself. Each fails without the
+fix.
 
 Requires GCC on PATH, including MinGW on Windows.
 CC, when set, is the compiler instead of gcc.
@@ -84,13 +84,13 @@ with tempfile.TemporaryDirectory(prefix="apu_capture_stop-") as directory:
         command += ["src/platform/win32_compat.c", "-lm", "-lpthread"]
     subprocess.run(command, cwd=root, check=True)
     first, second = tmp / "first.pcm", tmp / "second.pcm"
-    if check("idle traps, held frames and pass boundaries", [apu, first]):
+    if check("idle traps and pass boundaries", [apu, first]):
         if not check("second run", [apu, second]) or first.read_bytes() != second.read_bytes():
             sys.exit("apu_capture_stop: the two PCM streams differ")
     else:
         ok = False
-    ok &= check("whole-frame budget including the previous pass's tail", [apu, first, "budget"],
-                "budget full\n[CAPTURE] tick 2: idle voice report due but no whole APU frame fits")
+    ok &= check("a voice that never retires", [apu, first, "stuck"],
+                "reports full\n[CAPTURE] tick 2: idle voice reported but never retired")
     ok &= check("nonconsecutive pass", [apu, first, "skip"],
                 "[CAPTURE] tick 2: nonconsecutive audio pass")
     if not ok:

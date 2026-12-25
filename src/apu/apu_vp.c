@@ -444,9 +444,9 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
         /* Only a guest stop can have a caller waiting for retirement.
          * voice_off also runs when a voice runs out of samples. The VP
          * can be built on its own, without apu_core.c. */
-        extern void apu_capture_request_frame(void) __attribute__((weak));
+        extern void apu_capture_request_report(void) __attribute__((weak));
         voice_off(d, (uint16_t)(argument & NV1BA0_PIO_VOICE_OFF_HANDLE));
-        if (apu_capture_request_frame) apu_capture_request_frame();
+        if (apu_capture_request_report) apu_capture_request_report();
         break;
     }
 
@@ -1693,16 +1693,19 @@ static void voice_process(MCPXAPUState *d,
  * Simplified single-threaded version (no worker threads initially)
  * ============================================================ */
 
-/* Would the next frame find an idle voice? Follow the same links and
- * length bound as the frame, without moving the guest's list cursors. */
-bool mcpx_apu_vp_has_idle_voice(MCPXAPUState *d)
+/* Reports the first idle voice the next frame would find, if there is one,
+ * with no frame. Follow the same links and length bound as the frame,
+ * without moving the guest's list cursors. */
+bool mcpx_apu_vp_report_idle_voice(MCPXAPUState *d)
 {
     for (size_t list = 0; list < ARRAY_SIZE(voice_list_regs); list++) {
         uint32_t v = d->regs[voice_list_regs[list].top];
         for (int i = 0; i < MCPX_HW_MAX_VOICES && v != VOICE_LIST_END; i++) {
             if (!voice_get_mask(d, (uint16_t)v, NV_PAVS_VOICE_PAR_STATE,
-                                NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE))
+                                NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE)) {
+                fe_method(d, SE2FE_IDLE_VOICE, v);
                 return true;
+            }
             v = voice_get_mask(d, (uint16_t)v, NV_PAVS_VOICE_TAR_PITCH_LINK,
                                NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE);
         }

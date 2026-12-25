@@ -8,14 +8,14 @@
 typedef unsigned char UCHAR;
 static uint32_t g_ecx, g_eax;
 static UCHAR level;
-static int armed, connected, pending, frames, calls, interrupts, in_handler;
+static int armed, connected, pending, reports, calls, interrupts, in_handler;
 
 static UCHAR xbox_KeCurrentIrql(void) { return level; }
 static void xbox_KfLowerIrql(UCHAR to) { level = to; }
 static uint32_t xbox_GetConnectedInterrupt(uint32_t vector);
 static int kernel_raise_interrupt_here(uint32_t vector);
 int apu_capture_armed(void);
-int apu_capture_early_frame(void);
+int apu_capture_report_idle(void);
 void apu_capture_disarm(void);
 int mcpx_apu_irq_pending_global(void);
 
@@ -30,15 +30,15 @@ int apu_capture_armed(void) { return armed; }
 void apu_capture_disarm(void) { armed = 0; }
 int mcpx_apu_irq_pending_global(void) { return pending; }
 
-int apu_capture_early_frame(void)
+int apu_capture_report_idle(void)
 {
     CHECK(armed && !in_handler && level < DISPATCH_LEVEL);
     calls++;
-    if (!frames) {
+    if (!reports) {
         apu_capture_disarm();
         return 0;
     }
-    frames--;
+    reports--;
     return 1;
 }
 
@@ -76,7 +76,7 @@ int main(void)
     CHECK(!calls && !interrupts);
 
     armed = 1;
-    frames = 2; /* two hardware voices, one report per frame */
+    reports = 2; /* two hardware voices */
     lower(higher, DISPATCH_LEVEL);
     lower(DISPATCH_LEVEL, DISPATCH_LEVEL);
     lower(APC_LEVEL, PASSIVE_LEVEL);
@@ -90,11 +90,11 @@ int main(void)
     CHECK(calls == 1 && !interrupts && !armed);
 
     /* Neither a masked source nor a disconnected vector can retire a
-     * voice. Don't spend another frame on it, even on the next drop. */
+     * voice. Don't report it again, even on the next drop. */
     for (connected = 0; connected <= 1; connected++) {
         pending = !connected;
         calls = 0;
-        frames = 2;
+        reports = 2;
         armed = 1;
         lower(DISPATCH_LEVEL, PASSIVE_LEVEL);
         lower(DISPATCH_LEVEL, PASSIVE_LEVEL);

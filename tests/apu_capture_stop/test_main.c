@@ -16,7 +16,7 @@ int mcpx_apu_irq_pending_global(void);
 int apu_capture_start(void);
 int apu_capture_pass(uint32_t tick, FILE *out);
 int apu_capture_armed(void) __attribute__((weak));
-int apu_capture_early_frame(void) __attribute__((weak));
+int apu_capture_report_idle(void) __attribute__((weak));
 
 /* No SDL output, as in apu_debug_line. */
 int xa2_init(void) { return 0; }
@@ -66,12 +66,12 @@ static void stop(unsigned v)
     mcpx_apu_vp_write(&d, NV1BA0_PIO_VOICE_OFF, v, sizeof(uint32_t));
 }
 
-static void no_frame(void)
+static void no_report(void)
 {
     static uint32_t regs[ARRAY_SIZE(d.regs)];
     int before = d.ep_frame_div;
     memcpy(regs, d.regs, sizeof regs);
-    CHECK(!apu_capture_early_frame());
+    CHECK(!apu_capture_report_idle());
     CHECK(!apu_capture_armed() && d.ep_frame_div == before);
     CHECK(!memcmp(regs, d.regs, sizeof regs));
 }
@@ -79,8 +79,10 @@ static void no_frame(void)
 static void report(unsigned v)
 {
     int before = d.ep_frame_div;
-    CHECK(apu_capture_armed() && apu_capture_early_frame());
-    CHECK(d.ep_frame_div == before + 1);
+    CHECK(apu_capture_armed() && apu_capture_report_idle());
+    /* No frame: what the guest reads of its other voices, and of this one if
+     * it plays it again, stays where the step's start put it. */
+    CHECK(d.ep_frame_div == before);
     CHECK((d.regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE) ==
           NV_PAPU_FECTL_FEMETHMODE_TRAPPED);
     CHECK(d.regs[NV_PAPU_FEDECMETH] == SE2FE_IDLE_VOICE);
@@ -105,15 +107,14 @@ static void pass(FILE *out, int tick)
 }
 
 /* Another thread that lowers IRQL between this thread's VOICE_OFF and its
- * own drop must not take the request: the frame belongs at the stopping
+ * own drop must not take the request: the report belongs at the stopping
  * thread's drop, whatever the other threads do meanwhile. */
 static int other_armed, other_made;
 
 static void other_thread(void)
 {
-    int before = d.ep_frame_div;
     other_armed = apu_capture_armed();
-    other_made = apu_capture_early_frame() || d.ep_frame_div != before;
+    other_made = apu_capture_report_idle();
 }
 
 #ifdef _WIN32
@@ -136,22 +137,12 @@ static void other_thread_takes_nothing(void)
     CHECK(!other_armed && !other_made && apu_capture_armed());
 }
 
-/* Keep the voice linked while the handler clears each trap. */
-static void fill_pass(int tick)
-{
-    while (d.ep_frame_div < END(tick) / NUM_SAMPLES_PER_FRAME) {
-        report(MUSIC);
-        resume_front_end();
-    }
-}
-
 int main(int argc, char **argv)
 {
-    if (!apu_capture_armed || !apu_capture_early_frame) {
-        fprintf(stderr, "apu_capture_stop: missing early frame for VOICE_OFF\n");
+    if (!apu_capture_armed || !apu_capture_report_idle) {
+        fprintf(stderr, "apu_capture_stop: missing idle report for VOICE_OFF\n");
         return EXIT_FAILURE;
     }
-    int budget = argc > 2 && !strcmp(argv[2], "budget");
     FILE *out = fopen(argv[1], "w+b");
     CHECK(out);
     g_apu_state = g_state = &d;
@@ -170,9 +161,9 @@ int main(int argc, char **argv)
     link_voice(NV_PAPU_TVL2D, MUSIC);
     stop(MUSIC);
     CHECK(!apu_capture_armed());
-    no_frame();
+    no_report();
     CHECK(apu_capture_start());
-    no_frame(); /* still idle, but no VOICE_OFF since capture began */
+    no_report(); /* still idle, but no VOICE_OFF since capture began */
 
     for (size_t i = 0; i < ARRAY_SIZE(ramp); i++) ramp[i] = (int16_t)(i + 1);
     int slot = apu_mixer_alloc_voice();
@@ -184,15 +175,6 @@ int main(int argc, char **argv)
     mix->sample_rate = RATE;
     apu_mixer_play(slot, 0);
     link_voice(NV_PAPU_TVL2D, MUSIC);
-    if (budget) {
-        /* Pass 0 fits a whole number of frames exactly. Once the voice
-         * retires, an empty budget alone must not fail the capture. */
-        stop(MUSIC);
-        fill_pass(0);
-        d.regs[NV_PAPU_TVL2D] = END_LIST;
-        no_frame();
-        link_voice(NV_PAPU_TVL2D, MUSIC);
-    }
     pass(out, 0);
     if (argc > 2 && !strcmp(argv[2], "skip")) {
         apu_capture_pass(2, out);
@@ -204,17 +186,24 @@ int main(int argc, char **argv)
     report(MUSIC);
     d.regs[NV_PAPU_TVL2D] = END_LIST;
     resume_front_end();
-    no_frame();
+    no_report();
     pass(out, 1);
 
     link_voice(NV_PAPU_TVL3D, MUSIC);
     stop(MUSIC);
-    if (budget) {
-        /* Pass 1 left a partial frame, so one fewer whole frame fits. */
-        fill_pass(2);
-        fprintf(stderr, "budget full\n");
-        apu_capture_early_frame();
-        CHECK(0 && "did not fail at the pass boundary");
+    if (argc > 2 && !strcmp(argv[2], "stuck")) {
+        /* A handler that never takes the voice out of its list. Each stop
+         * may be reported once for every voice there is. */
+        for (int stops = 0; stops < 2; stops++) {
+            stop(MUSIC);
+            for (int i = 0; i < MCPX_HW_MAX_VOICES; i++) {
+                report(MUSIC);
+                resume_front_end();
+            }
+        }
+        fprintf(stderr, "reports full\n");
+        apu_capture_report_idle();
+        CHECK(0 && "reported a voice for ever");
     }
     link_voice(NV_PAPU_TVLMP, OTHER);
     stop(OTHER);
@@ -224,30 +213,29 @@ int main(int argc, char **argv)
     report(OTHER);
     d.regs[NV_PAPU_TVLMP] = END_LIST;
     resume_front_end();
-    no_frame();
+    no_report();
     pass(out, 2);
 
     /* A request alone cannot make a report. Each failed check disarms. */
     link_voice(NV_PAPU_TVL2D, MUSIC);
     stop(MUSIC);
     d.regs[NV_PAPU_SECTL] = NV_PAPU_SECTL_XCNTMODE_OFF;
-    no_frame();
+    no_report();
     d.regs[NV_PAPU_SECTL] = NV_PAPU_SECTL_XCNTMODE;
     stop(MUSIC);
     d.regs[NV_PAPU_FECTL] = NV_PAPU_FECTL_FEMETHMODE_TRAPPED;
-    no_frame();
+    no_report();
     resume_front_end();
     stop(MUSIC);
     d.regs[NV_PAPU_FETFORCE1] = 0;
-    no_frame();
+    no_report();
     d.regs[NV_PAPU_FETFORCE1] = NV_PAPU_FETFORCE1_SE2FE_IDLE_VOICE;
     stop(MUSIC);
     link_voice(NV_PAPU_TVL2D, MUSIC); /* active again before lowering */
-    no_frame();
+    no_report();
 
-    /* Every sample identifies its place, after the first frame's silence,
-     * including the previous frame's tail, each held frame and the first
-     * frame made at the end of a pass. */
+    /* Every sample identifies its place, after the first frame's silence:
+     * the stops move nothing. */
     rewind(out);
     for (int i = 0; i < END(2); i++) {
         int16_t pair[STEREO];
