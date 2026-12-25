@@ -34,6 +34,7 @@ Linux, src/platform's `win32_compat.c` gives the same calls on POSIX.
 | `kernel_file.c` | File I/O: NtCreateFile, NtReadFile, and the rest |
 | `kernel_path.c` | The Xbox's device paths (`\Device\CdRom0\`, `D:\`, `T:\` ...) as host paths |
 | `kernel_apc.c` | The file requests' APCs, delivered at the thread's next alertable wait |
+| `kernel_game_thread.c` | The game's main thread: its start, and its stack at the console's address where a port asks for it |
 | `kernel_io.c` | The I/O manager: devices and IRPs |
 | `kernel_thread.c` | Threads: priorities, suspend and resume, KeDelayExecutionThread |
 | `kernel_float.c` | The Xbox's float modes, MXCSR 0x1F80, on every thread that runs the game's code, set where it takes the guest lock, and their `[SSE]` lines |

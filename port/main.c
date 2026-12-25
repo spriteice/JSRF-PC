@@ -61,6 +61,7 @@
 #include "kernel.h"
 #include "xbox_memory_layout.h"
 #include "ohci.h"
+#include "heap_zero.h"   /* heap_zero_on, a reference capture */
 
 /* generated dispatch table (src/recomp/gen/recomp_types.h) */
 int recomp_dispatch_init(void);
@@ -93,6 +94,16 @@ extern ptrdiff_t g_xbox_mem_offset;
 /* The XBE's entry point, which the startup lines print, and the game
  * folder when nothing else names one (game_dir, below). */
 #define JSRF_ENTRY_POINT   0x00148023  /* XBE entry point VA */
+
+/* Where the game's main thread ran on the console: its esp as it entered
+ * mainXapiStartup (0x00147FB4), read in xemu with the 1.0.4627 kernel. The
+ * kernel puts the stack after those of the threads it started first, so it
+ * moved between boots: here in 9 of 11, 0x7000 higher in the other 2.
+ * XapiThreadStartup (0x00147EBB), the thread's own routine, calls it with
+ * 0x40 bytes of its own on the stack: 0x38 of frame and registers, the
+ * argument and the call's return address. */
+#define JSRF_MAIN_STARTUP_ESP    0xD003DD90u
+#define JSRF_THREAD_STARTUP_USES 0x40u
 #define JSRF_GAME_DIR_DEFAULT    "game"
 
 /* ── Where the game's files are ─────────────────────────────────────────────
@@ -932,6 +943,13 @@ static int host_main(void)
 
     /* Step 6: Initialize stack */
     g_esp = XBOX_STACK_TOP;
+    /* The game reads its stack's address as a number (kernel_game_thread.c),
+     * so a reference capture's lies where the console's did. */
+    if (heap_zero_on() &&
+        !xbox_SetGameThreadEsp(JSRF_MAIN_STARTUP_ESP + JSRF_THREAD_STARTUP_USES)) {
+        fprintf(stderr, "[CAPTURE] the console's stack address can't be mapped\n");
+        return 1;
+    }
 
     printf("\n=== Initialization complete ===\n");
     printf("Entry point: 0x%08X\n", JSRF_ENTRY_POINT);

@@ -21,6 +21,7 @@ set(KERNEL_SOURCES
     kernel_bridge.c
     kernel_interrupt.c
     kernel_apc.c
+    kernel_game_thread.c
     kernel_timer.c
     kernel_float.c
     nv2a_intr.c

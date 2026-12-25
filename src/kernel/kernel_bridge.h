@@ -5,9 +5,10 @@
  * The guest's registers and memory as a bridge sees them, the interrupt and
  * DPC code in kernel_interrupt.c, which the bridge's device ticks, timer
  * thread and ordinal table use, the file APCs in kernel_apc.c, which its
- * file requests queue and its alertable waits deliver, the timers and timer
- * thread in kernel_timer.c, with the device ticks that thread runs, and the
- * NV2A's interrupts in nv2a_intr.c.
+ * file requests queue and its alertable waits deliver, the main thread's
+ * start in kernel_game_thread.c, the timers and timer thread in
+ * kernel_timer.c, with the device ticks that thread runs, and the NV2A's
+ * interrupts in nv2a_intr.c.
  */
 #ifndef XBOX_KERNEL_BRIDGE_H
 #define XBOX_KERNEL_BRIDGE_H
@@ -92,6 +93,12 @@ void bridge_KeSynchronizeExecution(void);
 void bridge_KeInitializeDpc(void);
 void bridge_KeInsertQueueDpc(void);
 void bridge_KeRemoveQueueDpc(void);
+
+/* kernel_game_thread.c */
+
+/* Run the title's main thread's routine on the calling thread, on the stack
+ * xbox_SetGameThreadEsp gave it, or on the entry point's. */
+void kernel_run_game_thread(recomp_func_t fn, uint32_t ctx1, uint32_t ctx2);
 
 /* kernel_apc.c */
 

@@ -267,6 +267,19 @@ requested bytes zeroed, just as the native port does. The game reads some
 fields before writing them, so bytes left from a previous allocation could
 otherwise change the run. Normal play leaves the game's heap unchanged.
 
+## The main thread's stack in a reference capture
+
+The console's kernel gave the game's main thread a stack in its system region,
+from 0xD0000000. The game's swept sphere test (`sub_0001BE50`) reads the
+addresses of its own arguments as floats where a sweep passes through a
+triangle, so where an object stops depends on them: there they are large
+negative numbers, and on the stack at 0x00780000 next to nothing. In a
+reference capture the main thread therefore runs on a stack of its own in that
+region, entered at the console's `esp` (`xbox_SetGameThreadEsp`,
+`src/kernel/kernel_game_thread.c`; the address and where it was read are in
+`port/main.c`). Normal play keeps the stack at 0x00780000: some of the port's
+hooks take a guest address above 64 MB for a bad pointer.
+
 ## NV2A GPU Registers
 
 The Xbox GPU (NV2A) has memory-mapped registers at 0xFD000000+. Game code and XDK library code read/write these registers directly. On Windows, these addresses are not mapped by default.

@@ -540,11 +540,7 @@ static void bridge_PsCreateSystemThreadEx(void)
         if (fn) {
             if (is_first_call) {
                 /* Main game thread: run directly, inheriting register state */
-                g_esp -= 4; BRIDGE_MEM32(g_esp) = start_context2;
-                g_esp -= 4; BRIDGE_MEM32(g_esp) = start_context1;
-                g_esp -= 4; BRIDGE_MEM32(g_esp) = 0;
-                fn();
-                g_esp += 12;
+                kernel_run_game_thread(fn, start_context1, start_context2);
                 fprintf(stderr, "  [KERNEL] PsCreateSystemThreadEx: main thread returned (g_eax=0x%08X)\n", g_eax);
                 fflush(stderr);
             } else {
@@ -2910,7 +2906,7 @@ static void bridge_RtlUnwind(void)
 
         if (reg == XBOX_SEH_END_OF_CHAIN || reg == 0 || reg == target_frame)
             break;
-        if ((reg & 3u) || reg < XBOX_STACK_BASE || reg >= XBOX_STACK_TOP)
+        if ((reg & 3u) || !xbox_OnMainStack(reg))
             break;                       /* not a stack frame: chain is broken */
         if (prev_reg && reg <= prev_reg)
             break;                       /* not climbing: cycle or corruption */

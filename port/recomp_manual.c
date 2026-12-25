@@ -1025,6 +1025,7 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
     {
         static int init3 = -1; static uint32_t limit; static int done;
         extern uint32_t xbox_current_thread_stack_top(void);
+        extern int xbox_OnMainStack(uint32_t va);
         if (init3 < 0) { const char *e = getenv("JSRF_DEEP_ESP"); limit = e ? (uint32_t)strtoul(e, 0, 0) : 0; init3 = 1; }
         if (limit && !done && g_esp < limit && xbox_current_thread_stack_top() == 0) {
             uint8_t *m = (uint8_t *)g_xbox_mem_offset;
@@ -1032,7 +1033,7 @@ void recomp_trace_user_hook(const char *name, uint32_t va)
             fprintf(stderr, "[DEEP] esp=%08X entering %s -- guest stack code refs (sparse):\n", g_esp, name);
             const uint32_t *sp = (const uint32_t *)(m + g_esp);
             int shown = 0;
-            for (uint32_t i = 0; i < (0x00F80000 - g_esp) / 4 && shown < 400; i++)
+            for (uint32_t i = 0; xbox_OnMainStack(g_esp + i * 4) && shown < 400; i++)
                 if (sp[i] > 0x11000 && sp[i] < 0x1C3F60) { fprintf(stderr, "    [esp+%06X] %08X\n", i*4, sp[i]); shown++; }
             fflush(stderr);
         }

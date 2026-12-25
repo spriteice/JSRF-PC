@@ -372,6 +372,23 @@ extern RECOMP_TLS uint32_t g_fs_base;
 /** Initial ESP value (top of stack, 16-byte aligned). */
 #define XBOX_STACK_TOP      (XBOX_STACK_BASE + XBOX_STACK_SIZE - 16)
 
+/** The system region, where the console's kernel puts every thread's stack,
+ *  the title's main thread's among them. Nothing is mapped here unless
+ *  xbox_SetGameThreadEsp asks for it: the main thread runs on the stack above
+ *  by default. The size takes in the first stacks the kernel hands out. */
+#define XBOX_SYSTEM_BASE    0xD0000000u
+#define XBOX_SYSTEM_SIZE    (256u * 1024u)
+
+/** Give the title's main thread its stack in the system region, with entry_esp
+ *  its esp as its routine is entered. Once, after xbox_MemoryLayoutInit and
+ *  before the title starts. FALSE if entry_esp isn't in the region or the
+ *  region can't be mapped. */
+BOOL xbox_SetGameThreadEsp(uint32_t entry_esp);
+
+/** Whether va is on the main thread's stack: the default one, which the
+ *  title's entry point always runs on, or the one given above. */
+BOOL xbox_OnMainStack(uint32_t va);
+
 /* ================================================================
  * Worker stack slices (host-tick-driven titles)
  * ================================================================
