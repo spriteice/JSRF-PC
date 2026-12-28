@@ -4,9 +4,10 @@ JSRF-PC for Windows (x86_64)
 Jet Set Radio Future, statically recompiled and running natively.
 https://github.com/spriteice/JSRF-PC
 
-You need your own copy of the game -- the standalone US disc (not the Sega GT
-2002 + JSRF combo disc, whose JSRF is a different build). This package is the
-engine only: no game files, no textures, no music, no video.
+You need your own copy of the game -- the standalone US disc or the European
+(PAL) one, translated or not (not the Sega GT 2002 + JSRF combo disc, whose
+JSRF is a different build). This package is the engine only: no game files, no
+textures, no music, no video.
 
 The Windows build is the same engine as the Linux build, tested on
 Windows 11. Bug reports are very welcome.

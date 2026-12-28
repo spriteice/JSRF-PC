@@ -57,6 +57,7 @@
 
 #include "../common/user_files.h"
 #include "../setup/setup.h"
+#include "../../port/xbe_check.h"
 #include "../../src/nv2a_gl/nv2a_scale.h"
 
 #define FOLD 72
@@ -385,7 +386,8 @@ static void from_iso(const char *iso, char *out, size_t n)
     fmt(dest, sizeof dest, "%s/%s", g_data, name);
     if (is_game(dest)) { fmt(out, n, "%s", dest); return; }
     rc = engine_check("--check-iso", iso, why, sizeof why);
-    if (rc == 2 || rc == 3 || rc == 4) refuse(why);
+    if (rc == JSRF_XBE_REBUILD && jsrf_setup_needed_for(g_here, iso)) rc = 0;   /* main builds its engine */
+    if (rc == 2 || rc == 3 || rc == 4 || rc == JSRF_XBE_REBUILD) refuse(why);
     if (rc != 0) failf("Could not read %s.", iso);
     js_rmtree(dest);
     fmt(ans_path, sizeof ans_path, "%s/unpack.out", g_state);
@@ -575,6 +577,26 @@ static int setup_find_game(void *vctx, char *path, size_t n)
     return path[0] != 0;
 }
 
+/* The setup, for the game arg names (NULL: the one it finds, which goes into
+ * chosen): 0 to go on, else the launcher's exit code plus 1. */
+static int setup(const char *arg, int choose, char *chosen, size_t n)
+{
+    static jsrf_setup s;
+    struct game_ctx gc;
+    int r;
+    gc.arg = arg;
+    gc.choose = choose;
+    memset(&s, 0, sizeof s);
+    s.root = g_here;
+    s.find_game = setup_find_game;
+    s.ctx = &gc;
+    r = jsrf_setup_run(&s);
+    if (r == JSRF_SETUP_CLOSED) return 1;
+    if (r != JSRF_SETUP_READY) return 2;
+    if (chosen) fmt(chosen, n, "%s", s.game);
+    return 0;
+}
+
 /* ---- --install ------------------------------------------------------------------- */
 
 static void install_desktop(void)
@@ -746,23 +768,10 @@ int main(int argc, char **argv)
     /* A package without the engine: the setup builds it, from the game it
      * asks for, which then goes on as if it had been given. */
     if (jsrf_setup_needed(g_here)) {
-        static jsrf_setup s;
-        struct game_ctx gc;
-        int r;
-        gc.arg = arg;
-        gc.choose = choose;
-        memset(&s, 0, sizeof s);
-        s.root = g_here;
-        s.find_game = setup_find_game;
-        s.ctx = &gc;
-        r = jsrf_setup_run(&s);
-        if (r == JSRF_SETUP_CLOSED) return 0;
-        if (r != JSRF_SETUP_READY) return 1;
-        if (!arg && s.game[0]) {
-            static char chosen[sizeof s.game];
-            fmt(chosen, sizeof chosen, "%s", s.game);
-            arg = chosen;
-        }
+        static char chosen[PATH_MAX * 2];
+        int r = setup(arg, choose, chosen, sizeof chosen);
+        if (r) return r - 1;
+        if (!arg && chosen[0]) arg = chosen;
         /* The tests stop here: the engine is built, nothing is played. */
         if (getenv("JSRF_SETUP_ONLY")) return 0;
     }
@@ -788,13 +797,20 @@ int main(int argc, char **argv)
         failf("That folder has no default.xbe and Media in it, so it isn't the game's files. Pick the folder "
               "you extracted the game into, or your disc image (.iso).");
 
-    /* The engine is the standalone US disc's program, translated address for
-     * address: another build (European, Japanese, a Sega GT 2002 combo disc)
-     * starts and then crashes a few seconds in. Its own check
-     * (port/xbe_check.c) says what the files are; exit 3 = another build or
-     * another game. */
+    /* The game's other build than the engine was made from: made again. */
+    if (jsrf_setup_needed_for(g_here, game)) {
+        int r = setup(game, 0, NULL, 0);
+        if (r) return r - 1;
+    }
+
+    /* The engine is the game's own program, translated address for address,
+     * the standalone US disc's or the European one's: another build
+     * (Japanese, a Sega GT 2002 combo disc) starts and then crashes a few
+     * seconds in. Its own check (port/xbe_check.c) says what the files are;
+     * exit 3 = another build or another game, 5 = the one of the two this
+     * engine wasn't made from. */
     status = engine_check("--check-game", game, why, sizeof why);
-    if (status == 2 || status == 3) refuse(why);
+    if (status == 2 || status == 3 || status == JSRF_XBE_REBUILD) refuse(why);
     {
         char keep[PATH_MAX * 2];
         js_files_keep(&g_files, game, keep, sizeof keep);
@@ -846,8 +862,8 @@ int main(int argc, char **argv)
         status = pid > 0 ? wait_status(pid) : 127;
     }
     if (status == 3) {
-        /* The engine's own check stopped it: not the standalone US disc's
-         * files (the log says what they are). */
+        /* The engine's own check stopped it: not the files of the
+         * build it was made from (the log says what they are). */
         char lines[4096] = "", line[1024], raw[5000], text[6000];
         size_t k = 0;
         FILE *f = fopen(log, "r");

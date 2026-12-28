@@ -67,19 +67,38 @@ static uint32_t le32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16
 
 /* The XBE's header: "XBEH", the base address at 0x104, the certificate's
  * address at 0x118. The certificate: the title ID at 8, the signature key's
- * 16 bytes at 0xC0. */
+ * 16 bytes at 0xC0. Its place in xbe, and in title the folder name its title
+ * ID gives, when it is JSRF's; else NULL. */
+static const uint8_t *certificate(const uint8_t *xbe, size_t n, const char **title)
+{
+    uint32_t base, cert, id;
+    if (!xbe || n < 0x11C || memcmp(xbe, "XBEH", 4)) return NULL;
+    base = le32(xbe + 0x104);
+    cert = le32(xbe + 0x118);
+    if (cert < base || cert - base > n || n - (cert - base) < 0xD0) return NULL;
+    cert -= base;
+    id = le32(xbe + cert + 8);
+    *title = id == 0x5345000Au ? JSRF_TITLE_ID : id == 0x49470018u ? JSRF_TITLE_ID_PAL : NULL;
+    return *title ? xbe + cert : NULL;
+}
+
+static const char *s_title = JSRF_TITLE_ID;
+
+const char *jsrf_title_id(void) { return s_title; }
+
+void jsrf_title_use(const uint8_t *xbe, size_t n)
+{
+    if (!certificate(xbe, n, &s_title)) s_title = JSRF_TITLE_ID;
+}
+
 int jsrf_cxbx_key(const uint8_t *xbe, size_t n, uint8_t key[JSRF_KEY_BYTES])
 {
     static const uint8_t cert_key[JSRF_KEY_BYTES] = { 0 };   /* Cxbx's without a keys.bin */
     uint8_t digest[JSRF_SIG_BYTES];
-    uint32_t base, cert;
-    if (!xbe || n < 0x11C || memcmp(xbe, "XBEH", 4)) return -1;
-    base = le32(xbe + 0x104);
-    cert = le32(xbe + 0x118);
-    if (cert < base || cert - base > n || n - (cert - base) < 0xD0) return -1;
-    cert -= base;
-    if (le32(xbe + cert + 8) != 0x5345000Au) return -1;
-    jsrf_hmac_sha1(cert_key, JSRF_KEY_BYTES, xbe + cert + 0xC0, 16, digest);
+    const char *title;
+    const uint8_t *cert = certificate(xbe, n, &title);
+    if (!cert) return -1;
+    jsrf_hmac_sha1(cert_key, JSRF_KEY_BYTES, cert + 0xC0, 16, digest);
     memcpy(key, digest, JSRF_KEY_BYTES);
     return 0;
 }
@@ -481,7 +500,7 @@ int jsrf_backup(const char *title, const char *backups, char *made, size_t mn, c
         say(why, n, "No backup folder could be made in %s, so nothing was changed.", backups, NULL);
         return JSRF_FAILED;
     }
-    js_path(into, sizeof into, dir, JSRF_TITLE_ID);
+    js_path(into, sizeof into, dir, jsrf_title_id());
     if (copy_tree(title, into, 0) != 0) {
         js_rmtree(dir);
         say(why, n, "The saves in %s couldn't be backed up, so nothing was changed.", title, NULL);

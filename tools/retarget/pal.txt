@@ -1,0 +1,583 @@
+# The addresses port/ names, in the US disc's default.xbe and in the European
+# (PAL) one's: the US address, the PAL one, and where port/ has it.
+# tools/retarget reads the first two.
+#
+# Found from two sides. The code: each function of the US program (its
+# start and size) paired with the PAL program's in their order, which is the
+# same but where one was added or grew. The data: what the same instruction
+# of a paired function names in each. Then checked: each override's bytes
+# popped against the PAL body's own `ret`, each return address against the
+# call before it, and each function in a class's table against the PAL
+# class's table.
+#
+# An address that is itself in both is a number, not an address.
+00011070 00011070  override_table.h
+00012730 00012700  camera.c
+00012770 00012740  override_table.h
+000127C0 00012790  flow.c
+00012C80 00012C50  camera.c
+000131F0 000131C0  widescreen_hud.c
+00013A80 00013A50  override_table.h
+00013DE2 00013DB2  hud.c
+00018260 00018230  camera.c
+000194B0 00019480  camera.c
+0001E8C0 0001E890  cutscenes.c
+00020002 00020002  a stage's id
+00023790 00023C20  cutscenes.c
+000238F9 00023DB5  cutscenes.c
+00023915 00023DD1  cutscenes.c
+00024600 00024AD0  flow.c
+00025310 00025820  graffiti.c
+000256A0 00025BB0  events.c
+000256C0 00025BD0  events.c
+00025700 00025C10  menus.c
+00025740 00025C50  graffiti.c
+000257B0 00025CC0  sound.c
+00027000 00027000  a size
+0002D040 0002D630  graffiti.c
+0002D059 0002D649  graffiti.c
+0002D10D 0002D6FD  graffiti.c
+0002D1A9 0002D799  graffiti.c
+0002D240 0002D830  graffiti.c
+0002D480 0002DA70  graffiti.c
+0002D593 0002DB83  graffiti.c
+0002D5B6 0002DBA6  graffiti.c
+0002D614 0002DC04  graffiti.c
+0002D62A 0002DC1A  graffiti.c
+0002D66A 0002DC5A  graffiti.c
+0002D7A4 0002DD94  graffiti.c
+0002D8D0 0002DEC0  flow.c
+0002D950 0002DF40  flow.c
+0002D9D0 0002DFC0  flow.c
+0002DA70 0002E060  flow.c
+0002DAD6 0002E0C6  random_graffiti.c
+0002DD05 0002E2F5  random_graffiti.c
+0002DD26 0002E316  random_graffiti.c
+0002DDA8 0002E398  random_graffiti.h
+0002DDC8 0002E3B8  random_graffiti.h
+0002DE21 0002E411  random_graffiti.c
+0002DEFC 0002E4EC  random_graffiti.c
+0002DF1D 0002E50D  random_graffiti.c
+0002DFBF 0002E5AF  random_graffiti.h
+0002DFE0 0002E5D0  random_graffiti.h
+0002E04F 0002E63F  random_graffiti.c
+00030000 00030000  a stage's id
+00030490 00030B20  flow.c
+00030690 00030D20  override_table.h
+00032C70 00033300  flow.c
+00038460 00038B30  events.c
+00039BE0 0003A320  events.c
+00039E80 0003A5C0  graffiti.c
+0003A7F0 0003AF30  graffiti.c
+0003A820 0003AF60  graffiti.c
+0003A840 0003AF80  graffiti.c
+0003A870 0003AFB0  graffiti.c
+0003A8C0 0003B000  cutscenes.c
+0003AED0 0003B640  flow.c
+0003B3C0 0003BB30  flow.c
+0003B680 0003BDF0  graffiti.c
+0003B6A0 0003BE10  graffiti.c
+0003B6F0 0003BE60  graffiti.c
+0003B790 0003BF00  graffiti.c
+0003BCD0 0003C440  camera.c
+0003D5D0 0003DD60  menus.c
+0003D610 0003DDA0  cutscenes.c
+0003D750 0003DEE0  override_table.h
+0003FB82 00040312  graffiti.c
+0003FEC0 00040650  graffiti.c
+000402C0 00040A50  camera.c
+00040300 00040A90  camera.c
+00042A6C 000431EC  graffiti.c
+00042EE0 000437F0  graffiti.c
+000435B0 00043EC0  camera.c
+00044E80 00045600  camera.c
+00044ECE 0004564E  camera.c
+00044F00 00045680  camera.c
+00046AA5 00047225  graffiti.c
+00046FD0 00047760  flow.c
+00047690 00047E20  menus.c
+0004798D 0004811D  poser.c
+0004A6F0 0004AE80  events.c
+0004A7A0 0004AF30  camera.c
+0004AC00 0004B390  graffiti.c
+0004AC14 0004B3A4  graffiti.c
+0004AC80 0004B410  flow.c
+0004ACB0 0004B440  flow.c
+0004B118 0004B8A8  prompt_text.h
+0004B11C 0004B8AC  prompt_text.h
+0004EAF0 0004F2B0  flow.c
+0004F14C 0004F90C  graffiti.c
+0004F195 0004F955  graffiti.c
+00051FC0 00052780  flow.c
+00052780 00052F40  events.c
+00057DE0 00058510  events.c
+00057E90 000585C0  cutscenes.c
+000585E0 00058D10  events.c
+0005B3F0 0005BB10  events.c
+0005BD80 0005C4A0  menus.c
+0005BE50 0005C570  menus.c
+0005BF00 0005C620  menus.c
+0005C840 0005CF60  menus.c
+0005C990 0005D0B0  menus.c
+0005CB90 0005D2B0  menus.c
+0005E7B0 0005EED0  overrides.h
+0005EC20 0005F340  overrides.h
+0005F0F0 0005F810  overrides.h
+00066550 00066D10  widescreen_menus.c
+00066641 00066E01  camera.c
+00066660 00066E20  widescreen_menus.c
+000678B0 00068070  graffiti.c
+000678D0 00068090  graffiti.c
+00067940 00068100  graffiti.c
+00067E90 00068650  flow.c
+000681C0 00068A20  flow.c
+000689A0 000691F0  menus.c
+00069040 00069890  menus.c
+0006A970 0006B1C0  camera.c
+0006AC10 0006B460  camera.c
+0006B721 0006BF71  camera.c
+0006B75B 0006BFAB  camera.c
+0006B839 0006C089  camera.c
+0006B892 0006C0E2  camera.c
+0006B9C6 0006C216  camera.c
+0006BA1F 0006C26F  camera.c
+0006BA80 0006C2D0  camera.c
+0006BB25 0006C375  camera.c
+0006BB4F 0006C39F  camera.c
+0006C401 0006CC51  camera.c
+0006C4D9 0006CD29  camera.c
+0006C680 0006CED0  events.c
+0006C6E0 0006CF30  events.c
+0006C769 0006CFB9  events.c
+0006C7E2 0006D032  events.c
+0006C840 0006D090  events.c
+0006D9A0 0006E1F0  events.c
+0006E130 0006E980  hud.c
+0006E660 0006EEB0  graffiti.c
+0006E7B0 0006F000  graffiti.c
+0006EC80 0006F4D0  menus.c
+0006ECC7 0006F51A  prompts.c
+0006ECE1 0006F534  prompts.c
+0006ED1A 0006F580  prompts.c
+0006ED1F 0006F585  prompts.c
+0006ED67 0006F5DC  prompts.c
+0006ED87 0006F5FC  prompts.c
+0006ED8C 0006F601  prompts.c
+0006EE5C 0006F72F  prompts.c
+0006F730 000700B0  override_table.h
+00071100 000718E0  widescreen_menus.c
+00074460 00074CD0  menus.c
+00077000 00077870  menus.c
+00079740 00079FB0  menus.c
+0007A170 0007A9E0  menus.c
+0007BDD0 0007C640  flow.c
+0007BFF4 0007C864  prompts.c
+0007C1BD 0007CA80  flow.c
+0007C1FF 0007CAC2  flow.c
+0007C209 0007CACC  flow.c
+0007C210 0007CAD3  flow.c
+0007D25A 0007DAFA  flow.c
+0007D29C 0007DB3C  prompts.c
+0007D8B0 0007E150  override_table.h
+0007DA30 0007E2D0  override_table.h
+0007DAE0 0007E380  menus.c
+0007E360 0007EC00  flow.c
+0007E75C 0007EFFC  flow.c
+0007E830 0007F0D0  override_table.h
+0008039D 00080C3D  sound.c
+000803B7 00080C57  sound.c
+00080BD0 00081470  events.c
+000819D5 00082275  camera.c
+000A28B0 000A3150  camera.c
+000A2937 000A31D7  camera.c
+000A2960 000A3200  camera.c
+000A3A70 000A4310  camera.c
+000A3BD0 000A4470  camera.c
+000A3D10 000A45B0  camera.c
+000A3E50 000A46F0  camera.c
+000A4100 000A49A0  camera.c
+000A4890 000A5130  camera.c
+000A4C30 000A54D0  camera.c
+000A4D80 000A5620  camera.c
+000A5070 000A5910  camera.c
+000A58B0 000A6150  camera.c
+000A58C0 000A6160  camera.c
+000A58E0 000A6180  camera.c
+000A59B0 000A63B0  camera.c
+000A5A00 000A6250  camera.c
+000A5A70 000A62C0  camera.c
+000A5AC0 000A6310  camera.c
+000A5AF0 000A6340  camera.c
+000A602A 000A68CA  camera.c
+000A604C 000A68EC  camera.c
+000A6100 000A69A0  camera.c
+000A6110 000A69B0  flow.c
+000A6980 000A7220  flow.c
+000A76E0 000A7F80  input.c
+000A8370 000A8C10  flow.c
+000B9B50 000BA3C0  camera.c
+000B9C70 000BA4E0  camera.c
+000C1340 000C1C10  camera.c
+000C29C0 000C32A0  camera.c
+000C2FE0 000C38C0  camera.c
+000C2FEB 000C38CB  camera.c
+000C3005 000C38E5  camera.c
+000C3040 000C3920  camera.c
+000C306A 000C394A  camera.c
+000C39E0 000C42C0  camera.c
+000C3A07 000C42E7  camera.c
+000C3A20 000C4300  camera.c
+000C3A52 000C4332  camera.c
+000E3930 000E3F80  camera.c
+000E3BB0 000E4200  camera.c
+000F7F00 000F8810  menus.c
+000F8181 000F8A91  prompts.c
+000F81AA 000F8ABA  prompts.c
+000F9C40 000FA5E0  menus.c
+000FA070 000FAA10  menus.c
+000FC370 000FCD40  widescreen_hud.c
+000FFFD0 001009F0  widescreen_hud.c
+00100000 00100000  a size
+0010057F 00100F9F  overrides.h
+00101F20 00102940  widescreen_hud.c
+00102DB0 001037D0  widescreen_hud.c
+00103AE0 00104500  widescreen_hud.c
+001040B0 00104AD0  widescreen_hud.c
+001045D0 00104FF0  widescreen_hud.c
+00104AB0 001054D0  widescreen_hud.c
+001060B0 00106AD0  widescreen_hud.c
+00109B70 0010A590  widescreen_hud.c
+0010A750 0010B170  widescreen_hud.c
+0010D056 0010DA76  hud.c
+0010D094 0010DAB4  hud.c
+0010D480 0010DEA0  widescreen_hud.c
+0010D4D1 0010DEF1  hud.c
+0010D4F6 0010DF16  hud.c
+0010D519 0010DF39  hud.c
+0010D543 0010DF63  hud.c
+0010D554 0010DF74  hud.c
+0010D56D 0010DF8D  hud.c
+0010D579 0010DF99  hud.c
+0010D594 0010DFB4  hud.c
+0010D5A1 0010DFC1  hud.c
+0010D7B9 0010E1D9  hud.c
+0010D7C9 0010E1E9  hud.c
+0010DC60 0010E680  widescreen_hud.c
+0010EC10 0010F640  widescreen_menus.c
+0010F670 001100A0  widescreen_menus.c
+00111320 00111D50  widescreen_menus.c
+00112470 00112EA0  widescreen_menus.c
+001129E0 00113410  widescreen_menus.c
+00112D5C 0011378C  menus.c
+001133A0 00113DD0  widescreen_menus.c
+00113643 00114073  menus.c
+001137B0 001141E0  widescreen_menus.c
+00114A80 001154B0  widescreen_menus.c
+00115030 00115A60  widescreen_menus.c
+00115A40 00116470  widescreen_menus.c
+00115F40 000FA1D0  menus.c
+001165D0 00116FA0  flow.c
+00116C5C 0011762C  sound_keep.c
+00116C93 00117663  sound_keep.c
+00116CFB 001176CB  sound_keep.c
+00116D56 00117726  sound_keep.c
+00116DB1 00117781  sound_keep.c
+00116DFB 001177CB  sound_keep.c
+00116E30 00117800  override_table.h
+001185B0 00118F80  override_table.h
+00118710 001190E0  sound.c
+00118BD0 001195A0  sound.c
+00119540 00119F10  override_table.h
+0011A490 0011AE60  widescreen_menus.c
+0011AC50 0011B620  widescreen_menus.c
+0011B680 0011C050  menus.c
+0011C070 0011CA40  widescreen_menus.c
+0011C750 0011D120  widescreen_menus.c
+0011CF10 0011D8E0  widescreen_menus.c
+0011D740 0011E110  widescreen_menus.c
+0011DD10 0011E6E0  widescreen_menus.c
+0011F7D0 001201A0  widescreen_menus.c
+0011FEB0 00120880  widescreen_menus.c
+00127080 00127A50  widescreen_menus.c
+001284F0 00128EC0  override_table.h
+00128582 00128F52  prompts.c
+00128600 00128FD0  prompts.c
+0012865E 0012902E  prompts.c
+0012A640 0012B010  override_table.h
+00138000 00138AA0  overrides.h
+0013A6B0 0013B150  override_table.h
+0013A7D0 0013B280  menus.c
+0013A9A0 0013B450  override_table.h
+0013B0A0 0013BB50  override_table.h
+0013B0E0 0013BB90  override_table.h
+0013B180 0013BC30  override_table.h
+0013D250 0013DD10  override_table.h
+0013D300 0013DDC0  override_table.h
+00143240 00143CD0  override_table.h
+00144F60 001459F0  override_table.h
+00145585 00146015  graffiti.c
+001455A3 00146033  graffiti.c
+00145F8B 00146A1B  graffiti.c
+001463C6 00146E56  graffiti.c
+00146FA7 00147A37  graffiti.c
+00148023 00148AD8  main.c
+001497DC 0014A291  override_table.h
+00149F5E 0014AA13  override_table.h
+0014A12E 0014ABE3  override_table.h
+0014C2B0 0014CD70  flow.c
+0014C2D0 0014CD90  flow.c
+00153A90 001544F0  flow.c
+00153EC0 00154920  flow.c
+00154420 00154E80  override_table.h
+0017CAB0 0017D550  override_table.h
+0018CB40 0018D600  overrides.h
+001910E0 00191BA0  gpu.c
+00191150 00191C10  gpu.c
+001912A0 00191D60  gpu.c
+00191390 00191E50  gpu.c
+00191440 00191F00  gpu.c
+0019146F 00191F2F  gpu.c
+00191478 00191F38  gpu.c
+00191489 00191F49  gpu.c
+001914C6 00191F86  gpu.c
+001916B0 00192170  widescreen.c
+00198A10 001994D0  camera.c
+00199060 00199B20  camera.c
+001991C0 00199C80  camera.c
+00199300 00199DC0  camera.c
+001993A0 00199E60  camera.c
+001996A0 0019A160  camera.c
+0019DCE0 0019E7A0  main.c
+0019DEE0 0019E9A0  hud.c
+0019E1C4 0019EC84  random_graffiti.c
+0019E1E0 0019ECA0  random_graffiti.c
+001A1769 001A2229  override_table.h
+001A200D 001A2ACD  override_table.h
+001B1E26 001B28E6  playback_mark.h
+001BA8F0 001BB3B0  camera.c
+001BA9C0 001BB480  camera.c
+001BAA00 001BB4C0  prompts.c
+001BAA50 001BB510  camera.c
+001BAA60 001BB520  prompts.c
+001BAAA0 001BB560  camera.c
+001BB330 001BBDF0  camera.c
+001BC860 001BD320  pad.h
+001BD5FF 001BE0BF  input.c
+001BD621 001BE0E1  input.c
+001C3BA1 001C4661  input.c
+001C3C16 001C46D6  input.c
+001C3C22 001C46E2  input.c
+001C3E14 001C48D4  input.c
+001C3E85 001C4945  input.c
+001C3EBD 001C497D  input.c
+001C3F60 001C4A20  prompt_text.h
+001C4000 001C5000  main.c
+001C4BA4 001C5664  camera.c
+001C4BA8 001C5668  overrides.h
+001CA434 001CB05C  camera.c
+001CA438 001CB060  camera.c
+001CA43C 001CB064  camera.c
+001CA6B8 001CB2E0  camera.c
+001CA6BC 001CB2E4  camera.c
+001CA6C0 001CB2E8  camera.c
+001CB0A8 001CBCD0  widescreen_menus.c
+001CB210 001CCBF8  prompt_text.c: a line
+001CB2DC 001CC920  prompt_text.c: a line
+001CB370 001CC968  prompt_text.c: a line
+001CB4C0 001CCAA8  prompt_text.c: a line
+001CB570 001CCBF8  prompt_text.c: a line
+001CB640 001CC8D0  prompt_text.c: a line
+001CB6C0 001CCCC5  prompt_text.c: a line
+001CB718 001CCD30  prompt_text.c: a line
+001CB884 001CCE78  prompt_text.c: a line
+001CB958 001CCFE8  prompt_text.c: a line
+001CBA30 001CD068  prompt_text.c: a line
+001CBAB0 001CD0B4  prompt_text.c: a line
+001CC624 001CDBFC  camera.c
+001CCA80 001CE120  widescreen_menus.c
+001CCEF8 001CE6E8  widescreen_menus.h
+001CD098 001CE888  camera.c
+001CD570 001CED60  cutscenes.c
+001CED60 001D0550  camera.c
+001D0770 001D2338  widescreen_menus.h
+001D07B0 001D2378  prompts.c
+001D07F8 001D23C0  widescreen_menus.h
+001D1DD0 001D5B98  widescreen_menus.h
+001D23F0 001D61B8  widescreen_menus.c
+001D24F0 001D62A0  widescreen_menus.c
+001D276C 001D65C0  prompt_text.c: a line
+001D2788 001D65E0  widescreen_menus.c
+001D2A00 001D6878  widescreen_menus.c
+001D2AA8 001D6968  widescreen_menus.c
+001D2B68 001D6A28  widescreen_menus.c
+001D2BB0 001D6A70  widescreen_menus.c
+001D2C00 001D6AE0  prompt_text.c: a line
+001D2C24 001D6AF0  prompt_text.c: a line
+001D2C48 001D6B00  prompt_text.c: a line
+001D2C6C 001D6B14  prompt_text.c: a line
+001D2C8C 001D6B36  prompt_text.c: a line
+001D3770 001D8378  widescreen_menus.h
+001D3878 001D8480  music_info.h
+001D7BF4 001D6580  prompt_text.c: a line
+001D7C20 001DC890  widescreen_menus.c
+001D7D00 001DC970  widescreen_menus.c
+001D8638 001DD2E8  widescreen_menus.c
+001D8798 001DD410  widescreen_menus.c
+001D8898 001DD548  widescreen_menus.c
+001D8C90 001DE170  widescreen_menus.c
+001D8CD0 001DE1B0  widescreen_menus.c
+001D8F88 001DE4B8  widescreen_menus.c
+001D9090 001DE5E0  widescreen_menus.c
+001DA300 001DF850  widescreen_menus.c
+001DA394 001DF8E4  prompts.c
+001DA6C0 001DFC10  prompt_text.c: a line
+001DA740 001DFC90  prompt_text.c: a line
+001DA7B8 001DFD08  prompt_text.c: a line
+001DA860 001DFDB0  prompt_text.c: a line
+001DA8B8 001DFE08  prompt_text.c: a line
+001DA940 001DFE90  prompt_text.c: a line
+001DA9D0 001DFF20  prompt_text.c: a line
+001DAA68 001DFFB8  prompt_text.c: a line
+001DAB50 001E00A0  prompt_text.c: a line
+001DABC0 001E0110  prompt_text.c: a line
+001DAC98 001E01E8  prompt_text.c: a line
+001DACF8 001E0248  prompt_text.c: a line
+001DAE00 001E0340  prompt_text.c: a line
+001DAEB0 001E03F0  prompt_text.c: a line
+001DAF40 001E0480  prompt_text.c: a line
+001DAFE8 001E0528  prompt_text.c: a line
+001DB050 001E0588  prompt_text.c: a line
+001DB0E8 001E0620  prompt_text.c: a line
+001DB198 001E06C8  prompt_text.c: a line
+001DB240 001E0768  prompt_text.c: a line
+001DB340 001E0860  prompt_text.c: a line
+001DB3C8 001E08E8  prompt_text.c: a line
+001DB490 001E09B0  prompt_text.c: a line
+001DB500 001E0A20  prompt_text.c: a line
+001DB618 001E0B30  prompt_text.c: a line
+001DB6D8 001E0C58  prompt_text.c: a line
+001DB788 001E0D08  prompt_text.c: a line
+001DB7F0 001E0D70  prompt_text.c: a line
+001DB890 001E0E10  prompt_text.c: a line
+001DB930 001E0EB8  prompt_text.c: a line
+001DB9D8 001E0F60  prompt_text.c: a line
+001DBAD0 001E1058  prompt_text.c: a line
+001DBB48 001E10D0  prompt_text.c: a line
+001DBC40 001E11C8  prompt_text.c: a line
+001DBCB8 001E1240  prompt_text.c: a line
+001DBDB8 001E1328  prompt_text.c: a line
+001DBE80 001E1460  prompt_text.c: a line
+001DBF50 001E1528  prompt_text.c: a line
+001DBFB0 001E1580  prompt_text.c: a line
+001DC068 001E1628  prompt_text.c: a line
+001DC128 001E16D8  prompt_text.c: a line
+001DC1C8 001E1768  prompt_text.c: a line
+001DC2D0 001E1860  prompt_text.c: a line
+001DC350 001E18E0  prompt_text.c: a line
+001DC410 001E1998  prompt_text.c: a line
+001DC490 001E1A10  prompt_text.c: a line
+001DC598 001E1B00  prompt_text.c: a line
+001DC628 001E1B90  prompt_text.c: a line
+001DC698 001E1C00  prompt_text.c: a line
+001DC738 001E1CA0  prompt_text.c: a line
+001DC798 001E1D00  prompt_text.c: a line
+001DC818 001E1D80  prompt_text.c: a line
+001DC8A0 001E1E08  prompt_text.c: a line
+001DC930 001E1E8E  prompt_text.c: a line
+001DC9B0 001E1F18  prompt_text.c: a line
+001DCA68 001E1FC7  prompt_text.c: a line
+001DCAD0 001E2046  prompt_text.c: a line
+001DCB90 001E20E0  prompt_text.c: a line
+001DCC30 001E2198  prompt_text.c: a line
+001DCD10 001E2278  prompt_text.c: a line
+001DCD48 001E22B0  prompt_text.c: a line
+001DCD90 001E22F8  prompt_text.c: a line
+001DCDE0 001E2348  prompt_text.c: a line
+001DCE18 001E2380  prompt_text.c: a line
+001DCE68 001E23D0  prompt_text.c: a line
+001DCEB8 001E2420  prompt_text.c: a line
+001DCF08 001E2470  prompt_text.c: a line
+001DCF58 001E24C0  prompt_text.c: a line
+001DCFF8 001E2560  prompt_text.c: a line
+001DD028 001E2590  prompt_text.c: a line
+001DD088 001E25F0  prompt_text.c: a line
+001DD0D8 001E2640  prompt_text.c: a line
+001DDB80 001E2FF0  prompt_text.c: a line
+001DDBAC 001E301C  prompt_text.c: a line
+001DDBDC 001E304C  prompt_text.c: a line
+001DDC6C 001E30DC  prompt_text.c: a line
+001DDC9C 001E310C  prompt_text.c: a line
+001DDD6C 001E31DC  prompt_text.c: a line
+001DDD90 001E3200  prompt_text.c: a line
+001DDE08 001E3278  prompt_text.c: a line
+001DDE50 001E32C0  prompt_text.c: a line
+001DDE84 001E32F4  prompt_text.c: a line
+001DDF0C 001E337C  prompt_text.c: a line
+001DDF60 001E33D2  prompt_text.c: a line
+001DDF94 001E3406  prompt_text.c: a line
+001DE028 001E3498  prompt_text.c: a line
+001DE080 001E34F0  prompt_text.c: a line
+001DE240 001E36B0  prompt_text.c: a line
+001DE374 001E37E2  prompt_text.c: a line
+001DE430 001E3898  prompt_text.c: a line
+001DE478 001E38E0  prompt_text.c: a line
+001DE504 001E396C  prompt_text.c: a line
+001DE544 001E39AC  prompt_text.c: a line
+001DE5C0 001E3A28  prompt_text.c: a line
+001DE5FC 001E3A64  prompt_text.c: a line
+001DE678 001E3AE0  prompt_text.c: a line
+001DE6B8 001E3B20  prompt_text.c: a line
+001E0F00 001E6BA0  overrides.h
+001EB000 001F1000  main.c
+001EB760 001F1400  prompt_text.h
+001EE530 001F41D0  graffiti.c
+001EE538 001F41D8  random_graffiti.h
+001EFC88 001F5928  random_graffiti.h
+001EFEF0 001F5B90  missions_menu.c
+001EFFB0 001F5C50  missions.c
+001F90C4 001FED8C  graffiti.c
+001F90C8 001FED90  graffiti.c
+001F9678 001FF340  graffiti.c
+001FA1D0 001FFEB0  hud.c
+0020C6C0 00212408  camera.c
+0020CC40 002126B8  graffiti.c
+0020CC58 002126D0  camera.c
+00215458 0021AF58  widescreen.c
+00215770 0021B270  input.c
+0021B988 00221488  missions_menu.c
+0021C450 00221FE8  missions_menu.c
+00221430 002279F8  widescreen_menus.h
+002254B0 0022BC50  music_info.h
+00225528 0022BCC8  music_info.h
+0022E58C 00234E24  flow.c
+0022E6AC 00234F4C  camera.c
+0022E6B0 00234F50  camera.c
+0022E6B8 00234F58  widescreen.c
+0022FCE0 00236580  missions.c
+0022FCE8 00236588  camera.c
+00230D9C 0023763C  graffiti.c
+00230DBC 0023765C  graffiti.c
+002314B8 00237D58  random_graffiti.h
+00251D40 002585E0  graffiti.c
+00251D54 002585F4  overrides.h
+00251D58 002585F8  overrides.h
+00251D6C 0025860C  overrides.h
+00251D74 00258614  hud.c
+00251D7C 0025861C  graffiti.c
+00251DE4 00258684  overrides.h
+00251EE8 00258788  overrides.h
+00251F20 002587C0  overrides.h
+00252790 00259038  random_graffiti.h
+00257CEC 0025E5AC  camera.c
+0025EFA0 00265860  sound.c
+0025EFA8 00265868  runtime.c
+0025EFC0 00265880  runtime.c
+0025EFEC 002658AC  sound.c
+00264C04 0026B4C4  prompt_buttons.h
+00264E78 0026B738  overrides.h
+00264ED0 0026B790  prompts.c
+00264F68 0026B828  overrides.h
+00264F70 0026B830  overrides.h
+00265174 0026BA34  runtime.c
+0026A280 00270B40  sound.c
+0027E074 00284934  sound.c

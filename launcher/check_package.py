@@ -97,7 +97,8 @@ ENGINE = {"linux": ("bin/jsrf_recomp", "elf exec"), "windows": ("engine/jsrf_rec
 # The kit's own files, which the setup reads; the rest of kit/ is its build
 # (objects, libraries, headers, the translator), checked by the setup itself.
 KIT = {"kit/kit.json": "text lf", "kit/expected.txt": "text lf", "kit/build_engine.py": "text lf"}
-KIT_EXPECTED = ("gen_sha256", "engine_sha256", "tools")
+KIT_HASHES = ("gen_sha256", "engine_sha256", "pal_gen_sha256", "pal_engine_sha256")
+KIT_EXPECTED = KIT_HASHES + ("tools",)
 
 # Linux: the libraries each binary may need from the system, as package.sh
 # says, and the oldest glibc it must run on (the package's README.txt). The
@@ -361,7 +362,7 @@ def check_kit(package, top, system, r):
         k, _, v = line.partition("=")
         expected[k] = v
     r.check(set(KIT_EXPECTED) <= set(expected), "kit/expected.txt: %s" % ", ".join(KIT_EXPECTED))
-    for k in ("gen_sha256", "engine_sha256"):
+    for k in KIT_HASHES:
         v = expected.get(k, "")
         r.check(v == "" or re.fullmatch(r"[0-9a-f]{64}", v) is not None,
                 "kit/expected.txt: %s empty or a SHA-256 (%s)" % (k, v or "empty"))

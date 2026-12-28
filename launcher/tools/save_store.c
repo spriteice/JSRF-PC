@@ -317,7 +317,7 @@ void jsrf_origin_text(const jsrf_origin *o, char *out, size_t n)
 static void held_fill(jsrf_held *h)
 {
     char t[JSRF_PATH_MAX];
-    js_path(t, sizeof t, h->dir, JSRF_TITLE_ID);
+    js_path(t, sizeof t, h->dir, jsrf_title_id());
     h->used = js_is_dir(t);
     read_about(h);
     if (h->used) jsrf_store_count(t, &h->count);
@@ -346,7 +346,7 @@ static int list_one(void *ctx, const char *name, int is_dir)
     jsrf_held *h;
     if (!is_dir) return 0;
     js_path(p, sizeof p, l->dir, name);
-    js_path(t, sizeof t, p, JSRF_TITLE_ID);
+    js_path(t, sizeof t, p, jsrf_title_id());
     if (!js_is_dir(t)) return 0;
     if (l->n == l->cap) {
         int cap = l->cap ? l->cap * 2 : 16;
@@ -444,7 +444,7 @@ int jsrf_store_slot_begin(const char *slots, int i, char *title, size_t tn, char
     slot_paths(slots, i, final, made, old);
     tidy(final, made, old);
     if (js_mkdir_new(made) != 0) { say(why, n, "%s couldn't be made.", made); return -1; }
-    js_path(title, tn, made, JSRF_TITLE_ID);
+    js_path(title, tn, made, jsrf_title_id());
     return 0;
 }
 
@@ -495,7 +495,7 @@ int jsrf_store_load(const char *from, const char *title, const char *backups, co
     char src[JSRF_PATH_MAX], next[JSRF_PATH_MAX + 8], old[JSRF_PATH_MAX + 8], parent[JSRF_PATH_MAX];
     char *cut;
     if (made && mn) made[0] = 0;
-    js_path(src, sizeof src, from, JSRF_TITLE_ID);
+    js_path(src, sizeof src, from, jsrf_title_id());
     if (!js_is_dir(src)) { say(why, n, "%s holds no saves.", from); return JSRF_FAILED; }
     sibling(next, sizeof next, title, ".new");
     sibling(old, sizeof old, title, ".old");
@@ -529,7 +529,7 @@ int jsrf_store_delete(const char *dir)
 {
     char p[JSRF_PATH_MAX];
     /* Only a slot's or a backup's folder: one with a 5345000a or about.txt. */
-    js_path(p, sizeof p, dir, JSRF_TITLE_ID);
+    js_path(p, sizeof p, dir, jsrf_title_id());
     if (!js_is_dir(p)) {
         js_path(p, sizeof p, dir, JSRF_STORE_ABOUT);
         if (!js_is_file(p)) return -1;

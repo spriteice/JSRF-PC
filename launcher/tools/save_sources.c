@@ -232,12 +232,13 @@ int jsrf_read_save_dir(const char *dir, jsrf_found *out)
 
 int jsrf_find_title_dir(const char *picked, char *dir, size_t n)
 {
-    static const char *const layouts[][5] = {
-        { JSRF_TITLE_ID, NULL },
-        { "UDATA", JSRF_TITLE_ID, NULL },
-        { "Partition1", "UDATA", JSRF_TITLE_ID, NULL },
-        { "EmuDisk", "Partition1", "UDATA", JSRF_TITLE_ID, NULL },   /* Cxbx-Reloaded's data folder */
-        { "hdd", "Partition1", "UDATA", JSRF_TITLE_ID, NULL },       /* xbased's */
+    const char *const id = jsrf_title_id();
+    const char *const layouts[][5] = {
+        { id, NULL },
+        { "UDATA", id, NULL },
+        { "Partition1", "UDATA", id, NULL },
+        { "EmuDisk", "Partition1", "UDATA", id, NULL },   /* Cxbx-Reloaded's data folder */
+        { "hdd", "Partition1", "UDATA", id, NULL },       /* xbased's */
     };
     char at[JSRF_PATH_MAX], next[JSRF_PATH_MAX], meta[JSRF_PATH_MAX];
     size_t i, k;
@@ -247,7 +248,7 @@ int jsrf_find_title_dir(const char *picked, char *dir, size_t n)
         snprintf(dir, n, "%s", picked);
         return 2;
     }
-    if (same_name(base_name(picked), JSRF_TITLE_ID)) {
+    if (same_name(base_name(picked), id)) {
         snprintf(dir, n, "%s", picked);
         return 1;
     }
@@ -387,7 +388,7 @@ int jsrf_export_title(int source, const char *picked, char *title, size_t n)
     const char *drive = source == JSRF_SRC_CXBX ? "EmuDisk" : "hdd";
     char a[JSRF_PATH_MAX], b[JSRF_PATH_MAX], c[JSRF_PATH_MAX];
     if (source != JSRF_SRC_CXBX && source != JSRF_SRC_XBASED) return 0;
-    if (same_name(base_name(picked), JSRF_TITLE_ID) && js_is_dir(picked)) {
+    if (same_name(base_name(picked), jsrf_title_id()) && js_is_dir(picked)) {
         snprintf(title, n, "%s", picked);
         return 1;
     }
@@ -401,7 +402,7 @@ int jsrf_export_title(int source, const char *picked, char *title, size_t n)
         return 0;
     }
     if (!child(b, "UDATA", c, sizeof c)) js_path(c, sizeof c, b, "UDATA");
-    js_path(title, n, c, JSRF_TITLE_ID);
+    js_path(title, n, c, jsrf_title_id());
     return 1;
 }
 

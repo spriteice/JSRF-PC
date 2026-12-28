@@ -690,8 +690,8 @@ static int host_main(void)
     }
     recomp_log("XBE loaded: %zu bytes\n", xbe_size);
 
-    /* Only the standalone US disc's program fits the translated code
-     * (xbe_check.c). Another build's would run until the first pointer into
+    /* Only the program of the build the engine was made from fits the
+     * translated code (xbe_check.c). Another build's would run until the first pointer into
      * the wrong bytes; stop here and say what the files are instead. Exit code 3 tells
      * the launchers that the files, not the engine, are the problem.
      * JSRF_ANY_XBE=1 runs it anyway. */
@@ -705,12 +705,13 @@ static int host_main(void)
             } else {
                 recomp_log("[XBE] %s\n[XBE] %s\n", why, JSRF_XBE_OTHER_ADVICE);
                 recomp_log("  (%s)\n", jsrf_xbe_detail());
-                recomp_log("Not the standalone US disc's default.xbe -- stopping (exit 3).\n");
+                recomp_log("Not the default.xbe this engine was made from -- stopping (exit 3).\n");
                 free(xbe_data);
                 return 3;
             }
         } else {
-            recomp_log("[XBE] the standalone US disc's program (section layout as built from)\n");
+            recomp_log("[XBE] the %s's program (section layout as built from)\n",
+                       jsrf_xbe_build_name(JSRF_ENGINE_BUILD));
         }
     }
 
@@ -931,8 +932,9 @@ int main(int argc, char **argv)
         return 0;
     }
     /* --check-game <folder>: is it the build this engine runs? Prints why
-     * not and exits 0 (yes), 2 (no default.xbe) or 3 (another build, or
-     * another game) -- for the launchers, before they start anything. */
+     * not and exits 0 (yes), 2 (no default.xbe), 3 (another build, or
+     * another game) or 5 (the other build an engine can be made for,
+     * JSRF_XBE_REBUILD) -- for the launchers, before they start anything. */
     if (argc > 2 && !strcmp(argv[1], "--check-game")) {
         char why[640];
         int r = jsrf_xbe_check_folder(argv[2], why, sizeof why);
@@ -943,8 +945,8 @@ int main(int argc, char **argv)
     }
     /* --check-iso <image>: the same for a disc image, without unpacking it:
      * is it an Xbox disc image at all, and is the default.xbe in it the build
-     * this engine runs? Exits 0, 2, 3 as above, or 4 (not an Xbox disc image:
-     * a zip, a compressed image, something else). */
+     * this engine runs? Exits 0, 2, 3, 5 as above, or 4 (not an Xbox disc
+     * image: a zip, a compressed image, something else). */
     if (argc > 2 && !strcmp(argv[1], "--check-iso")) {
         char why[640];
         int r = jsrf_xbe_check_iso(argv[2], why, sizeof why);
@@ -953,7 +955,8 @@ int main(int argc, char **argv)
         else printf("%s\n", why);
         return r;
     }
-    /* --unpack-iso <image> <folder>: the check above, then the image's files
+    /* --unpack-iso <image> <folder>: the check above (the other build's image
+     * is unpacked too: an engine can be made from it), then the image's files
      * into folder, with the unpacker the Windows launcher links itself
      * (xiso.c), so the Linux launcher needs no other program. Prints
      * "progress <bytes done> <bytes in all>" as it goes, then "ok" or why
@@ -963,7 +966,7 @@ int main(int argc, char **argv)
     if (argc > 3 && !strcmp(argv[1], "--unpack-iso")) {
         char why[640], err[512];
         int r = jsrf_xbe_check_iso(argv[2], why, sizeof why);
-        if (r != JSRF_XBE_OK) {
+        if (r != JSRF_XBE_OK && r != JSRF_XBE_REBUILD) {
             if (r == JSRF_XBE_OTHER) printf("%s\n\n%s\n", why, JSRF_XBE_OTHER_ADVICE);
             else printf("%s\n", why);
             return r;
@@ -974,7 +977,7 @@ int main(int argc, char **argv)
             return 1;
         }
         r = jsrf_xbe_check_folder(argv[3], why, sizeof why);
-        if (r != JSRF_XBE_OK) { printf("%s\n", why); return r; }
+        if (r != JSRF_XBE_OK && r != JSRF_XBE_REBUILD) { printf("%s\n", why); return r; }
         printf("ok\n");
         return 0;
     }

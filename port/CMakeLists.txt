@@ -89,6 +89,33 @@ unset(_jsrf_header)
 # levels above the generated code goes on the include path.
 get_filename_component(JSRF_GEN_ROOT "${JSRF_GEN_DIR}/../.." ABSOLUTE)
 
+# Which build of the game the generated code is from: us, the standalone US
+# disc's, which port/ is written for, or pal, the European one's (which a
+# player's translation of the game can be made on, as the Russian one is). For any but us,
+# port/ is copied with that build's addresses (tools/retarget), and the copy
+# is what is compiled.
+set(JSRF_BUILD "us" CACHE STRING "The game's build: us or pal")
+set_property(CACHE JSRF_BUILD PROPERTY STRINGS us pal)
+if(JSRF_BUILD STREQUAL "us")
+    set(JSRF_PORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+elseif(JSRF_BUILD STREQUAL "pal")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(JSRF_PORT_DIR "${CMAKE_CURRENT_BINARY_DIR}/port-${JSRF_BUILD}")
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -m tools.retarget ${JSRF_BUILD} "${JSRF_PORT_DIR}"
+                    WORKING_DIRECTORY "${JSRF_REPO}" RESULT_VARIABLE _jsrf_retarget_rc)
+    if(NOT _jsrf_retarget_rc EQUAL 0)
+        message(FATAL_ERROR "tools.retarget couldn't make port/ for the ${JSRF_BUILD} build")
+    endif()
+    # Made again when port/ or the build's addresses change.
+    file(GLOB _jsrf_port_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.[ch]"
+         "${CMAKE_CURRENT_SOURCE_DIR}/overrides/*.[ch]")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_jsrf_port_files}
+                 "${JSRF_REPO}/tools/retarget/${JSRF_BUILD}.txt" "${JSRF_REPO}/tools/retarget/__main__.py")
+else()
+    message(FATAL_ERROR "JSRF_BUILD is ${JSRF_BUILD}: us or pal")
+endif()
+message(STATUS "The game's build: ${JSRF_BUILD}")
+
 set(JSRF_VERSION "" CACHE STRING "Version (default: git describe)")
 if(NOT JSRF_VERSION)
     find_package(Git QUIET)
@@ -114,7 +141,7 @@ file(GLOB JSRF_GEN_SOURCES CONFIGURE_DEPENDS "${JSRF_GEN_DIR}/*.c")
 # The overrides: every .c file of port/overrides/, which the pipeline's
 # scan reads with the folder's headers (tools/recomp/manual_scan.py), so
 # the two can't differ.
-file(GLOB JSRF_OVERRIDE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/overrides/*.c")
+file(GLOB JSRF_OVERRIDE_SOURCES CONFIGURE_DEPENDS "${JSRF_PORT_DIR}/overrides/*.c")
 
 set(JSRF_SOURCES
     main.c
@@ -154,13 +181,16 @@ set(JSRF_SOURCES
     xbe_check.c
     xiso.c
 )
+list(TRANSFORM JSRF_SOURCES PREPEND "${JSRF_PORT_DIR}/" REGEX "^[^/:]+$")
 add_executable(jsrf_recomp ${JSRF_SOURCES} ${JSRF_GEN_SOURCES})
 # The warnings of the engine's own files, not the generated code's.
 set_source_files_properties(${JSRF_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
-target_compile_definitions(jsrf_recomp PRIVATE JSRF_VERSION="${JSRF_VERSION}")
+string(TOUPPER "${JSRF_BUILD}" _jsrf_build_upper)
+target_compile_definitions(jsrf_recomp PRIVATE JSRF_VERSION="${JSRF_VERSION}"
+                           JSRF_ENGINE_BUILD=JSRF_BUILD_${_jsrf_build_upper})
 target_link_libraries(jsrf_recomp PRIVATE xboxrecomp)
 target_include_directories(jsrf_recomp PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${JSRF_PORT_DIR}"
     "${JSRF_GEN_ROOT}"
     "${JSRF_GEN_DIR}"
 )

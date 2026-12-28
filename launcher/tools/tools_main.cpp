@@ -414,8 +414,16 @@ static int find_saves(tools_ctx *t)
     snprintf(t->game_files, sizeof t->game_files, "%s", f.game);
     snprintf(t->saves, sizeof t->saves, "%s", f.saves[0] ? f.saves : f.game);
     if (!t->saves[0]) return 0;
+    {
+        /* Which build of the game it is names the folder its saves are in. */
+        static uint8_t head[JSRF_XBE_HEAD];
+        char why[JSRF_PATH_MAX + 64];
+        size_t got = 0;
+        if (!t->game_files[0] || jsrf_read_xbe_head(t->game_files, head, &got, why, sizeof why) != 0) got = 0;
+        jsrf_title_use(head, got);
+    }
     js_path(p, sizeof p, t->saves, "UDATA");
-    js_path(t->title, sizeof t->title, p, JSRF_TITLE_ID);
+    js_path(t->title, sizeof t->title, p, jsrf_title_id());
     js_path(t->backups, sizeof t->backups, t->saves, "Save backups");
     return 1;
 }

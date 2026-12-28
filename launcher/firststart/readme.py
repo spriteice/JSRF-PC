@@ -80,7 +80,8 @@ start. The build's log is build/build.log.
 
 # Paragraphs replaced whole: (the words they start with, the new text).
 OPENING = ("You need your own copy of the game",
-           "You need your own copy of the game -- the standalone US disc (not the "
+           "You need your own copy of the game -- the standalone US disc "
+           "or the European (PAL) one, translated or not (not the "
            "Sega GT 2002 + JSRF combo disc, whose JSRF is a different build). This "
            "package holds none of the game: no game files, no textures, no music, no "
            "video, and none of its code. The first time it starts, it builds the "

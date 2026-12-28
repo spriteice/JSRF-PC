@@ -84,6 +84,26 @@ a fresh Ubuntu 24.04; the dependency script also knows Debian, Arch, and Fedora.
    compilers and SDL2's headers (the ones step 1 installed). From here it
    works like the download: see [Installing on Linux](../README.md#linux).
 
+## The European disc
+
+The steps above are for the standalone US disc. The European (PAL) disc's
+program is another build of the game, the same code with nearly every address
+moved, and a player's translation can be made on it, as the Russian one is.
+`port/` is written with the US disc's addresses; `tools/retarget` copies it with
+the European build's, from the table in
+[`tools/retarget/pal.txt`](../tools/retarget/pal.txt). Two steps change:
+
+- **Step 4:** Run `python3 -m tools.retarget pal build/port-pal` first, and
+  give `tools.recomp` that copy's overrides:
+  `--exclude-manual build/port-pal/overrides`.
+- **Step 5:** Add `-DJSRF_BUILD=pal` to the first `cmake` command. It makes the
+  copy again whenever `port/` changes.
+
+An address new to `port/` needs a line in `pal.txt`: `tools.retarget` stops and
+names any without one, and so does its test, `tools/retarget/test_retarget.py`.
+An engine runs only the build it was made from, and says so when it is given
+the other.
+
 ## A package for other machines
 
 A package made this way uses your system's SDL2, so it is for the machine that
@@ -143,9 +163,10 @@ package's kit, and the package's README.txt says what the player sees. Both
 are made in the build images, as the packages above are:
 
 1. [`launcher/kit/make_kit.sh`](../launcher/kit/make_kit.sh) compiles the
-   engine's own code with Zig 0.13.0 for the system, and writes the kit:
-   those objects, the pipeline that translates `default.xbe`, the link's
-   command, and `kit.json` saying how they go together.
+   engine's own code with Zig 0.13.0 for the system, once for the US disc and
+   once for the European one, and writes the kit: those objects, the pipeline
+   that translates `default.xbe`, the link's command, and `kit.json` saying how
+   they go together. The setup takes the ones for the player's disc.
 2. [`launcher/firststart/package.sh`](../launcher/firststart/package.sh) puts
    the kit in a package with the launcher and the libraries, and makes the
    tools archive beside it (`JSRF-PC-tools-linux-x86_64.tar.gz` and

@@ -487,6 +487,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True, help="the launcher's folder")
     ap.add_argument("--xbe", help="the game's default.xbe")
+    ap.add_argument("--build", choices=("us", "pal"), default="us",
+                    help="which build of the game it is (port/xbe_check.c's name for it)")
     ap.add_argument("--install-wheel", action="append", default=[])
     ap.add_argument("--install-only", action="store_true", help="only the wheels")
     ap.add_argument("--generate-only", action="store_true", help="only the generated code: nothing compiled")
@@ -524,8 +526,11 @@ def main():
             k, _, v = line.strip().partition("=")
             if k:
                 expected[k] = v
-    info["gen_sha256"] = expected.get("gen_sha256", "")
-    info["engine_sha256"] = expected.get("engine_sha256", "")
+    pal = a.build == "pal"
+    info["gen_sha256"] = expected.get("pal_gen_sha256" if pal else "gen_sha256", "")
+    info["engine_sha256"] = expected.get("pal_engine_sha256" if pal else "engine_sha256", "")
+    if pal:
+        info["link"] = info["pal_link"]
     zig = os.path.join(site, "ziglang", "zig.exe" if WIN else "zig")
     if not os.path.isfile(zig):
         fail("no Zig in the tools: " + zig)
@@ -558,9 +563,13 @@ def main():
     # ---- 1. Translating: the pipeline in its own copy, as in the repository.
     if not reused:
         shutil.copytree(os.path.join(kit, "pipeline"), work, dirs_exist_ok=True)
+        if pal:
+            # The European build's overrides, by its own addresses.
+            rmtree(os.path.join(work, "port", "overrides"))
+            shutil.copytree(os.path.join(kit, "pal", "overrides"), os.path.join(work, "port", "overrides"))
         os.makedirs(os.path.join(work, "game_files"), exist_ok=True)
         shutil.copyfile(a.xbe, os.path.join(work, "game_files", "default.xbe"))
-    say("default.xbe %s" % xbe_sha)
+    say("default.xbe %s, the %s build" % (xbe_sha, a.build))
     t_all = time.monotonic()
     values = {"kit": kit, "root": root, "gen": gen, "gen_root": gen_root}
     # Nothing is linked when only generating; with the code taken as it is,
@@ -709,7 +718,7 @@ def main():
     except OSError as e:
         fail("can't put the engine in place (is the game running?): %s" % e)
     with open(os.path.join(build, "engine.stamp"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"engine": info["engine"], "engine_sha256": got, "engine_check": state,
+        json.dump({"engine": info["engine"], "build": a.build, "engine_sha256": got, "engine_check": state,
                    "gen_sha256": got_gen, "gen_check": gen_state, "kit": info["version"],
                    "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, f, indent=1)
         f.write("\n")

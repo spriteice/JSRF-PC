@@ -27,9 +27,12 @@ def test_manual_default_is_the_builds():
     folder its JSRF_OVERRIDE_SOURCES globs."""
     assert os.path.isdir(os.path.join(ROOT, recomp.DEFAULT_MANUAL)), recomp.DEFAULT_MANUAL
     with open(os.path.join(ROOT, "port", "CMakeLists.txt"), encoding="utf-8") as fh:
-        m = re.search(r'file\(GLOB JSRF_OVERRIDE_SOURCES CONFIGURE_DEPENDS '
-                      r'"\$\{CMAKE_CURRENT_SOURCE_DIR\}/([^"]+)/\*\.c"\)', fh.read())
+        text = fh.read()
+    m = re.search(r'file\(GLOB JSRF_OVERRIDE_SOURCES CONFIGURE_DEPENDS '
+                  r'"\$\{JSRF_PORT_DIR\}/([^"]+)/\*\.c"\)', text)
     assert m, "port/CMakeLists.txt no longer globs the overrides as this test reads it"
+    # port/ itself, but for another build of the game (tools/retarget).
+    assert 'set(JSRF_PORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")' in text
     assert os.path.normpath(os.path.join(ROOT, recomp.DEFAULT_MANUAL)) == \
         os.path.normpath(os.path.join(ROOT, "port", m.group(1)))
 

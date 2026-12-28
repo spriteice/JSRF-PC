@@ -142,7 +142,7 @@ with the story up to it done ([playing.md](playing.md#in-game-menu),
 Missions). Without it, each mission starts with a new game's progress.
 
 - **Make start states:** Reads the mission files of the game JSRF-PC was given
-  (`Media/Mission`), checks it is the standalone US disc's, and walks the
+  (`Media/Mission`), checks it is the standalone US disc's or the European one's, and walks the
   story through them from New Game, chapter by chapter, to the start of each
   story mission. That takes a moment. The warning then says how many of
   the story's missions the walk reached; those no exit leads to start at their
@@ -159,8 +159,8 @@ beside it. JSRF-PC reads the file when it starts, so restart it if it's
 running.
 
 The file is made from your own copy of the game, so it is never in a package:
-everyone makes their own. Every copy of the standalone US disc gives the same
-file.
+everyone makes their own. Every copy of the same disc, the standalone US one or
+the European one, gives the same file.
 
 ## Build
 

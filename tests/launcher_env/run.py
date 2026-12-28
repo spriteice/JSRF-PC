@@ -63,6 +63,7 @@ import pathlib
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -661,6 +662,56 @@ result("a kit and its engine", [b for b in [
     not c.started() and "the engine didn't start",
     "stub:" in p.stderr and "the setup opened",
     ] if b], "played, no setup")
+
+
+
+# The two builds of the game the engine can be made for: the setup again when
+# the player's is the other one, without a kit the engine's own answer.
+def xbe(pal):
+    """A default.xbe with that build's section table (port/xbe_check.c's) and no more."""
+    text = (root / "port/xbe_check.c").read_text()
+    text = text[text.index("Section k_pal[" if pal else "Section k_usa["):]
+    rows = re.findall(r'\{ "[^"]+",\s+(0x\w+)u,\s+(0x\w+)u,\s+(0x\w+)u,\s+(0x\w+)u', text[:text.index("};")])
+    assert len(rows) == 11, rows
+    b = bytearray(4096)
+    b[:4] = b"XBEH"
+    for at, v in ((0x104, 0x10000), (0x118, 0x10200), (0x11C, 11), (0x120, 0x10400),
+                  (0x208, 0x49470018 if pal else 0x5345000A)):
+        struct.pack_into("<I", b, at, v)
+    for i, r in enumerate(rows):
+        struct.pack_into("<4I", b, 0x400 + 56 * i + 4, *(int(v, 16) for v in r))
+    return bytes(b)
+
+
+def build_case(pal_game, pal_engine, kit=True):
+    c = Case()
+    (c.game / "default.xbe").write_bytes(xbe(pal_game))
+    if kit:
+        (c.pkg / "kit").mkdir()
+        (c.pkg / "kit/kit.json").write_text("{}\n")
+        (c.pkg / "kit/expected.txt").write_text("engine_sha256=%s\npal_engine_sha256=%s\n" % (ours, ours))
+        (c.pkg / "build").mkdir()
+        (c.pkg / "build/engine.sha256").write_text(
+            "engine_sha256=%s\nbuild=%s\n" % (ours, "pal" if pal_engine else "us"))
+    if pal_game != pal_engine:
+        c.answer("check-game", 5, "Another build")
+    return c, c.run([c.game])
+
+
+setup_opened("the European build with the US disc's engine", *build_case(True, False))
+setup_opened("the US disc with the European build's engine", *build_case(False, True))
+c, p = build_case(True, True)
+result("the European build with its engine", [b for b in [
+    p.returncode != 0 and "exit %d" % p.returncode,
+    not c.started() and "the engine didn't start",
+    "stub:" in p.stderr and "the setup opened",
+    ] if b], "played, no setup")
+c, p = build_case(True, False, kit=False)
+result("the European build, the US disc's engine built in", [b for b in [
+    p.returncode != 1 and "exit %d" % p.returncode,
+    c.started() and "the engine started",
+    "Another build" not in p.stdout + p.stderr and "nothing said",
+    ] if b], "refused, with the engine's own answer")
 
 if failed:
     raise SystemExit("launcher_env: %d of %d runs failed" % (failed, runs))

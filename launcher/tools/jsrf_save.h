@@ -1,7 +1,8 @@
 /*
  * JSRF's saves, as JSRF-PC Tools reads and writes them -- see jsrf_save.c.
  *
- * The game keeps its saves in UDATA\5345000a, one folder a save: the game's
+ * The game keeps its saves in UDATA\5345000a (the European build in
+ * UDATA\49470018: jsrf_title_id), one folder a save: the game's
  * own (JSRFDATA.SAV) and each graffiti design (GRAFFITInnn, save.dat), each
  * with a SaveMeta.xbx that names it. XAPI signs each file with HMAC-SHA1
  * keyed by the kernel's XboxSignatureKey, roamable (no console's key mixed
@@ -22,7 +23,8 @@
 extern "C" {
 #endif
 
-#define JSRF_TITLE_ID       "5345000a"
+#define JSRF_TITLE_ID       "5345000a"    /* the US disc's */
+#define JSRF_TITLE_ID_PAL   "49470018"    /* the European build's */
 #define JSRF_KEY_BYTES      16
 #define JSRF_SIG_BYTES      20
 #define JSRF_FOLDER_CHARS   12            /* a save folder's name: 12 hex digits */
@@ -59,9 +61,16 @@ int jsrf_file_resign(const uint8_t key[JSRF_KEY_BYTES], uint8_t *file, size_t n)
  * key under Cxbx's certificate key, which is 16 zero bytes unless the player
  * gave Cxbx a keys.bin, cut to 16 bytes, as Cxbx's kernel makes it. 0, or
  * -1 when xbe isn't an XBE whose certificate is in what was given, or isn't
- * JSRF's (title 5345000a). Worked out from the player's own file at run
- * time: never kept. */
+ * JSRF's (title 5345000a or 49470018). Worked out from the player's own file
+ * at run time: never kept. */
 int jsrf_cxbx_key(const uint8_t *xbe, size_t n, uint8_t key[JSRF_KEY_BYTES]);
+
+/* The name of the folder the player's game keeps its saves in: its title ID,
+ * JSRF_TITLE_ID until jsrf_title_use has seen another in xbe (the game's
+ * default.xbe, or its first 64 KB). An xbe that isn't JSRF's, or none, goes
+ * back to that. */
+const char *jsrf_title_id(void);
+void jsrf_title_use(const uint8_t *xbe, size_t n);
 
 /* The folder XAPI keeps a save named name (UTF-16 units) in: for each unit
  * c, v = (v * 65536 + c) mod 0xFFFFFFFFFFC5, from 0, as 12 upper-case hex

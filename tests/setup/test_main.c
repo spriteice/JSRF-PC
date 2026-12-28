@@ -211,6 +211,98 @@ static void test_ready(void)
     }
 }
 
+/* ---- the two builds of the game an engine can be made from ---- */
+
+/* The game's folder with a default.xbe of that build: its section table and
+ * no more (port/xbe_check.c). text is .text's length, rdata where .rdata is. */
+static void game_at(const char *rel, int pal)
+{
+    static const uint32_t us[11][4] = {
+        { 0x011000, 0x17BB30, 0x001000, 0x17BB30 }, { 0x18CB40, 0x0117F8, 0x17D000, 0x00E6B0 },
+        { 0x19E340, 0x01C55C, 0x18C000, 0x01C32C }, { 0x1BA8A0, 0x001210, 0x1A9000, 0x001210 },
+        { 0x1BBAC0, 0x000CFC, 0x1AB000, 0x000CFC }, { 0x1BC7C0, 0x007798, 0x1AC000, 0x007798 },
+        { 0x1C3F60, 0x027800, 0x1B4000, 0x0277F0 }, { 0x1EB760, 0x092914, 0x1DC000, 0x044574 },
+        { 0x27E080, 0x006D98, 0x221000, 0x006D84 }, { 0x284E20, 0x002800, 0x228000, 0x002800 },
+        { 0x287620, 0x001000, 0x22B000, 0x001000 },
+    }, eu[11][4] = {
+        { 0x011000, 0x17C600, 0x001000, 0x17C600 }, { 0x18D600, 0x0117F8, 0x17E000, 0x00E6B0 },
+        { 0x19EE00, 0x01C55C, 0x18D000, 0x01C32C }, { 0x1BB360, 0x001210, 0x1AA000, 0x001210 },
+        { 0x1BC580, 0x000CFC, 0x1AC000, 0x000CFC }, { 0x1BD280, 0x007798, 0x1AD000, 0x007798 },
+        { 0x1C4A20, 0x02C9E0, 0x1B5000, 0x02C9D0 }, { 0x1F1400, 0x093534, 0x1E2000, 0x045174 },
+        { 0x284940, 0x006D98, 0x228000, 0x006D84 }, { 0x28B6E0, 0x002800, 0x22F000, 0x002800 },
+        { 0x28DEE0, 0x001000, 0x232000, 0x001000 },
+    };
+    uint32_t head[1024];
+    char p[4096], dir[4096];
+    FILE *f;
+    int i, k;
+    memset(head, 0, sizeof head);
+    head[0] = 0x48454258;                                       /* XBEH */
+    head[0x104 / 4] = 0x10000; head[0x118 / 4] = 0x10200;       /* the base, the certificate */
+    head[0x11C / 4] = 11; head[0x120 / 4] = 0x10400;            /* the sections */
+    head[0x208 / 4] = pal ? 0x49470018 : 0x5345000A;
+    for (i = 0; i < 11; i++)
+        for (k = 0; k < 4; k++) head[(0x400 + i * 56 + 4) / 4 + k] = pal ? eu[i][k] : us[i][k];
+    at(dir, sizeof dir, rel);
+    js_mkdirs(dir);
+    js_path(p, sizeof p, dir, "default.xbe");
+    f = fopen(p, "wb");
+    if (!f || fwrite(head, sizeof head, 1, f) != 1) { printf("FAIL couldn't write %s\n", p); exit(1); }
+    fclose(f);
+}
+
+static void test_builds(void)
+{
+    char root[4096], us[4096], pal[4096], none[4096], sha[65], t[512], got[65];
+    js_sha256_hex("engine P\n", 9, sha);
+    game_at("builds/us", 0);
+    game_at("builds/pal", 1);
+    at(us, sizeof us, "builds/us");
+    at(pal, sizeof pal, "builds/pal");
+    at(none, sizeof none, "builds/nothing");
+
+    at(root, sizeof root, "builds/built-in");
+    engine_at("builds/built-in", "engine P\n");
+    check(!jsrf_setup_needed_for(root, us) && !jsrf_setup_needed_for(root, pal),
+          "a package with the engine built in: no setup for either build of the game");
+
+    /* The European build's engine, against its own hash. */
+    at(root, sizeof root, "builds/kit");
+    write_at("builds/kit/kit/kit.json", "{}\n");
+    snprintf(t, sizeof t, "gen_sha256=\nengine_sha256=%064d\npal_gen_sha256=\npal_engine_sha256=%s\n", 0, sha);
+    write_at("builds/kit/kit/expected.txt", t);
+    engine_at("builds/kit", "engine P\n");
+    check(jsrf_setup_needed(root), "the European build's hash isn't the US engine's");
+    snprintf(t, sizeof t, "engine_sha256=%s\nbuild=pal\n", sha);
+    write_at("builds/kit/build/engine.sha256", t);
+    check(js_engine_check(root, got) == JS_ENGINE_RELEASE, "the European build's engine: the release's");
+    check(!strcmp(js_expected_key(root, 1), "pal_gen_sha256"), "and its generated code's hash");
+    check(!jsrf_setup_needed_for(root, pal) && jsrf_setup_needed_for(root, us),
+          "the European build's engine: the setup for the US disc only");
+    check(!jsrf_setup_needed_for(root, none), "no game there: no setup for it");
+
+    /* A US engine, whose note doesn't say (from before it did), or does. */
+    snprintf(t, sizeof t, "engine_sha256=%s\n", sha);
+    write_at("builds/kit/build/engine.sha256", t);
+    check(jsrf_setup_needed_for(root, pal) && !jsrf_setup_needed_for(root, us),
+          "the US disc's engine: the setup for the European build only");
+    check(!strcmp(js_expected_key(root, 0), "engine_sha256"), "and its own hash");
+    snprintf(t, sizeof t, "engine_sha256=%s\nbuild=us\n", sha);
+    write_at("builds/kit/build/engine.sha256", t);
+    check(!jsrf_setup_needed_for(root, us), "the US disc's engine, saying so");
+
+    /* The European build's, its hash not known, and another, accepted. */
+    write_at("builds/kit/kit/expected.txt", "engine_sha256=x\npal_engine_sha256=\n");
+    snprintf(t, sizeof t, "engine_sha256=%s\nbuild=pal\n", sha);
+    write_at("builds/kit/build/engine.sha256", t);
+    check(js_engine_check(root, got) == JS_ENGINE_BUILT, "the European build's hash not known: the one built here");
+    write_at("builds/kit/kit/expected.txt", "engine_sha256=x\npal_engine_sha256=y\n");
+    check(js_engine_check(root, got) == JS_ENGINE_OTHER, "another European build's engine");
+    js_accept_engine(root, sha);
+    check(js_engine_check(root, got) == JS_ENGINE_ACCEPTED && !jsrf_setup_needed_for(root, pal),
+          "accepted, and still the European build's");
+}
+
 /* ---- the tools folder ---- */
 
 static void test_tools(void)
@@ -769,6 +861,7 @@ int main(int argc, char **argv)
     test_sha256();
     test_kv();
     test_ready();
+    test_builds();
     test_tools();
     test_download_again();
     test_bar();

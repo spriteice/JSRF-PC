@@ -443,12 +443,13 @@ static void rotate_logs(const wchar_t *log, const wchar_t *dir)
     }
 }
 
-/* ---- is it the standalone US disc? -------------------------------------------
+/* ---- is it a disc the engine can be made from? -------------------------------
  *
- * The engine is the standalone US disc's program translated address for
- * address; the European and Japanese releases and the Sega GT 2002 combo
- * discs are built differently, start, and crash a few seconds in.
- * port/xbe_check.c compares default.xbe's section table with that build's.
+ * The engine is the game's own program translated address for address: the
+ * standalone US disc's or the European one's. The Japanese release and the
+ * Sega GT 2002 combo discs are built differently, start, and crash a few
+ * seconds in. port/xbe_check.c compares default.xbe's section table with
+ * those two builds'.
  * Returns 0 if these are its files (or the file cannot be read: the engine
  * checks again), else says what they are and returns 1. */
 static int other_release(const wchar_t *game)
@@ -592,6 +593,30 @@ static int setup_find_game(void *vctx, char *path, size_t n)
     return 1;
 }
 
+/* The setup, for the game arg names ("" the one it finds): 0 to go on, else
+ * the launcher's exit code plus 1. The game it was given, when arg named
+ * none, goes into arg. */
+static int setup(const char *root, wchar_t *arg, int *choose)
+{
+    static jsrf_setup s;
+    struct game_ctx gc;
+    int r;
+    gc.arg = arg;
+    gc.choose = *choose;
+    memset(&s, 0, sizeof s);
+    s.root = root;
+    s.find_game = setup_find_game;
+    s.ctx = &gc;
+    r = jsrf_setup_run(&s);
+    if (r == JSRF_SETUP_CLOSED) return 1;
+    if (r != JSRF_SETUP_READY) return 2;
+    if (!arg[0] && s.game[0]) {
+        from_utf8(s.game, arg, MAX_PATH * 2);
+        *choose = 0;
+    }
+    return 0;
+}
+
 /* ---- main ------------------------------------------------------------------- */
 
 /* --resolution's names, as the settings file keeps them (nv2a_scale_key):
@@ -698,22 +723,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
         char root[MAX_PATH * 4];
         to_utf8(g_here, root, sizeof root);
         if (jsrf_setup_needed(root)) {
-            static jsrf_setup s;
-            struct game_ctx gc;
-            int r;
-            gc.arg = arg;
-            gc.choose = choose;
-            memset(&s, 0, sizeof s);
-            s.root = root;
-            s.find_game = setup_find_game;
-            s.ctx = &gc;
-            r = jsrf_setup_run(&s);
-            if (r == JSRF_SETUP_CLOSED) return 0;
-            if (r != JSRF_SETUP_READY) return 1;
-            if (!arg[0] && s.game[0]) {
-                from_utf8(s.game, arg, MAX_PATH * 2);
-                choose = 0;
-            }
+            int r = setup(root, arg, &choose);
+            if (r) return r - 1;
             /* The tests stop here: the engine is built, nothing is played. */
             if (_wgetenv(L"JSRF_SETUP_ONLY")) return 0;
         }
@@ -776,6 +787,16 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
         if (js_files_saves_in(&g_files, whole, why, sizeof why)) {
             from_utf8(why, msg, JS_FILES_PATH * 3);
             return fail(msg);
+        }
+    }
+    /* The game's other build than the engine was made from: made again. */
+    {
+        char root[MAX_PATH * 4];
+        to_utf8(g_here, root, sizeof root);
+        to_utf8(game, u8, sizeof u8);
+        if (jsrf_setup_needed_for(root, u8)) {
+            int r = setup(root, game, &choose);
+            if (r) return r - 1;
         }
     }
     return run(game, fullscreen, minimized);
