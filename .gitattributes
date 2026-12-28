@@ -1,3 +1,7 @@
 # Shell scripts must stay LF: a CRLF checkout breaks the shebang on Linux
 # ("bad interpreter: /usr/bin/env bash^M").
 *.sh text eol=lf
+# build_tools.sh reads this list line by line, and a CR would end up in the file names.
+launcher/tools/graffiti_libs.txt text eol=lf
+# The package carries this file as it is here, and check_package.py wants it LF.
+launcher/kit/build_engine.py text eol=lf
