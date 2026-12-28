@@ -61,6 +61,12 @@ int jsrf_setup_engine_ready(const char *root);
  * engine built in (a test build's) has no kit, and never runs the setup. */
 int jsrf_setup_needed(const char *root);
 
+/* 1 when the setup must run again for this game, a folder or a disc image:
+ * the package builds its engine, and the one it has was made from the other
+ * build of the game (port/xbe_check.c: the standalone US disc's, or the
+ * European one's). 0 when it fits, or what the game is can't be told. */
+int jsrf_setup_needed_for(const char *root, const char *game);
+
 /* The setup's window, start to end. */
 int jsrf_setup_run(jsrf_setup *s);
 

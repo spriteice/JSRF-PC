@@ -98,7 +98,15 @@ static void test_signatures(void)
     CHECK(jsrf_cxbx_key(xbe, 0x200 + 0xCF, key) == -1, "a certificate cut short gives a key");
     xbe[0x200 + 8] = 0x0B;
     CHECK(jsrf_cxbx_key(xbe, sizeof xbe, key) == -1, "another title's XBE gives a key");
-    xbe[0x200 + 8] = 0x0A;
+    jsrf_title_use(xbe, sizeof xbe);
+    CHECK(!strcmp(jsrf_title_id(), JSRF_TITLE_ID), "another title's XBE names the saves' folder");
+    xbe[0x200 + 8] = 0x18; xbe[0x200 + 10] = 0x47; xbe[0x200 + 11] = 0x49;   /* the European build's */
+    CHECK(jsrf_cxbx_key(xbe, sizeof xbe, key) == 0, "Cxbx's key wasn't made for the European build");
+    jsrf_title_use(xbe, sizeof xbe);
+    CHECK(!strcmp(jsrf_title_id(), JSRF_TITLE_ID_PAL), "the European build's saves aren't in its own folder");
+    jsrf_title_use(NULL, 0);
+    CHECK(!strcmp(jsrf_title_id(), JSRF_TITLE_ID), "no game doesn't go back to the US disc's folder");
+    xbe[0x200 + 8] = 0x0A; xbe[0x200 + 10] = 0x45; xbe[0x200 + 11] = 0x53;
     xbe[0x118 + 2] = 0x00;                          /* the certificate before the base */
     CHECK(jsrf_cxbx_key(xbe, sizeof xbe, key) == -1, "a certificate outside the file gives a key");
     xbe[0x118 + 2] = 0x01;

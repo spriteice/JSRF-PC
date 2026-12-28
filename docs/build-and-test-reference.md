@@ -472,9 +472,10 @@ published, is never published itself.
   record and never merged (docs/upstream.md).
 - **Tags:** fetch this repository's tags (`git fetch --tags origin`). The
   version comes from them, and without them it is `dev`.
-- **Game files:** my own USA (NTSC-U) disc, the standalone one. Other
-  regions and the Sega GT 2002 combo disc do not work. The build needs only
-  its default.xbe.
+- **Game files:** my own USA (NTSC-U) disc, the standalone one. The European
+  (PAL) disc works too, built with `-DJSRF_BUILD=pal`
+  (docs/building-on-linux.md, The European disc). The Japanese disc and the
+  Sega GT 2002 combo disc do not work. The build needs only its default.xbe.
 - **Sandbox:** the cloud's network is limited (package registries and
   GitHub). If a tool or file can't be fetched, say so and ask me for it.
   Ask before installing system packages, there or on the PC. A Python

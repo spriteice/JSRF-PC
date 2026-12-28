@@ -4,6 +4,23 @@ What changed in each JSRF-PC version, newest first. Upstream JSRF Unleashed's
 own changes are in
 [its changelog](https://github.com/JuMatt/JetSetRadioFuture-Unleashed/blob/main/CHANGELOG.md).
 
+## Unreleased
+
+### Added
+
+- **The European (PAL) disc:** JSRF-PC runs the European build of the game as
+  well as the standalone US disc's, and translations made on it, such as the
+  Russian one it was tested with. The first start builds the engine for the
+  disc it is given; given the other one later, it builds it again. The
+  European build keeps its saves in a folder of its own (`UDATA/49470018`),
+  which JSRF-PC Tools uses for it.
+
+### Known issues
+
+- **Translated text and button prompts:** Input > Button prompts' pictures
+  replace a button's name only in the lines the game came with. A line a
+  translation changed keeps the name written in it.
+
 ## b2.2-hotfix (beta) — 26 November 2026
 
 A hotfix to b2.2.

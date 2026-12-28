@@ -1210,13 +1210,30 @@ int js_tools_ready(const char *root)
     return js_is_file(p);
 }
 
+/* The build of the game the engine built here was made from, as its note
+ * says (port/xbe_check.c's name for it); one from before the notes said, or
+ * without one, was the US disc's. */
+static int engine_pal(const char *root)
+{
+    char p[4096], build[16];
+    js_path(p, sizeof p, root, "build/engine.sha256");
+    return js_read_kv(p, "build", build, sizeof build) && !strcmp(build, jsrf_xbe_build_key(JSRF_BUILD_PAL));
+}
+
+const char *js_expected_key(const char *root, int gen)
+{
+    if (engine_pal(root)) return gen ? "pal_gen_sha256" : "pal_engine_sha256";
+    return gen ? "gen_sha256" : "engine_sha256";
+}
+
 int js_engine_check(const char *root, char sha[65])
 {
     char engine[4096], p[4096], want[128];
     js_engine_path(root, engine, sizeof engine);
     if (!js_is_file(engine) || js_sha256_file(engine, sha)) { sha[0] = 0; return JS_ENGINE_NONE; }
     js_path(p, sizeof p, root, "kit/expected.txt");
-    if (js_read_kv(p, "engine_sha256", want, sizeof want) && want[0] && !strcmp(sha, want)) return JS_ENGINE_RELEASE;
+    if (js_read_kv(p, js_expected_key(root, 0), want, sizeof want) && want[0] && !strcmp(sha, want))
+        return JS_ENGINE_RELEASE;
     /* Not known when the release was made: the one built here, as it said. */
     if (!want[0]) {
         js_path(p, sizeof p, root, "build/engine.sha256");
@@ -1284,6 +1301,37 @@ int jsrf_setup_needed(const char *root)
     char p[4096];
     js_path(p, sizeof p, root, "kit/kit.json");
     return js_is_file(p) && !jsrf_setup_engine_ready(root);
+}
+
+/* The build of the game (port/xbe_check.h's JSRF_BUILD_*) in a folder or a
+ * disc image. */
+static int game_build(const char *game)
+{
+    static unsigned char head[16384];
+    size_t got = 0;
+    if (js_is_dir(game)) {
+        char p[4096];
+        FILE *f;
+        js_path(p, sizeof p, game, "default.xbe");
+        if (!(f = js_fopen(p, "rb"))) return JSRF_BUILD_NONE;
+        got = fread(head, 1, sizeof head, f);
+        fclose(f);
+    } else {
+        uint64_t size = 0;
+        char e[256];
+        xiso_read_file(game, "default.xbe", head, sizeof head, &got, &size, e, sizeof e);
+    }
+    return jsrf_xbe_build(head, got);
+}
+
+int jsrf_setup_needed_for(const char *root, const char *game)
+{
+    char p[4096];
+    int build;
+    js_path(p, sizeof p, root, "kit/kit.json");
+    if (!js_is_file(p)) return 0;
+    build = game_build(game);
+    return build != JSRF_BUILD_NONE && (build == JSRF_BUILD_PAL) != engine_pal(root);
 }
 
 /* ---- the bar ----------------------------------------------------------------------------- */
@@ -1528,14 +1576,13 @@ int js_job_run(js_job *j)
          * code instead, which the build takes in place of translating;
          * nothing else changes. */
         const char *test_gen = getenv("JSRF_SETUP_TEST_GEN");
-        const char *args[8];
+        const char *args[10], *build = "us";
         int na = 0;
         args[na++] = "--xbe";
         args[na++] = xbe;
         if (j->task == JS_TASK_GENERATE) args[na++] = "--generate-only";
         else if (j->reuse_generated) args[na++] = "--reuse-generated";
         if (test_gen) { args[na++] = "--test-gen"; args[na++] = test_gen; }
-        args[na] = NULL;
         if (test_gen) {
             js_path(xbe, sizeof xbe, j->s->root, "build/default.xbe");
             js_write_text(xbe, "not a game: the setup's test\n");
@@ -1543,6 +1590,10 @@ int js_job_run(js_job *j)
         } else if (job_xbe(j, xbe, sizeof xbe)) {
             return -1;
         }
+        if (game_build(j->s->game) == JSRF_BUILD_PAL) build = jsrf_xbe_build_key(JSRF_BUILD_PAL);
+        args[na++] = "--build"; args[na++] = build;
+        args[na] = NULL;
+        sfmt(j->build, sizeof j->build, "%s", build);
         int rc = run_python(j, args);
         if (j->prog.cancel && *j->prog.cancel) return fail_job(j, "cancelled");
         if (rc != 0 || !(j->task == JS_TASK_GENERATE ? j->gen_sha[0] : j->engine_sha[0])) {
@@ -1557,7 +1608,7 @@ int js_job_run(js_job *j)
     js_path(p, sizeof p, j->s->root, "build/engine.sha256");
     {
         char t[256];
-        sfmt(t, sizeof t, "engine_sha256=%s\n", j->engine_sha);
+        sfmt(t, sizeof t, "engine_sha256=%s\nbuild=%s\n", j->engine_sha, j->build);
         js_write_text(p, t);
     }
     j->prog.update(j->prog.ctx, 1.0, -1, 0, 0, "The engine is built", NULL);
@@ -1568,8 +1619,9 @@ int js_job_run(js_job *j)
 void js_accept_engine(const char *root, const char *sha)
 {
     char p[4096], t[256];
+    const char *build = jsrf_xbe_build_key(engine_pal(root) ? JSRF_BUILD_PAL : JSRF_BUILD_US);
     js_path(p, sizeof p, root, "build/engine.sha256");
-    sfmt(t, sizeof t, "engine_sha256=%s\naccepted=%s\n", sha, sha);
+    sfmt(t, sizeof t, "engine_sha256=%s\naccepted=%s\nbuild=%s\n", sha, sha, build);
     js_write_text(p, t);
 }
 

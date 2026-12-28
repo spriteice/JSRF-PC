@@ -362,7 +362,18 @@ def test_set_expected_adds_missing_keys_first(tmp_path):
     assert (kit / "expected.txt").read_bytes() == ("gen_sha256=%s\nengine_sha256=%s\ntools=t1\n" % (A, B)).encode()
 
 
+def test_set_expected_keeps_each_build_of_the_game_apart(tmp_path):
+    kit = _kit(tmp_path, "gen_sha256=%s\nengine_sha256=%s\npal_gen_sha256=\npal_engine_sha256=\ntools=t1\n" % (A, B))
+    p = _set(kit, _stamp(tmp_path, build="pal", gen_sha256=C, engine_sha256=A))
+    assert p.returncode == 0, p.stderr
+    assert (kit / "expected.txt").read_text() == \
+        "gen_sha256=%s\nengine_sha256=%s\npal_gen_sha256=%s\npal_engine_sha256=%s\ntools=t1\n" % (A, B, C, A)
+    p = _set(kit, _stamp(tmp_path, build="us"))
+    assert p.returncode == 0 and "(new)" not in p.stdout
+
+
 @pytest.mark.parametrize("over, says", [
+    ({"build": "jp"}, "a build of the game the kit doesn't have"),
     ({"engine_sha256": C}, "not the same build"),
     ({"kit": "v2"}, "the stamp is from kit"),
     ({"engine": "engine/jsrf_recomp.exe"}, "the other system's"),

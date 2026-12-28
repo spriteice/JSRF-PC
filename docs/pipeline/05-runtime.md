@@ -258,7 +258,7 @@ JSRF-PC is built with CMake from `port/` ([building-on-linux.md](../building-on-
 
 port/main.c's `host_main()`, in order, once the Developer menu's switches are in the environment and the log's own thread has started (The log, below):
 
-1. Load the XBE file from disk, keep it in memory for .rdata string fallback, and check it is the standalone US disc's `default.xbe`
+1. Load the XBE file from disk, keep it in memory for .rdata string fallback, and check it is the `default.xbe` of the build the engine was made from, the standalone US disc's or the European one's (port/xbe_check.c)
 2. Call `xbox_MemoryLayoutInit()` to map sections to Xbox VAs
 3. Call `xbox_kernel_init()` to open the kernel log
 4. Call `xbox_path_init()` to give the file layer the game's and the saves' folders

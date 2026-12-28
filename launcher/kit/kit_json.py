@@ -12,6 +12,10 @@ turned into placeholders that build_engine.py fills on the player's PC:
   {gen_objs}  the generated code's objects, in name order
   {out}       the engine being written
 
+port/ is there for both builds of the game the engine is made for (JSRF_BUILD,
+port/CMakeLists.txt): the standalone US disc's as obj/, pipeline/port/overrides
+and "link", the European (PAL) one's as pal/obj, pal/overrides and "pal_link".
+
 Run by make_kit.sh in the build image; nothing here runs on a player's PC.
 """
 import argparse
@@ -45,23 +49,13 @@ def die(msg):
     sys.exit(1)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    for a in ("system", "target", "version", "repo", "build", "gen", "kit", "zig", "link"):
-        ap.add_argument("--" + a, required=True)
-    a = ap.parse_args()
-    repo = os.path.realpath(a.repo)
-    build = os.path.realpath(a.build)
-    gen = os.path.realpath(a.gen)
+def compile_command(repo, port, build, gen):
+    """The generated code's compile command: port/main.c's, less its own
+    warnings (CMake gives the engine's own files -Wall -Wextra) and files; and
+    the repository's folders it names. port is the port/ that was built."""
     gen_root = os.path.dirname(os.path.dirname(gen))
-    kit = a.kit
-    os.makedirs(os.path.join(kit, "obj"))
-    os.makedirs(os.path.join(kit, "lib"))
-
-    # ---- the generated code's compile command: port/main.c's, less its own
-    # warnings (CMake gives the engine's own files -Wall -Wextra) and files.
     cc = json.load(open(os.path.join(build, "compile_commands.json")))
-    main_c = [e for e in cc if os.path.realpath(e["file"]) == os.path.join(repo, "port", "main.c")]
+    main_c = [e for e in cc if os.path.realpath(e["file"]) == os.path.join(port, "main.c")]
     if len(main_c) != 1:
         die("port/main.c is not in compile_commands.json once")
     args = shlex.split(main_c[0]["command"])[1:]
@@ -75,8 +69,8 @@ def main():
         if x in ("-o", "-c", "-MT", "-MF"):
             skip = 1
             continue
-        if x in ("-MD", "-Wall", "-Wextra"):
-            continue
+        if x in ("-MD", "-Wall", "-Wextra") or x.startswith("-DJSRF_ENGINE_BUILD="):
+            continue   # which build of the game: port/xbe_check.c's alone
         m = re.match(r"^-(I|isystem)(.*)$", x)
         if m:
             path = m.group(2)
@@ -84,6 +78,8 @@ def main():
                 path = args[i + 1]
                 skip = 1
             path = os.path.realpath(path)
+            if path == port or path.startswith(port + os.sep):
+                path = os.path.normpath(os.path.join(repo, "port", os.path.relpath(path, port)))
             if path == gen:
                 compile_args += ["-I", "{gen}"]
             elif path == gen_root:
@@ -99,19 +95,14 @@ def main():
                 print("kit_json: the generated code's compile leaves out -I " + path)
             continue
         compile_args.append(x)
-    # The headers under those folders, as they are in the repository.
-    for rel in sorted(set(inc_dirs)):
-        src = os.path.join(repo, rel)
-        for dp, dn, fn in os.walk(src):
-            dn.sort()
-            for f in sorted(fn):
-                if f.endswith((".h", ".inc")):
-                    d = os.path.join(kit, "include", rel, os.path.relpath(dp, src))
-                    os.makedirs(d, exist_ok=True)
-                    shutil.copy2(os.path.join(dp, f), os.path.join(d, f))
+    return compile_args, inc_dirs
 
-    # ---- the link: CMake's command, its objects and libraries copied in.
-    link = a.link.strip()
+
+def link_command(a, command, build, kit, obj):
+    """The engine's link: CMake's command, its objects copied into the kit's
+    folder obj and its libraries into lib; and the libraries' names. src/ is
+    the same for every build of the game, so its libraries are too."""
+    link = command.strip()
     link = re.sub(r"^:\s*&&\s*", "", link)
     link = re.sub(r"\s*&&\s*:$", "", link)
     if "&&" in link:
@@ -120,7 +111,7 @@ def main():
         parts = [p.strip() for p in link.split("&&")]
         cands = [p for p in parts if os.path.basename(shlex.split(p)[0]) in ("zc++", "zcc")]
         if len(cands) != 1:
-            die("can't find the link in: " + a.link)
+            die("can't find the link in: " + command)
         link = cands[0]
     largs = shlex.split(link)
     driver = os.path.basename(largs[0])
@@ -132,7 +123,7 @@ def main():
         if skip:
             skip -= 1
             continue
-        if not objs_done and out_args and out_args[-1].startswith("{kit}/obj/") \
+        if not objs_done and out_args and out_args[-1].startswith("{kit}/%s/" % obj) \
                 and not x.endswith((".o", ".obj", ".res")):
             out_args.append("{gen_objs}")   # right after the engine's own objects
             objs_done = True
@@ -148,8 +139,8 @@ def main():
         path = os.path.join(build, x) if not os.path.isabs(x) else x
         if x.endswith((".o", ".obj", ".res")) and os.path.isfile(path):
             name = os.path.basename(x)
-            shutil.copy2(path, os.path.join(kit, "obj", name))
-            out_args.append("{kit}/obj/" + name)
+            shutil.copy2(path, os.path.join(kit, obj, name))
+            out_args.append("{kit}/%s/%s" % (obj, name))
             continue
         if (x.endswith(".a") or ".so" in os.path.basename(x)) and os.path.isfile(path):
             name = os.path.basename(x)
@@ -190,6 +181,42 @@ def main():
         # The engine's threads are winpthreads' (src/platform): llvm-mingw's
         # driver links it by itself, Zig's has to be told.
         out_args.append("{kit}/lib/libwinpthread.dll.a")
+    return out_args, libs_copied
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    for a in ("system", "target", "version", "repo", "build", "gen", "kit", "zig", "link", "pal-build", "pal-link"):
+        ap.add_argument("--" + a, required=True)
+    a = ap.parse_args()
+    repo = os.path.realpath(a.repo)
+    build = os.path.realpath(a.build)
+    pal_build = os.path.realpath(a.pal_build)
+    pal_port = os.path.join(pal_build, "port-pal")   # port/CMakeLists.txt's copy
+    gen = os.path.realpath(a.gen)
+    kit = a.kit
+    for d in ("obj", "lib", "pal/obj"):
+        os.makedirs(os.path.join(kit, d))
+
+    compile_args, inc_dirs = compile_command(repo, os.path.join(repo, "port"), build, gen)
+    if compile_command(repo, pal_port, pal_build, gen) != (compile_args, inc_dirs):
+        die("the generated code's compile command isn't the same for both builds of the game")
+    # The headers under those folders, as they are in the repository.
+    for rel in sorted(set(inc_dirs)):
+        src = os.path.join(repo, rel)
+        for dp, dn, fn in os.walk(src):
+            dn.sort()
+            for f in sorted(fn):
+                if f.endswith((".h", ".inc")):
+                    d = os.path.join(kit, "include", rel, os.path.relpath(dp, src))
+                    os.makedirs(d, exist_ok=True)
+                    shutil.copy2(os.path.join(dp, f), os.path.join(d, f))
+
+    out_args, libs_copied = link_command(a, a.link, build, kit, "obj")
+    pal_args, pal_libs = link_command(a, a.pal_link, pal_build, kit, "pal/obj")
+    if pal_libs != libs_copied or \
+            [x.replace("{kit}/pal/obj/", "{kit}/obj/") for x in pal_args] != out_args:
+        die("the link isn't the same for both builds of the game but for port/'s objects")
 
     # ---- Linux: libGL.so.1, a stub with the GL functions the engine calls
     # by name, so the link needs no GL of the player's system.
@@ -224,6 +251,8 @@ def main():
         if f.endswith(".py") and not f.startswith("test_"):
             shutil.copy2(os.path.join(repo, "tools", f), os.path.join(pipe, "tools", f))
     shutil.copytree(os.path.join(repo, "port", "overrides"), os.path.join(pipe, "port", "overrides"))
+    # And for the European build: its overrides, taken instead.
+    shutil.copytree(os.path.join(pal_port, "overrides"), os.path.join(kit, "pal", "overrides"))
     # The runtime's register model, where tools.recomp takes it from (its
     # ../../templates/runtime), to write it beside the generated code as in
     # the repository.
@@ -247,6 +276,7 @@ def main():
         # No debug information: it holds the folders the build ran in, and
         # every player's engine must be the same bytes wherever it was built.
         "link": ["-s"] + out_args,
+        "pal_link": ["-s"] + pal_args,
         "engine": "bin/jsrf_recomp" if a.system == "linux" else "engine/jsrf_recomp.exe",
         "pipeline": PIPELINE_COMMANDS,
     }
@@ -257,7 +287,7 @@ def main():
     # release's own build with the game (empty: not known, and the setup
     # takes the engine built here); and the tools this kit is built with.
     with open(os.path.join(kit, "expected.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("gen_sha256=\nengine_sha256=\ntools=python-3.13.0-20241016+capstone-5.0.9+ziglang-0.13.0\n")
+        f.write("gen_sha256=\nengine_sha256=\npal_gen_sha256=\npal_engine_sha256=\ntools=python-3.13.0-20241016+capstone-5.0.9+ziglang-0.13.0\n")
     print("kit_json: compile %s" % " ".join(compile_args))
     print("kit_json: link %s" % " ".join(out_args))
 

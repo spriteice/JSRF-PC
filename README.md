@@ -163,8 +163,12 @@ extracted over the old folder builds its own engine at its first start.
 
 ### Your game
 
-You need the **standalone USA (NTSC-U) disc**. No other version will work. All
-game files must be legally acquired.
+You need the **standalone USA (NTSC-U) disc** or the **European (PAL) disc**. A
+translated copy of either works too, as long as only its text and files were
+changed: the European build has been tested with a Russian translation of it.
+The Japanese disc and the Sega GT 2002 combo disc won't work. The engine is
+built for the disc you have, and the two keep their saves apart. All game files
+must be legally acquired.
 
 ## Playing
 

@@ -17,13 +17,21 @@
  * reading 0xFFFFF000 -- the value his default.xbe holds at 0x001C4048, the
  * standalone build's import of LaunchDataPage.
  *
- * So default.xbe's section table is compared with the standalone build's
+ * So default.xbe's section table is compared with the supported builds'
  * before anything runs, and the player is told what the files are instead.
  *
+ * Two are supported: the standalone US disc's, and the European (PAL)
+ * disc's, built 5 February 2002 from the same source, which is also what the
+ * game's translations by players are made from (the Russian one is). An
+ * engine is made from one of them (JSRF_ENGINE_BUILD, port/CMakeLists.txt's
+ * JSRF_BUILD) and runs only that one's files; the launchers, which build the
+ * engine from the player's files, take either.
+ *
  * Only the layout is compared, not the bytes: where each section is loaded,
- * how big it is and where it sits in the file. A US default.xbe with a patch
- * applied (the region, a widescreen hack) has the same layout and still runs:
- * the engine never executes the file's code anyway, only its own translation.
+ * how big it is and where it sits in the file. A default.xbe with a patch
+ * applied (the region, a widescreen hack, translated text) has the same
+ * layout and still runs: the engine never executes the file's code anyway,
+ * only its own translation.
  */
 #include "xbe_check.h"
 
@@ -33,10 +41,13 @@
 #include <stdio.h>
 #include <string.h>
 
-static const struct {
+typedef struct {
     const char *name;
     uint32_t va, vsize, raw, rsize;
-} k_usa[] = {
+} Section;
+#define BUILD_SECTIONS 11u      /* both builds' */
+#define BUILD_BASE     0x00010000u
+static const Section k_usa[BUILD_SECTIONS] = {
     { ".text",     0x00011000u, 0x0017BB30u, 0x00001000u, 0x0017BB30u },
     { "D3D",       0x0018CB40u, 0x000117F8u, 0x0017D000u, 0x0000E6B0u },
     { "DSOUND",    0x0019E340u, 0x0001C55Cu, 0x0018C000u, 0x0001C32Cu },
@@ -49,10 +60,31 @@ static const struct {
     { "$$XTIMAGE", 0x00284E20u, 0x00002800u, 0x00228000u, 0x00002800u },
     { "$$XSIMAGE", 0x00287620u, 0x00001000u, 0x0022B000u, 0x00001000u },
 };
-#define USA_SECTIONS   (sizeof k_usa / sizeof k_usa[0])
-#define USA_BASE       0x00010000u
+static const Section k_pal[BUILD_SECTIONS] = {
+    { ".text",     0x00011000u, 0x0017C600u, 0x00001000u, 0x0017C600u },
+    { "D3D",       0x0018D600u, 0x000117F8u, 0x0017E000u, 0x0000E6B0u },
+    { "DSOUND",    0x0019EE00u, 0x0001C55Cu, 0x0018D000u, 0x0001C32Cu },
+    { "MMATRIX",   0x001BB360u, 0x00001210u, 0x001AA000u, 0x00001210u },
+    { "XGRPH",     0x001BC580u, 0x00000CFCu, 0x001AC000u, 0x00000CFCu },
+    { "XPP",       0x001BD280u, 0x00007798u, 0x001AD000u, 0x00007798u },
+    { ".rdata",    0x001C4A20u, 0x0002C9E0u, 0x001B5000u, 0x0002C9D0u },
+    { ".data",     0x001F1400u, 0x00093534u, 0x001E2000u, 0x00045174u },
+    { "DOLBY",     0x00284940u, 0x00006D98u, 0x00228000u, 0x00006D84u },
+    { "$$XTIMAGE", 0x0028B6E0u, 0x00002800u, 0x0022F000u, 0x00002800u },
+    { "$$XSIMAGE", 0x0028DEE0u, 0x00001000u, 0x00232000u, 0x00001000u },
+};
+static const struct {
+    int build;
+    const char *key, *name;
+    const Section *sections;
+} k_builds[] = {
+    { JSRF_BUILD_US,  "us",  "standalone US disc",   k_usa },
+    { JSRF_BUILD_PAL, "pal", "European (PAL) disc",  k_pal },
+};
+#define BUILDS         (sizeof k_builds / sizeof k_builds[0])
 #define USA_TIMEDATE   0x3C558EA7u     /* 2002-01-28 */
 #define USA_TITLE_ID   0x5345000Au     /* SE-010, Jet Set Radio Future */
+#define PAL_TITLE_ID   0x49470018u     /* IG-024: Infogrames published it in Europe */
 #define USA_VERSION    1u
 
 static uint32_t rd32(const unsigned char *p)
@@ -107,6 +139,46 @@ static int has_word(const char *s, const char *w)
     return 0;
 }
 
+const char *jsrf_xbe_build_key(int build)
+{
+    size_t i;
+    for (i = 0; i < BUILDS; i++) if (k_builds[i].build == build) return k_builds[i].key;
+    return "";
+}
+
+const char *jsrf_xbe_build_name(int build)
+{
+    size_t i;
+    for (i = 0; i < BUILDS; i++) if (k_builds[i].build == build) return k_builds[i].name;
+    return "";
+}
+
+/* Whether the section table at x + o is s's; where not, *at is the first
+ * section that differs (BUILD_SECTIONS: the table is past the end). */
+static int sections_are(const unsigned char *x, size_t n, size_t o, const Section *s, size_t *at)
+{
+    size_t i;
+    for (i = 0; i < BUILD_SECTIONS; i++, o += 56) {
+        if (o + 56 > n) { *at = BUILD_SECTIONS; return 0; }
+        if (rd32(x + o + 4) != s[i].va || rd32(x + o + 8) != s[i].vsize ||
+            rd32(x + o + 12) != s[i].raw || rd32(x + o + 16) != s[i].rsize) { *at = i; return 0; }
+    }
+    return 1;
+}
+
+int jsrf_xbe_build(const unsigned char *x, size_t n)
+{
+    size_t i, at;
+    uint32_t secs;
+    if (n < 0x178 || memcmp(x, "XBEH", 4)) return JSRF_BUILD_NONE;
+    secs = rd32(x + 0x120);
+    if (rd32(x + 0x104) != BUILD_BASE || rd32(x + 0x11C) != BUILD_SECTIONS || secs < BUILD_BASE)
+        return JSRF_BUILD_NONE;
+    for (i = 0; i < BUILDS; i++)
+        if (sections_are(x, n, (size_t)(secs - BUILD_BASE), k_builds[i].sections, &at)) return k_builds[i].build;
+    return JSRF_BUILD_NONE;
+}
+
 /* How the last default.xbe that was not the standalone build's differs from it, in
  * the terms of its section table -- for the log, not for the player. */
 static char s_detail[240];
@@ -116,8 +188,8 @@ int jsrf_xbe_check(const unsigned char *x, size_t n, char *why, size_t whyn)
 {
     uint32_t base, td, cert, nsec, secs, title = 0, region = 0, version = 0;
     char name[41] = "", when[24], usa_when[24], reg[96], where[160] = "", tid[16];
-    size_t i, c;
-    int same = 1;
+    size_t c, at = 0;
+    const int build = jsrf_xbe_build(x, n);
 
     if (why && whyn) why[0] = 0;
     if (n < 0x178 || memcmp(x, "XBEH", 4)) {
@@ -145,27 +217,30 @@ int jsrf_xbe_check(const unsigned char *x, size_t n, char *why, size_t whyn)
         name[c] = 0;
     }
 
-    if (base != USA_BASE || nsec != USA_SECTIONS || secs < base) {
-        same = 0;
+#ifdef JSRF_ENGINE_BUILD
+    if (build == JSRF_ENGINE_BUILD) return JSRF_XBE_OK;
+    if (build != JSRF_BUILD_NONE) {
+        snprintf(s_detail, sizeof s_detail, "default.xbe is the %s's, the engine the %s's",
+                 jsrf_xbe_build_name(build), jsrf_xbe_build_name(JSRF_ENGINE_BUILD));
+        if (why) snprintf(why, whyn, "These are the %s's files, and this engine was built from the %s's. "
+                                     "Build the engine again, from these files.",
+                          jsrf_xbe_build_name(build), jsrf_xbe_build_name(JSRF_ENGINE_BUILD));
+        return JSRF_XBE_REBUILD;
+    }
+#else
+    if (build != JSRF_BUILD_NONE) return JSRF_XBE_OK;
+#endif
+    if (base != BUILD_BASE || nsec != BUILD_SECTIONS || secs < base)
         snprintf(where, sizeof where, "%u sections, loaded at 0x%08X", (unsigned)nsec, (unsigned)base);
+    else if (!sections_are(x, n, (size_t)(secs - base), k_usa, &at) && at == BUILD_SECTIONS)
+        snprintf(where, sizeof where, "a section table that does not fit in its header");
+    else {
+        const unsigned char *s = x + (secs - base) + at * 56;
+        snprintf(where, sizeof where,
+                 "its section %u at 0x%08X, %u bytes, where the standalone US build has %s at 0x%08X, %u bytes",
+                 (unsigned)(at + 1), (unsigned)rd32(s + 4), (unsigned)rd32(s + 8),
+                 k_usa[at].name, (unsigned)k_usa[at].va, (unsigned)k_usa[at].vsize);
     }
-    for (i = 0; same && i < USA_SECTIONS; i++) {
-        size_t o = (size_t)(secs - base) + i * 56;
-        if (o + 56 > n) {
-            same = 0;
-            snprintf(where, sizeof where, "a section table that does not fit in its header");
-            break;
-        }
-        if (rd32(x + o + 4) != k_usa[i].va || rd32(x + o + 8) != k_usa[i].vsize ||
-            rd32(x + o + 12) != k_usa[i].raw || rd32(x + o + 16) != k_usa[i].rsize) {
-            same = 0;
-            snprintf(where, sizeof where,
-                     "its section %u at 0x%08X, %u bytes, where the standalone US build has %s at 0x%08X, %u bytes",
-                     (unsigned)(i + 1), (unsigned)rd32(x + o + 4), (unsigned)rd32(x + o + 8),
-                     k_usa[i].name, (unsigned)k_usa[i].va, (unsigned)k_usa[i].vsize);
-        }
-    }
-    if (same) return JSRF_XBE_OK;
     title_of(title, tid, sizeof tid);
     snprintf(s_detail, sizeof s_detail, "default.xbe (%s, version %u): %s", tid, (unsigned)version, where);
 
@@ -173,11 +248,11 @@ int jsrf_xbe_check(const unsigned char *x, size_t n, char *why, size_t whyn)
         day_of(td, when, sizeof when);
         day_of(USA_TIMEDATE, usa_when, sizeof usa_when);
         region_of(region, reg, sizeof reg);
-        if (title != USA_TITLE_ID && (has_word(name, "jsrf") || has_word(name, "jet set")))
+        if (title != USA_TITLE_ID && title != PAL_TITLE_ID && (has_word(name, "jsrf") || has_word(name, "jet set")))
             snprintf(why, whyn,
                      "This is a disc with more than Jet Set Radio Future on it: its default.xbe is "
                      "\"%s\" (%s, built %s), not the game's own.", name, tid, when);
-        else if (title != USA_TITLE_ID)
+        else if (title != USA_TITLE_ID && title != PAL_TITLE_ID)
             snprintf(why, whyn,
                      "These are another game's files, not Jet Set Radio Future's: their default.xbe "
                      "is \"%s\" (%s, built %s).", name[0] ? name : "?", tid, when);
@@ -195,7 +270,7 @@ int jsrf_xbe_check(const unsigned char *x, size_t n, char *why, size_t whyn)
         else if ((region & 7u) == 4u)
             snprintf(why, whyn,
                      "These are the files of a European (PAL) build of Jet Set Radio Future "
-                     "(version %u, built %s), not of the standalone US disc.", (unsigned)version, when);
+                     "(version %u, built %s), but not of the one JSRF-PC knows.", (unsigned)version, when);
         else
             snprintf(why, whyn,
                      "These are the files of another build of Jet Set Radio Future (region %s, version "

@@ -68,6 +68,7 @@ typedef struct js_job {
     char err[2048];
     char log_path[4096];
     char engine_sha[65], engine_check[16], gen_sha[65], gen_check[16];
+    char build[8];                /* the game's build the engine was made from: us or pal */
     /* the worker's own */
     FILE *log;
     double base;
@@ -102,6 +103,9 @@ int js_gen_hash(const char *gen, char hex[65]);
 #define JS_ENGINE_OTHER     3   /* another, not accepted: the setup runs again */
 #define JS_ENGINE_BUILT_IN  4   /* the package came with it (no kit): nothing to check it against */
 #define JS_ENGINE_NONE      5   /* there is none, or it can't be read */
+/* The name in kit/expected.txt of the engine's SHA-256, or the generated
+ * code's (gen), for the build of the game the engine here was made from. */
+const char *js_expected_key(const char *root, int gen);
 /* Which, with the engine's SHA-256 into sha ("" for none). */
 int js_engine_check(const char *root, char sha[65]);
 /* What the engine says it is (its --version: the release it was built as),

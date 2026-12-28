@@ -275,7 +275,7 @@ static void check_signature(const char *root, checks *ck)
     if (!js_is_dir(gen)) { ck->gen_code = GEN_NONE; return; }
     if (js_gen_hash(gen, ck->gen_sha)) { ck->gen_code = GEN_UNREADABLE; return; }
     js_path(p, sizeof p, root, "kit/expected.txt");
-    if (!js_read_kv(p, "gen_sha256", want, sizeof want) || !want[0]) ck->gen_code = GEN_UNKNOWN;
+    if (!js_read_kv(p, js_expected_key(root, 1), want, sizeof want) || !want[0]) ck->gen_code = GEN_UNKNOWN;
     else ck->gen_code = strcmp(want, ck->gen_sha) ? GEN_MISMATCH : GEN_MATCH;
 }
 

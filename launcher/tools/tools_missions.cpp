@@ -66,7 +66,7 @@ static int walk_thread(void *arg)
     if (r != JSRF_XBE_OK) {
         memset(&g.walk, 0, sizeof g.walk);
         snprintf(g.walk.why, sizeof g.walk.why, "%.339s%s", why,
-                 r == JSRF_XBE_OTHER ? " JSRF-PC runs only the standalone US disc's files." : "");
+                 r == JSRF_XBE_OTHER ? " JSRF-PC runs the standalone US disc's files and the European build's." : "");
         g.failed = 1;
     } else {
         g.failed = jsrf_walk_game(g.game, &g.walk) != 0;

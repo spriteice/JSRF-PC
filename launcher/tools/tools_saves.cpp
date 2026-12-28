@@ -754,7 +754,7 @@ static void draw_backups(tools_ctx *t)
         jsrf_store_now(o.at);
         snprintf(o.first, sizeof o.first, "%s", sel->origin.first);
         slots_dir(t, slots, sizeof slots);
-        js_path(from, sizeof from, sel->dir, JSRF_TITLE_ID);
+        js_path(from, sizeof from, sel->dir, jsrf_title_id());
         if (jsrf_store_save_slot(from, slots, g.pick_slot, g.name, &o, why, sizeof why) == JSRF_WROTE) {
             status(SEC_BACKUPS, TOOLS_OK, "Copied into slot %d.", g.pick_slot + 1);
             g.slot_sel = g.pick_slot;
